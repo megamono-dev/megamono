@@ -28,7 +28,7 @@ describe('NativePHP projects', () => {
       expect(tree.exists(`apps/${platform}/nativephp`)).toBe(false);
       expect(readJson(tree, 'nx.json').plugins).toEqual([
         '@megamono/nx-laravel',
-        '@megamono/nx-phpnative',
+        '@megamono/nx-nativephp',
       ]);
     },
   );

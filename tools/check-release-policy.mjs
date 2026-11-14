@@ -55,7 +55,7 @@ const publicPackages = new Map([
       directory: 'packages/create-megamono',
     },
   ],
-  ...['nx-laravel', 'nx-phpnative'].map((name) => [
+  ...['nx-laravel', 'nx-nativephp'].map((name) => [
     `@megamono/${name}`,
     {
       manifest: `packages/${name}/package.json`,
@@ -72,7 +72,7 @@ const expectedProjects = [
   'nx-extension',
   'nx-render',
   'nx-laravel',
-  'nx-phpnative',
+  'nx-nativephp',
 ];
 const expectedRepository = 'git+https://github.com/megamono-dev/megamono.git';
 const expectedRegistry = 'https://registry.npmjs.org';

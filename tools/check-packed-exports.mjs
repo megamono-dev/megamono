@@ -17,7 +17,7 @@ const packageDirectories = [
   'packages/nx-extension',
   'packages/nx-render',
   'packages/nx-laravel',
-  'packages/nx-phpnative',
+  'packages/nx-nativephp',
   'packages/plugin',
 ];
 

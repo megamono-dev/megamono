@@ -91,11 +91,11 @@ test('rejects invalid listing metadata on packages added after the original PR',
 test('rejects missing package documentation and license files together', (t) => {
   const root = fixture(t);
   rmSync(join(root, 'packages/create-megamono/README.md'));
-  rmSync(join(root, 'packages/nx-phpnative/LICENSE'));
+  rmSync(join(root, 'packages/nx-nativephp/LICENSE'));
   const result = check(root);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /create-megamono: README.md is missing/);
-  assert.match(result.stderr, /@megamono\/nx-phpnative: LICENSE is missing/);
+  assert.match(result.stderr, /@megamono\/nx-nativephp: LICENSE is missing/);
 });
 
 test('rejects empty package documentation even when the file exists', (t) => {

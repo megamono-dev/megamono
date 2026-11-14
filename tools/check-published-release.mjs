@@ -15,7 +15,7 @@ const directories = [
   'nx-extension',
   'nx-render',
   'nx-laravel',
-  'nx-phpnative',
+  'nx-nativephp',
   'create-megamono',
 ];
 

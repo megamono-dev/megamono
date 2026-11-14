@@ -14,7 +14,7 @@ projects:
   - nx-cloudflare
   - nx-extension
   - nx-laravel
-  - nx-phpnative
+  - nx-nativephp
   - nx-render
 topics: [architecture, generators, nx, release]
 summary: Canonical package map, compatibility baseline, command contract, and definition of done for Megamono v1.
@@ -72,9 +72,9 @@ Megamono distinguishes a pinned scaffold baseline from a broader adoption range.
 | `@megamono/nx-extension`  | WXT extension inference and generators                                                                           | Dev dependency only                                             | Implemented; public release group            |
 | `@megamono/nx-render`     | Render Blueprint inference, bounded command targets, and deployment preflight                                    | Dev dependency only                                             | Implemented; public release group            |
 | `@megamono/nx-laravel`    | Composer/Laravel inference, path-repository edges and staged app generation                                      | Dev dependency only                                             | Initial implementation; public release group |
-| `@megamono/nx-phpnative`  | Separate NativePHP desktop/mobile app plans and explicit native targets                                          | Dev dependency only                                             | Initial implementation; public release group |
+| `@megamono/nx-nativephp`  | Separate NativePHP desktop/mobile app plans and explicit native targets                                          | Dev dependency only                                             | Initial implementation; public release group |
 
-The `megamono` Nx release group publishes `@megamono/cli`, `@megamono/plugin`, `@megamono/nx-apple`, `@megamono/nx-cargo`, `@megamono/nx-cloudflare`, `@megamono/nx-extension`, `@megamono/nx-render`, `@megamono/nx-laravel`, and `@megamono/nx-phpnative` as fixed-version public packages on npm from `megamono-dev/megamono`. The unscoped `create-megamono` entry package remains independently versioned and tagged, but the guarded workflow validates and publishes both groups together so new-workspace and existing-workspace entry points are exercised in the same release.
+The `megamono` Nx release group publishes `@megamono/cli`, `@megamono/plugin`, `@megamono/nx-apple`, `@megamono/nx-cargo`, `@megamono/nx-cloudflare`, `@megamono/nx-extension`, `@megamono/nx-render`, `@megamono/nx-laravel`, and `@megamono/nx-nativephp` as fixed-version public packages on npm from `megamono-dev/megamono`. The unscoped `create-megamono` entry package remains independently versioned and tagged, but the guarded workflow validates and publishes both groups together so new-workspace and existing-workspace entry points are exercised in the same release.
 
 These labels deliberately distinguish specification state from software and distribution state. `accepted` means the behavioral contract is build-ready; `implemented` means a package directory and tested implementation exist; membership in a public release group means CI is authorized to publish it after its gates pass, not that a registry version already exists. A reserved row is neither implemented nor published. Later packages enter a public validation group only after their accepted spec, implementation, and packed-package fixture are complete.
 

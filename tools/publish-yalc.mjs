@@ -16,7 +16,7 @@ const packages = [
   { project: 'nx-extension', directory: 'packages/nx-extension' },
   { project: 'nx-render', directory: 'packages/nx-render' },
   { project: 'nx-laravel', directory: 'packages/nx-laravel' },
-  { project: 'nx-phpnative', directory: 'packages/nx-phpnative' },
+  { project: 'nx-nativephp', directory: 'packages/nx-nativephp' },
   { project: 'create-megamono', directory: 'packages/create-megamono' },
 ];
 

@@ -61,7 +61,7 @@ const json = async (path) =>
 try {
   const nxVersion = process.env.MEGAMONO_TEST_NX_VERSION ?? '23.3.1';
   const dependencies = { nx: nxVersion, '@nx/devkit': nxVersion };
-  for (const name of ['nx-laravel', 'nx-phpnative']) {
+  for (const name of ['nx-laravel', 'nx-nativephp']) {
     const packed = JSON.parse(
       await run('npm', [
         'pack',
@@ -91,7 +91,7 @@ try {
     const native = ['desktop', 'mobile'].includes(name);
     const args = [
       'g',
-      `@megamono/${native ? 'nx-phpnative' : 'nx-laravel'}:application`,
+      `@megamono/${native ? 'nx-nativephp' : 'nx-laravel'}:application`,
       `--name=${name}`,
       '--interactive=false',
       ...(native ? [`--platform=${name}`, `--appId=com.example.${name}`] : []),

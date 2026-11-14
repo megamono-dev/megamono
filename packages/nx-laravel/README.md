@@ -13,7 +13,7 @@ separate Laravel application inside Nx. PHP, Composer, the application lifecycle
 and deployment remain owned by your repository.
 
 For PHP desktop or mobile applications, pair this package with
-[`@megamono/nx-phpnative`](https://megamono.com/docs/platforms/phpnative).
+[`@megamono/nx-nativephp`](https://megamono.com/docs/platforms/phpnative).
 
 ## Get started
 
@@ -155,6 +155,6 @@ Composer `path` repositories add graph edges only to actually required local pac
 
 ### Initial scope
 
-Not yet integrated into `create-megamono` shorthand or `megamono add`. Shared Composer/Blade library generation, Inertia cross-language edges, deployment scaffolding and native Windows command execution qualification remain follow-on work. See `@megamono/nx-phpnative` for separate desktop/mobile app roots.
+Not yet integrated into `create-megamono` shorthand or `megamono add`. Shared Composer/Blade library generation, Inertia cross-language edges, deployment scaffolding and native Windows command execution qualification remain follow-on work. See `@megamono/nx-nativephp` for separate desktop/mobile app roots.
 
 </details>

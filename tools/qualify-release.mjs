@@ -50,7 +50,7 @@ for (const target of [
   '@megamono/plugin:e2e-expo-default-consumer',
   '@megamono/plugin:e2e-convert-local-registry',
   '@megamono/plugin:e2e-nx-compatibility',
-  'nx-phpnative:e2e-php-consumer',
+  'nx-nativephp:e2e-php-consumer',
   'create-megamono:e2e-selection-matrix-local-registry',
 ])
   nx('run', target, '--skip-nx-cache');

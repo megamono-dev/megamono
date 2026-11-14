@@ -17,7 +17,7 @@ const manifests = [
   'packages/nx-extension/package.json',
   'packages/nx-render/package.json',
   'packages/nx-laravel/package.json',
-  'packages/nx-phpnative/package.json',
+  'packages/nx-nativephp/package.json',
   'packages/create-megamono/package.json',
 ];
 

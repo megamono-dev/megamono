@@ -15,7 +15,7 @@ on:
       - 'packages/nx-extension/**'
       - 'packages/nx-render/**'
       - 'packages/nx-laravel/**'
-      - 'packages/nx-phpnative/**'
+      - 'packages/nx-nativephp/**'
   pull_request:
     paths:
       - '.github/workflows/nx-compatibility.yml'
@@ -29,7 +29,7 @@ on:
       - 'packages/nx-extension/**'
       - 'packages/nx-render/**'
       - 'packages/nx-laravel/**'
-      - 'packages/nx-phpnative/**'
+      - 'packages/nx-nativephp/**'
   merge_group:
   schedule:
     - cron: '43 8 * * 1'
@@ -81,7 +81,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build packed fixture prerequisites on the authoring runtime
-        run: pnpm exec nx run-many -t build --projects=@megamono/plugin,nx-apple,nx-cargo,nx-cloudflare,nx-extension,nx-render,nx-laravel,nx-phpnative --output-style=static
+        run: pnpm exec nx run-many -t build --projects=@megamono/plugin,nx-apple,nx-cargo,nx-cloudflare,nx-extension,nx-render,nx-laravel,nx-nativephp --output-style=static
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
@@ -107,12 +107,12 @@ jobs:
           MEGAMONO_TYPESCRIPT_VERSION: ${{ matrix.typescript }}
       - name: Qualify the Node 22 packed Laravel and NativePHP plugins
         if: matrix.node == 22 && startsWith(matrix.nx, '22.')
-        run: node packages/nx-phpnative/e2e/consumer.mjs
+        run: node packages/nx-nativephp/e2e/consumer.mjs
         env:
           MEGAMONO_TEST_NX_VERSION: ${{ matrix.nx }}
       - name: Qualify packed Laravel and NativePHP plugins
         if: matrix.node == 24 && (startsWith(matrix.nx, '23.') || startsWith(matrix.nx, '24.'))
-        run: pnpm exec nx run nx-phpnative:e2e-php-consumer --output-style=static
+        run: pnpm exec nx run nx-nativephp:e2e-php-consumer --output-style=static
         env:
           MEGAMONO_TEST_NX_VERSION: ${{ matrix.nx }}
 

@@ -1,10 +1,18 @@
-# `@megamono/nx-phpnative`
+# `@megamono/nx-nativephp`
 
 Add separate NativePHP desktop and mobile applications to an Nx workspace.
 Built on `@megamono/nx-laravel`, this plugin provides native app planning and
 inferred NativePHP targets while keeping each app's Laravel root independent.
 
 [Documentation](https://megamono.com/docs/platforms/phpnative) · [Requirements](https://megamono.com/docs/workflows/requirements)
+
+## Upgrading from the previous package name
+
+This package replaces `@megamono/nx-phpnative`. When upgrading, replace that
+development dependency with `@megamono/nx-nativephp` and replace the old plugin
+entry in `nx.json` with `@megamono/nx-nativephp`. Register
+`@megamono/nx-laravel` first. Existing application roots and NativePHP target
+names do not change.
 
 ## When to use it
 
@@ -19,12 +27,12 @@ Install both plugins at your Nx workspace root. For existing NativePHP apps,
 register Laravel first and NativePHP second in your existing `nx.json` list:
 
 ```sh
-npm install --save-dev @megamono/nx-laravel@next @megamono/nx-phpnative@next
+npm install --save-dev @megamono/nx-laravel@next @megamono/nx-nativephp@next
 ```
 
 ```json
 {
-  "plugins": ["@megamono/nx-laravel", "@megamono/nx-phpnative"]
+  "plugins": ["@megamono/nx-laravel", "@megamono/nx-nativephp"]
 }
 ```
 
@@ -44,7 +52,7 @@ are not silently migrated.
 Preview a desktop app and rerun without `--dry-run` to create its plan:
 
 ```sh
-npm exec nx -- generate @megamono/nx-phpnative:application \
+npm exec nx -- generate @megamono/nx-nativephp:application \
   --name=desktop \
   --platform=desktop \
   --appId=com.example.desktop \
@@ -109,9 +117,9 @@ Initial NativePHP generators and Nx inference, built on `@megamono/nx-laravel`. 
 Install both packages and their Nx peers, then use the locally installed Nx executable:
 
 ```sh
-npm exec nx -- generate @megamono/nx-phpnative:application --name=desktop --platform=desktop --appId=com.example.desktop --dry-run
-npm exec nx -- generate @megamono/nx-phpnative:application --name=desktop --platform=desktop --appId=com.example.desktop
-npm exec nx -- generate @megamono/nx-phpnative:application --name=mobile --platform=mobile --appId=com.example.mobile --runtime=herd --phpVersion=8.4
+npm exec nx -- generate @megamono/nx-nativephp:application --name=desktop --platform=desktop --appId=com.example.desktop --dry-run
+npm exec nx -- generate @megamono/nx-nativephp:application --name=desktop --platform=desktop --appId=com.example.desktop
+npm exec nx -- generate @megamono/nx-nativephp:application --name=mobile --platform=mobile --appId=com.example.mobile --runtime=herd --phpVersion=8.4
 npm exec nx -- run desktop:setup
 npm exec nx -- run mobile:herd-isolate
 npm exec nx -- run mobile:setup
@@ -138,7 +146,7 @@ Native installation may download tools and generate projects. It is never a gene
 
 ### Existing projects and targets
 
-Register `@megamono/nx-laravel` first, then `@megamono/nx-phpnative` in `nx.json`. Both accept `runtime: "system" | "herd"` and `scope`. Existing Composer dependencies drive inference. Mixed desktop/mobile roots fail with a diagnostic; legacy `nativephp/electron`/`nativephp/laravel` packages are not silently upgraded.
+Register `@megamono/nx-laravel` first, then `@megamono/nx-nativephp` in `nx.json`. Both accept `runtime: "system" | "herd"` and `scope`. Existing Composer dependencies drive inference. Mixed desktop/mobile roots fail with a diagnostic; legacy `nativephp/electron`/`nativephp/laravel` packages are not silently upgraded.
 
 Desktop adds `native-install`, `native-run`, `native-build`. Mobile adds `native-install`, `native-run-ios`, `native-run-android`, `native-package-ios`, `native-package-android`. All native targets are uncached; launches are continuous. Generated `nativephp/` trees are not independently indexed.
 
@@ -146,9 +154,9 @@ The initial scope is planning, Composer scaffolding and Nx integration, not sign
 
 ### Maintainer qualification
 
-From the Megamono source workspace, `npm exec nx -- run nx-phpnative:e2e-php-consumer` builds and packs both plugins, installs them into a disposable consumer, repeats installation with `npm ci`, and tests real Nx generation and graph inference. It requires registry access but no PHP installation. The default fixture uses Nx 23.3.1; set `MEGAMONO_TEST_NX_VERSION=22.2.3` or `MEGAMONO_TEST_NX_VERSION=24.0.4` to select the other supported stable anchors. The compatibility workflow runs all three.
+From the Megamono source workspace, `npm exec nx -- run nx-nativephp:e2e-php-consumer` builds and packs both plugins, installs them into a disposable consumer, repeats installation with `npm ci`, and tests real Nx generation and graph inference. It requires registry access but no PHP installation. The default fixture uses Nx 23.3.1; set `MEGAMONO_TEST_NX_VERSION=22.2.3` or `MEGAMONO_TEST_NX_VERSION=24.0.4` to select the other supported stable anchors. The compatibility workflow runs all three.
 
-The optional `node packages/nx-phpnative/e2e/consumer.mjs --composer --resolve` mode additionally downloads real Laravel skeletons and resolves desktop/mobile Composer dependencies without installing them or running scripts. Set `MEGAMONO_TEST_PHP` to an explicit PHP 8.4+ executable and `MEGAMONO_TEST_COMPOSER` to the Composer PHP executable/PHAR path. It does not change Herd's global PHP selection. The fixture deletes only its own temporary workspace when complete.
+The optional `node packages/nx-nativephp/e2e/consumer.mjs --composer --resolve` mode additionally downloads real Laravel skeletons and resolves desktop/mobile Composer dependencies without installing them or running scripts. Set `MEGAMONO_TEST_PHP` to an explicit PHP 8.4+ executable and `MEGAMONO_TEST_COMPOSER` to the Composer PHP executable/PHAR path. It does not change Herd's global PHP selection. The fixture deletes only its own temporary workspace when complete.
 
 Verified on 2026-09-06: 24 package unit tests, build/lint/type checks, clean packed Nx 22.2.3 and 23.1.1 consumers under Node 24, and real Laravel 13 skeleton/NativePHP dependency resolution with PHP 8.4.13. Herd site registration, Composer script execution, native installation, signing and real-device builds were **not** exercised. PHP requirements should be rechecked against the resolved [Mobile Composer manifest](https://github.com/NativePHP/mobile-air/blob/4.3.2/composer.json) on upgrades.
 

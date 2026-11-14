@@ -1,5 +1,5 @@
 {
-  "name": "@megamono/nx-phpnative",
+  "name": "@megamono/nx-nativephp",
   "version": "0.1.0-next.1",
   "license": "MIT",
   "description": "Nx plugin for NativePHP: generate Laravel desktop and mobile applications and run native development, build, and packaging tasks.",
@@ -43,7 +43,7 @@
   ],
   "generators": "./generators.json",
   "nx": {
-    "name": "nx-phpnative",
+    "name": "nx-nativephp",
     "targets": {
       "e2e-php-consumer": {
         "executor": "nx:run-commands",
@@ -52,7 +52,7 @@
           "build"
         ],
         "options": {
-          "command": "node packages/nx-phpnative/e2e/consumer.mjs"
+          "command": "node packages/nx-nativephp/e2e/consumer.mjs"
         }
       },
       "build": {
@@ -61,14 +61,14 @@
           "{options.outputPath}"
         ],
         "options": {
-          "outputPath": "packages/nx-phpnative/dist",
-          "main": "packages/nx-phpnative/src/index.ts",
-          "tsConfig": "packages/nx-phpnative/tsconfig.lib.json",
-          "rootDir": "packages/nx-phpnative/src",
+          "outputPath": "packages/nx-nativephp/dist",
+          "main": "packages/nx-nativephp/src/index.ts",
+          "tsConfig": "packages/nx-nativephp/tsconfig.lib.json",
+          "rootDir": "packages/nx-nativephp/src",
           "generatePackageJson": false,
           "assets": [
             {
-              "input": "./packages/nx-phpnative/src",
+              "input": "./packages/nx-nativephp/src",
               "glob": "**/!(*.ts)",
               "output": "."
             }
@@ -96,7 +96,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/megamono-dev/megamono.git",
-    "directory": "packages/nx-phpnative"
+    "directory": "packages/nx-nativephp"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

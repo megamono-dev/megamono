@@ -66,12 +66,12 @@ describe('local Megamono plugin composition', () => {
   );
 
   it.each([
-    ['@megamono/nx-phpnative', 'lib', true, true, false],
+    ['@megamono/nx-nativephp', 'lib', true, true, false],
     ['@consumer/app', 'app', false, true, true],
     ['@megamono/app', 'app', true, true, true],
     ['@megamono/library', 'lib', false, true, true],
     ['@playstack/binding', 'lib', true, true, true],
-    ['@megamono/nx-phpnative', 'lib', true, false, true],
+    ['@megamono/nx-nativephp', 'lib', true, false, true],
   ] as const)(
     'checks %s %s tooling=%s local-target=%s',
     async (name, type, tooling, local, rejected) => {

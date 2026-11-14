@@ -85,7 +85,7 @@
     "@megamono/nx-cloudflare": "workspace:*",
     "@megamono/nx-extension": "workspace:*",
     "@megamono/nx-laravel": "workspace:*",
-    "@megamono/nx-phpnative": "workspace:*",
+    "@megamono/nx-nativephp": "workspace:*",
     "@megamono/nx-render": "workspace:*",
     "@megamono/plugin": "workspace:*"
   },

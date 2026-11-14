@@ -53,10 +53,10 @@ export default async function nativeApplicationGenerator(
       ...(value.plugins.some(
         (entry: string | { plugin: string }) =>
           (typeof entry === 'string' ? entry : entry.plugin) ===
-          '@megamono/nx-phpnative',
+          '@megamono/nx-nativephp',
       )
         ? []
-        : ['@megamono/nx-phpnative']),
+        : ['@megamono/nx-nativephp']),
     ],
   }));
   console.log(
