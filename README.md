@@ -267,6 +267,21 @@ token after configuring and validating trusted publishing.
 The release workflow checks this credential before versioning. It exposes the
 token only to first-release authentication and publication steps; subsequent
 releases use OIDC. Both paths publish with provenance from the public repository.
+When an existing release group adds a new npm package name, select the workflow's
+`bootstrap_new_packages` input for its first `next` publication and provide
+`NPM_BOOTSTRAP_TOKEN` in `npm-next` with permission to create that package. This
+uses token authentication without resetting either group's release history;
+ordinary subsequent releases continue to use OIDC. Bootstrap mode is rejected
+for `latest`.
+
+`@megamono/nx-nativephp` replaces `@megamono/nx-phpnative` and is a new npm name.
+After its first publication, configure its trusted publisher for
+`megamono-dev/megamono`, workflow `release.yml`, with direct `npm publish` allowed.
+The old name's trusted publisher does not cover the new package. Keep the old
+package available, and deprecate it with a pointer to the new name only after the
+replacement can be installed. Users must update both their development dependency
+and the plugin name in `nx.json`; NativePHP application targets remain unchanged.
+
 The GitHub environments `npm-next` and `npm-latest` are already configured.
 `GITHUB_TOKEN` and OIDC credentials are supplied automatically by GitHub.
 

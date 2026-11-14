@@ -17,7 +17,14 @@ export function resolveReleaseChannel({
   refType,
   hasMegamonoRelease,
   hasCreateRelease,
+  bootstrapNewPackages = false,
 }) {
+  if (typeof bootstrapNewPackages !== 'boolean')
+    throw new Error('bootstrapNewPackages must be a boolean.');
+  if (bootstrapNewPackages && channel !== 'next')
+    throw new Error(
+      'New package names must be bootstrapped on the next channel.',
+    );
   if (repository !== EXPECTED_REPOSITORY) {
     throw new Error(
       `Releases are restricted to ${EXPECTED_REPOSITORY}; received ${repository || '(empty)'}.`,
@@ -54,6 +61,7 @@ export function resolveReleaseChannel({
       distTag: 'next',
       prerelease: true,
       firstRelease: !hasMegamonoRelease,
+      useBootstrapToken: !hasMegamonoRelease || bootstrapNewPackages,
     };
   }
 
@@ -82,6 +90,7 @@ export function resolveReleaseChannel({
       distTag: 'latest',
       prerelease: false,
       firstRelease: false,
+      useBootstrapToken: false,
     };
   }
 
@@ -104,6 +113,7 @@ function writeOutputs(result) {
     dist_tag: result.distTag,
     prerelease: String(result.prerelease),
     first_release: String(result.firstRelease),
+    use_bootstrap_token: String(result.useBootstrapToken),
   };
   if (!output) {
     process.stdout.write(`${JSON.stringify(entries, null, 2)}\n`);
@@ -128,6 +138,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
         refType: process.env.GITHUB_REF_TYPE,
         hasMegamonoRelease: hasTag('megamono@*'),
         hasCreateRelease: hasTag('create-megamono@*'),
+        bootstrapNewPackages:
+          process.env.RELEASE_BOOTSTRAP_NEW_PACKAGES === 'true',
       }),
     );
   } catch (error) {

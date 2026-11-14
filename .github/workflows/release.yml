@@ -15,6 +15,11 @@ on:
         description: Optional exact version or channel-compatible semver keyword
         required: false
         type: string
+      bootstrap_new_packages:
+        description: Use NPM_BOOTSTRAP_TOKEN to introduce new npm package names (next only)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -60,14 +65,15 @@ jobs:
         env:
           RELEASE_CHANNEL: ${{ inputs.channel }}
           RELEASE_SPECIFIER: ${{ inputs.specifier }}
+          RELEASE_BOOTSTRAP_NEW_PACKAGES: ${{ inputs.bootstrap_new_packages }}
         run: node tools/resolve-release-channel.mjs
-      - name: Verify first-publication credentials
-        if: steps.release.outputs.first_release == 'true'
+      - name: Verify bootstrap publishing credentials
+        if: steps.release.outputs.use_bootstrap_token == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo 'Set NPM_BOOTSTRAP_TOKEN in the npm-next environment for the first publication.' >&2
+            echo 'Set NPM_BOOTSTRAP_TOKEN in npm-next with permission to create the new package names.' >&2
             exit 1
           fi
           npm whoami --registry=https://registry.npmjs.org
@@ -153,7 +159,7 @@ jobs:
         env:
           DIST_TAG: ${{ steps.release.outputs.dist_tag }}
           FIRST_RELEASE: ${{ steps.release.outputs.first_release }}
-          NODE_AUTH_TOKEN: ${{ steps.release.outputs.first_release == 'true' && secrets.NPM_BOOTSTRAP_TOKEN || '' }}
+          NODE_AUTH_TOKEN: ${{ steps.release.outputs.use_bootstrap_token == 'true' && secrets.NPM_BOOTSTRAP_TOKEN || '' }}
           NPM_CONFIG_PROVENANCE: 'true'
         run: |
           node tools/write-build-info.mjs

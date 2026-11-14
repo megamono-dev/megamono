@@ -23,6 +23,7 @@ test('resolves the initial next release from main', () => {
     distTag: 'next',
     prerelease: true,
     firstRelease: true,
+    useBootstrapToken: true,
   });
 });
 
@@ -37,6 +38,35 @@ test('allows an exact next version from a release branch', () => {
       }),
     ).specifier,
     '0.1.0-next.0',
+  );
+});
+
+test('subsequent next releases use OIDC unless new package bootstrap is explicitly selected', () => {
+  const history = { hasMegamonoRelease: true, hasCreateRelease: true };
+  const normal = resolveReleaseChannel(request(history));
+  assert.equal(normal.firstRelease, false);
+  assert.equal(normal.useBootstrapToken, false);
+  const bootstrap = resolveReleaseChannel(
+    request({ ...history, bootstrapNewPackages: true }),
+  );
+  assert.equal(bootstrap.useBootstrapToken, true);
+  // A new package name must not reset the version history of the existing groups.
+  assert.equal(bootstrap.firstRelease, false);
+  assert.equal(bootstrap.specifier, normal.specifier);
+  assert.equal(bootstrap.distTag, 'next');
+});
+
+test('new package bootstrap cannot enable token publishing on latest or accept truthy strings', () => {
+  assert.throws(
+    () =>
+      resolveReleaseChannel(
+        request({ channel: 'latest', bootstrapNewPackages: true }),
+      ),
+    /next channel/,
+  );
+  assert.throws(
+    () => resolveReleaseChannel(request({ bootstrapNewPackages: 'false' })),
+    /must be a boolean/,
   );
 });
 
@@ -63,6 +93,7 @@ test('resolves latest only from main with prior release history', () => {
       distTag: 'latest',
       prerelease: false,
       firstRelease: false,
+      useBootstrapToken: false,
     },
   );
   assert.throws(
