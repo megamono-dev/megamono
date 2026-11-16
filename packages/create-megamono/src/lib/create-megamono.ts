@@ -1250,11 +1250,12 @@ async function configurePackageManager(plan: CreationPlan): Promise<void> {
 
   // This directory was just created by the pinned Nx bootstrap, not adopted
   // from an existing repository. Its starter CI uses npm/Nx Cloud regardless
-  // of our choices and would cause init to preserve it as repository-owned CI.
-  // Let the later workspace-init step render Megamono's selected toolchains.
-  await rm(resolve(plan.options.stagingDirectory, '.github/workflows/ci.yml'), {
-    force: true,
-  });
+  // of our choices. Its duplicate Claude instructions also shadow our canonical
+  // AGENTS.md pointer; Nx guidance remains in AGENTS.md. Let workspace-init
+  // render both defaults rather than preserving these fresh starter artifacts.
+  for (const path of ['.github/workflows/ci.yml', 'CLAUDE.md']) {
+    await rm(resolve(plan.options.stagingDirectory, path), { force: true });
+  }
 
   if (plan.options.packageManager !== 'pnpm') return;
   const policy = await readAllowBuilds(plan);

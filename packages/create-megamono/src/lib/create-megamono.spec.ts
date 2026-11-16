@@ -902,6 +902,10 @@ describe('executePlan', () => {
         await mkdir(workflows, { recursive: true });
         await writeFile(resolve(workflows, 'ci.yml'), 'name: Nx starter CI\n');
         await writeFile(
+          resolve(plan.options.stagingDirectory, 'CLAUDE.md'),
+          'Nx starter agent instructions\n',
+        );
+        await writeFile(
           resolve(workflows, 'custom.yml'),
           'name: Keep this workflow\n',
         );
@@ -929,6 +933,9 @@ describe('executePlan', () => {
         });
         execFileSync(command, [...args], { cwd: commandCwd });
       } else if (args.includes('@megamono/plugin:workspace-init')) {
+        await expect(
+          readFile(resolve(commandCwd, 'CLAUDE.md'), 'utf8'),
+        ).rejects.toMatchObject({ code: 'ENOENT' });
         await expect(
           readFile(resolve(commandCwd, '.github/workflows/ci.yml'), 'utf8'),
         ).rejects.toMatchObject({ code: 'ENOENT' });
