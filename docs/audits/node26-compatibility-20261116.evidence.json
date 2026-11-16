@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-16T17:13:50.827868+00:00",
+  "repository": "megamono-dev/megamono",
+  "branch": "next-2",
+  "sourceRevision": "e4169aac1a4147847e18718d6f1bc743cc3a0970",
+  "status": "locally-qualified-hosted-linux-pending",
+  "host": {
+    "platform": "darwin",
+    "architecture": "arm64",
+    "node": "26.13.1",
+    "npm": "11.21.1",
+    "pnpm": "11.28.9"
+  },
+  "runtimePolicy": {
+    "publicNode26Addition": ">=26 <27",
+    "repositoryNode26Floor": "26.13.1",
+    "defaultNodePin": "24.22.1",
+    "node25Allowed": false,
+    "node27Allowed": false,
+    "nxPeersUnchanged": true
+  },
+  "validation": {
+    "packageBuilds": {
+      "status": "passed",
+      "packages": 10
+    },
+    "packageLint": {
+      "status": "passed",
+      "packages": 10,
+      "errors": 0
+    },
+    "packageUnitTests": {
+      "status": "passed",
+      "passed": 1626,
+      "skipped": 1,
+      "skip": "Optional git-filter-repo history-rewrite test; git-filter-repo was unavailable on the local test PATH."
+    },
+    "node24RegressionTests": {
+      "status": "passed",
+      "node": "24.22.2",
+      "passed": 544,
+      "scope": [
+        "workspace compatibility, preflight, planning and initialization",
+        "CLI",
+        "create-megamono",
+        "extension generator",
+        "web application generator and Next runtime configuration"
+      ]
+    },
+    "releasePolicy": {
+      "status": "passed",
+      "tests": 50,
+      "publicPackages": 10,
+      "canonicalRegistrySync": "passed"
+    },
+    "installedTooling": {
+      "status": "passed",
+      "tests": 66,
+      "patchVerification": "passed"
+    },
+    "packedExports": {
+      "status": "passed",
+      "packages": 10
+    },
+    "documentationValidation": "passed",
+    "packedNxConsumers": {
+      "status": "passed",
+      "nx": ["22.2.3", "23.3.1", "24.0.4"],
+      "typescript": ["5.9.3", "6.0.3", "6.0.3"]
+    },
+    "packedPhpConsumers": {
+      "status": "passed",
+      "nx": ["22.2.3", "23.3.1", "24.0.4"],
+      "scope": "Frozen npm installs, Nx discovery/generation and Composer graph edges; no native installation, build, signing or device qualification."
+    },
+    "mixedPortfolio": {
+      "status": "passed",
+      "nx": "22.2.3",
+      "typescript": "5.9.3",
+      "pnpm": "11.24.0"
+    },
+    "freshWorkspaces": {
+      "status": "partially-qualified-local-firefox-launch-failure",
+      "packagesPnpm": {
+        "status": "passed",
+        "method": "Complete cold-install packed-CLI selection-matrix case, including builds and artifact assertions."
+      },
+      "webNpm": {
+        "coldInstall": "passed",
+        "configurationChecks": "passed before the shared scaffold fixes",
+        "postFixMethod": "Applied configureNextRuntime from the compiled candidate and its generated Node-launcher ESLint configuration to the retained cold-installed scaffold, then resumed the original packed creation plan.",
+        "lint": "passed",
+        "typescript": "passed",
+        "productionBuild": "passed",
+        "next": "16.4.3",
+        "browsers": {
+          "chromium": "passed",
+          "webkit": "passed",
+          "firefox": "failed before loading the application: Could not find profile folder."
+        },
+        "atomicCommit": "not reached because the strict three-browser gate failed",
+        "firefoxProbes": {
+          "node24": "same launch failure on 24.22.2",
+          "node26": "same launch failure on 26.13.1, including a canonical private TMPDIR"
+        },
+        "fullColdCandidateRerun": "pending hosted Linux CI; no browser exclusion or CI relaxation was added"
+      }
+    },
+    "node24WebFailureReproduction": {
+      "node": "24.22.2",
+      "confirmed": [
+        "Generated Node launcher incorrectly linted as browser code",
+        "TS6305 for theme declarations missing before the Next build"
+      ]
+    }
+  },
+  "qualificationFixes": [
+    "Read adoption host ranges from installed package engines, including Node 26 and excluding Node 25/27.",
+    "Install exact fixture package-manager CLIs privately instead of assuming bundled Corepack.",
+    "Explain missing Corepack in activation guidance and install it before generated Yarn CI invokes Yarn; disable the early Yarn cache probe.",
+    "Normalize the fresh Nx staging directory starter CI and CLAUDE.md so they do not shadow Megamono defaults; existing-repository adoption is unchanged.",
+    "Declare only scripts/next-server.cjs as Node tooling in each generated Next application ESLint configuration, including the plugin registration needed before full lint adoption.",
+    "Schedule source-workspace dependency declaration checks before inferred Chakra/Next builds while preserving named build targets and existing dependencies. These two scaffold failures also reproduced on Node 24."
+  ],
+  "continuousIntegration": {
+    "workflow": ".github/workflows/nx-compatibility.yml",
+    "blockingNode26Anchors": ["22.2.3", "23.3.1", "24.0.4"],
+    "mixedPortfolioNode26": true,
+    "node26AuthoringAndFreshWorkspaces": true,
+    "authoringTasksBypassNxCache": true,
+    "existingCheckNamesRetained": true,
+    "hostedLinuxStatus": "pending push and hosted CI"
+  },
+  "runtimeArchive": {
+    "url": "https://nodejs.org/dist/v26.13.1/node-v26.13.1-darwin-arm64.tar.xz",
+    "sha256": "af6202f5370a3a5209e85dc543758dfd9f44c8726626a236730cd603a67a8559",
+    "verifiedAgainst": "https://nodejs.org/dist/v26.13.1/SHASUMS256.txt"
+  },
+  "sources": [
+    "https://nodejs.org/en/blog/release/v26.13.1",
+    "https://nx.dev/docs/technologies/node/introduction",
+    "https://github.com/nodejs/corepack#how-to-install"
+  ]
+}
