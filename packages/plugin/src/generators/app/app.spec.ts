@@ -935,7 +935,10 @@ describe('app generator', () => {
     ).toBe(true);
     expect(
       readProjectConfiguration(tree, 'fixture-site').targets?.build,
-    ).toBeUndefined();
+    ).toMatchObject({ dependsOn: ['^build', '^typecheck'] });
+    expect(tree.read('apps/site/eslint.config.mjs', 'utf8')).toContain(
+      "nodeFiles: ['scripts/next-server.cjs']",
+    );
     expect(tree.read('apps/site/scripts/next-server.cjs', 'utf8')).toContain(
       'process.env.PORT',
     );

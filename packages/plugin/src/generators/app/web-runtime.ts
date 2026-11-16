@@ -128,7 +128,7 @@ export function configureNextRuntime(
   projectName: string,
   directory: string,
   port: number,
-  skipDependencyDeclarations = false,
+  sourceWorkspaceDependencies = false,
   portKey?: string,
 ): void {
   const project = getProjects(tree).get(projectName);
@@ -145,6 +145,7 @@ export function configureNextRuntime(
     typeof registration === 'object' ? registration.options : undefined;
   const dev = policy?.devTargetName ?? 'dev';
   const start = policy?.startTargetName ?? 'start';
+  const build = policy?.buildTargetName ?? 'build';
   const serve = (mode: string) => ({
     executor: 'nx:run-commands',
     cache: false,
@@ -160,6 +161,22 @@ export function configureNextRuntime(
     ...project,
     targets: {
       ...project.targets,
+      // Source themes still use composite TS projects. Their typecheck target
+      // emits the declarations that Next's checker needs before compilation.
+      ...(sourceWorkspaceDependencies
+        ? {
+            [build]: {
+              ...project.targets?.[build],
+              dependsOn: [
+                ...new Set([
+                  ...(project.targets?.[build]?.dependsOn ?? []),
+                  '^build',
+                  '^typecheck',
+                ]),
+              ],
+            },
+          }
+        : {}),
       [dev]: { ...project.targets?.[dev], ...serve('dev') },
       [start]: {
         ...project.targets?.[start],
@@ -190,7 +207,7 @@ export function configureNextRuntime(
       ...value,
       compilerOptions: {
         ...value.compilerOptions,
-        ...(skipDependencyDeclarations ? { skipLibCheck: true } : {}),
+        ...(sourceWorkspaceDependencies ? { skipLibCheck: true } : {}),
       },
       include: value.include?.filter((entry: string) => entry !== 'index.d.ts'),
     }));

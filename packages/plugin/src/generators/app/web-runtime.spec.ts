@@ -15,6 +15,28 @@ import {
 } from './web-runtime';
 
 describe('Next.js runtime contract', () => {
+  it('prepares source dependency declarations without replacing a named build target', () => {
+    const tree = createTreeWithEmptyWorkspace();
+    writeJson(tree, 'nx.json', {
+      plugins: [
+        { plugin: '@nx/next/plugin', options: { buildTargetName: 'bundle' } },
+      ],
+    });
+    addProjectConfiguration(tree, 'site', {
+      root: 'apps/site',
+      targets: {
+        bundle: { command: 'next build', dependsOn: ['prebuild', '^build'] },
+      },
+    });
+    configureNextRuntime(tree, 'site', 'apps/site', 45000, true);
+    expect(
+      readProjectConfiguration(tree, 'site').targets?.bundle,
+    ).toMatchObject({
+      command: 'next build',
+      dependsOn: ['prebuild', '^build', '^typecheck'],
+    });
+  });
+
   it('keeps the legacy path on Nx 17', () => {
     const tree = createTreeWithEmptyWorkspace();
     writeJson(tree, 'package.json', { devDependencies: { nx: '17.1.2' } });

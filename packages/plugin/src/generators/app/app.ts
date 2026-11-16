@@ -7,7 +7,10 @@ import {
   inferGeneratedProjectLint,
   scopeGeneratedLibraryInference,
 } from '../../lib/generated-library-inference';
-import { prependEslintFlatConfig } from '../../lib/eslint-flat-config';
+import {
+  appendEslintFlatConfig,
+  prependEslintFlatConfig,
+} from '../../lib/eslint-flat-config';
 import { createAndroidApp, validateAndroidApplicationId } from './android';
 import {
   addDependenciesToPackageJson,
@@ -1065,14 +1068,29 @@ async function createWebApp(
     tree.read(eslintPath, 'utf8') ?? '',
     "  { ignores: ['**/next-env.d.ts', '**/.next/**'] },",
   );
-  if (eslintConfig === undefined) {
+  // Only the generated launcher runs in Node. React lint wiring below supplies
+  // the shared plugin import, including workspaces that have not adopted lint.
+  const toolingConfig =
+    nextInference && eslintConfig !== undefined
+      ? appendEslintFlatConfig(
+          eslintConfig,
+          `  {
+    files: ['scripts/next-server.cjs'],
+    plugins: { megamono: megamonoReactPlugin },
+    rules: {
+      'megamono/platform-boundary': ['error', { nodeFiles: ['scripts/next-server.cjs'] }],
+    },
+  },`,
+        )
+      : eslintConfig;
+  if (toolingConfig === undefined) {
     throw new AppGeneratorError(
       'Cannot exclude generated Next output from the application flat ESLint config.',
       3,
       'plugin-incompatible',
     );
   }
-  tree.write(eslintPath, eslintConfig);
+  tree.write(eslintPath, toolingConfig);
   const dependencies: Record<string, string> =
     styling === 'chakra'
       ? {
