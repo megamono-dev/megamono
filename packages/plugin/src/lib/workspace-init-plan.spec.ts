@@ -580,10 +580,10 @@ custom_field: preserve-me
     const tree = createTreeWithEmptyWorkspace();
     const host = {
       platform: 'darwin' as const,
-      active: { node: 'v26.5.0', pnpm: '6.35.1' },
+      active: { node: 'v27.0.0', pnpm: '6.35.1' },
       selectedPackageManager: 'pnpm' as const,
       ready: false,
-      issues: ['Node.js v26.5.0 is unsupported for adoption.'],
+      issues: ['Node.js v27.0.0 is unsupported for adoption.'],
       activation: ['Run `nvm use` from the workspace root.'],
     };
     const survey = surveyWorkspaceInit(tree, { host });
@@ -594,7 +594,7 @@ custom_field: preserve-me
     });
 
     expect(plan.conflicts).toContain(
-      'Node.js v26.5.0 is unsupported for adoption.',
+      'Node.js v27.0.0 is unsupported for adoption.',
     );
     expect(renderWorkspaceInitSurvey(survey)).toContain(
       '- Active package-manager version: 6.35.1',
@@ -628,6 +628,37 @@ custom_field: preserve-me
       '.nvmrc already pins repository-owned Node 20.19.0; requested 22.23.1.',
     ]);
   });
+
+  it('plans an exact Node 26 repository pin', () => {
+    const plan = createWorkspaceInitPlan(createTreeWithEmptyWorkspace(), {
+      only: 'agents',
+      toolchainPin: 'both',
+      toolchainNode: '26.13.1',
+    });
+    expect(plan.operations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ target: '.nvmrc', action: 'add' }),
+        expect.objectContaining({ target: '.node-version', action: 'add' }),
+      ]),
+    );
+    expect(plan.conflicts).toEqual([]);
+  });
+
+  it.each(['25.0.0', '27.0.0', '26.0.0-rc.1', '^26.13.1'])(
+    'rejects an unsupported or inexact Node pin %s without writes',
+    (toolchainNode) => {
+      const tree = createTreeWithEmptyWorkspace();
+      const before = tree.listChanges();
+      expect(() =>
+        createWorkspaceInitPlan(tree, {
+          only: 'agents',
+          toolchainPin: 'both',
+          toolchainNode,
+        }),
+      ).toThrow('toolchainNode');
+      expect(tree.listChanges()).toEqual(before);
+    },
+  );
 
   it('recommends retaining equivalent repository-owned affected CI', () => {
     const tree = createTreeWithEmptyWorkspace();

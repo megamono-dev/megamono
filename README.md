@@ -35,11 +35,14 @@ the Java launcher support Windows paths as well, with cross-host CI qualificatio
 
 ## Development
 
-Use Node 24.22.1 (`nvm use`) and pnpm 11.28.9 to maintain this repository.
-CI uses the committed pnpm lockfile. pnpm 11 requires Node 22.13 or newer;
-the repository authoring baseline remains Node 24. Isolated consumer fixtures
-still exercise the supported Node and package-manager ranges, including npm
-and Node 20/22, after building their prerequisites on Node 24.
+Use Node 24.22.1 (`nvm use`) or Node 26.13.1+ (26.x), with pnpm 11.28.9,
+to maintain this repository. CI uses the committed pnpm lockfile. Node 24
+remains the default pin; Node 26 also runs blocking build, lint, unit, tooling,
+and fresh-workspace checks. Isolated packed consumers cover Node 20/22/24
+and Node 26 with supported Nx 22–24 anchors. Node 26 users who manage Yarn
+or pnpm through [Corepack](https://github.com/nodejs/corepack#how-to-install)
+must install Corepack explicitly before enabling it; direct manager installs
+remain supported.
 
 Install dependencies and run tasks through the workspace Nx CLI:
 
@@ -103,7 +106,9 @@ pnpm exec nx graph
 New workspaces use pinned Node 24, npm 11 by default (or an explicitly selected
 pnpm, Yarn, or Bun baseline), Nx 23.2.1, and TypeScript 6. `megamono init`
 preserves existing npm 9–11, pnpm 8–11, Yarn 1.22–4, or Bun 1.x workspaces on
-Node 18.18–24, Nx 17–24, and TypeScript 5.2–6. Read-only survey remains
+Node 18.18–24 or 26, Nx 17–24, and TypeScript 5.2–6. Node 26 is also
+supported for new workspaces, whose default runtime pin remains Node 24.
+The selected Nx release and application tools must support the active Node version. Read-only survey remains
 available when mutation toolchains are not ready. Apple, Cargo, Cloudflare, extension, and Render inference plugins require Nx 18 or newer. CI verifies
 packed packages against every supported Nx major and monitors `nx@next` in a
 non-blocking canary.

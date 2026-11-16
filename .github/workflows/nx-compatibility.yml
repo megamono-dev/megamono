@@ -9,6 +9,9 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'packages/plugin/**'
+      - 'packages/cli/**'
+      - 'packages/create-megamono/**'
+      - 'tools/**'
       - 'packages/nx-apple/**'
       - 'packages/nx-cargo/**'
       - 'packages/nx-cloudflare/**'
@@ -23,6 +26,9 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'packages/plugin/**'
+      - 'packages/cli/**'
+      - 'packages/create-megamono/**'
+      - 'tools/**'
       - 'packages/nx-apple/**'
       - 'packages/nx-cargo/**'
       - 'packages/nx-cloudflare/**'
@@ -40,7 +46,8 @@ permissions:
 
 jobs:
   stable:
-    name: Nx ${{ matrix.nx }} / TypeScript ${{ matrix.typescript }}
+    # Preserve existing check names; distinguish the additional Node 26 lanes.
+    name: Nx ${{ matrix.nx }} / TypeScript ${{ matrix.typescript }}${{ matrix.node == 26 && ' / Node 26' || '' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -70,6 +77,15 @@ jobs:
           - nx: 24.0.4
             typescript: 6.0.3
             node: 24
+          - nx: 22.2.3
+            typescript: 5.9.3
+            node: 26
+          - nx: 23.3.1
+            typescript: 6.0.3
+            node: 26
+          - nx: 24.0.4
+            typescript: 6.0.3
+            node: 26
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
@@ -85,6 +101,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
+          check-latest: ${{ matrix.node == 26 }}
           # The authoring cache was restored on Node 24. Auto-detection here
           # would execute pnpm 11 under the older consumer runtime.
           package-manager-cache: false
@@ -94,13 +111,13 @@ jobs:
       # Keep Node 20/22 consumer coverage independent of the private repository
       # authoring floor and pnpm 11 engine requirements.
       - name: Qualify the Node 20/22 packed consumer
-        if: matrix.node != 24
+        if: matrix.node != 24 && matrix.node != 26
         run: node packages/plugin/e2e/nx-compatibility.e2e.mjs
         env:
           MEGAMONO_NX_VERSION: ${{ matrix.nx }}
           MEGAMONO_TYPESCRIPT_VERSION: ${{ matrix.typescript }}
       - name: Qualify the packed consumer
-        if: matrix.node == 24
+        if: matrix.node == 24 || matrix.node == 26
         run: pnpm exec nx run @megamono/plugin:e2e-nx-compatibility --output-style=static
         env:
           MEGAMONO_NX_VERSION: ${{ matrix.nx }}
@@ -111,7 +128,7 @@ jobs:
         env:
           MEGAMONO_TEST_NX_VERSION: ${{ matrix.nx }}
       - name: Qualify packed Laravel and NativePHP plugins
-        if: matrix.node == 24 && (startsWith(matrix.nx, '23.') || startsWith(matrix.nx, '24.'))
+        if: (matrix.node == 24 && (startsWith(matrix.nx, '23.') || startsWith(matrix.nx, '24.'))) || matrix.node == 26
         run: pnpm exec nx run nx-nativephp:e2e-php-consumer --output-style=static
         env:
           MEGAMONO_TEST_NX_VERSION: ${{ matrix.nx }}
@@ -122,7 +139,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24]
+        node: [22, 24, 26]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
@@ -138,6 +155,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
+          check-latest: ${{ matrix.node == 26 }}
           package-manager-cache: false
       - name: Use the npm consumer CLI
         shell: bash
@@ -146,8 +164,41 @@ jobs:
         if: matrix.node == 22
         run: node packages/plugin/e2e/portfolio-compatibility.e2e.mjs
       - name: Qualify the packed portfolio
-        if: matrix.node == 24
+        if: matrix.node == 24 || matrix.node == 26
         run: pnpm exec nx run @megamono/plugin:e2e-portfolio-compatibility --output-style=static
+
+  node26:
+    name: Node 26 authoring and fresh workspace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.9
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          check-latest: true
+          cache: pnpm
+      - name: Use the qualified npm CLI
+        run: npm install --global npm@11.21.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run release:check
+      - run: pnpm run release:test
+      - run: pnpm exec nx run-many -t tooling-check tooling-test --projects=@megamono/workspace --output-style=static
+      # Execute on this runtime even when Node 24 populated the Nx cache.
+      - run: pnpm exec nx run-many -t build --skip-nx-cache --output-style=static
+      - run: pnpm exec nx run-many -t lint test --skip-nx-cache --output-style=static
+      - name: Install Linux browser dependencies for fresh workspace verification
+        shell: bash
+        run: |
+          MEGAMONO_PLAYWRIGHT_VERSION=$(node -p 'require("./packages/create-megamono/compatibility.json").scaffoldPackages["@playwright/test"]')
+          npm exec --yes --package="@playwright/test@$MEGAMONO_PLAYWRIGHT_VERSION" -- playwright install-deps chromium firefox webkit
+      - name: Build fresh npm and pnpm workspaces from packed packages
+        run: pnpm exec nx run create-megamono:e2e-selection-matrix-local-registry --output-style=static
+        env:
+          MEGAMONO_MATRIX_CASES: packages-pnpm,web-npm
+          MEGAMONO_MATRIX_VERIFY: build
 
   future:
     name: Nx next canary

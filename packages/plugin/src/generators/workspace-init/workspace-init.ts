@@ -1046,9 +1046,17 @@ function renderPackageManagerSetup(
     ? toolchain.node
     : `'${toolchain.node.replaceAll("'", "''")}'`;
   const yarnSetup =
-    packageManager === 'yarn' ? '\n      - run: corepack enable' : '';
+    packageManager === 'yarn'
+      ? '\n      - run: corepack --version || npm install --global corepack\n      - run: corepack enable'
+      : '';
+  // setup-node queries Yarn when caching, before Corepack can be installed on
+  // Node 26. Activate the manager first; npm and pnpm keep their normal caches.
   const cache =
-    packageManager === 'bun' ? '' : `\n          cache: ${packageManager}`;
+    packageManager === 'yarn'
+      ? '\n          package-manager-cache: false'
+      : packageManager === 'bun'
+        ? ''
+        : `\n          cache: ${packageManager}`;
   return `${pnpmSetup}${bunSetup}      - uses: actions/setup-node@v5
         with:
           node-version: ${nodeVersion}${cache}${yarnSetup}`;

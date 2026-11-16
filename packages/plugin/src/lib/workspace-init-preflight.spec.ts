@@ -163,13 +163,15 @@ describe('workspace init preflight', () => {
     });
     expect(readiness.issues).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('Node.js v26.5.0'),
+        expect.stringContaining(
+          'Active Node v26.5.0 does not satisfy the repository declaration >=22 <23',
+        ),
         expect.stringContaining('pnpm 6.35.1'),
         expect.stringContaining('repository declaration pnpm@11.24.0'),
       ]),
     );
     expect(readiness.activation).toContain(
-      'Run `corepack enable`, then `corepack prepare pnpm@11.24.0 --activate`.',
+      'If Corepack is unavailable (including stock Node 26), install it with `npm install --global corepack`. Run `corepack enable`, then `corepack prepare pnpm@11.24.0 --activate`.',
     );
   });
 
@@ -215,6 +217,16 @@ describe('workspace init preflight', () => {
     ).not.toThrow();
   });
 
+  it.each(['v22.23.1', 'v24.22.1', 'v26.13.1'])(
+    'accepts Node %s for readiness and adoption',
+    (node) => {
+      const tree = supportedTree();
+      const host = { ...featureBranch, node };
+      expect(assessWorkspaceInitHostReadiness(tree, host).ready).toBe(true);
+      expect(() => assertWorkspaceInitPreflight(tree, host)).not.toThrow();
+    },
+  );
+
   it('does not reject core adoption based on the host operating system', () => {
     expect(() =>
       assertWorkspaceInitPreflight(supportedTree(), {
@@ -228,6 +240,8 @@ describe('workspace init preflight', () => {
     [{ git: { ...featureBranch.git, clean: false } }, 'clean working tree'],
     [{ git: { ...featureBranch.git, branch: 'main' } }, 'default branch main'],
     [{ node: 'v18.17.0' }, 'Node.js v18.17.0'],
+    [{ node: 'v25.0.0' }, 'Node.js v25.0.0'],
+    [{ node: 'v27.0.0' }, 'Node.js v27.0.0'],
     [{ npm: '8.19.4' }, 'npm 8.19.4'],
   ] satisfies readonly [Partial<WorkspaceInitHostState>, string][])(
     'refuses unsupported host state %#',

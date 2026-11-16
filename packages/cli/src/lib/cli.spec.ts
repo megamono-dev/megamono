@@ -702,12 +702,12 @@ describe('@megamono/cli', () => {
     const nodeResult = await runMegamonoCli(['init', '--only=agents'], {
       ...harness.value,
       activeToolchainState: async () => ({
-        node: 'v26.5.0',
+        node: 'v27.0.0',
         pnpm: '6.18.0',
       }),
     });
     expect(nodeResult.exitCode).toBe(3);
-    expect(harness.stderr.join('\n')).toContain('Node.js v26.5.0');
+    expect(harness.stderr.join('\n')).toContain('Node.js v27.0.0');
     expect(harness.invocations).toEqual([]);
 
     const managerResult = await runMegamonoCli(['init', '--only=agents'], {
@@ -719,6 +719,37 @@ describe('@megamono/cli', () => {
     });
     expect(managerResult.exitCode).toBe(3);
     expect(harness.stderr.join('\n')).toContain('pnpm 6.18.0');
+    expect(harness.invocations).toEqual([]);
+  });
+
+  it('delegates adoption to Nx under Node 26', async () => {
+    const root = await workspace('pnpm');
+    const harness = io(root);
+    const result = await runMegamonoCli(['init', '--only=agents'], {
+      ...harness.value,
+      activeToolchainState: async () => ({ node: 'v26.13.1', pnpm: '11.24.0' }),
+    });
+    expect(result.exitCode).toBe(0);
+    expect(harness.stderr).toEqual([]);
+    expect(harness.invocations).toEqual([
+      expect.objectContaining({
+        args: expect.arrayContaining([
+          '@megamono/plugin:workspace-init',
+          '--only=agents',
+        ]),
+      }),
+    ]);
+  });
+
+  it('refuses Node 25 before delegating to Nx', async () => {
+    const root = await workspace('pnpm');
+    const harness = io(root);
+    const result = await runMegamonoCli(['init', '--only=agents'], {
+      ...harness.value,
+      activeToolchainState: async () => ({ node: 'v25.0.0', pnpm: '11.24.0' }),
+    });
+    expect(result.exitCode).toBe(3);
+    expect(harness.stderr.join('\n')).toContain('Node.js v25.0.0');
     expect(harness.invocations).toEqual([]);
   });
 

@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { localPackageManifest } from './local-package.js';
 import { resolveDefaultBranch } from './git-default-branch.js';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import {
   DEFAULT_ARTIFACT_MANIFEST,
   verifyArtifactAlignment,
@@ -21,7 +21,7 @@ import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, parse, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { subset, validRange } from 'semver';
+import { satisfies, subset, validRange } from 'semver';
 import { surveyOutput } from './survey-output.js';
 import { webSurfaceEvidence } from './web-surface.js';
 import {
@@ -54,6 +54,9 @@ import {
 } from './hosted-auth.js';
 
 export type { PackageManager } from './package-manager.js';
+const ADOPTION_NODE_RANGE: string = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+).engines.node;
 export type LocalPackageSource = 'registry' | 'yalc';
 
 export interface CommandResult {
@@ -665,14 +668,9 @@ async function assertActiveToolchainPreflight(
   const state = io.activeToolchainState
     ? await io.activeToolchainState()
     : await collectActiveToolchainState(workspace.packageManager);
-  const node = versionNumber(state.node);
-  if (
-    !node ||
-    compareVersion(node, { major: 18, minor: 18, patch: 0 }) < 0 ||
-    compareVersion(node, { major: 25, minor: 0, patch: 0 }) >= 0
-  ) {
+  if (!satisfies(state.node, ADOPTION_NODE_RANGE)) {
     throw new CliError(
-      `Active Node.js ${state.node || 'unknown'} is unsupported for adoption; expected >=18.18 <25. Switch runtimes before Megamono invokes the workspace package manager. After adoption, --toolchainPin can record the selected runtime.`,
+      `Active Node.js ${state.node || 'unknown'} is unsupported for adoption; expected ${ADOPTION_NODE_RANGE}. Switch runtimes before Megamono invokes the workspace package manager. After adoption, --toolchainPin can record the selected runtime.`,
       3,
     );
   }
@@ -710,7 +708,7 @@ async function assertActiveToolchainPreflight(
   ) {
     const activation =
       workspace.packageManager === 'pnpm'
-        ? ` Run: corepack enable && corepack prepare ${declared} --activate.`
+        ? ` If Corepack is unavailable (including stock Node 26), install it with npm install --global corepack. Run: corepack enable && corepack prepare ${declared} --activate.`
         : '';
     throw new CliError(
       `Active ${workspace.packageManager} ${active} does not match the workspace-declared ${declared} major.${activation}`,

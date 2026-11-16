@@ -222,7 +222,7 @@ rewritten on rerun.
 
 The scaffold pins WXT `0.21.4`, Vite `8.2.2`, esbuild `0.28.2`, and Vitest `4.1.11`
 at the extension package. Root bundler dependencies remain untouched. Generation
-requires Node 22.12+ (22.x) or 24.x, matching the combined toolchain requirements.
+requires Node 22.12+ (22.x), 24.x, or 26.x, matching the combined toolchain requirements.
 After installation the generator checks the selected packages' versions, Node
 engines, required peers and present optional peers in their actual resolution
 contexts. This catches pnpm virtual-store mismatches as well as root hoisting;

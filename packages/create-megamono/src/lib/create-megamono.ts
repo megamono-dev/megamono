@@ -1248,6 +1248,14 @@ async function configurePackageManager(plan: CreationPlan): Promise<void> {
 
   await configureWorkspaceIdentity(plan);
 
+  // This directory was just created by the pinned Nx bootstrap, not adopted
+  // from an existing repository. Its starter CI uses npm/Nx Cloud regardless
+  // of our choices and would cause init to preserve it as repository-owned CI.
+  // Let the later workspace-init step render Megamono's selected toolchains.
+  await rm(resolve(plan.options.stagingDirectory, '.github/workflows/ci.yml'), {
+    force: true,
+  });
+
   if (plan.options.packageManager !== 'pnpm') return;
   const policy = await readAllowBuilds(plan);
   for (const name of megamonoBuildApprovals(plan)) {

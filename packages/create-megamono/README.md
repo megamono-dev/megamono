@@ -19,7 +19,8 @@ For an existing Nx workspace, use
 
 ## Create your first workspace
 
-Use Node 24 and run the current public prerelease with npm:
+Use Node 24 or 26 and run the current public prerelease with npm. Generated
+workspaces default to the tested Node 24 pin in `.nvmrc`:
 
 ```sh
 npx create-megamono@next my-workspace

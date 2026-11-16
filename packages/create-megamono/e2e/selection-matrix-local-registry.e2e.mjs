@@ -662,10 +662,39 @@ await writeFile(
   'utf8',
 );
 await mkdir(commandBin);
+// Node 26 does not bundle Corepack. Install the tested consumer CLIs in this
+// fixture instead of borrowing global managers or relying on Corepack shims.
+const consumerTools = resolve(temporaryRoot, 'consumer-tools');
+await run(
+  'npm',
+  [
+    'install',
+    '--prefix',
+    consumerTools,
+    '--ignore-scripts',
+    '--no-audit',
+    '--no-fund',
+    `npm@${compatibility.packageManagers.npm}`,
+    `pnpm@${compatibility.packageManagers.pnpm}`,
+  ],
+  {
+    cwd: temporaryRoot,
+    env: {
+      npm_config_userconfig: npmConfig,
+      npm_config_cache: resolve(temporaryRoot, 'npm-cache-tools'),
+    },
+  },
+);
 for (const manager of ['npm', 'pnpm']) {
+  const cli = resolve(
+    consumerTools,
+    'node_modules',
+    manager,
+    manager === 'npm' ? 'bin/npm-cli.js' : 'bin/pnpm.cjs',
+  );
   await writeFile(
     resolve(commandBin, manager),
-    `#!/bin/sh\nexec corepack ${manager}@${compatibility.packageManagers[manager]} "$@"\n`,
+    `#!/usr/bin/env node\nrequire(${JSON.stringify(cli)});\n`,
     'utf8',
   );
   await chmod(resolve(commandBin, manager), 0o755);

@@ -605,7 +605,13 @@ export default [
   it.each([
     [
       'yarn',
-      ['cache: yarn', 'corepack enable', 'yarn install --immutable', 'yarn nx'],
+      [
+        'package-manager-cache: false',
+        'corepack --version || npm install --global corepack',
+        'corepack enable',
+        'yarn install --immutable',
+        'yarn nx',
+      ],
     ],
     [
       'bun',
@@ -630,6 +636,47 @@ export default [
       for (const fragment of expected) expect(workflows).toContain(fragment);
     },
   );
+
+  it('sets up Yarn without bundled Corepack before running Node 26 workflows', async () => {
+    tree.write('.nvmrc', '26.13.1\n');
+    await workspaceInitGenerator(tree, {
+      only: 'ci,health',
+      packageManager: 'yarn',
+      yes: true,
+    });
+    for (const path of [
+      '.github/workflows/megamono-ci.yml',
+      '.github/workflows/megamono-health.yml',
+    ]) {
+      const workflow = parseYaml(tree.read(path, 'utf8') ?? '');
+      for (const job of Object.values(workflow.jobs) as {
+        steps: {
+          uses?: string;
+          with?: Record<string, unknown>;
+          run?: string;
+        }[];
+      }[]) {
+        const setup = job.steps.find(
+          (step) => step.uses === 'actions/setup-node@v5',
+        );
+        expect(setup?.with?.['node-version']).toBe('26.13.1');
+        expect(setup?.with?.['package-manager-cache']).toBe(false);
+        expect(setup?.with?.cache).toBeUndefined();
+        const install = job.steps.findIndex((step) =>
+          step.run?.includes('npm install --global corepack'),
+        );
+        const enable = job.steps.findIndex(
+          (step) => step.run === 'corepack enable',
+        );
+        const yarn = job.steps.findIndex(
+          (step) => step.run === 'yarn install --immutable',
+        );
+        expect(install).toBeGreaterThan(-1);
+        expect(enable).toBeGreaterThan(install);
+        expect(yarn).toBeGreaterThan(enable);
+      }
+    }
+  });
 
   it('preserves the Yarn Classic install contract inferred from its lockfile', async () => {
     tree.write('yarn.lock', '# yarn lockfile v1\n');

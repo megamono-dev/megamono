@@ -8,6 +8,7 @@ import {
 } from './workspace-init-plan';
 import {
   parseVersionNumber,
+  ADOPTION_NODE_RANGE,
   workspaceDependencyVersion,
   type VersionNumber,
 } from './workspace-compatibility';
@@ -321,12 +322,9 @@ export function assessWorkspaceInitHostReadiness(
       `The repository declares ${declaration}, but its root lockfile belongs to ${detected[0]}.`,
     );
   }
-  const nodeIssue = versionRangeIssue(
-    'Node.js',
-    state.node,
-    { major: 18, minor: 18, patch: 0 },
-    { major: 25, minor: 0, patch: 0 },
-  );
+  const nodeIssue = semver.satisfies(state.node, ADOPTION_NODE_RANGE)
+    ? undefined
+    : `Node.js ${state.node || 'unknown'} is unsupported for adoption; expected ${ADOPTION_NODE_RANGE}.`;
   if (nodeIssue) {
     issues.push(nodeIssue);
     if (tree.exists('.nvmrc'))
@@ -335,7 +333,7 @@ export function assessWorkspaceInitHostReadiness(
       activation.push('Activate the Node version recorded in `.node-version`.');
     else
       activation.push(
-        'Activate Node >=18.18 <25; after switching, optionally rerun init with `--toolchainPin` and an exact `--toolchainNode`.',
+        `Activate Node ${ADOPTION_NODE_RANGE}; after switching, optionally rerun init with \`--toolchainPin\` and an exact \`--toolchainNode\`.`,
       );
   }
   const declaredNode = manifest.engines?.node;
@@ -389,7 +387,7 @@ export function assessWorkspaceInitHostReadiness(
     if (managerIssue || managerDeclarationIssue) {
       if (declaration && ['pnpm', 'yarn'].includes(selectedPackageManager)) {
         activation.push(
-          `Run \`corepack enable\`, then \`corepack prepare ${declaration} --activate\`.`,
+          `If Corepack is unavailable (including stock Node 26), install it with \`npm install --global corepack\`. Run \`corepack enable\`, then \`corepack prepare ${declaration} --activate\`.`,
         );
       } else {
         activation.push(
@@ -499,12 +497,11 @@ export function assertWorkspaceInitPreflight(
       `Requested ${options.packageManager}, but the workspace owns ${packageManager}. Package-manager migration is a separate explicit operation.`,
     );
   }
-  requireVersionRange(
-    'Node.js',
-    state.node,
-    { major: 18, minor: 18, patch: 0 },
-    { major: 25, minor: 0, patch: 0 },
-  );
+  if (!semver.satisfies(state.node, ADOPTION_NODE_RANGE))
+    throw new WorkspaceInitError(
+      'preflight',
+      `Node.js ${state.node || 'unknown'} is unsupported for adoption; expected ${ADOPTION_NODE_RANGE}.`,
+    );
   const adapter = packageManagerAdapter(packageManager);
   requireVersionRange(
     packageManager,

@@ -1,4 +1,11 @@
 import type { Tree } from '@nx/devkit';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** The installed plugin's engine range is also its adoption host contract. */
+export const ADOPTION_NODE_RANGE: string = JSON.parse(
+  readFileSync(join(__dirname, '../../package.json'), 'utf8'),
+).engines.node;
 
 export interface VersionNumber {
   readonly major: number;

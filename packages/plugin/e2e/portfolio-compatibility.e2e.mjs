@@ -21,7 +21,12 @@ const toolRoot = join(temporaryRoot, 'tools');
 mkdirSync(fixtureRoot, { recursive: true });
 mkdirSync(toolRoot, { recursive: true });
 const pnpmWrapper = join(toolRoot, 'pnpm');
-writeFileSync(pnpmWrapper, '#!/bin/sh\nexec corepack pnpm "$@"\n');
+const pnpmInstall = join(toolRoot, 'pnpm-cli');
+const pnpmCli = join(pnpmInstall, 'node_modules/pnpm/bin/pnpm.cjs');
+writeFileSync(
+  pnpmWrapper,
+  `#!/usr/bin/env node\nrequire(${JSON.stringify(pnpmCli)});\n`,
+);
 chmodSync(pnpmWrapper, 0o755);
 // This fixture verifies graph/adoption behavior on Linux, not native execution.
 const xcodeFixture = join(toolRoot, 'xcodebuild');
@@ -104,7 +109,7 @@ try {
     version: '0.0.0',
     private: true,
     packageManager: 'pnpm@11.24.0',
-    engines: { node: '>=22 <25' },
+    engines: { node: '>=22 <25 || >=26 <27' },
     scripts: {
       'prisma:generate': 'prisma generate --schema prisma/schema.prisma',
     },
@@ -294,6 +299,21 @@ try {
   );
 
   console.error('Installing the packed Nx 22 / pnpm 11 consumer...');
+  // Node 26 no longer bundles Corepack. Keep the consumer manager exact and
+  // isolated from both the host authoring CLI and global installations.
+  run(
+    'npm',
+    [
+      'install',
+      '--prefix',
+      pnpmInstall,
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      'pnpm@11.24.0',
+    ],
+    temporaryRoot,
+  );
   run('pnpm', ['install', '--ignore-scripts', '--no-frozen-lockfile']);
 
   const init = [

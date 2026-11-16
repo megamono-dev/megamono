@@ -6,7 +6,11 @@ import ignore = require('ignore');
 import matter = require('gray-matter');
 import { readArtifactRegistry } from './managed-artifacts';
 import { MANAGED_SKILL_NAMES } from './managed-skills';
-import { nxWorkspaceCapabilities } from './workspace-compatibility';
+import {
+  ADOPTION_NODE_RANGE,
+  nxWorkspaceCapabilities,
+} from './workspace-compatibility';
+import { satisfies } from 'semver';
 import { readDocsAdoptionMap } from './docs-adoption';
 import { parsePackageRegistries } from './package-sources';
 import {
@@ -1415,12 +1419,10 @@ export function createWorkspaceInitPlan(
       );
     } else {
       const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(options.toolchainNode);
-      const major = match ? Number(match[1]) : -1;
-      const minor = match ? Number(match[2]) : -1;
-      if (!match || major < 18 || major >= 25 || (major === 18 && minor < 18)) {
+      if (!match || !satisfies(options.toolchainNode, ADOPTION_NODE_RANGE)) {
         throw new WorkspaceInitError(
           'options',
-          `toolchainNode ${options.toolchainNode} is unsupported; expected an exact version in >=18.18 <25.`,
+          `toolchainNode ${options.toolchainNode} is unsupported; expected an exact version in ${ADOPTION_NODE_RANGE}.`,
         );
       }
       const pinPaths = [

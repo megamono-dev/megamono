@@ -895,6 +895,16 @@ describe('executePlan', () => {
           resolve(plan.options.stagingDirectory, 'tsconfig.base.json'),
           '{\n // Preserve generated JSONC comments\n "compilerOptions": {"customConditions": [/* keep "@org/source" and ] */ "@org/source", "development"], "paths": {"@org/source": ["keep.ts"]}}\n}\n',
         );
+        const workflows = resolve(
+          plan.options.stagingDirectory,
+          '.github/workflows',
+        );
+        await mkdir(workflows, { recursive: true });
+        await writeFile(resolve(workflows, 'ci.yml'), 'name: Nx starter CI\n');
+        await writeFile(
+          resolve(workflows, 'custom.yml'),
+          'name: Keep this workflow\n',
+        );
         await writeFile(
           resolve(
             plan.options.stagingDirectory,
@@ -919,6 +929,15 @@ describe('executePlan', () => {
         });
         execFileSync(command, [...args], { cwd: commandCwd });
       } else if (args.includes('@megamono/plugin:workspace-init')) {
+        await expect(
+          readFile(resolve(commandCwd, '.github/workflows/ci.yml'), 'utf8'),
+        ).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(
+          await readFile(
+            resolve(commandCwd, '.github/workflows/custom.yml'),
+            'utf8',
+          ),
+        ).toBe('name: Keep this workflow\n');
         await mkdir(resolve(commandCwd, 'libs/later'), { recursive: true });
         await writeFile(
           resolve(commandCwd, 'libs/later/package.json'),
@@ -941,7 +960,7 @@ describe('executePlan', () => {
     expect(manifest).toMatchObject({
       name: '@acme-tools/source',
       description: 'Keep @org/source in ordinary text',
-      engines: { npm: '>=11', node: '>=24 <25' },
+      engines: { npm: '>=11', node: '>=24 <25 || >=26 <27' },
       exports: {
         '.': {
           '@acme-tools/source': './src/index.ts',
@@ -1170,7 +1189,7 @@ describe('executePlan', () => {
     ).toMatchObject({
       packageManager: 'npm@11.21.1',
       name: '@acme-tools/source',
-      engines: { node: '>=24 <25' },
+      engines: { node: '>=24 <25 || >=26 <27' },
     });
   });
 
@@ -1312,7 +1331,7 @@ describe('executePlan', () => {
     ).toMatchObject({
       packageManager: 'npm@11.21.1',
       name: '@acme-tools/source',
-      engines: { node: '>=24 <25' },
+      engines: { node: '>=24 <25 || >=26 <27' },
     });
     expect(
       JSON.parse(
