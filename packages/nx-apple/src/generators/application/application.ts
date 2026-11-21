@@ -6,61 +6,37 @@ import {
   writeJson,
   type Tree,
 } from '@nx/devkit';
+import { createHash } from 'node:crypto';
+import {
+  APPLE_PLATFORM_PROFILES,
+  appleSdkPlatform,
+  normalizeApplePlatforms,
+  normalizeAppleVersion,
+  type AppleApplicationConfiguration,
+  type ApplePlatform,
+  type AppleSdkPlatform,
+} from '../../lib/platforms';
 import type { AppleApplicationGeneratorSchema } from './schema';
 
+interface AppTarget {
+  name: string;
+  platforms: ApplePlatform[];
+  bundleIdentifier: string;
+}
 interface NormalizedOptions {
   projectName: string;
   moduleName: string;
   appTypeName: string;
   directory: string;
   displayName: string;
-  bundleIdentifier: string;
-  deploymentTarget: string;
   scope: string;
   tags: string[];
   skipFormat: boolean;
+  configuration: AppleApplicationConfiguration;
+  targets: AppTarget[];
 }
 
-const ids = {
-  project: 'A00000000000000000000001',
-  mainGroup: 'A00000000000000000000002',
-  productsGroup: 'A00000000000000000000003',
-  appGroup: 'A00000000000000000000004',
-  testsGroup: 'A00000000000000000000005',
-  frameworksGroup: 'A00000000000000000000006',
-  appProduct: 'A00000000000000000000007',
-  testsProduct: 'A00000000000000000000008',
-  appSource: 'A00000000000000000000009',
-  contentSource: 'A0000000000000000000000A',
-  testsSource: 'A0000000000000000000000B',
-  xctestFramework: 'A0000000000000000000000C',
-  appSourceBuild: 'A00000000000000000000010',
-  contentSourceBuild: 'A00000000000000000000011',
-  testsSourceBuild: 'A00000000000000000000012',
-  xctestFrameworkBuild: 'A00000000000000000000013',
-  appTarget: 'A00000000000000000000020',
-  testsTarget: 'A00000000000000000000021',
-  appSources: 'A00000000000000000000030',
-  appFrameworks: 'A00000000000000000000031',
-  appResources: 'A00000000000000000000032',
-  testsSources: 'A00000000000000000000033',
-  testsFrameworks: 'A00000000000000000000034',
-  testsResources: 'A00000000000000000000035',
-  testProxy: 'A00000000000000000000040',
-  testDependency: 'A00000000000000000000041',
-  projectDebug: 'A00000000000000000000050',
-  projectRelease: 'A00000000000000000000051',
-  appDebug: 'A00000000000000000000052',
-  appRelease: 'A00000000000000000000053',
-  testsDebug: 'A00000000000000000000054',
-  testsRelease: 'A00000000000000000000055',
-  projectConfigurations: 'A00000000000000000000060',
-  appConfigurations: 'A00000000000000000000061',
-  testsConfigurations: 'A00000000000000000000062',
-} as const;
-
 function normalizeOptions(
-  tree: Tree,
   options: AppleApplicationGeneratorSchema,
 ): NormalizedOptions {
   const projectName = names(options.name?.trim() ?? '').fileName;
@@ -72,12 +48,13 @@ function normalizeOptions(
   if (
     !directory ||
     directory.startsWith('/') ||
-    directory.split('/').some((part) => part === '..')
+    directory.split('/').some((part) => part === '..' || part === '.')
   )
     throw new Error('Apple application directory must be workspace-relative.');
-
-  const moduleName = names(projectName).className;
-  const displayName = options.displayName?.trim() || projectName;
+  const rawModule = names(projectName).className;
+  const moduleName = /^[A-Za-z_]/.test(rawModule)
+    ? rawModule
+    : `App${rawModule}`;
   const scope = options.scope?.trim() || 'shared';
   const bundleIdentifier =
     options.bundleIdentifier?.trim() || `com.${projectName}.app`;
@@ -85,215 +62,393 @@ function normalizeOptions(
     throw new Error(
       'Apple bundle identifier must use reverse-DNS components containing letters, numbers, or hyphens.',
     );
-  let deploymentTarget =
-    options.deploymentTarget === undefined
-      ? '14.0'
-      : String(options.deploymentTarget).trim();
-  if (/^\d+$/.test(deploymentTarget)) deploymentTarget += '.0';
-  if (!/^\d+(?:\.\d+){1,2}$/.test(deploymentTarget))
-    throw new Error('Apple deployment target must be a dotted version.');
-  const tags = [
-    ...new Set(
-      (
-        options.tags ||
-        `platform:apple,scope:${scope},type:app,visibility:internal`
-      )
-        .split(',')
-        .map((tag) => tag.trim())
-        .filter(Boolean),
+  const platforms = normalizeApplePlatforms(options.platforms);
+  const targetLayout = options.targetLayout ?? 'multiplatform';
+  if (!['multiplatform', 'separate'].includes(targetLayout))
+    throw new Error('Apple targetLayout must be multiplatform or separate.');
+  const deviceFamily =
+    options.deviceFamily ??
+    (platforms.includes('ipados') ? 'ipad' : 'universal');
+  if (
+    !['universal', 'iphone', 'ipad'].includes(deviceFamily) ||
+    (platforms.includes('ipados') && deviceFamily !== 'ipad')
+  )
+    throw new Error(
+      'Apple deviceFamily must be universal, iphone, or ipad; iPadOS requires ipad.',
+    );
+  if (
+    options.deviceFamily !== undefined &&
+    !platforms.some((platform) => appleSdkPlatform(platform) === 'ios')
+  )
+    throw new Error('Apple deviceFamily applies only to iOS/iPadOS targets.');
+  if (options.deploymentTarget !== undefined && platforms.length !== 1)
+    throw new Error(
+      'deploymentTarget requires one platform; use the per-platform deployment options for multiple platforms.',
+    );
+  const deploymentTargets: Partial<Record<AppleSdkPlatform, string>> = {};
+  for (const platform of platforms) {
+    const sdk = appleSdkPlatform(platform);
+    deploymentTargets[sdk] = normalizeAppleVersion(
+      options[`${sdk}DeploymentTarget`] ??
+        options.deploymentTarget ??
+        APPLE_PLATFORM_PROFILES[sdk].deploymentTarget,
+      `${sdk} deployment target`,
+    );
+  }
+  const groups =
+    targetLayout === 'separate'
+      ? platforms.map((platform) => [platform])
+      : [
+          platforms.filter((platform) => platform !== 'watchos'),
+          ...(platforms.includes('watchos') ? [['watchos' as const]] : []),
+        ].filter((group) => group.length > 0);
+  const targets: AppTarget[] = groups.map((group) => {
+    const suffix = groups.length > 1 ? `-${group[0]}` : '';
+    return {
+      name: `${projectName}${suffix}`,
+      platforms: group,
+      bundleIdentifier: `${bundleIdentifier}${groups.length > 1 ? `.${group[0]}` : ''}`,
+    };
+  });
+  const configuration: AppleApplicationConfiguration = {
+    schemaVersion: 1,
+    platforms,
+    targetLayout,
+    deviceFamily,
+    deploymentTargets,
+    schemes: Object.fromEntries(
+      targets.flatMap((target) =>
+        target.platforms.map((platform) => [platform, target.name]),
+      ),
     ),
-  ].sort();
+  };
   return {
     projectName,
     moduleName,
     appTypeName: `${moduleName}App`,
     directory,
-    displayName,
-    bundleIdentifier,
-    deploymentTarget,
+    displayName: options.displayName?.trim() || projectName,
     scope,
-    tags,
+    tags: [
+      ...new Set(
+        (
+          options.tags ||
+          `platform:apple,scope:${scope},type:app,visibility:internal`
+        )
+          .split(',')
+          .map((tag) => tag.trim())
+          .filter(Boolean),
+      ),
+    ].sort(),
     skipFormat: options.skipFormat ?? false,
+    configuration,
+    targets,
   };
 }
 
+// OpenStep project objects are deterministic and shared sources can belong to
+// several native targets without duplicating application code.
+type PbxValue = string | number | PbxValue[] | { [key: string]: PbxValue };
 function pbxString(value: string): string {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
+function serialize(value: PbxValue): string {
+  if (typeof value === 'number') return String(value);
+  if (typeof value === 'string')
+    return /^[A-Za-z0-9_./-]+$/.test(value) ? value : pbxString(value);
+  if (Array.isArray(value))
+    return `(${value.map(serialize).join(', ')}${value.length ? ',' : ''})`;
+  return `{ ${Object.entries(value)
+    .map(([key, entry]) => `${serialize(key)} = ${serialize(entry)};`)
+    .join(' ')} }`;
+}
+function objectId(key: string): string {
+  return createHash('sha256')
+    .update(`megamono-apple:${key}`)
+    .digest('hex')
+    .slice(0, 24)
+    .toUpperCase();
+}
+
+function platformSettings(
+  options: NormalizedOptions,
+  target: AppTarget,
+): Record<string, PbxValue> {
+  const sdks = target.platforms.map(appleSdkPlatform);
+  const settings: Record<string, PbxValue> = {
+    SDKROOT: sdks.length === 1 ? APPLE_PLATFORM_PROFILES[sdks[0]].sdk : 'auto',
+    SUPPORTED_PLATFORMS: sdks
+      .flatMap((sdk) => {
+        const profile = APPLE_PLATFORM_PROFILES[sdk];
+        return [
+          profile.sdk,
+          ...(profile.simulatorSdk ? [profile.simulatorSdk] : []),
+        ];
+      })
+      .join(' '),
+  };
+  for (const sdk of sdks) {
+    const profile = APPLE_PLATFORM_PROFILES[sdk];
+    settings[profile.deploymentKey] = options.configuration.deploymentTargets[
+      sdk
+    ] as string;
+    const family =
+      sdk === 'ios'
+        ? ({ universal: '1,2', iphone: '1', ipad: '2' } as const)[
+            options.configuration.deviceFamily
+          ]
+        : profile.family;
+    if (family)
+      settings[
+        sdks.length > 1
+          ? `TARGETED_DEVICE_FAMILY[sdk=${sdk === 'visionos' ? 'xr' : sdk === 'ios' ? 'iphone' : profile.sdk.replace(/os$/, '')}*]`
+          : 'TARGETED_DEVICE_FAMILY'
+      ] = family;
+  }
+  return settings;
+}
 
 function renderProject(options: NormalizedOptions): string {
-  const {
-    projectName,
-    moduleName,
-    displayName,
-    bundleIdentifier,
-    deploymentTarget,
-  } = options;
-  const testsName = `${projectName}Tests`;
-  return `// !$*UTF8*$!
-{
-\tarchiveVersion = 1;
-\tclasses = {};
-\tobjectVersion = 77;
-\tobjects = {
-
-/* Begin PBXBuildFile section */
-\t\t${ids.appSourceBuild} /* ${options.appTypeName}.swift in Sources */ = {isa = PBXBuildFile; fileRef = ${ids.appSource} /* ${options.appTypeName}.swift */; };
-\t\t${ids.contentSourceBuild} /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ${ids.contentSource} /* ContentView.swift */; };
-\t\t${ids.testsSourceBuild} /* ${moduleName}Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ${ids.testsSource} /* ${moduleName}Tests.swift */; };
-\t\t${ids.xctestFrameworkBuild} /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ${ids.xctestFramework} /* XCTest.framework */; };
-/* End PBXBuildFile section */
-
-/* Begin PBXContainerItemProxy section */
-\t\t${ids.testProxy} /* PBXContainerItemProxy */ = {
-\t\t\tisa = PBXContainerItemProxy;
-\t\t\tcontainerPortal = ${ids.project} /* Project object */;
-\t\t\tproxyType = 1;
-\t\t\tremoteGlobalIDString = ${ids.appTarget};
-\t\t\tremoteInfo = ${pbxString(projectName)};
-\t\t};
-/* End PBXContainerItemProxy section */
-
-/* Begin PBXFileReference section */
-\t\t${ids.appProduct} /* ${projectName}.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ${pbxString(`${projectName}.app`)}; sourceTree = BUILT_PRODUCTS_DIR; };
-\t\t${ids.testsProduct} /* ${testsName}.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ${pbxString(`${testsName}.xctest`)}; sourceTree = BUILT_PRODUCTS_DIR; };
-\t\t${ids.appSource} /* ${options.appTypeName}.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ${options.appTypeName}.swift; sourceTree = "<group>"; };
-\t\t${ids.contentSource} /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
-\t\t${ids.testsSource} /* ${moduleName}Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ${moduleName}Tests.swift; sourceTree = "<group>"; };
-\t\t${ids.xctestFramework} /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = System/Library/Frameworks/XCTest.framework; sourceTree = SDKROOT; };
-/* End PBXFileReference section */
-
-/* Begin PBXFrameworksBuildPhase section */
-\t\t${ids.appFrameworks} /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-\t\t${ids.testsFrameworks} /* Frameworks */ = {
-\t\t\tisa = PBXFrameworksBuildPhase;
-\t\t\tbuildActionMask = 2147483647;
-\t\t\tfiles = (${ids.xctestFrameworkBuild} /* XCTest.framework in Frameworks */,);
-\t\t\trunOnlyForDeploymentPostprocessing = 0;
-\t\t};
-/* End PBXFrameworksBuildPhase section */
-
-/* Begin PBXGroup section */
-\t\t${ids.mainGroup} = {
-\t\t\tisa = PBXGroup;
-\t\t\tchildren = (${ids.appGroup} /* App */, ${ids.testsGroup} /* Tests */, ${ids.frameworksGroup} /* Frameworks */, ${ids.productsGroup} /* Products */,);
-\t\t\tsourceTree = "<group>";
-\t\t};
-\t\t${ids.productsGroup} /* Products */ = {isa = PBXGroup; children = (${ids.appProduct} /* ${projectName}.app */, ${ids.testsProduct} /* ${testsName}.xctest */,); name = Products; sourceTree = "<group>"; };
-\t\t${ids.appGroup} /* App */ = {isa = PBXGroup; children = (${ids.appSource} /* ${options.appTypeName}.swift */, ${ids.contentSource} /* ContentView.swift */,); path = App; sourceTree = "<group>"; };
-\t\t${ids.testsGroup} /* Tests */ = {isa = PBXGroup; children = (${ids.testsSource} /* ${moduleName}Tests.swift */,); path = Tests; sourceTree = "<group>"; };
-\t\t${ids.frameworksGroup} /* Frameworks */ = {isa = PBXGroup; children = (${ids.xctestFramework} /* XCTest.framework */,); name = Frameworks; sourceTree = "<group>"; };
-/* End PBXGroup section */
-
-/* Begin PBXNativeTarget section */
-\t\t${ids.appTarget} /* ${projectName} */ = {
-\t\t\tisa = PBXNativeTarget;
-\t\t\tbuildConfigurationList = ${ids.appConfigurations} /* Build configuration list for PBXNativeTarget "${projectName}" */;
-\t\t\tbuildPhases = (${ids.appSources} /* Sources */, ${ids.appFrameworks} /* Frameworks */, ${ids.appResources} /* Resources */,);
-\t\t\tbuildRules = ();
-\t\t\tdependencies = ();
-\t\t\tname = ${pbxString(projectName)};
-\t\t\tproductName = ${pbxString(projectName)};
-\t\t\tproductReference = ${ids.appProduct} /* ${projectName}.app */;
-\t\t\tproductType = "com.apple.product-type.application";
-\t\t};
-\t\t${ids.testsTarget} /* ${testsName} */ = {
-\t\t\tisa = PBXNativeTarget;
-\t\t\tbuildConfigurationList = ${ids.testsConfigurations} /* Build configuration list for PBXNativeTarget "${testsName}" */;
-\t\t\tbuildPhases = (${ids.testsSources} /* Sources */, ${ids.testsFrameworks} /* Frameworks */, ${ids.testsResources} /* Resources */,);
-\t\t\tbuildRules = ();
-\t\t\tdependencies = (${ids.testDependency} /* PBXTargetDependency */,);
-\t\t\tname = ${pbxString(testsName)};
-\t\t\tproductName = ${pbxString(testsName)};
-\t\t\tproductReference = ${ids.testsProduct} /* ${testsName}.xctest */;
-\t\t\tproductType = "com.apple.product-type.bundle.unit-test";
-\t\t};
-/* End PBXNativeTarget section */
-
-/* Begin PBXProject section */
-\t\t${ids.project} /* Project object */ = {
-\t\t\tisa = PBXProject;
-\t\t\tattributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2660; LastUpgradeCheck = 2660; TargetAttributes = {${ids.appTarget} = {CreatedOnToolsVersion = 26.0; }; ${ids.testsTarget} = {CreatedOnToolsVersion = 26.0; TestTargetID = ${ids.appTarget}; }; }; };
-\t\t\tbuildConfigurationList = ${ids.projectConfigurations} /* Build configuration list for PBXProject "${projectName}" */;
-\t\t\tcompatibilityVersion = "Xcode 16.0";
-\t\t\tdevelopmentRegion = en;
-\t\t\thasScannedForEncodings = 0;
-\t\t\tknownRegions = (en, Base,);
-\t\t\tmainGroup = ${ids.mainGroup};
-\t\t\tproductRefGroup = ${ids.productsGroup} /* Products */;
-\t\t\tprojectDirPath = "";
-\t\t\tprojectRoot = "";
-\t\t\ttargets = (${ids.appTarget} /* ${projectName} */, ${ids.testsTarget} /* ${testsName} */,);
-\t\t};
-/* End PBXProject section */
-
-/* Begin PBXResourcesBuildPhase section */
-\t\t${ids.appResources} /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-\t\t${ids.testsResources} /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-/* End PBXResourcesBuildPhase section */
-
-/* Begin PBXSourcesBuildPhase section */
-\t\t${ids.appSources} /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (${ids.appSourceBuild} /* ${options.appTypeName}.swift in Sources */, ${ids.contentSourceBuild} /* ContentView.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
-\t\t${ids.testsSources} /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (${ids.testsSourceBuild} /* ${moduleName}Tests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
-/* End PBXSourcesBuildPhase section */
-
-/* Begin PBXTargetDependency section */
-\t\t${ids.testDependency} /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = ${ids.appTarget} /* ${projectName} */; targetProxy = ${ids.testProxy} /* PBXContainerItemProxy */; };
-/* End PBXTargetDependency section */
-
-/* Begin XCBuildConfiguration section */
-\t\t${ids.projectDebug} /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; GCC_C_LANGUAGE_STANDARD = gnu17; GCC_OPTIMIZATION_LEVEL = 0; ONLY_ACTIVE_ARCH = YES; SDKROOT = macosx; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
-\t\t${ids.projectRelease} /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; GCC_C_LANGUAGE_STANDARD = gnu17; SDKROOT = macosx; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O"; }; name = Release; };
-\t\t${ids.appDebug} /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; COMBINE_HIDPI_IMAGES = YES; CURRENT_PROJECT_VERSION = 1; ENABLE_HARDENED_RUNTIME = YES; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = ${pbxString(displayName)}; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks"; MACOSX_DEPLOYMENT_TARGET = ${deploymentTarget}; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = ${bundleIdentifier}; PRODUCT_MODULE_NAME = ${moduleName}; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 6.0; }; name = Debug; };
-\t\t${ids.appRelease} /* Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; COMBINE_HIDPI_IMAGES = YES; CURRENT_PROJECT_VERSION = 1; ENABLE_HARDENED_RUNTIME = YES; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = ${pbxString(displayName)}; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks"; MACOSX_DEPLOYMENT_TARGET = ${deploymentTarget}; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = ${bundleIdentifier}; PRODUCT_MODULE_NAME = ${moduleName}; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 6.0; }; name = Release; };
-\t\t${ids.testsDebug} /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = ${deploymentTarget}; PRODUCT_BUNDLE_IDENTIFIER = ${bundleIdentifier}.tests; PRODUCT_MODULE_NAME = ${moduleName}Tests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 6.0; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/${projectName}.app/Contents/MacOS/${projectName}"; }; name = Debug; };
-\t\t${ids.testsRelease} /* Release */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = ${deploymentTarget}; PRODUCT_BUNDLE_IDENTIFIER = ${bundleIdentifier}.tests; PRODUCT_MODULE_NAME = ${moduleName}Tests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 6.0; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/${projectName}.app/Contents/MacOS/${projectName}"; }; name = Release; };
-/* End XCBuildConfiguration section */
-
-/* Begin XCConfigurationList section */
-\t\t${ids.projectConfigurations} /* Build configuration list for PBXProject "${projectName}" */ = {isa = XCConfigurationList; buildConfigurations = (${ids.projectDebug} /* Debug */, ${ids.projectRelease} /* Release */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-\t\t${ids.appConfigurations} /* Build configuration list for PBXNativeTarget "${projectName}" */ = {isa = XCConfigurationList; buildConfigurations = (${ids.appDebug} /* Debug */, ${ids.appRelease} /* Release */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-\t\t${ids.testsConfigurations} /* Build configuration list for PBXNativeTarget "${testsName}" */ = {isa = XCConfigurationList; buildConfigurations = (${ids.testsDebug} /* Debug */, ${ids.testsRelease} /* Release */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-/* End XCConfigurationList section */
-\t};
-\trootObject = ${ids.project} /* Project object */;
+  const objects: Record<string, PbxValue> = {};
+  const add = (
+    key: string,
+    isa: string,
+    value: Record<string, PbxValue>,
+  ): string => {
+    const id = objectId(key);
+    objects[id] = { isa, ...value };
+    return id;
+  };
+  const source = (key: string, path: string) =>
+    add(key, 'PBXFileReference', {
+      lastKnownFileType: 'sourcecode.swift',
+      path,
+      sourceTree: '<group>',
+    });
+  const appFile = source('app-source', `${options.appTypeName}.swift`);
+  const contentFile = source('content-source', 'ContentView.swift');
+  const testFile = source('tests-source', `${options.moduleName}Tests.swift`);
+  const appGroup = add('app-group', 'PBXGroup', {
+    children: [appFile, contentFile],
+    path: 'App',
+    sourceTree: '<group>',
+  });
+  const testsGroup = add('tests-group', 'PBXGroup', {
+    children: [testFile],
+    path: 'Tests',
+    sourceTree: '<group>',
+  });
+  const products: string[] = [];
+  const targets: string[] = [];
+  const attributes: Record<string, PbxValue> = {};
+  const configurations = (key: string, settings: Record<string, PbxValue>) => {
+    const configs = ['Debug', 'Release'].map((name) =>
+      add(`${key}-${name}`, 'XCBuildConfiguration', {
+        buildSettings: {
+          ...settings,
+          ...(name === 'Debug'
+            ? {
+                ENABLE_TESTABILITY: 'YES',
+                SWIFT_OPTIMIZATION_LEVEL: '-Onone',
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS: 'DEBUG $(inherited)',
+                GCC_OPTIMIZATION_LEVEL: '0',
+                ONLY_ACTIVE_ARCH: 'YES',
+              }
+            : {
+                SWIFT_COMPILATION_MODE: 'wholemodule',
+                SWIFT_OPTIMIZATION_LEVEL: '-O',
+                DEBUG_INFORMATION_FORMAT: 'dwarf-with-dsym',
+              }),
+        },
+        name,
+      }),
+    );
+    return add(`${key}-configurations`, 'XCConfigurationList', {
+      buildConfigurations: configs,
+      defaultConfigurationIsVisible: 0,
+      defaultConfigurationName: 'Release',
+    });
+  };
+  const phases = (key: string, files: string[]) => [
+    add(`${key}-sources`, 'PBXSourcesBuildPhase', {
+      buildActionMask: 2147483647,
+      files: files.map((file) =>
+        add(`${key}-${file}`, 'PBXBuildFile', { fileRef: file }),
+      ),
+      runOnlyForDeploymentPostprocessing: 0,
+    }),
+    add(`${key}-frameworks`, 'PBXFrameworksBuildPhase', {
+      buildActionMask: 2147483647,
+      files: [],
+      runOnlyForDeploymentPostprocessing: 0,
+    }),
+    add(`${key}-resources`, 'PBXResourcesBuildPhase', {
+      buildActionMask: 2147483647,
+      files: [],
+      runOnlyForDeploymentPostprocessing: 0,
+    }),
+  ];
+  for (const target of options.targets) {
+    const appProduct = add(`${target.name}-product`, 'PBXFileReference', {
+      explicitFileType: 'wrapper.application',
+      includeInIndex: 0,
+      path: `${target.name}.app`,
+      sourceTree: 'BUILT_PRODUCTS_DIR',
+    });
+    const testsName = `${target.name}Tests`;
+    const testProduct = add(`${testsName}-product`, 'PBXFileReference', {
+      explicitFileType: 'wrapper.cfbundle',
+      includeInIndex: 0,
+      path: `${testsName}.xctest`,
+      sourceTree: 'BUILT_PRODUCTS_DIR',
+    });
+    products.push(appProduct, testProduct);
+    const platform = platformSettings(options, target);
+    const mac = target.platforms.includes('macos');
+    const onlyMac = mac && target.platforms.length === 1;
+    const appSettings: Record<string, PbxValue> = {
+      ...platform,
+      CODE_SIGN_STYLE: 'Automatic',
+      CURRENT_PROJECT_VERSION: '1',
+      GENERATE_INFOPLIST_FILE: 'YES',
+      INFOPLIST_KEY_CFBundleDisplayName: options.displayName,
+      LD_RUNPATH_SEARCH_PATHS: '$(inherited) @executable_path/Frameworks',
+      MARKETING_VERSION: '1.0',
+      PRODUCT_BUNDLE_IDENTIFIER: target.bundleIdentifier,
+      PRODUCT_MODULE_NAME: options.moduleName,
+      PRODUCT_NAME: '$(TARGET_NAME)',
+      SWIFT_EMIT_LOC_STRINGS: 'YES',
+      SKIP_INSTALL: 'NO',
+      ...(mac
+        ? {
+            [onlyMac
+              ? 'COMBINE_HIDPI_IMAGES'
+              : 'COMBINE_HIDPI_IMAGES[sdk=macosx*]']: 'YES',
+            [onlyMac
+              ? 'ENABLE_HARDENED_RUNTIME'
+              : 'ENABLE_HARDENED_RUNTIME[sdk=macosx*]']: 'YES',
+            [onlyMac
+              ? 'LD_RUNPATH_SEARCH_PATHS'
+              : 'LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]']:
+              '$(inherited) @executable_path/../Frameworks',
+          }
+        : {}),
+      ...(target.platforms.some((p) => appleSdkPlatform(p) === 'ios')
+        ? {
+            INFOPLIST_KEY_UILaunchScreen_Generation: 'YES',
+            INFOPLIST_KEY_UIApplicationSceneManifest_Generation: 'YES',
+            SUPPORTS_MACCATALYST: 'NO',
+            SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: 'NO',
+            SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: 'NO',
+          }
+        : {}),
+      ...(target.platforms.includes('watchos')
+        ? {
+            INFOPLIST_KEY_WKApplication: 'YES',
+            INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: 'YES',
+          }
+        : {}),
+    };
+    const appId = add(`${target.name}-app-target`, 'PBXNativeTarget', {
+      buildConfigurationList: configurations(target.name, appSettings),
+      buildPhases: phases(target.name, [appFile, contentFile]),
+      buildRules: [],
+      dependencies: [],
+      name: target.name,
+      productName: target.name,
+      productReference: appProduct,
+      productType: 'com.apple.product-type.application',
+    });
+    const proxy = add(`${target.name}-test-proxy`, 'PBXContainerItemProxy', {
+      containerPortal: objectId('project'),
+      proxyType: 1,
+      remoteGlobalIDString: appId,
+      remoteInfo: target.name,
+    });
+    const dependency = add(
+      `${target.name}-test-dependency`,
+      'PBXTargetDependency',
+      { target: appId, targetProxy: proxy },
+    );
+    const testSettings = {
+      ...platform,
+      BUNDLE_LOADER: '$(TEST_HOST)',
+      CODE_SIGN_STYLE: 'Automatic',
+      GENERATE_INFOPLIST_FILE: 'YES',
+      ENABLE_TESTING_SEARCH_PATHS: 'YES',
+      PRODUCT_BUNDLE_IDENTIFIER: `${target.bundleIdentifier}.tests`,
+      PRODUCT_MODULE_NAME: `${options.moduleName}Tests`,
+      PRODUCT_NAME: '$(TARGET_NAME)',
+      SKIP_INSTALL: 'YES',
+      TEST_HOST: `$(BUILT_PRODUCTS_DIR)/${target.name}.app/${onlyMac ? 'Contents/MacOS/' : ''}${target.name}`,
+      ...(mac && !onlyMac
+        ? {
+            'TEST_HOST[sdk=macosx*]': `$(BUILT_PRODUCTS_DIR)/${target.name}.app/Contents/MacOS/${target.name}`,
+          }
+        : {}),
+    };
+    const testId = add(`${target.name}-tests-target`, 'PBXNativeTarget', {
+      buildConfigurationList: configurations(testsName, testSettings),
+      buildPhases: phases(testsName, [testFile]),
+      buildRules: [],
+      dependencies: [dependency],
+      name: testsName,
+      productName: testsName,
+      productReference: testProduct,
+      productType: 'com.apple.product-type.bundle.unit-test',
+    });
+    targets.push(appId, testId);
+    attributes[appId] = { CreatedOnToolsVersion: '26.0' };
+    attributes[testId] = { CreatedOnToolsVersion: '26.0', TestTargetID: appId };
+  }
+  const productsGroup = add('products-group', 'PBXGroup', {
+    children: products,
+    name: 'Products',
+    sourceTree: '<group>',
+  });
+  const mainGroup = add('main-group', 'PBXGroup', {
+    children: [appGroup, testsGroup, productsGroup],
+    sourceTree: '<group>',
+  });
+  const projectId = add('project', 'PBXProject', {
+    attributes: {
+      BuildIndependentTargetsInParallel: 1,
+      LastSwiftUpdateCheck: '2660',
+      LastUpgradeCheck: '2660',
+      TargetAttributes: attributes,
+    },
+    buildConfigurationList: configurations('project', {
+      ALWAYS_SEARCH_USER_PATHS: 'NO',
+      CLANG_ENABLE_MODULES: 'YES',
+      CLANG_ENABLE_OBJC_ARC: 'YES',
+      GCC_C_LANGUAGE_STANDARD: 'gnu17',
+      SWIFT_VERSION: '6.0',
+    }),
+    compatibilityVersion: 'Xcode 16.0',
+    developmentRegion: 'en',
+    hasScannedForEncodings: 0,
+    knownRegions: ['en', 'Base'],
+    mainGroup,
+    productRefGroup: productsGroup,
+    projectDirPath: '',
+    projectRoot: '',
+    targets,
+  });
+  return `// !$*UTF8*$!\n${serialize({ archiveVersion: 1, classes: {}, objectVersion: 77, objects, rootObject: projectId })}\n`;
 }
-`;
-}
 
-function renderScheme(options: NormalizedOptions): string {
-  const projectName = options.projectName;
-  const testsName = `${projectName}Tests`;
-  const container = `container:${projectName}.xcodeproj`;
+function renderScheme(options: NormalizedOptions, target: AppTarget): string {
+  const container = `container:${options.projectName}.xcodeproj`;
+  const ref = (test = false) =>
+    `<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${objectId(`${target.name}-${test ? 'tests' : 'app'}-target`)}" BuildableName="${target.name}${test ? 'Tests.xctest' : '.app'}" BlueprintName="${target.name}${test ? 'Tests' : ''}" ReferencedContainer="${container}"></BuildableReference>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2660" version="1.7">
-   <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
-      <BuildActionEntries>
-         <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${ids.appTarget}" BuildableName="${projectName}.app" BlueprintName="${projectName}" ReferencedContainer="${container}"></BuildableReference>
-         </BuildActionEntry>
-      </BuildActionEntries>
-   </BuildAction>
-   <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES">
-      <Testables>
-         <TestableReference skipped="NO" parallelizable="YES">
-            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${ids.testsTarget}" BuildableName="${testsName}.xctest" BlueprintName="${testsName}" ReferencedContainer="${container}"></BuildableReference>
-         </TestableReference>
-      </Testables>
-      <MacroExpansion>
-         <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${ids.appTarget}" BuildableName="${projectName}.app" BlueprintName="${projectName}" ReferencedContainer="${container}"></BuildableReference>
-      </MacroExpansion>
-   </TestAction>
-   <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" allowLocationSimulation="YES">
-      <BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${ids.appTarget}" BuildableName="${projectName}.app" BlueprintName="${projectName}" ReferencedContainer="${container}"></BuildableReference></BuildableProductRunnable>
-   </LaunchAction>
-   <ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES">
-      <BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${ids.appTarget}" BuildableName="${projectName}.app" BlueprintName="${projectName}" ReferencedContainer="${container}"></BuildableReference></BuildableProductRunnable>
-   </ProfileAction>
-   <AnalyzeAction buildConfiguration="Debug"></AnalyzeAction>
-   <ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"></ArchiveAction>
-</Scheme>
-`;
+  <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">${ref()}</BuildActionEntry></BuildActionEntries></BuildAction>
+  <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"><Testables><TestableReference skipped="NO" parallelizable="YES">${ref(true)}</TestableReference></Testables><MacroExpansion>${ref()}</MacroExpansion></TestAction>
+  <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" allowLocationSimulation="YES"><BuildableProductRunnable runnableDebuggingMode="0">${ref()}</BuildableProductRunnable></LaunchAction>
+  <ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES"><BuildableProductRunnable runnableDebuggingMode="0">${ref()}</BuildableProductRunnable></ProfileAction>
+  <AnalyzeAction buildConfiguration="Debug"></AnalyzeAction><ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"></ArchiveAction>
+</Scheme>\n`;
 }
 
 function registerPlugin(tree: Tree, scope: string): void {
@@ -306,9 +461,11 @@ function registerPlugin(tree: Tree, scope: string): void {
           entry !== null &&
           (entry as { plugin?: unknown }).plugin === '@megamono/nx-apple'),
     );
-    const plugin = { plugin: '@megamono/nx-apple', options: { scope } };
-    if (index === -1) plugins.push(plugin);
-    else plugins[index] = plugin;
+    if (index === -1)
+      plugins.push({ plugin: '@megamono/nx-apple', options: { scope } });
+    else if (typeof plugins[index] === 'string')
+      plugins[index] = { plugin: '@megamono/nx-apple', options: { scope } };
+    // An existing configured plugin owns its destinations, target names and scope.
     return { ...nxJson, plugins };
   });
 }
@@ -319,50 +476,50 @@ export async function appleApplicationGenerator(
 ): Promise<void> {
   if (!tree.exists('nx.json'))
     throw new Error('nx.json is required before generating an Apple app.');
-  const options = normalizeOptions(tree, schema);
-  const projectRoot = options.directory;
-  const generatedFiles: Readonly<Record<string, string>> = {
-    [`${projectRoot}/${options.projectName}.xcodeproj/project.pbxproj`]:
+  const options = normalizeOptions(schema);
+  const root = options.directory;
+  const files: Record<string, string> = {
+    [`${root}/${options.projectName}.xcodeproj/project.pbxproj`]:
       renderProject(options),
-    [`${projectRoot}/${options.projectName}.xcodeproj/xcshareddata/xcschemes/${options.projectName}.xcscheme`]:
-      renderScheme(options),
-    [`${projectRoot}/App/${options.appTypeName}.swift`]: `import SwiftUI\n\n@main\nstruct ${options.appTypeName}: App {\n    var body: some Scene {\n        WindowGroup {\n            ContentView()\n        }\n    }\n}\n`,
-    [`${projectRoot}/App/ContentView.swift`]: `import SwiftUI\n\nenum AppFeature {\n    static let title = ${JSON.stringify(options.displayName)}\n}\n\nstruct ContentView: View {\n    var body: some View {\n        VStack(spacing: 12) {\n            Image(systemName: "shippingbox")\n                .font(.system(size: 48))\n            Text(AppFeature.title)\n                .font(.title)\n        }\n        .padding(32)\n        .frame(minWidth: 420, minHeight: 280)\n    }\n}\n`,
-    [`${projectRoot}/Tests/${options.moduleName}Tests.swift`]: `import XCTest\n@testable import ${options.moduleName}\n\nfinal class ${options.moduleName}Tests: XCTestCase {\n    func testApplicationTitleIsConfigured() {\n        XCTAssertFalse(AppFeature.title.isEmpty)\n    }\n}\n`,
+    ...Object.fromEntries(
+      options.targets.map((target) => [
+        `${root}/${options.projectName}.xcodeproj/xcshareddata/xcschemes/${target.name}.xcscheme`,
+        renderScheme(options, target),
+      ]),
+    ),
+    [`${root}/App/${options.appTypeName}.swift`]: `import SwiftUI\n\n@main\nstruct ${options.appTypeName}: App {\n    var body: some Scene {\n        WindowGroup { ContentView() }\n    }\n}\n`,
+    [`${root}/App/ContentView.swift`]: `import SwiftUI\n\nenum AppFeature {\n    static let title = ${JSON.stringify(options.displayName)}\n}\n\nstruct ContentView: View {\n    var body: some View {\n        VStack(spacing: 12) {\n            Image(systemName: "shippingbox").font(.largeTitle)\n            Text(AppFeature.title).font(.title)\n        }\n        .padding()\n#if os(macOS)\n        .frame(minWidth: 420, minHeight: 280)\n#endif\n    }\n}\n`,
+    [`${root}/Tests/${options.moduleName}Tests.swift`]: `import XCTest\n@testable import ${options.moduleName}\n\nfinal class ${options.moduleName}Tests: XCTestCase {\n    func testApplicationTitleIsConfigured() {\n        XCTAssertFalse(AppFeature.title.isEmpty)\n    }\n}\n`,
+    [`${root}/megamono.apple.json`]: `${JSON.stringify(options.configuration, null, 2)}\n`,
   };
-  const projectConfiguration = {
+  const configuration = {
     name: options.projectName,
     projectType: 'application',
-    sourceRoot: `${projectRoot}/App`,
+    sourceRoot: `${root}/App`,
     tags: options.tags,
   };
-  if (tree.children(projectRoot).length > 0) {
-    const filesMatch = Object.entries(generatedFiles).every(
+  if (tree.children(root).length > 0) {
+    const filesMatch = Object.entries(files).every(
       ([path, content]) => tree.read(path, 'utf8') === content,
     );
-    let projectMatches: boolean;
+    let projectMatches = false;
     try {
       projectMatches =
         JSON.stringify(
-          JSON.parse(tree.read(`${projectRoot}/project.json`, 'utf8') ?? ''),
-        ) === JSON.stringify(projectConfiguration);
+          JSON.parse(tree.read(`${root}/project.json`, 'utf8') ?? ''),
+        ) === JSON.stringify(configuration);
     } catch {
-      projectMatches = false;
+      /* Occupied or malformed projects remain application-owned. */
     }
-    if (!filesMatch || !projectMatches) {
-      throw new Error(
-        `Apple application directory is not empty: ${projectRoot}.`,
-      );
-    }
+    if (!filesMatch || !projectMatches)
+      throw new Error(`Apple application directory is not empty: ${root}.`);
     registerPlugin(tree, options.scope);
     return;
   }
-  for (const [path, content] of Object.entries(generatedFiles)) {
+  for (const [path, content] of Object.entries(files))
     tree.write(path, content);
-  }
-  writeJson(tree, `${projectRoot}/project.json`, projectConfiguration);
+  writeJson(tree, `${root}/project.json`, configuration);
   registerPlugin(tree, options.scope);
   if (!options.skipFormat) await formatFiles(tree);
 }
-
 export default appleApplicationGenerator;

@@ -21,3 +21,15 @@ export type {
 } from './lib/apple';
 export { appleApplicationGenerator } from './generators/application/application';
 export type { AppleApplicationGeneratorSchema } from './generators/application/schema';
+
+export {
+  APPLE_PLATFORMS,
+  APPLE_PLATFORM_PROFILES,
+  normalizeApplePlatforms,
+} from './lib/platforms';
+export type {
+  ApplePlatform,
+  AppleTargetLayout,
+  AppleDeviceFamily,
+  AppleApplicationConfiguration,
+} from './lib/platforms';

@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json.schemastore.org/nx-executors",
+  "executors": {
+    "xcode": {
+      "implementation": "./dist/executors/xcode/xcode",
+      "schema": "./dist/executors/xcode/schema.json",
+      "description": "Run platform-aware Xcode builds, tests, and archives."
+    }
+  }
+}

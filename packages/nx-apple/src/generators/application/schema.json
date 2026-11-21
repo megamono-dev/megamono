@@ -2,13 +2,16 @@
   "$schema": "https://json-schema.org/schema",
   "$id": "AppleApplication",
   "title": "Create an Apple application",
-  "description": "Create a SwiftUI macOS application, unit tests, and a shared Xcode scheme for @megamono/nx-apple inference.",
+  "description": "Create a SwiftUI Apple application with platform-specific settings, unit tests, and shared Xcode schemes.",
   "type": "object",
   "properties": {
     "name": {
       "type": "string",
       "description": "Nx project, Xcode project, target, and scheme name.",
-      "$default": { "$source": "argv", "index": 0 },
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
       "x-prompt": "What should the Apple project be called?"
     },
     "directory": {
@@ -26,8 +29,7 @@
     },
     "deploymentTarget": {
       "type": ["string", "number"],
-      "description": "Minimum macOS deployment version.",
-      "default": "14.0"
+      "description": "Minimum deployment version for a single-platform application. Defaults to the selected platform baseline."
     },
     "scope": {
       "type": "string",
@@ -42,6 +44,42 @@
       "type": "boolean",
       "description": "Skip formatting generated workspace files.",
       "default": false
+    },
+    "platforms": {
+      "type": "string",
+      "default": "macos",
+      "description": "Comma-separated Apple platforms: ios, ipados, macos, watchos, tvos, visionos. iPadOS selects iPad devices on the iOS SDK."
+    },
+    "targetLayout": {
+      "type": "string",
+      "enum": ["multiplatform", "separate"],
+      "default": "multiplatform",
+      "description": "Share one target across supported platforms or create one target per platform. watchOS always has its own target."
+    },
+    "deviceFamily": {
+      "type": "string",
+      "enum": ["universal", "iphone", "ipad"],
+      "description": "iOS device family. Defaults to universal for ios and ipad for ipados."
+    },
+    "iosDeploymentTarget": {
+      "type": ["string", "number"],
+      "description": "Minimum ios deployment version."
+    },
+    "macosDeploymentTarget": {
+      "type": ["string", "number"],
+      "description": "Minimum macos deployment version."
+    },
+    "watchosDeploymentTarget": {
+      "type": ["string", "number"],
+      "description": "Minimum watchos deployment version."
+    },
+    "tvosDeploymentTarget": {
+      "type": ["string", "number"],
+      "description": "Minimum tvos deployment version."
+    },
+    "visionosDeploymentTarget": {
+      "type": ["string", "number"],
+      "description": "Minimum visionos deployment version."
     }
   },
   "required": ["name"],

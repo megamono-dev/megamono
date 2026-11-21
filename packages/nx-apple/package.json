@@ -14,7 +14,12 @@
     "swiftpm",
     "swift-package-manager",
     "swiftui",
-    "macos"
+    "macos",
+    "ios",
+    "ipados",
+    "watchos",
+    "tvos",
+    "visionos"
   ],
   "author": "Ryan Hefner",
   "homepage": "https://megamono.com/docs/platforms/apple",
@@ -39,7 +44,8 @@
     "dist",
     "src",
     "!**/*.tsbuildinfo",
-    "generators.json"
+    "generators.json",
+    "executors.json"
   ],
   "generators": "./generators.json",
   "nx": {
@@ -119,5 +125,6 @@
   "publishConfig": {
     "registry": "https://registry.npmjs.org",
     "access": "public"
-  }
+  },
+  "executors": "./executors.json"
 }

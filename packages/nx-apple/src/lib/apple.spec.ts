@@ -506,3 +506,152 @@ describe('projects and dependencies', () => {
     });
   });
 });
+
+describe('platform-aware Apple inference', () => {
+  const record: AppleManifestRecord = {
+    manifest: 'apps/apple/Indie.xcodeproj/project.pbxproj',
+    root: 'apps/apple',
+    kind: 'project',
+    name: 'Indie',
+    localPaths: [],
+    application: true,
+    schemes: ['Indie'],
+    swiftLint: false,
+    selected: true,
+    appleConfiguration: {
+      schemaVersion: 1,
+      platforms: ['ios'],
+      targetLayout: 'multiplatform',
+      deviceFamily: 'universal',
+      deploymentTargets: { ios: '17.0' },
+      schemes: { ios: 'Indie' },
+    },
+  };
+  it('infers simulator-aware build/test execution and Release device archives', () => {
+    const project = projectsFromAppleManifests([record], '/workspace')[0][1]
+      .projects['apps/apple'];
+    expect(project.targets?.build.executor).toBe('@megamono/nx-apple:xcode');
+    expect(project.targets?.build.options).toMatchObject({
+      platform: 'ios',
+      scheme: 'Indie',
+      action: 'build',
+      minimumVersion: '17.0',
+    });
+    expect(project.targets?.test.dependsOn).toEqual(['build']);
+    expect(project.targets?.test.options).not.toHaveProperty('destination');
+    expect(project.targets?.archive.options).toMatchObject({
+      action: 'archive',
+      platform: 'ios',
+      configuration: 'Release',
+    });
+  });
+  it('exposes platform-specific tasks for shared and separate schemes with isolated outputs', () => {
+    const multi: AppleManifestRecord = {
+      ...record,
+      schemes: ['Indie', 'Watch'],
+      appleConfiguration: {
+        ...({ ...record.appleConfiguration } as NonNullable<
+          AppleManifestRecord['appleConfiguration']
+        >),
+        platforms: ['ios', 'macos', 'watchos'],
+        deploymentTargets: { ios: '17.0', macos: '14.0', watchos: '10.0' },
+        schemes: { ios: 'Indie', macos: 'Indie', watchos: 'Watch' },
+      },
+    };
+    const project = projectsFromAppleManifests([multi], '/workspace')[0][1]
+      .projects['apps/apple'];
+    expect(project.targets?.['build-macos'].options).toMatchObject({
+      platform: 'macos',
+      scheme: 'Indie',
+    });
+    expect(project.targets?.['test-watchos'].options).toMatchObject({
+      platform: 'watchos',
+      scheme: 'Watch',
+    });
+    expect(project.targets?.['test-watchos'].dependsOn).toEqual([
+      'build-watchos',
+    ]);
+    expect(project.targets?.build.outputs).not.toEqual(
+      project.targets?.['build-ios'].outputs,
+    );
+  });
+  it('retains explicit destination and named-task overrides', () => {
+    const project = projectsFromAppleManifests([record], '/workspace', {
+      destination: 'platform=iOS Simulator,id=my-device',
+      targets: {
+        'release-candidate': {
+          scheme: 'Indie',
+          action: 'archive',
+          configuration: 'Candidate',
+        },
+      },
+    })[0][1].projects['apps/apple'];
+    expect(project.targets?.test.options.destination).toBe(
+      'platform=iOS Simulator,id=my-device',
+    );
+    expect(project.targets?.['release-candidate'].options).toMatchObject({
+      scheme: 'Indie',
+      action: 'archive',
+      configuration: 'Candidate',
+    });
+  });
+  it('infers an existing iOS project from SDK settings without adding a manifest', async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-ios-inference-'));
+    const pbx = 'apps/ios/Indie.xcodeproj/project.pbxproj';
+    await mkdir(
+      resolve(root, 'apps/ios/Indie.xcodeproj/xcshareddata/xcschemes'),
+      { recursive: true },
+    );
+    await writeFile(
+      resolve(root, pbx),
+      'isa = PBXProject; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 18.0; TARGETED_DEVICE_FAMILY = 2;',
+    );
+    await writeFile(
+      resolve(
+        root,
+        'apps/ios/Indie.xcodeproj/xcshareddata/xcschemes/Indie.xcscheme',
+      ),
+      '<Scheme />',
+    );
+    const collected = await collectAppleManifests([pbx], root);
+    expect(collected.diagnostics).toEqual([]);
+    expect(collected.records[0].appleConfiguration).toMatchObject({
+      platforms: ['ios'],
+      deviceFamily: 'ipad',
+      deploymentTargets: { ios: '18.0' },
+    });
+  });
+  it('fails closed on an invalid platform manifest and does not invent a Swift project for the metadata file', async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-invalid-platform-'));
+    const pbx = 'apps/Indie.xcodeproj/project.pbxproj';
+    await mkdir(resolve(root, 'apps/Indie.xcodeproj/xcshareddata/xcschemes'), {
+      recursive: true,
+    });
+    await writeFile(
+      resolve(root, pbx),
+      'isa = PBXProject; SDKROOT = iphoneos;',
+    );
+    await writeFile(
+      resolve(
+        root,
+        'apps/Indie.xcodeproj/xcshareddata/xcschemes/Indie.xcscheme',
+      ),
+      '<Scheme />',
+    );
+    await writeFile(
+      resolve(root, 'apps/megamono.apple.json'),
+      '{"schemaVersion":1,"platforms":["android"]}',
+    );
+    const collected = await collectAppleManifests(
+      [pbx, 'apps/megamono.apple.json'],
+      root,
+    );
+    expect(collected.records).toHaveLength(1);
+    expect(collected.diagnostics[0].message).toContain(
+      'Unknown Apple platform',
+    );
+    const project = projectsFromAppleManifests(collected.records, root)[0][1]
+      .projects.apps;
+    expect(project.targets).toEqual({});
+  });
+});

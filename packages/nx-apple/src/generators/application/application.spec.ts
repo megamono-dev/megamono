@@ -70,11 +70,9 @@ describe('appleApplicationGenerator', () => {
       'utf8',
     );
     expect(pbx).toContain('PRODUCT_BUNDLE_IDENTIFIER = com.acme-tools.apple;');
+    expect(pbx).toContain('productType = com.apple.product-type.application;');
     expect(pbx).toContain(
-      'productType = "com.apple.product-type.application";',
-    );
-    expect(pbx).toContain(
-      'productType = "com.apple.product-type.bundle.unit-test";',
+      'productType = com.apple.product-type.bundle.unit-test;',
     );
     expect(pbx).toContain(
       'TEST_HOST = "$(BUILT_PRODUCTS_DIR)/acme-tools-apple.app',
@@ -114,5 +112,140 @@ describe('appleApplicationGenerator', () => {
     await expect(appleApplicationGenerator(tree, invalid)).rejects.toThrow(
       message,
     );
+  });
+});
+
+describe('Apple platform application contracts', () => {
+  it.each([
+    ['ios', 'iphoneos', 'IPHONEOS_DEPLOYMENT_TARGET = 17.0;', '"1,2"'],
+    ['ipados', 'iphoneos', 'IPHONEOS_DEPLOYMENT_TARGET = 17.0;', '2'],
+    ['macos', 'macosx', 'MACOSX_DEPLOYMENT_TARGET = 14.0;', undefined],
+    ['watchos', 'watchos', 'WATCHOS_DEPLOYMENT_TARGET = 10.0;', '4'],
+    ['tvos', 'appletvos', 'TVOS_DEPLOYMENT_TARGET = 17.0;', '3'],
+    ['visionos', 'xros', 'XROS_DEPLOYMENT_TARGET = 1.0;', '7'],
+  ])(
+    'generates %s with its SDK, deployment target, device family and test host',
+    async (platform, sdk, minimum, family) => {
+      const tree = createTreeWithEmptyWorkspace();
+      await appleApplicationGenerator(tree, {
+        ...options,
+        deploymentTarget: undefined,
+        platforms: platform,
+      });
+      const pbx =
+        tree.read(
+          'apps/apple/acme-tools-apple.xcodeproj/project.pbxproj',
+          'utf8',
+        ) ?? '';
+      expect(pbx).toContain(`SDKROOT = ${sdk};`);
+      expect(pbx).toContain(minimum);
+      if (family) expect(pbx).toContain(`TARGETED_DEVICE_FAMILY = ${family};`);
+      expect(pbx.includes('Contents/MacOS/')).toBe(platform === 'macos');
+      expect(pbx.includes('ENABLE_HARDENED_RUNTIME')).toBe(
+        platform === 'macos',
+      );
+      expect(
+        readJson(tree, 'apps/apple/megamono.apple.json').platforms,
+      ).toEqual([platform]);
+      if (platform === 'watchos')
+        expect(pbx).toContain('INFOPLIST_KEY_WKApplication = YES;');
+    },
+  );
+
+  it('shares supported platforms while keeping watchOS in its own target', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    await appleApplicationGenerator(tree, {
+      ...options,
+      deploymentTarget: undefined,
+      platforms: 'ios,macos,tvos,visionos,watchos',
+      iosDeploymentTarget: '18.0',
+    });
+    const config = readJson(tree, 'apps/apple/megamono.apple.json');
+    expect(config.schemes).toEqual({
+      ios: 'acme-tools-apple-ios',
+      macos: 'acme-tools-apple-ios',
+      tvos: 'acme-tools-apple-ios',
+      visionos: 'acme-tools-apple-ios',
+      watchos: 'acme-tools-apple-watchos',
+    });
+    const pbx =
+      tree.read(
+        'apps/apple/acme-tools-apple.xcodeproj/project.pbxproj',
+        'utf8',
+      ) ?? '';
+    expect(pbx).toContain('SDKROOT = auto;');
+    expect(pbx).toContain('"TEST_HOST[sdk=macosx*]"');
+    expect(pbx).toContain('"ENABLE_HARDENED_RUNTIME[sdk=macosx*]"');
+    expect(pbx).toContain('IPHONEOS_DEPLOYMENT_TARGET = 18.0;');
+    expect(
+      tree.exists(
+        'apps/apple/acme-tools-apple.xcodeproj/xcshareddata/xcschemes/acme-tools-apple-watchos.xcscheme',
+      ),
+    ).toBe(true);
+  });
+
+  it('creates one scheme and bundle per platform when separate targets are requested', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    await appleApplicationGenerator(tree, {
+      ...options,
+      deploymentTarget: undefined,
+      platforms: 'ios,macos',
+      targetLayout: 'separate',
+      deviceFamily: 'iphone',
+    });
+    const config = readJson(tree, 'apps/apple/megamono.apple.json');
+    expect(config.schemes).toEqual({
+      ios: 'acme-tools-apple-ios',
+      macos: 'acme-tools-apple-macos',
+    });
+    const pbx =
+      tree.read(
+        'apps/apple/acme-tools-apple.xcodeproj/project.pbxproj',
+        'utf8',
+      ) ?? '';
+    expect(pbx).toContain(
+      'PRODUCT_BUNDLE_IDENTIFIER = com.acme-tools.apple.ios;',
+    );
+    expect(pbx).toContain(
+      'PRODUCT_BUNDLE_IDENTIFIER = com.acme-tools.apple.macos;',
+    );
+    expect(pbx).not.toContain('SDKROOT = auto;');
+  });
+
+  it('preserves a configured plugin when adding an application', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    const { writeJson } = await import('@nx/devkit');
+    const configured = {
+      plugin: '@megamono/nx-apple',
+      options: {
+        scope: 'acme-tools',
+        destination: 'platform=macOS',
+        archiveTargetName: 'release',
+      },
+    };
+    writeJson(tree, 'nx.json', { plugins: [configured] });
+    await appleApplicationGenerator(tree, options);
+    expect(readJson(tree, 'nx.json').plugins).toEqual([configured]);
+  });
+
+  it.each([
+    { platforms: 'android' },
+    { platforms: 'ios,ios' },
+    { platforms: '' },
+    { platforms: 'ios,macos', deploymentTarget: '17.0' },
+    { platforms: 'ipados', deviceFamily: 'iphone' },
+    { platforms: 'macos', deviceFamily: 'ipad' },
+    { platforms: 'ios', iosDeploymentTarget: 'latest' },
+  ])('rejects invalid platform choices before writing: %j', async (invalid) => {
+    const tree = createTreeWithEmptyWorkspace();
+    const before = generatedFiles(tree);
+    await expect(
+      appleApplicationGenerator(tree, {
+        ...options,
+        deploymentTarget: undefined,
+        ...invalid,
+      } as Parameters<typeof appleApplicationGenerator>[1]),
+    ).rejects.toThrow();
+    expect(generatedFiles(tree)).toEqual(before);
   });
 });

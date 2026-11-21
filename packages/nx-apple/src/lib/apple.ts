@@ -22,6 +22,14 @@ import {
 } from 'node:path';
 import { promisify } from 'node:util';
 
+import {
+  APPLE_PLATFORM_PROFILES,
+  appleSdkPlatform,
+  validateAppleApplicationConfiguration,
+  type AppleApplicationConfiguration,
+  type ApplePlatform,
+} from './platforms';
+
 const execFileAsync = promisify(execFile);
 
 export interface ApplePluginOptions {
@@ -92,6 +100,7 @@ export interface AppleManifestRecord {
   swiftLint: boolean;
   selected: boolean;
   diagnostics?: AppleDiagnostic[];
+  appleConfiguration?: AppleApplicationConfiguration;
 }
 
 const PROJECT_PREFLIGHT_METADATA_KEY = 'megamono:preflight';
@@ -269,7 +278,11 @@ export async function collectAppleManifests(
   const records: AppleManifestRecord[] = [];
   const collectedDiagnostics: AppleDiagnostic[] = [];
   for (const file of [...configFiles]
-    .filter((path) => !isEmbeddedProjectWorkspace(path))
+    .filter(
+      (path) =>
+        !isEmbeddedProjectWorkspace(path) &&
+        !path.endsWith('megamono.apple.json'),
+    )
     .sort()) {
     const manifest = resolve(workspaceRoot, file);
     const kind = manifestKind(manifest);
@@ -278,6 +291,7 @@ export async function collectAppleManifests(
     let localPaths: string[] = [];
     let application = kind !== 'package';
     let schemes: string[] = [];
+    let appleConfiguration: AppleApplicationConfiguration | undefined;
     const recordDiagnostics: AppleDiagnostic[] = [];
     try {
       if (kind === 'package') {
@@ -288,6 +302,52 @@ export async function collectAppleManifests(
       } else {
         const source = await readFile(manifest, 'utf8');
         schemes = await sharedSchemes(manifest);
+        const applicationConfig = resolve(root, 'megamono.apple.json');
+        if (existsSync(applicationConfig)) {
+          appleConfiguration = validateAppleApplicationConfiguration(
+            JSON.parse(await readFile(applicationConfig, 'utf8')),
+          );
+          for (const scheme of Object.values(appleConfiguration.schemes)) {
+            if (!schemes.includes(scheme))
+              throw new Error(
+                `megamono.apple.json references missing shared scheme ${scheme}.`,
+              );
+          }
+        } else if (kind === 'project' && schemes.length === 1) {
+          // Existing single-SDK applications can be inferred without a Megamono
+          // manifest. Ambiguous portfolios retain their explicit scheme contract.
+          const sdks = [
+            ...new Set(
+              [...source.matchAll(/\bSDKROOT\s*=\s*"?([a-z]+)"?\s*;/g)].map(
+                (match) => match[1],
+              ),
+            ),
+          ];
+          const profile = Object.entries(APPLE_PLATFORM_PROFILES).find(
+            ([, value]) => sdks.length === 1 && value.sdk === sdks[0],
+          );
+          if (profile && profile[0] !== 'macos') {
+            const platform = profile[0] as ApplePlatform;
+            const minimum =
+              source.match(
+                new RegExp(
+                  `\\b${profile[1].deploymentKey}\\s*=\\s*"?([0-9.]+)`,
+                ),
+              )?.[1] ?? profile[1].deploymentTarget;
+            appleConfiguration = {
+              schemaVersion: 1,
+              platforms: [platform],
+              targetLayout: 'multiplatform',
+              deviceFamily: /TARGETED_DEVICE_FAMILY\s*=\s*"?2"?\s*;/.test(
+                source,
+              )
+                ? 'ipad'
+                : 'universal',
+              deploymentTargets: { [appleSdkPlatform(platform)]: minimum },
+              schemes: { [platform]: schemes[0] },
+            };
+          }
+        }
         if (kind === 'project') {
           if (!/\bisa\s*=\s*PBXProject\s*;/.test(source)) {
             const diagnostic = {
@@ -307,6 +367,10 @@ export async function collectAppleManifests(
         }
       }
     } catch (error) {
+      if (kind !== 'package') {
+        schemes = [];
+        appleConfiguration = undefined;
+      }
       const diagnostic = {
         manifest,
         message: `${kind === 'package' ? 'swift package dump-package' : 'Apple manifest parsing'} failed for ${manifest}: ${boundedDiagnostic(error)}`,
@@ -324,6 +388,7 @@ export async function collectAppleManifests(
       schemes,
       swiftLint: hasSwiftLintConfig(root),
       selected: false,
+      ...(appleConfiguration ? { appleConfiguration } : {}),
       diagnostics: recordDiagnostics,
     });
   }
@@ -351,6 +416,7 @@ function schemeDiagnostic(
 ): AppleDiagnostic | undefined {
   if (
     record.kind === 'package' ||
+    record.appleConfiguration ||
     options.scheme ||
     applicableNamedTargets(record, options).length > 0 ||
     record.schemes.length === 1
@@ -546,6 +612,122 @@ function xcodeSourceArguments(record: AppleManifestRecord): string[] {
     : ['-project', container];
 }
 
+function platformAwareTarget(
+  record: AppleManifestRecord,
+  platform: ApplePlatform,
+  action: 'build' | 'test' | 'archive',
+  scheme: string,
+  output: string,
+  archive: string,
+  options: Pick<ApplePluginOptions, 'configuration' | 'destination'>,
+  dependsOn?: readonly string[],
+): NonNullable<ProjectConfiguration['targets']>[string] {
+  return {
+    executor: '@megamono/nx-apple:xcode',
+    cache: true,
+    inputs: [
+      'default',
+      '^default',
+      { runtime: 'xcodebuild -version' },
+      ...(action === 'test' && platform !== 'macos' && !options.destination
+        ? [{ runtime: 'xcrun simctl list runtimes --json' }]
+        : []),
+    ],
+    ...(dependsOn ? { dependsOn: [...dependsOn] } : {}),
+    ...(action === 'test'
+      ? {}
+      : {
+          outputs: [
+            `{workspaceRoot}/${action === 'archive' ? archive : output}`,
+          ],
+        }),
+    options: {
+      action,
+      container: dirname(record.manifest),
+      containerType: record.kind === 'workspace' ? 'workspace' : 'project',
+      scheme,
+      platform,
+      deviceFamily: record.appleConfiguration?.deviceFamily ?? 'universal',
+      minimumVersion:
+        record.appleConfiguration?.deploymentTargets[
+          appleSdkPlatform(platform)
+        ],
+      configuration:
+        options.configuration ?? (action === 'archive' ? 'Release' : 'Debug'),
+      ...(options.destination ? { destination: options.destination } : {}),
+      derivedDataPath: output,
+      ...(action === 'archive' ? { archivePath: archive } : {}),
+    },
+    metadata: {
+      description: `${action} Xcode scheme ${scheme} for ${platform}.`,
+    },
+  };
+}
+
+function createPlatformAwareXcodeTargets(
+  record: AppleManifestRecord,
+  projectName: string,
+  options: ApplePluginOptions,
+): NonNullable<ProjectConfiguration['targets']> {
+  const config = record.appleConfiguration as AppleApplicationConfiguration;
+  const root = normalizePath(
+    options.derivedDataPath ?? `.nx/apple/${projectName}`,
+  );
+  const targets: NonNullable<ProjectConfiguration['targets']> = {};
+  const primary =
+    (options.scheme
+      ? config.platforms.find(
+          (platform) => config.schemes[platform] === options.scheme,
+        )
+      : undefined) ?? config.platforms[0];
+  for (const [platform, suffix] of [
+    [primary, ''],
+    ...(config.platforms.length > 1
+      ? config.platforms.map((platform) => [platform, `-${platform}`])
+      : []),
+  ] as Array<[ApplePlatform, string]>) {
+    const output = suffix
+      ? `${root}/platforms/${platform}`
+      : config.platforms.length > 1
+        ? `${root}/default/${platform}`
+        : root;
+    const archive = `${output}/${projectName}.xcarchive`;
+    const scheme = config.schemes[platform] as string;
+    const build = `${options.buildTargetName ?? 'build'}${suffix}`;
+    targets[build] = platformAwareTarget(
+      record,
+      platform,
+      'build',
+      scheme,
+      output,
+      archive,
+      options,
+    );
+    targets[`${options.testTargetName ?? 'test'}${suffix}`] =
+      platformAwareTarget(
+        record,
+        platform,
+        'test',
+        scheme,
+        output,
+        archive,
+        options,
+        [build],
+      );
+    targets[`${options.archiveTargetName ?? 'archive'}${suffix}`] =
+      platformAwareTarget(
+        record,
+        platform,
+        'archive',
+        scheme,
+        output,
+        archive,
+        options,
+      );
+  }
+  return targets;
+}
+
 function createXcodeTargets(
   record: AppleManifestRecord,
   projectName: string,
@@ -571,13 +753,24 @@ function createXcodeTargets(
     : undefined;
   const scheme =
     options.scheme ??
+    (record.appleConfiguration
+      ? record.appleConfiguration.schemes[
+          record.appleConfiguration.platforms[0]
+        ]
+      : undefined) ??
     (record.schemes.length === 1 ? record.schemes[0] : undefined);
   const outputRoot = normalizePath(
     options.derivedDataPath ?? `.nx/apple/${projectName}`,
   );
   const archivePath = normalizePath(`${outputRoot}/${projectName}.xcarchive`);
   const targets: NonNullable<ProjectConfiguration['targets']> = {};
-  if (scheme) {
+  if (record.appleConfiguration) {
+    Object.assign(
+      targets,
+      createPlatformAwareXcodeTargets(record, projectName, options),
+    );
+  }
+  if (scheme && !record.appleConfiguration) {
     const common = [
       ...xcodeSourceArguments(record),
       '-scheme',
@@ -687,6 +880,23 @@ function createXcodeTargets(
     const namedArchive = normalizePath(
       `${namedOutput}/${projectName}-${targetName}.xcarchive`,
     );
+    const selectedPlatform = record.appleConfiguration?.platforms.find(
+      (platform) =>
+        record.appleConfiguration?.schemes[platform] === target.scheme,
+    );
+    if (selectedPlatform && record.appleConfiguration) {
+      targets[targetName] = platformAwareTarget(
+        record,
+        selectedPlatform,
+        target.action,
+        target.scheme,
+        namedOutput,
+        namedArchive,
+        { ...options, ...target },
+        target.dependsOn,
+      );
+      continue;
+    }
     const common = [
       ...xcodeSourceArguments(record),
       '-scheme',
@@ -839,7 +1049,7 @@ export function dependenciesFromAppleManifests(
 }
 
 export const createNodes: CreateNodes<ApplePluginOptions> = [
-  '**/{Package.swift,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata}',
+  '**/{Package.swift,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata,megamono.apple.json}',
   async (
     configFiles: readonly string[] | string,
     options: ApplePluginOptions = {},
@@ -864,10 +1074,11 @@ export const createNodes: CreateNodes<ApplePluginOptions> = [
     for (const diagnostic of diagnostics) {
       process.stderr.write(`@megamono/nx-apple: ${diagnostic.message}\n`);
     }
-    lastRecords = {
-      workspaceRoot: context.workspaceRoot,
-      records: collected.records,
-    };
+    if (collected.records.length > 0)
+      lastRecords = {
+        workspaceRoot: context.workspaceRoot,
+        records: collected.records,
+      };
     const results = projectsFromAppleManifests(
       collected.records,
       context.workspaceRoot,

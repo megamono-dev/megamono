@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "version": 2,
+  "title": "Build, test or archive an Apple application",
+  "description": "Execute Xcode with platform-aware destinations and select an installed simulator for tests.",
+  "type": "object",
+  "properties": {
+    "action": { "type": "string", "enum": ["build", "test", "archive"] },
+    "container": {
+      "type": "string",
+      "description": "Workspace-relative Xcode project or workspace path."
+    },
+    "containerType": { "type": "string", "enum": ["project", "workspace"] },
+    "scheme": { "type": "string" },
+    "platform": {
+      "type": "string",
+      "enum": ["ios", "ipados", "macos", "watchos", "tvos", "visionos"]
+    },
+    "deviceFamily": {
+      "type": "string",
+      "enum": ["universal", "iphone", "ipad"]
+    },
+    "minimumVersion": { "type": "string" },
+    "configuration": { "type": "string" },
+    "destination": {
+      "type": "string",
+      "description": "Explicit xcodebuild destination; otherwise build uses a generic simulator, tests select an installed simulator, and archive uses a generic device."
+    },
+    "derivedDataPath": { "type": "string" },
+    "archivePath": { "type": "string" },
+    "codeSigningAllowed": {
+      "type": "boolean",
+      "description": "Explicitly enable or disable signing, for example false for unsigned build qualification."
+    }
+  },
+  "required": ["action", "container", "scheme", "platform", "derivedDataPath"],
+  "additionalProperties": false
+}
