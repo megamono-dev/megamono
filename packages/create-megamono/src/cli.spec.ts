@@ -644,7 +644,6 @@ describe('Apple creation CLI', () => {
           '--apple-device-family=iphone',
           '--package-manager=pnpm',
           '--interactive=false',
-          '--local-packages=yalc',
           '--dry-run',
         ]),
       ).toBe(process.platform === 'darwin' ? 0 : 3);

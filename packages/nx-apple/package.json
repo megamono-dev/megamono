@@ -1,6 +1,6 @@
 {
   "name": "@megamono/nx-apple",
-  "version": "0.1.0-next.1",
+  "version": "0.1.0-next.2",
   "license": "MIT",
   "description": "Nx plugin for Swift packages and Xcode projects: dependency graphs, native build and test targets, and SwiftUI application generation.",
   "keywords": [
@@ -95,6 +95,17 @@
         ],
         "options": {
           "command": "node packages/nx-apple/e2e/portfolio.e2e.mjs",
+          "cwd": "."
+        }
+      },
+      "e2e-platforms": {
+        "executor": "nx:run-commands",
+        "cache": false,
+        "dependsOn": [
+          "build"
+        ],
+        "options": {
+          "command": "node packages/nx-apple/e2e/platforms.e2e.mjs",
           "cwd": "."
         }
       }

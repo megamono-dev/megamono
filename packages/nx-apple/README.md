@@ -155,14 +155,14 @@ npm exec nx -- generate @megamono/nx-apple:application \
 Existing callers that omit `platforms` retain the macOS 14 default. Explicit
 platforms select these baselines:
 
-| Platform | SDK | Default minimum | Device family |
-| --- | --- | --- | --- |
-| `ios` | iOS + iOS Simulator | iOS 17 | iPhone and iPad by default |
-| `ipados` | iOS + iOS Simulator | iPadOS 17 | iPad only |
-| `macos` | macOS | macOS 14 | Mac |
-| `watchos` | watchOS + watchOS Simulator | watchOS 10 | Apple Watch |
-| `tvos` | tvOS + tvOS Simulator | tvOS 17 | Apple TV |
-| `visionos` | visionOS + visionOS Simulator | visionOS 1 | Apple Vision |
+| Platform   | SDK                           | Default minimum | Device family              |
+| ---------- | ----------------------------- | --------------- | -------------------------- |
+| `ios`      | iOS + iOS Simulator           | iOS 17          | iPhone and iPad by default |
+| `ipados`   | iOS + iOS Simulator           | iPadOS 17       | iPad only                  |
+| `macos`    | macOS                         | macOS 14        | Mac                        |
+| `watchos`  | watchOS + watchOS Simulator   | watchOS 10      | Apple Watch                |
+| `tvos`     | tvOS + tvOS Simulator         | tvOS 17         | Apple TV                   |
+| `visionos` | visionOS + visionOS Simulator | visionOS 1      | Apple Vision               |
 
 Use `--deviceFamily=iphone|ipad|universal` for iOS. iPadOS is a device-family
 selection on the iOS SDK; it does not create a second operating-system SDK.
@@ -235,6 +235,22 @@ Apple documents the supported shared-target model in
 [Configuring a multiplatform app](https://developer.apple.com/documentation/xcode/configuring-a-multiplatform-app-target)
 and the standalone/companion distinction in
 [Setting up a watchOS project](https://developer.apple.com/documentation/watchos-apps/setting-up-a-watchos-project).
+
+### Platform qualification
+
+With the platform SDKs installed, compile all six platform selections and the
+shared/separate target layouts, including their unit-test bundles:
+
+```sh
+npm exec nx -- run nx-apple:e2e-platforms
+```
+
+This also checks the inferred platform/executor contracts and retains the
+qualification report under `tmp/apple-platforms`. It does not claim simulator
+test execution, physical-device testing, signing or App Store readiness. The
+bootstrap repository additionally provides `create-megamono:e2e-apple-local-registry`
+for the macOS creation path and `create-megamono:e2e-apple-ios-local-registry`
+for a fresh pnpm iOS workspace with build/test and unsigned archive verification.
 
 ### Portfolio validation
 
