@@ -102,7 +102,7 @@ if (selectedPlatform === 'macos') {
   const activeNpm = (await run('npm', ['--version'])).stdout.trim();
   assert(
     activeNpm === compatibility.packageManagers.npm,
-    `The npm consumer fixture requires npm ${compatibility.packageManagers.npm}, received ${activeNpm}. Use an isolated npm exec --package=npm@${compatibility.packageManagers.npm} environment.`,
+    `The npm consumer fixture requires npm ${compatibility.packageManagers.npm}, received ${activeNpm}. Use a Node toolchain containing the matching npm version; Nx prepends the active Node executable's directory to PATH.`,
   );
 }
 
@@ -239,8 +239,9 @@ try {
     [
       'exec',
       '--yes',
-      `create-megamono@${await packageVersion('create-megamono')}`,
+      `--package=create-megamono@${await packageVersion('create-megamono')}`,
       '--',
+      'create-megamono',
       'Acme Tools',
       '--directory=acme-tools',
       '--apps=apple',
