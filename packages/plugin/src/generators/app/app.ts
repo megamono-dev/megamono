@@ -702,6 +702,8 @@ test('introduces the workspace and Commune development tools', async ({ page }) 
   await expect(page.getByRole('link', { name: 'Start with the documentation' })).toHaveAttribute('href', 'https://megamono.com/docs');
   await expect(page.getByText('This page belongs to your application. Make it your own.')).toBeVisible();
   await expect(page.locator('main')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  await expect(page.locator('main section').first()).toHaveCSS('border-top-style', 'solid');
+  await expect(page.locator('main section').first()).toHaveCSS('border-top-width', '1px');
   const stripe = page.locator('main > [aria-hidden="true"]');
   await expect(stripe).toHaveCSS('position', 'fixed');
   for (const [index, color] of ['rgb(0, 102, 255)', 'rgb(255, 230, 0)', 'rgb(255, 42, 0)'].entries()) {

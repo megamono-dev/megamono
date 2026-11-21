@@ -12,10 +12,11 @@ const mono = '"SFMono-Regular", Consolas, "Liberation Mono", monospace';
 
 // Keep the visual contract shared; each renderer emits application-owned code.
 // Explicit CSS units also avoid framework-specific spacing/token interpretation.
+// StyleX requires longhands for backgrounds and border sides.
 const styles = {
   main: {
     minHeight: '100vh',
-    background: '#000000',
+    backgroundColor: '#000000',
     color: '#ffffff',
     fontFamily: sans,
     paddingLeft: '9px',
@@ -32,9 +33,9 @@ const styles = {
     zIndex: '1',
     pointerEvents: 'none',
   },
-  blue: { background: '#0066ff' },
-  yellow: { background: '#ffe600' },
-  red: { background: '#ff2a00' },
+  blue: { backgroundColor: '#0066ff' },
+  yellow: { backgroundColor: '#ffe600' },
+  red: { backgroundColor: '#ff2a00' },
   container: {
     maxWidth: '1440px',
     margin: '0px auto',
@@ -83,7 +84,9 @@ const styles = {
   section: {
     marginTop: 'clamp(80px, 10vw, 144px)',
     paddingTop: '28px',
-    borderTop: '1px solid #333333',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: '#333333',
   },
   sectionHeader: {
     display: 'grid',
@@ -108,7 +111,9 @@ const styles = {
   item: {
     display: 'block',
     padding: '20px 0px',
-    borderTop: '1px solid #333333',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: '#333333',
     fontSize: '24px',
     letterSpacing: '-0.025em',
   },
@@ -123,7 +128,9 @@ const styles = {
   command: {
     display: 'block',
     overflowX: 'auto',
-    borderBottom: '1px solid #333333',
+    borderBottomWidth: '1px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: '#333333',
     padding: '20px 0px',
     color: '#ffffff',
     fontFamily: mono,
@@ -132,7 +139,9 @@ const styles = {
     whiteSpace: 'pre',
   },
   tool: {
-    borderTop: '1px solid #333333',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: '#333333',
     padding: '24px 0px',
     display: 'flex',
     flexDirection: 'column',
@@ -160,7 +169,9 @@ const styles = {
   footer: {
     marginTop: 'clamp(80px, 10vw, 144px)',
     paddingTop: '24px',
-    borderTop: '1px solid #333333',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: '#333333',
     color: '#a3a3a3',
     fontFamily: mono,
     fontSize: '12px',
