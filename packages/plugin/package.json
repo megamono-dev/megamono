@@ -75,7 +75,11 @@
             ],
             "target": "build"
           }
-        ]
+        ],
+        "options": {
+          "command": "vitest --config packages/plugin/vitest.config.mts",
+          "cwd": "."
+        }
       },
       "e2e-android": {
         "executor": "nx:run-commands",
