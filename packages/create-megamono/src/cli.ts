@@ -54,7 +54,7 @@ Options:
   --apple-platforms=<ids>  ios, ipados, macos, watchos, tvos, visionos (default macos)
   --apple-target-layout=<choice> multiplatform (default) or separate
   --apple-device-family=<choice> universal, iphone, ipad
-  Apple descriptors: apple:ios or apple:name:ios+macos
+  Apple descriptors: apple:ios+macos uses apps/apple; apple:name:ios+macos names an app
   --router=pages|app       Next.js router for web/site apps (default: pages)
   --local-packages=yalc    Use locally published packages and their dependency closure
   --package-manager=<name> npm, pnpm, yarn, bun

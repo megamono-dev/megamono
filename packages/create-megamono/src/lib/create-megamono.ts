@@ -278,7 +278,15 @@ export function normalizeAppInstances(
         2,
       );
     }
-    const name = parts[1] ?? type;
+    const platformShorthand =
+      type === 'apple' &&
+      parts.length === 2 &&
+      parts[1]
+        .split('+')
+        .every((platform) =>
+          (APPLE_PLATFORMS as readonly string[]).includes(platform),
+        );
+    const name = platformShorthand ? 'apple' : (parts[1] ?? type);
     if (!APP_NAME_PATTERN.test(name)) {
       throw new CreateMegamonoError(
         `Invalid app name "${name}" in "${descriptor}". Use a normalized slug such as admin or extension-guides.`,
@@ -288,9 +296,7 @@ export function normalizeAppInstances(
     const platformHint =
       type === 'apple'
         ? (parts[2]?.split('+') ??
-          ((APPLE_PLATFORMS as readonly string[]).includes(name)
-            ? [name]
-            : undefined))
+          (platformShorthand ? parts[1].split('+') : undefined))
         : undefined;
     return {
       type: type as AppId,

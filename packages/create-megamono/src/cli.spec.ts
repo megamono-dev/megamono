@@ -628,7 +628,7 @@ describe('CLI entrypoint', () => {
 });
 
 describe('Apple creation CLI', () => {
-  it('accepts Apple platform flags and descriptors in dry-run automation', async () => {
+  it('keeps CLI-selected Apple platforms in one default Apple project', async () => {
     const output = vi
       .spyOn(process.stdout, 'write')
       .mockImplementation(() => true);
@@ -639,9 +639,10 @@ describe('Apple creation CLI', () => {
       expect(
         await main([
           'indie-apple-options',
-          'apple:reader:ios+macos',
-          '--apple-target-layout=separate',
-          '--apple-device-family=iphone',
+          'apple',
+          '--apple-platforms=ios,macos',
+          '--apple-target-layout=multiplatform',
+          '--apple-device-family=universal',
           '--package-manager=pnpm',
           '--interactive=false',
           '--dry-run',
@@ -655,8 +656,9 @@ describe('Apple creation CLI', () => {
       }
       const text = output.mock.calls.map(([value]) => String(value)).join('');
       expect(text).toContain('--applePlatforms=ios,macos');
-      expect(text).toContain('--appleTargetLayout=separate');
-      expect(text).toContain('--appleDeviceFamily=iphone');
+      expect(text).toContain('--name=apple');
+      expect(text).toContain('--appleTargetLayout=multiplatform');
+      expect(text).toContain('--appleDeviceFamily=universal');
     } finally {
       output.mockRestore();
       errors.mockRestore();

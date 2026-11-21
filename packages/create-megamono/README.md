@@ -94,8 +94,9 @@ Use `npx create-megamono@next --help` for the full command reference.
 Use the locally published candidate while reviewing platform support:
 
 ```sh
-create-megamono indie-int apple:ios \
-  --apple-platforms=ios \
+create-megamono indie-int apple \
+  --apple-platforms=ios,macos \
+  --apple-target-layout=multiplatform \
   --apple-device-family=universal \
   --package-manager=pnpm \
   --local-packages=yalc \
@@ -103,17 +104,21 @@ create-megamono indie-int apple:ios \
   --interactive=false
 ```
 
-This creates `apps/ios`, project `indie-int-ios`, with an iOS SwiftUI application
-and unit tests. Build with `pnpm exec nx run indie-int-ios:build`, test with
-`pnpm exec nx run indie-int-ios:test`, or open its `.xcodeproj` in Xcode.
+This creates `apps/apple`, project `indie-int-apple`, with one Xcode project
+containing the selected SwiftUI platforms and unit tests. Build with
+`pnpm exec nx run indie-int-apple:build-ios` or
+`pnpm exec nx run indie-int-apple:build-macos`, test with the corresponding
+`test-ios` or `test-macos` target, or open its `.xcodeproj` in Xcode.
 Use macOS with Xcode and an installed iOS simulator runtime for native execution.
 For registry publication, omit `--local-packages=yalc` after the candidate is
 available from your selected npm release channel.
 
 `--apple-platforms` accepts `ios,ipados,macos,watchos,tvos,visionos`. iOS defaults
 to iPhone and iPad; `ipados` selects iPad only. The default without a platform
-choice remains macOS. `apple:ios` is shorthand for an app named `ios` targeting
-iOS. `apple:reader:ios+macos` selects a named app with several platforms;
+choice remains macOS. Platform shorthands such as `apple:ios` and
+`apple:ios+macos` also keep the app named `apple` under `apps/apple`; selecting
+another platform does not create another app directory.
+`apple:reader:ios+macos` explicitly selects a named app with several platforms;
 `apple:phone:ios apple:desktop:macos` creates separate application projects.
 An explicit global `--apple-platforms` selection applies to every Apple app.
 

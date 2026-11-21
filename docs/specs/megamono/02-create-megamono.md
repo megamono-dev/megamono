@@ -134,8 +134,11 @@ The desktop preset emits a minimal Tauri 2 application directly through `@megamo
 
 `create-megamono` accepts `--apple-platforms=ios,ipados,macos,watchos,tvos,visionos`,
 `--apple-target-layout=multiplatform|separate`, and
-`--apple-device-family=universal|iphone|ipad`. `apple:ios` selects an iOS app
-named `ios`; `apple:reader:ios+macos` names a platform set. Explicit global
+`--apple-device-family=universal|iphone|ipad`. The default Apple app always uses
+`apps/apple` and project `<scope>-apple`: use `apple --apple-platforms=ios,macos`
+to select platforms within one Xcode project. `apple:ios` and `apple:ios+macos`
+are platform shorthands that preserve this same app root;
+`apple:reader:ios+macos` explicitly names another app. Explicit global
 platform flags override descriptor hints. Existing `apple` calls retain macOS.
 Interactive creation asks for the Apple platforms and target layout. Dry-run and
 resume retain the selected values and pass them through `@megamono/plugin:app`

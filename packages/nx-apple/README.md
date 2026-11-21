@@ -47,15 +47,17 @@ npm exec nx -- run your-project:test
 
 ## Create an Apple application
 
-Preview an iOS SwiftUI app with unit tests and a shared Xcode scheme:
+Preview one SwiftUI Xcode project for iOS and macOS, with unit tests and a
+shared scheme:
 
 ```sh
 npm exec nx -- generate @megamono/nx-apple:application \
-  --name=ios-app \
-  --directory=apps/ios \
-  --platforms=ios \
-  --displayName="My iOS App" \
-  --bundleIdentifier=com.example.iosapp \
+  --name=my-workspace-apple \
+  --directory=apps/apple \
+  --platforms=ios,macos \
+  --targetLayout=multiplatform \
+  --displayName="My App" \
+  --bundleIdentifier=com.example.app \
   --dry-run
 ```
 

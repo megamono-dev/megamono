@@ -1644,23 +1644,45 @@ describe('executePlan', () => {
 });
 
 describe('Apple application creation', () => {
-  it('expands the iOS descriptor and forwards platform choices into the generator plan', () => {
+  it('keeps the iOS shorthand in the default Apple project and forwards platform choices', () => {
     const plan = createPlan(
       options('/workspace', { apps: ['apple:ios'], packageManager: 'pnpm' }),
     );
     expect(plan.options.appInstances).toEqual([
       {
         type: 'apple',
-        name: 'ios',
-        directory: 'apps/ios',
+        name: 'apple',
+        directory: 'apps/apple',
         applePlatforms: ['ios'],
       },
     ]);
     const text = renderPlan(plan);
     expect(text).toContain('--applePlatforms=ios');
     expect(text).toContain('--appleTargetLayout=multiplatform');
-    expect(text).toContain('--name=ios');
+    expect(text).toContain('--name=apple');
     expect(text).not.toContain('--applePlatforms=macos');
+  });
+  it.each([
+    { apps: ['apple'], applePlatforms: ['ios', 'macos'] },
+    { apps: ['apple:ios+macos'] },
+  ])('keeps multiple platforms in one apps/apple project: %j', (selection) => {
+    const plan = createPlan(
+      options('/workspace', { ...selection, verify: 'build' }),
+    );
+    expect(plan.options.appInstances).toEqual([
+      {
+        type: 'apple',
+        name: 'apple',
+        directory: 'apps/apple',
+        applePlatforms: ['ios', 'macos'],
+      },
+    ]);
+    expect(
+      plan.steps.filter((step) => step.id.startsWith('generate-')),
+    ).toHaveLength(1);
+    expect(renderPlan(plan)).toContain('--applePlatforms=ios,macos');
+    expect(renderPlan(plan)).toContain('--appleTargetLayout=multiplatform');
+    expect(renderPlan(plan)).toContain('--projects=acme-tools-apple');
   });
   it('supports named platform sets, multiple Apple apps and explicit global choices', () => {
     const plan = createPlan(
