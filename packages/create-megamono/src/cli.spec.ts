@@ -626,3 +626,61 @@ describe('CLI entrypoint', () => {
     }
   });
 });
+
+describe('Apple creation CLI', () => {
+  it('accepts Apple platform flags and descriptors in dry-run automation', async () => {
+    const output = vi
+      .spyOn(process.stdout, 'write')
+      .mockImplementation(() => true);
+    const errors = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
+    try {
+      expect(
+        await main([
+          'indie-apple-options',
+          'apple:reader:ios+macos',
+          '--apple-target-layout=separate',
+          '--apple-device-family=iphone',
+          '--package-manager=pnpm',
+          '--interactive=false',
+          '--local-packages=yalc',
+          '--dry-run',
+        ]),
+      ).toBe(process.platform === 'darwin' ? 0 : 3);
+      if (process.platform !== 'darwin') {
+        expect(
+          errors.mock.calls.map(([value]) => String(value)).join(''),
+        ).toMatch(/requires macOS|supports macOS and Linux/);
+        return;
+      }
+      const text = output.mock.calls.map(([value]) => String(value)).join('');
+      expect(text).toContain('--applePlatforms=ios,macos');
+      expect(text).toContain('--appleTargetLayout=separate');
+      expect(text).toContain('--appleDeviceFamily=iphone');
+    } finally {
+      output.mockRestore();
+      errors.mockRestore();
+    }
+  });
+  it('prompts for platforms and target layout for an interactive Apple selection', async () => {
+    const questions: string[] = [];
+    const result = await resolveInteractive(
+      {
+        name: 'indie',
+        apps: ['apple'],
+        packages: [],
+        packageManager: 'pnpm',
+        databaseAdapter: 'none',
+        services: [],
+        serviceRunner: 'none',
+        interactive: true,
+      },
+      scriptedPrompt(['ios,macos', 'separate'], questions),
+    );
+    expect(result.applePlatforms).toEqual(['ios', 'macos']);
+    expect(result.appleTargetLayout).toBe('separate');
+    expect(questions).toContain('Apple platforms (empty selects macos)');
+    expect(questions).toContain('Apple target layout');
+  });
+});

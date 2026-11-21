@@ -7,6 +7,7 @@ import { input as textInput, select, checkbox } from '@inquirer/prompts';
 import { stdin, stdout } from 'node:process';
 import {
   APP_IDS,
+  APPLE_PLATFORMS,
   CreateMegamonoError,
   DATABASE_ADAPTERS,
   SERVICE_IDS,
@@ -50,6 +51,10 @@ Options:
   --package-scope=<name>  npm scope (default: workspace name)
   --package-access=<mode> restricted (default) or public; does not publish
   --styling=<choice>       ${WEB_STYLING_OPTIONS.join(', ')}
+  --apple-platforms=<ids>  ios, ipados, macos, watchos, tvos, visionos (default macos)
+  --apple-target-layout=<choice> multiplatform (default) or separate
+  --apple-device-family=<choice> universal, iphone, ipad
+  Apple descriptors: apple:ios or apple:name:ios+macos
   --router=pages|app       Next.js router for web/site apps (default: pages)
   --local-packages=yalc    Use locally published packages and their dependency closure
   --package-manager=<name> npm, pnpm, yarn, bun
@@ -398,6 +403,33 @@ export async function resolveInteractive(
         ((await prompt.select('Next.js router', ['pages', 'app'], 'pages')) ||
           'pages'))
       : input.router;
+    const appleApps = normalizeAppInstances(apps).filter(
+      (app) => app.type === 'apple',
+    );
+    const selectedApplePlatforms =
+      appleApps.length &&
+      input.applePlatforms === undefined &&
+      appleApps.some((app) => !app.applePlatforms)
+        ? await prompt.multiselect(
+            'Apple platforms (empty selects macos)',
+            APPLE_PLATFORMS,
+          )
+        : input.applePlatforms;
+    const applePlatforms =
+      selectedApplePlatforms?.length === 0 ? ['macos'] : selectedApplePlatforms;
+    const appleTargetLayout =
+      input.appleTargetLayout ??
+      (appleApps.length &&
+      (applePlatforms?.length ??
+        Math.max(...appleApps.map((app) => app.applePlatforms?.length ?? 1))) >
+        1
+        ? await prompt.select(
+            'Apple target layout',
+            ['multiplatform', 'separate'],
+            'multiplatform',
+          )
+        : undefined);
+    const appleDeviceFamily = input.appleDeviceFamily;
     const services =
       input.services !== undefined
         ? input.services
@@ -419,6 +451,9 @@ export async function resolveInteractive(
       databaseName,
       styling,
       router,
+      ...(applePlatforms ? { applePlatforms } : {}),
+      ...(appleTargetLayout ? { appleTargetLayout } : {}),
+      ...(appleDeviceFamily ? { appleDeviceFamily } : {}),
       serviceRunner,
     };
   } finally {
@@ -461,6 +496,9 @@ export async function main(
         'database-name': { type: 'string' },
         styling: { type: 'string' },
         router: { type: 'string' },
+        'apple-platforms': { type: 'string' },
+        'apple-target-layout': { type: 'string' },
+        'apple-device-family': { type: 'string' },
         'service-runner': { type: 'string' },
         springbar: { type: 'boolean' },
         integrations: { type: 'string' },
@@ -553,6 +591,9 @@ export async function main(
       databaseName: parsed.values['database-name'],
       styling: parsed.values.styling,
       router: parsed.values.router,
+      applePlatforms: commaList(parsed.values['apple-platforms']),
+      appleTargetLayout: parsed.values['apple-target-layout'],
+      appleDeviceFamily: parsed.values['apple-device-family'],
       serviceRunner: parsed.values.springbar
         ? 'springbar'
         : parsed.values['service-runner'],

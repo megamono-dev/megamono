@@ -146,6 +146,9 @@ interface NormalizedAppOptions {
   readonly port?: number;
   readonly styling?: ResolvedWebStyling;
   readonly router?: 'pages' | 'app';
+  readonly applePlatforms?: string;
+  readonly appleTargetLayout?: 'multiplatform' | 'separate';
+  readonly appleDeviceFamily?: 'universal' | 'iphone' | 'ipad';
   readonly manifestVersion?: 2 | 3;
   readonly contentScriptMatches?: string[];
   readonly packageManager: PackageManager;
@@ -439,6 +442,34 @@ async function normalizeOptions(
       2,
       'options',
     );
+  if (
+    type !== 'apple' &&
+    [raw.applePlatforms, raw.appleTargetLayout, raw.appleDeviceFamily].some(
+      (value) => value !== undefined,
+    )
+  )
+    throw new AppGeneratorError(
+      'Apple options apply only to apple applications.',
+      2,
+      'options',
+    );
+  if (
+    raw.applePlatforms !== undefined &&
+    (!raw.applePlatforms.trim() ||
+      raw.applePlatforms
+        .split(',')
+        .some(
+          (platform) =>
+            !['ios', 'ipados', 'macos', 'watchos', 'tvos', 'visionos'].includes(
+              platform.trim(),
+            ),
+        ))
+  )
+    throw new AppGeneratorError(
+      'Unknown Apple platform selection.',
+      2,
+      'options',
+    );
   return {
     type,
     name,
@@ -458,6 +489,15 @@ async function normalizeOptions(
     port: selectedPort,
     ...(styling ? { styling } : {}),
     ...(router ? { router } : {}),
+    ...(raw.applePlatforms !== undefined
+      ? { applePlatforms: raw.applePlatforms }
+      : {}),
+    ...(raw.appleTargetLayout
+      ? { appleTargetLayout: raw.appleTargetLayout }
+      : {}),
+    ...(raw.appleDeviceFamily
+      ? { appleDeviceFamily: raw.appleDeviceFamily }
+      : {}),
     ...(raw.manifestVersion ? { manifestVersion: raw.manifestVersion } : {}),
     ...(raw.contentScriptMatches
       ? { contentScriptMatches: raw.contentScriptMatches }
@@ -1701,6 +1741,15 @@ async function createDelegatedApp(
         ...common,
         displayName: options.workspaceName,
         bundleIdentifier: `com.${options.scope}.${options.name}`,
+        ...(options.applePlatforms !== undefined
+          ? { platforms: options.applePlatforms }
+          : {}),
+        ...(options.appleTargetLayout
+          ? { targetLayout: options.appleTargetLayout }
+          : {}),
+        ...(options.appleDeviceFamily
+          ? { deviceFamily: options.appleDeviceFamily }
+          : {}),
       }),
     ];
   }

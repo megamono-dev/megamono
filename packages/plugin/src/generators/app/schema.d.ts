@@ -19,6 +19,9 @@ export interface AppGeneratorSchema {
   readonly port?: number;
   readonly styling?: import('../../lib/web-styling').WebStyling;
   readonly router?: 'pages' | 'app';
+  readonly applePlatforms?: string;
+  readonly appleTargetLayout?: 'multiplatform' | 'separate';
+  readonly appleDeviceFamily?: 'universal' | 'iphone' | 'ipad';
   readonly manifestVersion?: 2 | 3;
   readonly contentScriptMatches?: string[];
   readonly interactive?: boolean;

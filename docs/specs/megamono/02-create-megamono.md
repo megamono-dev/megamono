@@ -85,15 +85,15 @@ Then conventions, then integrations.
 
 The repository name becomes the package scope and default project-name prefix after normalization. Each selected surface emits one project:
 
-| Selection    | Default project  | Implementation                                                                       |
-| ------------ | ---------------- | ------------------------------------------------------------------------------------ |
-| Web app      | `<repo>-web`     | Next.js Pages Router app under `apps/web`, with selected styling and Playwright e2e  |
-| API          | `<repo>-api`     | Thin Nest app under `apps/api`, with Jest/Supertest e2e                              |
-| Worker       | `<repo>-worker`  | TypeScript Cloudflare Worker under `apps/worker`                                     |
-| Mobile       | `<repo>-mobile`  | Expo app under `apps/mobile`                                                         |
-| Desktop      | `<repo>-desktop` | Tauri app under `apps/desktop`, registered through `@megamono/nx-cargo`              |
-| Apple native | `<repo>-apple`   | Xcode/Swift app under `apps/apple`, registered through `@megamono/nx-apple`          |
-| Marketing    | `<repo>-site`    | Next.js Pages Router app under `apps/site`, with selected styling and Playwright e2e |
+| Selection    | Default project  | Implementation                                                                                                     |
+| ------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Web app      | `<repo>-web`     | Next.js Pages Router app under `apps/web`, with selected styling and Playwright e2e                                |
+| API          | `<repo>-api`     | Thin Nest app under `apps/api`, with Jest/Supertest e2e                                                            |
+| Worker       | `<repo>-worker`  | TypeScript Cloudflare Worker under `apps/worker`                                                                   |
+| Mobile       | `<repo>-mobile`  | Expo app under `apps/mobile`                                                                                       |
+| Desktop      | `<repo>-desktop` | Tauri app under `apps/desktop`, registered through `@megamono/nx-cargo`                                            |
+| Apple native | `<repo>-apple`   | SwiftUI app under `apps/apple`, registered through `@megamono/nx-apple`; Apple platforms are explicitly selectable |
+| Marketing    | `<repo>-site`    | Next.js Pages Router app under `apps/site`, with selected styling and Playwright e2e                               |
 
 At least one app is required. Selecting Desktop or Apple installs the matching inference plugin. App names and directories have explicit override flags; collisions are detected before any files are written.
 
@@ -129,6 +129,27 @@ New Nest applications explicitly enable ESLint and emit their Jest/Supertest e2e
 Generated servers use stable, non-overlapping high ports derived from the normalized workspace scope. API, site, and web keep their conventional offsets; additional named instances of a type receive deterministic subsequent offsets. Ports are recorded by instance name. This reduces collisions when several generated workspaces run on one machine and prevents an e2e suite from silently connecting to the wrong application. Every e2e command owns its server lifecycle, refuses to reuse an unknown process on that port, and runs as a separate verification step so Nx tears it down before starting the next suite. `PORT` controls both the server and test client, while `BASE_URL` remains available for testing an externally hosted Next application.
 
 The desktop preset emits a minimal Tauri 2 application directly through `@megamono/plugin:app`, avoiding a second host-filesystem scaffold that cannot participate in Nx dry-run or conflict preflight. The JavaScript package, Cargo package, Tauri product, and inferred Nx project are all named `<repo>-desktop`; the application identifier is `com.<repo>.desktop`; `apps/*` is registered in the selected workspace format; and `@megamono/nx-cargo` is added to `nx.json` with `scope:<repo>` and `tauriTargetName:tauri-build`. The distinct target name preserves the `tauri` script without colliding with the cacheable inferred Tauri build. Every JavaScript and Rust dependency is emitted at its exact tested compatibility pin before installation or graph construction.
+
+### Apple platform selection
+
+`create-megamono` accepts `--apple-platforms=ios,ipados,macos,watchos,tvos,visionos`,
+`--apple-target-layout=multiplatform|separate`, and
+`--apple-device-family=universal|iphone|ipad`. `apple:ios` selects an iOS app
+named `ios`; `apple:reader:ios+macos` names a platform set. Explicit global
+platform flags override descriptor hints. Existing `apple` calls retain macOS.
+Interactive creation asks for the Apple platforms and target layout. Dry-run and
+resume retain the selected values and pass them through `@megamono/plugin:app`
+to `@megamono/nx-apple:application`.
+
+One SwiftUI target can share iOS/iPadOS, macOS, tvOS and visionOS; watchOS is a
+separate standalone target. Separate layout creates platform-specific targets
+and schemes sharing sources. iPadOS uses the iOS SDK and iPad device family.
+Generated Xcode settings contain each selected SDK and deployment minimum,
+conditional macOS settings/test-host paths, and only macOS window sizing.
+Inferred execution uses generic simulator builds, an available compatible
+simulator UDID for tests, and Release device archives. Explicit destination
+settings remain authoritative. Extension and embedded companion targets are
+separate follow-up work, not implicit parts of selecting an Apple platform.
 
 ### CLI contract
 

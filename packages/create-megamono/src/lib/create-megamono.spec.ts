@@ -1604,3 +1604,67 @@ describe('executePlan', () => {
     );
   });
 });
+
+describe('Apple application creation', () => {
+  it('expands the iOS descriptor and forwards platform choices into the generator plan', () => {
+    const plan = createPlan(
+      options('/workspace', { apps: ['apple:ios'], packageManager: 'pnpm' }),
+    );
+    expect(plan.options.appInstances).toEqual([
+      {
+        type: 'apple',
+        name: 'ios',
+        directory: 'apps/ios',
+        applePlatforms: ['ios'],
+      },
+    ]);
+    const text = renderPlan(plan);
+    expect(text).toContain('--applePlatforms=ios');
+    expect(text).toContain('--appleTargetLayout=multiplatform');
+    expect(text).toContain('--name=ios');
+    expect(text).not.toContain('--applePlatforms=macos');
+  });
+  it('supports named platform sets, multiple Apple apps and explicit global choices', () => {
+    const plan = createPlan(
+      options('/workspace', {
+        apps: ['apple:reader:ios+macos', 'apple:watch:watchos'],
+        appleTargetLayout: 'separate',
+      }),
+    );
+    expect(renderPlan(plan)).toContain('--applePlatforms=ios,macos');
+    expect(renderPlan(plan)).toContain('--applePlatforms=watchos');
+    expect(renderPlan(plan)).toContain('--appleTargetLayout=separate');
+    const override = createPlan(
+      options('/workspace', {
+        apps: ['apple:reader'],
+        applePlatforms: ['ipados'],
+        appleDeviceFamily: 'ipad',
+      }),
+    );
+    expect(renderPlan(override)).toContain('--applePlatforms=ipados');
+    expect(renderPlan(override)).toContain('--appleDeviceFamily=ipad');
+  });
+  it('preserves the macOS default when no platform choice is supplied', () => {
+    const plan = createPlan(options('/workspace', { apps: ['apple'] }));
+    expect(renderPlan(plan)).toContain('--applePlatforms=macos');
+  });
+  it.each([
+    { apps: ['apple'], applePlatforms: ['android'] },
+    { apps: ['apple'], applePlatforms: [] },
+    { apps: ['apple'], applePlatforms: ['ios', 'ios'] },
+    { apps: ['web'], applePlatforms: ['ios'] },
+    { apps: ['apple'], appleTargetLayout: 'invented' },
+    { apps: ['apple'], applePlatforms: ['macos'], appleDeviceFamily: 'iphone' },
+    {
+      apps: ['apple'],
+      applePlatforms: ['ipados'],
+      appleDeviceFamily: 'universal',
+    },
+    { apps: ['apple:reader:android'] },
+  ])(
+    'rejects invalid Apple configuration before filesystem work: %j',
+    (invalid) => {
+      expect(() => options('/workspace', invalid)).toThrow(CreateMegamonoError);
+    },
+  );
+});

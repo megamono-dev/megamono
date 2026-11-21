@@ -89,27 +89,64 @@ npx create-megamono@next toolkit \
 Package creation does not publish anything. Add `--dry-run` to preview a setup.
 Use `npx create-megamono@next --help` for the full command reference.
 
+## Create an iOS-first Apple workspace
+
+Use the locally published candidate while reviewing platform support:
+
+```sh
+create-megamono indie-int apple:ios \
+  --apple-platforms=ios \
+  --apple-device-family=universal \
+  --package-manager=pnpm \
+  --local-packages=yalc \
+  --database-adapter=none \
+  --interactive=false
+```
+
+This creates `apps/ios`, project `indie-int-ios`, with an iOS SwiftUI application
+and unit tests. Build with `pnpm exec nx run indie-int-ios:build`, test with
+`pnpm exec nx run indie-int-ios:test`, or open its `.xcodeproj` in Xcode.
+Use macOS with Xcode and an installed iOS simulator runtime for native execution.
+For registry publication, omit `--local-packages=yalc` after the candidate is
+available from your selected npm release channel.
+
+`--apple-platforms` accepts `ios,ipados,macos,watchos,tvos,visionos`. iOS defaults
+to iPhone and iPad; `ipados` selects iPad only. The default without a platform
+choice remains macOS. `apple:ios` is shorthand for an app named `ios` targeting
+iOS. `apple:reader:ios+macos` selects a named app with several platforms;
+`apple:phone:ios apple:desktop:macos` creates separate application projects.
+An explicit global `--apple-platforms` selection applies to every Apple app.
+
+`--apple-target-layout=multiplatform` shares supported platforms in one target;
+`separate` creates one native target per platform inside each app's Xcode
+project. watchOS always receives its own standalone target. Interactive creation
+asks for platforms and, for multiple selections, the target layout. `--dry-run`
+prints the actual platform flags passed to each generator.
+
 ## Options
 
-| Option                | Values                                                                                                        |
-| --------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `--apps`              | `web`, `api`, `worker`, `mobile`, `desktop`, `apple`, `android`, `site`, `extension`; optional `:name` suffix |
-| `--packages`          | Comma-separated TypeScript library names under `packages/`                                                    |
-| `--package-scope`     | npm scope for generated libraries                                                                             |
-| `--package-access`    | `restricted` (default), `public`; creation does not publish                                                   |
-| `--database-adapter`  | `none`, `prisma`, `drizzle`                                                                                   |
-| `--database-name`     | Database project name                                                                                         |
-| `--styling`           | `chakra`, `emotion`, `tailwind`, `panda`, `stylex`, `css-modules`, `inline`                                   |
-| `--router`            | `pages` (default), `app`                                                                                      |
-| `--services`          | `postgres`, `redis`, `clickhouse`, `typesense`                                                                |
-| `--service-runner`    | `none`, `springbar`                                                                                           |
-| `--springbar`         | Shortcut for `--service-runner=springbar`                                                                     |
-| `--package-manager`   | `npm`, `pnpm`, `yarn`, `bun`                                                                                  |
-| `--directory`         | Target directory for the new workspace                                                                        |
-| `--interactive=false` | Disable guided prompts                                                                                        |
-| `--dry-run`           | Print the plan without creating a workspace                                                                   |
-| `--resume`            | Continue a failed creation from its staging directory with the recorded options                               |
-| `--help`              | Show usage and options                                                                                        |
+| Option                  | Values                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `--apps`                | `web`, `api`, `worker`, `mobile`, `desktop`, `apple`, `android`, `site`, `extension`; optional `:name` suffix |
+| `--packages`            | Comma-separated TypeScript library names under `packages/`                                                    |
+| `--package-scope`       | npm scope for generated libraries                                                                             |
+| `--package-access`      | `restricted` (default), `public`; creation does not publish                                                   |
+| `--database-adapter`    | `none`, `prisma`, `drizzle`                                                                                   |
+| `--database-name`       | Database project name                                                                                         |
+| `--styling`             | `chakra`, `emotion`, `tailwind`, `panda`, `stylex`, `css-modules`, `inline`                                   |
+| `--apple-platforms`     | `ios`, `ipados`, `macos`, `watchos`, `tvos`, `visionos`; comma-separated                                      |
+| `--apple-target-layout` | `multiplatform` (default), `separate`                                                                         |
+| `--apple-device-family` | `universal`, `iphone`, `ipad`; iOS/iPadOS only                                                                |
+| `--router`              | `pages` (default), `app`                                                                                      |
+| `--services`            | `postgres`, `redis`, `clickhouse`, `typesense`                                                                |
+| `--service-runner`      | `none`, `springbar`                                                                                           |
+| `--springbar`           | Shortcut for `--service-runner=springbar`                                                                     |
+| `--package-manager`     | `npm`, `pnpm`, `yarn`, `bun`                                                                                  |
+| `--directory`           | Target directory for the new workspace                                                                        |
+| `--interactive=false`   | Disable guided prompts                                                                                        |
+| `--dry-run`             | Print the plan without creating a workspace                                                                   |
+| `--resume`              | Continue a failed creation from its staging directory with the recorded options                               |
+| `--help`                | Show usage and options                                                                                        |
 
 Use `--apps=` to create without applications and `--packages=` to skip
 publishable libraries. Pass app descriptors positionally or through `--apps`,

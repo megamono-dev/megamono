@@ -16,7 +16,10 @@
     },
     "contentScriptMatches": {
       "type": "array",
-      "items": { "type": "string", "minLength": 1 },
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
       "minItems": 1,
       "maxItems": 50,
       "description": "Extension-only opt-in page match patterns; omit for a background-only scaffold."
@@ -105,13 +108,33 @@
       "default": false,
       "description": "Trusted create-megamono invocation before workspace-init."
     },
-    "workspaceName": { "type": "string" },
-    "requestedApps": { "type": "string" },
-    "requestedServices": { "type": "string" },
+    "workspaceName": {
+      "type": "string"
+    },
+    "requestedApps": {
+      "type": "string"
+    },
+    "requestedServices": {
+      "type": "string"
+    },
     "serviceRunner": {
       "type": "string",
       "enum": ["none", "springbar"],
       "default": "none"
+    },
+    "applePlatforms": {
+      "type": "string",
+      "description": "Comma-separated platforms for an Apple app: ios, ipados, macos, watchos, tvos, visionos. Defaults to macos."
+    },
+    "appleTargetLayout": {
+      "type": "string",
+      "enum": ["multiplatform", "separate"],
+      "description": "Apple target layout; watchOS always uses its own target."
+    },
+    "appleDeviceFamily": {
+      "type": "string",
+      "enum": ["universal", "iphone", "ipad"],
+      "description": "iOS device family. iPadOS requires ipad."
     }
   },
   "additionalProperties": false

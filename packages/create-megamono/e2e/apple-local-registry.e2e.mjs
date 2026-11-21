@@ -6,6 +6,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const workspaceRoot = resolve(import.meta.dirname, '../../..');
+const selectedPlatform =
+  process.argv.find((arg) => arg.startsWith('--platform='))?.split('=')[1] ??
+  'macos';
+if (!['macos', 'ios'].includes(selectedPlatform))
+  throw new Error('Apple registry fixture supports macos or ios.');
+if (process.platform !== 'darwin')
+  throw new Error('Apple registry qualification requires macOS and Xcode.');
 
 function run(command, args, options = {}) {
   return new Promise((resolvePromise, reject) => {
@@ -201,6 +208,8 @@ try {
       'Acme Tools',
       '--directory=acme-tools',
       '--apps=apple',
+      `--apple-platforms=${selectedPlatform}`,
+      `--package-manager=${selectedPlatform === 'ios' ? 'pnpm' : 'npm'}`,
       '--interactive=false',
       '--verify=build',
     ],
@@ -251,16 +260,58 @@ try {
     await readFile(
       resolve(
         destination,
-        '.nx/apple/acme-tools-apple/Build/Products/Debug/acme-tools-apple.app/Contents/Info.plist',
+        selectedPlatform === 'ios'
+          ? '.nx/apple/acme-tools-apple/Build/Products/Debug-iphonesimulator/acme-tools-apple.app/Info.plist'
+          : '.nx/apple/acme-tools-apple/Build/Products/Debug/acme-tools-apple.app/Contents/Info.plist',
       ),
       'utf8',
     ),
     'create-megamono build verification did not produce the Apple app.',
   );
 
+  assert(
+    project.targets.build.executor === '@megamono/nx-apple:xcode',
+    'Native platform executor was not inferred.',
+  );
+  assert(
+    project.targets.build.options.platform === selectedPlatform,
+    'Native platform inference selected the wrong SDK.',
+  );
+  const archive = await run(
+    selectedPlatform === 'ios' ? 'pnpm' : 'npm',
+    selectedPlatform === 'ios'
+      ? [
+          'exec',
+          'nx',
+          'run',
+          'acme-tools-apple:archive',
+          '--codeSigningAllowed=false',
+          '--output-style=static',
+        ]
+      : [
+          'exec',
+          'nx',
+          '--',
+          'run',
+          'acme-tools-apple:archive',
+          '--codeSigningAllowed=false',
+          '--output-style=static',
+        ],
+    { cwd: destination, env: environment },
+  );
+  assert(
+    archive.stdout.includes('ARCHIVE SUCCEEDED'),
+    'Unsigned archive qualification did not complete.',
+  );
+  await readFile(
+    resolve(
+      destination,
+      '.nx/apple/acme-tools-apple/acme-tools-apple.xcarchive/Info.plist',
+    ),
+  );
   succeeded = true;
   process.stdout.write(
-    'create-megamono Apple local-registry e2e passed: packed CLI staged, verified, and committed a build-ready native app.\n',
+    `create-megamono Apple ${selectedPlatform} local-registry e2e passed: packed CLI staged, verified, and committed a build-ready native app.\n`,
   );
 } finally {
   verdaccio.kill('SIGTERM');

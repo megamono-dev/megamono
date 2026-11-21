@@ -1215,3 +1215,43 @@ describe('app generator', () => {
     },
   );
 });
+
+describe('Apple app platform delegation', () => {
+  it('passes the selected platforms, layout and device family to nx-apple', async () => {
+    const tree = workspace();
+    await appGenerator(tree, {
+      type: 'apple',
+      name: 'reader',
+      scope: 'indie',
+      applePlatforms: 'ios,macos',
+      appleTargetLayout: 'separate',
+      appleDeviceFamily: 'iphone',
+      yes: true,
+      interactive: false,
+      skipInstall: true,
+    });
+    const config = readJson(tree, 'apps/reader/megamono.apple.json');
+    expect(config).toMatchObject({
+      platforms: ['ios', 'macos'],
+      targetLayout: 'separate',
+      deviceFamily: 'iphone',
+      schemes: { ios: 'indie-reader-ios', macos: 'indie-reader-macos' },
+    });
+    expect(
+      tree.read('apps/reader/indie-reader.xcodeproj/project.pbxproj', 'utf8'),
+    ).toContain('SDKROOT = iphoneos;');
+  });
+  it('rejects Apple flags on a non-Apple application before mutation', async () => {
+    const tree = workspace();
+    const before = snapshot(tree);
+    await expect(
+      appGenerator(tree, {
+        type: 'site',
+        applePlatforms: 'ios',
+        yes: true,
+        interactive: false,
+      }),
+    ).rejects.toThrow('Apple options apply only');
+    expect(snapshot(tree)).toBe(before);
+  });
+});

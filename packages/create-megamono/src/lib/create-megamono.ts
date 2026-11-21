@@ -36,6 +36,16 @@ export const APP_IDS = [
   'site',
   'extension',
 ] as const;
+export const APPLE_PLATFORMS = [
+  'ios',
+  'ipados',
+  'macos',
+  'watchos',
+  'tvos',
+  'visionos',
+] as const;
+export type ApplePlatform = (typeof APPLE_PLATFORMS)[number];
+
 export const SERVICE_IDS = [
   'postgres',
   'redis',
@@ -68,6 +78,7 @@ export interface AppInstance {
   type: AppId;
   name: string;
   directory: string;
+  applePlatforms?: ApplePlatform[];
 }
 
 export interface CreateMegamonoInput {
@@ -82,6 +93,9 @@ export interface CreateMegamonoInput {
   databaseName?: string;
   styling?: string;
   router?: string;
+  applePlatforms?: readonly string[];
+  appleTargetLayout?: string;
+  appleDeviceFamily?: string;
   serviceRunner?: string;
   integrations?: readonly string[];
   interactive?: boolean;
@@ -112,6 +126,9 @@ export interface NormalizedCreateOptions {
   databaseName?: string;
   styling: WebStyling;
   router: 'pages' | 'app';
+  applePlatforms?: ApplePlatform[];
+  appleTargetLayout?: 'multiplatform' | 'separate';
+  appleDeviceFamily?: 'universal' | 'iphone' | 'ipad';
   serviceRunner: ServiceRunner;
   integrations: string[];
   install: boolean;
@@ -240,7 +257,12 @@ export function normalizeAppInstances(
     .sort();
   const instances = descriptors.map((descriptor) => {
     const parts = descriptor.split(':');
-    if (parts.length > 2 || !parts[0] || (parts.length === 2 && !parts[1])) {
+    if (
+      parts.length > (parts[0] === 'apple' ? 3 : 2) ||
+      !parts[0] ||
+      (parts.length >= 2 && !parts[1]) ||
+      (parts.length === 3 && !parts[2])
+    ) {
       throw new CreateMegamonoError(
         `Invalid app descriptor "${descriptor}". Use type or type:name.`,
         2,
@@ -263,7 +285,21 @@ export function normalizeAppInstances(
         2,
       );
     }
-    return { type: type as AppId, name, directory: `apps/${name}` };
+    const platformHint =
+      type === 'apple'
+        ? (parts[2]?.split('+') ??
+          ((APPLE_PLATFORMS as readonly string[]).includes(name)
+            ? [name]
+            : undefined))
+        : undefined;
+    return {
+      type: type as AppId,
+      name,
+      directory: `apps/${name}`,
+      ...(platformHint
+        ? { applePlatforms: normalizeCreateApplePlatforms(platformHint) }
+        : {}),
+    };
   });
   const names = new Set<string>();
   for (const instance of instances) {
@@ -276,6 +312,28 @@ export function normalizeAppInstances(
     names.add(instance.name);
   }
   return instances;
+}
+
+function normalizeCreateApplePlatforms(
+  values: readonly string[],
+): ApplePlatform[] {
+  if (
+    !values.length ||
+    values.some(
+      (value) => !(APPLE_PLATFORMS as readonly string[]).includes(value),
+    )
+  )
+    throw new CreateMegamonoError(
+      `Apple platforms must be selected from ${APPLE_PLATFORMS.join(', ')}.`,
+      2,
+    );
+  if (new Set(values).size !== values.length)
+    throw new CreateMegamonoError('Duplicate Apple platform selection.', 2);
+  return (
+    values.includes('ios')
+      ? values.filter((value) => value !== 'ipados')
+      : [...values]
+  ) as ApplePlatform[];
 }
 
 function requireEnum<T extends string>(
@@ -327,7 +385,7 @@ export function normalizeCreateOptions(
     );
   }
 
-  const appInstances = normalizeAppInstances(input.apps);
+  let appInstances = normalizeAppInstances(input.apps);
   if (input.apps === undefined && input.packages === undefined) {
     throw new CreateMegamonoError(
       'Select applications or pass --apps= to explicitly create a workspace without applications.',
@@ -395,6 +453,60 @@ export function normalizeCreateOptions(
   if (apps.includes('apple') && platform !== 'darwin') {
     throw new CreateMegamonoError('The apple app selection requires macOS.', 3);
   }
+  if (
+    !apps.includes('apple') &&
+    [
+      input.applePlatforms,
+      input.appleTargetLayout,
+      input.appleDeviceFamily,
+    ].some((value) => value !== undefined)
+  )
+    throw new CreateMegamonoError(
+      'Apple options require an apple application.',
+      2,
+    );
+  const applePlatforms =
+    input.applePlatforms === undefined
+      ? undefined
+      : normalizeCreateApplePlatforms(input.applePlatforms);
+  const appleTargetLayout =
+    input.appleTargetLayout === undefined
+      ? undefined
+      : requireEnum<'multiplatform' | 'separate'>(
+          'Apple target layout',
+          input.appleTargetLayout,
+          new Set(['multiplatform', 'separate']),
+        );
+  const appleDeviceFamily =
+    input.appleDeviceFamily === undefined
+      ? undefined
+      : requireEnum<'universal' | 'iphone' | 'ipad'>(
+          'Apple device family',
+          input.appleDeviceFamily,
+          new Set(['universal', 'iphone', 'ipad']),
+        );
+  appInstances = appInstances.map((app) => {
+    if (app.type !== 'apple') return app;
+    const platforms = applePlatforms ?? app.applePlatforms ?? ['macos'];
+    if (
+      appleDeviceFamily &&
+      !platforms.some((platform) => platform === 'ios' || platform === 'ipados')
+    )
+      throw new CreateMegamonoError(
+        'Apple device family requires iOS or iPadOS.',
+        2,
+      );
+    if (
+      platforms.includes('ipados') &&
+      appleDeviceFamily &&
+      appleDeviceFamily !== 'ipad'
+    )
+      throw new CreateMegamonoError(
+        'iPadOS requires the ipad device family.',
+        2,
+      );
+    return { ...app, applePlatforms: platforms };
+  });
   const integrations = normalizedList(input.integrations);
   if (integrations.length > 0) {
     throw new CreateMegamonoError(
@@ -417,6 +529,9 @@ export function normalizeCreateOptions(
     stagingDirectory,
     apps,
     appInstances,
+    ...(applePlatforms ? { applePlatforms } : {}),
+    ...(appleTargetLayout ? { appleTargetLayout } : {}),
+    ...(appleDeviceFamily ? { appleDeviceFamily } : {}),
     packages,
     packageScope,
     packageAccess: requireEnum<'public' | 'restricted'>(
@@ -713,6 +828,15 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
           `--workspaceName=${options.name}`,
           ...(app.type === 'web' || app.type === 'site'
             ? [`--styling=${options.styling}`, `--router=${options.router}`]
+            : []),
+          ...(app.type === 'apple'
+            ? [
+                `--applePlatforms=${(app.applePlatforms ?? options.applePlatforms ?? ['macos']).join(',')}`,
+                `--appleTargetLayout=${options.appleTargetLayout ?? 'multiplatform'}`,
+                ...(options.appleDeviceFamily
+                  ? [`--appleDeviceFamily=${options.appleDeviceFamily}`]
+                  : []),
+              ]
             : []),
           `--requestedApps=${options.apps.join(',')}`,
           `--requestedServices=${options.services.join(',')}`,
