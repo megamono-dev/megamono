@@ -56,6 +56,7 @@ export function selectAppleTestDestination(
       const version =
         runtime
           .split(profile.runtime as string)[1]
+          ?.match(/^\d+(?:-\d+){0,2}/)?.[0]
           ?.split('-')
           .map(Number) ?? [];
       const minimum = minimumVersion.split('.').map(Number);

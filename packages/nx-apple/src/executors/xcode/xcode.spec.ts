@@ -50,6 +50,26 @@ describe('platform-aware Xcode destinations', () => {
     );
     expect(selectAppleTestDestination('macos', null)).toBe('platform=macOS');
   });
+  it('compares deployment minimums using the OS version in device-specific runtime identifiers', () => {
+    const devices = {
+      devices: {
+        'com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4': [
+          {
+            udid: iphone,
+            name: 'iPhone Duo',
+            state: 'Shutdown',
+            isAvailable: true,
+          },
+        ],
+      },
+    };
+    expect(selectAppleTestDestination('ios', devices, 'iphone', '27.2')).toBe(
+      `platform=iOS Simulator,id=${iphone}`,
+    );
+    expect(() =>
+      selectAppleTestDestination('ios', devices, 'iphone', '27.2.1'),
+    ).toThrow('No available');
+  });
   it('does not select unavailable, too-old, malformed or wrong-platform simulators', () => {
     expect(() =>
       selectAppleTestDestination('ios', inventory, 'iphone', '18.0'),

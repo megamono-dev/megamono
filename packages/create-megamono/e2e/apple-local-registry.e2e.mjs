@@ -216,8 +216,8 @@ try {
     { cwd: temporaryRoot, env: environment },
   );
   assert(
-    created.stdout.includes('@megamono/nx-apple:application'),
-    'Packed CLI did not execute the Apple generator step.',
+    created.stdout.includes('@megamono/plugin:app'),
+    'Packed CLI did not delegate to the maintained application generator.',
   );
 
   const project = JSON.parse(
