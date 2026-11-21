@@ -123,11 +123,17 @@ the opener plugin on the exact matching npm version, following
 Build and publish every Megamono package to yalc, then run the local CLI from this checkout:
 
 ```bash
+nvm use
 pnpm run yalc:publish
 pnpm exec create-megamono <name> \
   --directory=../<name> \
   --local-packages=yalc
 ```
+
+Activate the repository's Node pin before publishing. pnpm checks the authoring
+engine range before the script starts: Node 26 requires 26.13.1 or newer within
+26.x; 26.13.0 is below that minimum. The publisher reuses the invoking pnpm CLI
+so an older global pnpm cannot replace the selected repository version.
 
 The guided flow selects applications, a named database adapter, web styling for
 the app-owned onboarding billboard, optional local services, and finally whether

@@ -6,6 +6,14 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+// pnpm can activate the packageManager pin without replacing the global PATH
+// executable. Keep the exact invoking CLI when building the publish artifacts.
+const parentCli = process.env.npm_execpath;
+const invokingPnpm =
+  parentCli && /(?:^|[\\/])pnpm(?:\.(?:cjs|mjs|js|exe))?$/i.test(parentCli)
+    ? parentCli
+    : undefined;
+const nodePnpm = invokingPnpm && /\.(?:cjs|mjs|js)$/i.test(invokingPnpm);
 const yalc = process.platform === 'win32' ? 'yalc.cmd' : 'yalc';
 const packages = [
   { project: '@megamono/cli', directory: 'packages/cli' },
@@ -47,7 +55,8 @@ function run(command, args, cwd = root) {
 
 try {
   await run(yalc, ['--version']);
-  await run(pnpm, [
+  await run(nodePnpm ? process.execPath : (invokingPnpm ?? pnpm), [
+    ...(nodePnpm ? [invokingPnpm] : []),
     'exec',
     'nx',
     'run-many',
