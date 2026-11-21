@@ -19,6 +19,8 @@ const styles = {
     backgroundColor: '#000000',
     color: '#ffffff',
     fontFamily: sans,
+    fontWeight: 'normal',
+    lineHeight: '1.5',
     paddingLeft: '9px',
     boxSizing: 'border-box',
   },
@@ -389,4 +391,12 @@ export function billboardCss(): string {
           .join(' ')} }`,
     )
     .join('\n')}\n`;
+}
+
+export function billboardGlobalCss(): string {
+  return `html, body { margin: 0; background: #000000; color: #ffffff; color-scheme: dark; }
+html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+* { box-sizing: border-box; }
+::selection { background: #ffffff; color: #000000; }
+`;
 }

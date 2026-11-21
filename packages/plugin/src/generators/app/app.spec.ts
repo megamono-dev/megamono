@@ -1025,6 +1025,12 @@ describe('app generator', () => {
       expect(source).toMatch(/>\s*01\s*<\//);
       expect(source).toMatch(/>\s*04\s*<\//);
       expect(source).not.toContain('rounded-');
+      if (styling !== 'chakra') {
+        const globalCss = tree.read('apps/web/src/pages/styles.css', 'utf8');
+        expect(globalCss).toMatch(/margin:\s*0\s*;/);
+        expect(globalCss).toContain('color-scheme: dark');
+        if (styling === 'stylex') expect(globalCss).toContain('@stylex;');
+      }
       if (styling === 'chakra') {
         expect(source).toContain('<chakra.main');
         expect(tree.read('packages/theme/src/lib/system.ts', 'utf8')).toContain(

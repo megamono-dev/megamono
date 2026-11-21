@@ -63,6 +63,7 @@ import {
 } from '../../lib/web-styling';
 import {
   billboardCss,
+  billboardGlobalCss,
   billboardSource as styledBillboardSource,
 } from './web-billboard';
 
@@ -701,6 +702,8 @@ test('introduces the workspace and Commune development tools', async ({ page }) 
   await expect(page.locator('main section')).toHaveCount(4);
   await expect(page.getByRole('link', { name: 'Start with the documentation' })).toHaveAttribute('href', 'https://megamono.com/docs');
   await expect(page.getByText('This page belongs to your application. Make it your own.')).toBeVisible();
+  await expect(page.locator('body')).toHaveCSS('margin', '0px');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
   await expect(page.locator('main')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
   await expect(page.locator('main section').first()).toHaveCSS('border-top-style', 'solid');
   await expect(page.locator('main section').first()).toHaveCSS('border-top-width', '1px');
@@ -1130,10 +1133,12 @@ async function createWebApp(
     tree.write(
       `${routeRoot}/styles.css`,
       styling === 'tailwind'
-        ? '@import "tailwindcss";\n'
+        ? `@import "tailwindcss";\n${billboardGlobalCss()}`
         : styling === 'panda'
-          ? '@layer reset, base, tokens, recipes, utilities;\n'
-          : 'html, body { margin: 0; }\n* { box-sizing: border-box; }\n',
+          ? `@layer reset, base, tokens, recipes, utilities;\n${billboardGlobalCss()}`
+          : styling === 'stylex'
+            ? `@stylex;\n${billboardGlobalCss()}`
+            : billboardGlobalCss(),
     );
   }
   if (styling === 'css-modules') {
@@ -1194,7 +1199,6 @@ async function createWebApp(
       `${options.directory}/postcss.config.cjs`,
       `module.exports = { plugins: { '@stylexjs/postcss-plugin': { include: ['${options.directory}/src/**/*.{js,jsx,ts,tsx}'] } } };\n`,
     );
-    tree.write(`${routeRoot}/styles.css`, '@stylex;\n');
   }
   tree.write(
     `${routeRoot}/${appRouter ? 'billboard' : 'index'}.tsx`,
