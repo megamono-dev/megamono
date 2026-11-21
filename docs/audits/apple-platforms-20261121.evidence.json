@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-21T22:28:56.417361+00:00",
+  "status": "locally-qualified-yalc-candidate",
+  "version": "0.1.0-next.2",
+  "implementationCommits": [
+    "b9f5bf6",
+    "909a758",
+    "cca0336",
+    "a86046e",
+    "324344b",
+    "df471e8",
+    "10e4b9c"
+  ],
+  "scope": {
+    "platforms": ["ios", "ipados", "macos", "watchos", "tvos", "visionos"],
+    "layouts": ["multiplatform", "separate"],
+    "watchOS": "Always a separate standalone target; not an embedded iOS companion."
+  },
+  "toolchain": {
+    "node": "24.22.1",
+    "pnpm": "11.28.9",
+    "npmConsumer": "11.21.1",
+    "xcode": "27.2 (27B52)",
+    "sdks": "27.2",
+    "host": "darwin-arm64"
+  },
+  "unitTests": {
+    "cli": 154,
+    "pluginPassed": 1231,
+    "pluginSkipped": 1,
+    "creator": 124,
+    "apple": 56
+  },
+  "sdkCompilation": {
+    "schemaVersion": 1,
+    "runtime": "v24.22.1",
+    "checks": [
+      {
+        "name": "ios",
+        "platform": "ios",
+        "status": "passed"
+      },
+      {
+        "name": "ipados",
+        "platform": "ipados",
+        "status": "passed"
+      },
+      {
+        "name": "macos",
+        "platform": "macos",
+        "status": "passed"
+      },
+      {
+        "name": "watchos",
+        "platform": "watchos",
+        "status": "passed"
+      },
+      {
+        "name": "tvos",
+        "platform": "tvos",
+        "status": "passed"
+      },
+      {
+        "name": "visionos",
+        "platform": "visionos",
+        "status": "passed"
+      },
+      {
+        "name": "shared-ios",
+        "platform": "ios",
+        "status": "passed"
+      },
+      {
+        "name": "shared-macos",
+        "platform": "macos",
+        "status": "passed"
+      },
+      {
+        "name": "separate-ios",
+        "platform": "ios",
+        "status": "passed"
+      },
+      {
+        "name": "separate-macos",
+        "platform": "macos",
+        "status": "passed"
+      }
+    ],
+    "status": "passed",
+    "limitation": "Unsigned SDK builds and test-bundle compilation; no physical-device, signing, App Store, extension or companion qualification."
+  },
+  "consumerChecks": [
+    {
+      "platform": "ios",
+      "packageManager": "pnpm",
+      "target": "create-megamono:e2e-apple-ios-local-registry",
+      "status": "passed",
+      "checks": [
+        "packed CLI",
+        "fresh workspace",
+        "governance and docs validation",
+        "native build",
+        "simulator test execution",
+        "atomic creation commit",
+        "unsigned archive"
+      ],
+      "log": "final-consumers-2.log",
+      "sha256": "474db5d4fd5bce3e7a91ab85eaa6f8ef029625b035d5466ad504ece897691c76",
+      "note": "The same command subsequently failed only its macOS lane on an older bundled npm. The iOS lane passed. This preceded the npm-launcher environment isolation fix."
+    },
+    {
+      "platform": "macos",
+      "packageManager": "npm",
+      "target": "create-megamono:e2e-apple-local-registry",
+      "status": "passed",
+      "checks": [
+        "packed CLI",
+        "fresh workspace",
+        "governance and docs validation",
+        "native build",
+        "test execution",
+        "atomic creation commit",
+        "unsigned archive"
+      ],
+      "log": "final-macos-consumer-3.log",
+      "sha256": "ca22a4137eb66711b476a00455e4c45bf1e4186de3fb98b4389e22f7b16b7190",
+      "note": "Includes the npm-launcher environment isolation fix; Node/npm toolchain was isolated without changing global installations."
+    }
+  ],
+  "additionalChecks": {
+    "creatorBuildLintTypecheck": "passed",
+    "appleBuildLintTypecheck": "passed",
+    "relatedBuildLintTypecheck": "passed",
+    "releasePolicyPackages": 10,
+    "releaseToolTests": 57,
+    "packedExportsPackages": 10
+  },
+  "limits": [
+    "Local qualification; hosted CI and public npm publication were not performed.",
+    "SDK matrix compiles unit-test bundles; runtime native tests were executed only for iOS and macOS consumers.",
+    "No physical-device, signed distribution, App Store, widget, share extension, Safari Web Extension, or embedded watch companion qualification."
+  ],
+  "followUps": [
+    "Widget, share extension, Safari Web Extension and embedded watch companion generators."
+  ]
+}

@@ -357,8 +357,14 @@ try {
     else verdaccio.once('exit', resolvePromise);
   });
   if (succeeded) await rm(temporaryRoot, { recursive: true, force: true });
-  else
+  else {
+    await writeFile(
+      resolve(temporaryRoot, 'verdaccio.log'),
+      registryLog,
+      'utf8',
+    );
     process.stderr.write(
       `Retained failed e2e workspace for inspection: ${temporaryRoot}\n`,
     );
+  }
 }
