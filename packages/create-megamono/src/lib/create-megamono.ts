@@ -1151,8 +1151,17 @@ export async function preflightPlan(
 
 export const runCommand: CommandRunner = ({ command, args, cwd }) =>
   new Promise((resolvePromise, reject) => {
+    // npm exec exports its package/call selection to children. Those options
+    // belong to the outer launcher and would change nested npm exec commands.
+    // Keep registry, authentication, cache and other package-manager settings.
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) => !/^npm_config_(?:package|call)$/i.test(key),
+      ),
+    );
     const child = spawn(command, [...args], {
       cwd,
+      env,
       stdio: 'inherit',
       shell: false,
     });

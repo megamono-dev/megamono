@@ -15,6 +15,7 @@ import {
   readRecovery,
   renderPlan,
   requiredMegamonoPackages,
+  runCommand,
   type CommandRunner,
 } from './create-megamono.js';
 
@@ -47,6 +48,43 @@ async function writeYalcStore(
     );
   }
 }
+
+describe('runCommand', () => {
+  it('isolates npm exec launcher selection while preserving child configuration', async () => {
+    const root = await fixture();
+    const output = resolve(root, 'environment.json');
+    vi.stubEnv('npm_config_package', 'create-megamono@0.1.0-next.2');
+    vi.stubEnv('NPM_CONFIG_CALL', 'outer-launcher');
+    vi.stubEnv('npm_config_registry', 'https://example.test/registry/');
+    vi.stubEnv('MEGAMONO_ENV_PROBE', 'retained');
+    try {
+      await runCommand({
+        command: process.execPath,
+        args: [
+          '-e',
+          `require('node:fs').writeFileSync(process.argv[1], JSON.stringify({
+            package: process.env.npm_config_package,
+            call: process.env.NPM_CONFIG_CALL,
+            registry: process.env.npm_config_registry,
+            probe: process.env.MEGAMONO_ENV_PROBE,
+          }))`,
+          output,
+        ],
+        cwd: root,
+      });
+      expect(JSON.parse(await readFile(output, 'utf8'))).toEqual({
+        registry: 'https://example.test/registry/',
+        probe: 'retained',
+      });
+      expect(process.env.npm_config_package).toBe(
+        'create-megamono@0.1.0-next.2',
+      );
+      expect(process.env.NPM_CONFIG_CALL).toBe('outer-launcher');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
 
 describe('normalizeCreateOptions', () => {
   it('plans packages-only generation before release discovery and verifies explicit project IDs', () => {
