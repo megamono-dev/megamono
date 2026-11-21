@@ -661,78 +661,33 @@ function themeSystemSource(): string {
 
 const config = defineConfig({
   globalCss: {
-    html: { bg: '{colors.gray.950}', colorPalette: 'yellow' },
-    body: { bg: '{colors.gray.950}', color: '{colors.gray.50}' },
-    '::selection': { bg: '{colors.yellow.300}', color: '{colors.gray.950}' },
+    html: { bg: '#000000', colorScheme: 'dark' },
+    body: { bg: '#000000', color: '#ffffff', margin: '0' },
+    '::selection': { bg: '#ffffff', color: '#000000' },
   },
   theme: {
+    tokens: {
+      fonts: {
+        body: { value: '"Helvetica Neue", Helvetica, Arial, system-ui, sans-serif' },
+        heading: { value: '"Helvetica Neue", Helvetica, Arial, system-ui, sans-serif' },
+        mono: { value: '"SFMono-Regular", Consolas, "Liberation Mono", monospace' },
+      },
+      colors: {
+        blue: { 500: { value: '#0066ff' } },
+        yellow: { 500: { value: '#ffe600' } },
+        red: { 500: { value: '#ff2a00' } },
+      },
+    },
     semanticTokens: {
       colors: {
-        accent: { value: '{colors.yellow.300}' },
-        panel: { value: '{colors.gray.900}' },
+        accent: { value: '#ffffff' },
+        panel: { value: '#000000' },
       },
     },
   },
 });
 
 export const megamonoSystem = createSystem(defaultConfig, config);
-`;
-}
-
-function chakraBillboardSource(options: NormalizedAppOptions): string {
-  const nx = packageManagerAdapter(options.packageManager).nx;
-  const surfaces = (
-    options.requestedApps.length ? options.requestedApps : [options.type]
-  ).map((type) => APP_LABELS[type]);
-  const services = options.requestedServices.map((service) =>
-    service === 'postgres' ? 'PostgreSQL' : service,
-  );
-  return `import { Badge, Box, Code, Container, Heading, Link, SimpleGrid, Stack, Text } from '@chakra-ui/react';
-import Head from 'next/head';
-
-const commands = ${JSON.stringify([`${nx} show projects`, `${nx} graph`, `${nx} run megamono:check`])};
-const surfaces: string[] = ${JSON.stringify(surfaces)};
-const services: string[] = ${JSON.stringify(services)};
-const tools = [
-  ['Megamono', 'https://megamono.com', 'Explore Megamono'],
-  ['Playstack', 'https://playstack.dev', 'Explore Playstack'],
-  ['Springbar', 'https://springbar.app', 'Explore Springbar'],
-  ['Commune Software', 'https://www.commune.software', 'Visit Commune Software'],
-] as const;
-
-export default function Index() {
-  return (
-    <>
-      <Head><title>${options.workspaceName} · Built with Megamono</title></Head>
-      <Box as="main" minH="100vh" bg="gray.950" color="gray.50">
-        <Container maxW="7xl" py={{ base: '12', md: '20' }}>
-          <Stack gap="12">
-            <Badge alignSelf="flex-start" colorPalette="yellow">Commune development tools</Badge>
-            <Heading as="h1" fontSize={{ base: '4xl', md: '7xl' }}>${options.workspaceName} is ready to build.</Heading>
-            <Text color="gray.300" fontSize="xl">Megamono prepared this workspace so people and agents can build against the same architecture.</Text>
-            <Heading as="h2">Generated surfaces</Heading>
-            <SimpleGrid columns={{ base: 1, md: 2 }} gap="4">
-              {surfaces.map((surface) => <Badge key={surface}>{surface}</Badge>)}
-            </SimpleGrid>
-            <Heading as="h2">Requested services</Heading>
-            <SimpleGrid columns={{ base: 1, md: 2 }} gap="4">
-              {(services.length ? services : ['None requested']).map((service) => <Badge key={service}>{service}</Badge>)}
-            </SimpleGrid>
-            <Heading as="h2">How to use Megamono</Heading>
-            <Text>Keep applications thin composition roots, place reusable behavior in tagged libraries, and capture durable intent in docs.</Text>
-            <Stack>{commands.map((command) => <Code key={command}>{command}</Code>)}</Stack>
-            <Heading as="h2">Keep building with Commune</Heading>
-            <SimpleGrid columns={{ base: 1, md: 2 }} gap="6">
-              {tools.map(([name, href, label]) => (
-                <Stack key={name}><Heading as="h3" size="lg">{name}</Heading><Link href={href} target="_blank" rel="noreferrer">{label}</Link></Stack>
-              ))}
-            </SimpleGrid>
-          </Stack>
-        </Container>
-      </Box>
-    </>
-  );
-}
 `;
 }
 
@@ -743,6 +698,15 @@ test('introduces the workspace and Commune development tools', async ({ page }) 
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: '${options.workspaceName} is ready to build.' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'How to use Megamono' })).toBeVisible();
+  await expect(page.locator('main section')).toHaveCount(4);
+  await expect(page.getByRole('link', { name: 'Start with the documentation' })).toHaveAttribute('href', 'https://megamono.com/docs');
+  await expect(page.getByText('This page belongs to your application. Make it your own.')).toBeVisible();
+  await expect(page.locator('main')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  const stripe = page.locator('main > [aria-hidden="true"]');
+  await expect(stripe).toHaveCSS('position', 'fixed');
+  for (const [index, color] of ['rgb(0, 102, 255)', 'rgb(255, 230, 0)', 'rgb(255, 42, 0)'].entries()) {
+    await expect(stripe.locator('span').nth(index)).toHaveCSS('background-color', color);
+  }
   await expect(page.getByText('${APP_LABELS[options.type]}', { exact: true })).toBeVisible();
   for (const [name, href] of [
     ['Explore Megamono', 'https://megamono.com'],
@@ -750,6 +714,13 @@ test('introduces the workspace and Commune development tools', async ({ page }) 
     ['Explore Springbar', 'https://springbar.app'],
     ['Visit Commune Software', 'https://www.commune.software'],
   ] as const) await expect(page.getByRole('link', { name })).toHaveAttribute('href', href);
+});
+
+test('keeps the onboarding layout within a narrow mobile viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 `;
 }
@@ -1226,26 +1197,24 @@ async function createWebApp(
   tree.write(
     `${routeRoot}/${appRouter ? 'billboard' : 'index'}.tsx`,
     webRouterSource(
-      styling === 'chakra'
-        ? chakraBillboardSource(options)
-        : styledBillboardSource(
-            {
-              workspaceName: options.workspaceName,
-              surfaces: (options.requestedApps.length
-                ? options.requestedApps
-                : [options.type]
-              ).map((type) => APP_LABELS[type]),
-              services: options.requestedServices.map((service) =>
-                service === 'postgres' ? 'PostgreSQL' : service,
-              ),
-              commands: [
-                `${packageManagerAdapter(options.packageManager).nx} show projects`,
-                `${packageManagerAdapter(options.packageManager).nx} graph`,
-                `${packageManagerAdapter(options.packageManager).nx} run megamono:check`,
-              ],
-            },
-            styling,
+      styledBillboardSource(
+        {
+          workspaceName: options.workspaceName,
+          surfaces: (options.requestedApps.length
+            ? options.requestedApps
+            : [options.type]
+          ).map((type) => APP_LABELS[type]),
+          services: options.requestedServices.map((service) =>
+            service === 'postgres' ? 'PostgreSQL' : service,
           ),
+          commands: [
+            `${packageManagerAdapter(options.packageManager).nx} show projects`,
+            `${packageManagerAdapter(options.packageManager).nx} graph`,
+            `${packageManagerAdapter(options.packageManager).nx} run megamono:check`,
+          ],
+        },
+        styling,
+      ),
       appRouter,
     ),
   );

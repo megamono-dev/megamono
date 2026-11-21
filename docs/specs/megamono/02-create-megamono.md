@@ -113,6 +113,15 @@ Every billboard template becomes application-owned immediately. A repository may
 
 The Nx placeholder page is replaced by a repository-owned onboarding billboard. It names the generated workspace and requested surfaces, explains the Megamono workflow (apps as composition roots, feature libraries, tags and boundaries, docs as intent, generators for structure, and `megamono:check` before commit), links to the emitted documentation entry points, and introduces Commune's Megamono, Playstack, and Springbar development tools. It performs no telemetry or runtime calls, does not require a private Playstack package, uses no secret or machine-specific value, and is deliberately easy to replace. The generated Playwright test verifies its heading, onboarding guidance, and outbound tool links rather than Nx placeholder copy.
 
+All seven styling renderers share the Commune editorial design: a black canvas,
+white headings, gray supporting copy, Helvetica-compatible system fonts, a
+blue/yellow/red edge stripe, numbered sections, and generous responsive spacing.
+Surfaces, services, commands, and tool links use open rows rather than rounded
+cards or yellow badges. The stripe and section ordinals are decorative; document
+headings and keyboard-accessible links carry the page structure. No remote font
+or image asset is needed. The starter is application-owned and does not restyle
+pages in an existing workspace when the Megamono package is upgraded.
+
 The billboard and selected styling starter, Nest feature library, project tags, ports, linting, and test setup are assets and operations of `@megamono/plugin:app`; `create-megamono` only selects the maintained inputs. Creating a workspace with an app and adding the same app type to an initialized empty workspace must produce equivalent project contracts after normalization of workspace name and path.
 
 New Nest applications explicitly enable ESLint and emit their Jest/Supertest e2e project. Greenfield lint violations are errors. Existing-workspace adoption and conversion retain their separate warning-first migration contract.

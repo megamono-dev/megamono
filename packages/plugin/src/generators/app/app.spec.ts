@@ -986,7 +986,7 @@ describe('app generator', () => {
     [
       'tailwind',
       'tailwindcss',
-      'tracking-[-.055em]',
+      '[letter-spacing:-0.055em]',
       'apps/web/postcss.config.cjs',
     ],
     [
@@ -1018,6 +1018,19 @@ describe('app generator', () => {
       const source = tree.read('apps/web/src/pages/index.tsx', 'utf8') ?? '';
       if (dependency) expect(manifest).toContain(`"${dependency}"`);
       expect(source).toContain(sourceMarker);
+      expect(source).toContain('Start with the documentation');
+      expect(source).toContain(
+        'This page belongs to your application. Make it your own.',
+      );
+      expect(source).toMatch(/>\s*01\s*<\//);
+      expect(source).toMatch(/>\s*04\s*<\//);
+      expect(source).not.toContain('rounded-');
+      if (styling === 'chakra') {
+        expect(source).toContain('<chakra.main');
+        expect(tree.read('packages/theme/src/lib/system.ts', 'utf8')).toContain(
+          'Helvetica Neue',
+        );
+      }
       if (configPath) expect(tree.exists(configPath)).toBe(true);
       expect(
         JSON.parse(tree.read('megamono.json', 'utf8') ?? '{}').scaffolding.web
