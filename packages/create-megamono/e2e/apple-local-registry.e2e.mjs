@@ -92,6 +92,20 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+const compatibility = JSON.parse(
+  await readFile(
+    resolve(workspaceRoot, 'packages/create-megamono/compatibility.json'),
+    'utf8',
+  ),
+);
+if (selectedPlatform === 'macos') {
+  const activeNpm = (await run('npm', ['--version'])).stdout.trim();
+  assert(
+    activeNpm === compatibility.packageManagers.npm,
+    `The npm consumer fixture requires npm ${compatibility.packageManagers.npm}, received ${activeNpm}. Use an isolated npm exec --package=npm@${compatibility.packageManagers.npm} environment.`,
+  );
+}
+
 const temporaryRoot = await mkdtemp(
   join(tmpdir(), 'megamono-create-apple-registry-e2e-'),
 );
@@ -176,12 +190,34 @@ try {
     npm_config_userconfig: npmConfig,
   };
 
+  // Dependency builds can restore cached build-info; stamp the complete
+  // candidate after those builds and verify the identities we publish locally.
+  await run(process.execPath, ['tools/write-build-info.mjs']);
+  const revision = (await run('git', ['rev-parse', 'HEAD'])).stdout.trim();
   for (const packagePath of [
     './packages/plugin',
     './packages/nx-apple',
     './packages/cli',
     './packages/create-megamono',
   ]) {
+    const manifest = JSON.parse(
+      await readFile(
+        resolve(workspaceRoot, packagePath, 'package.json'),
+        'utf8',
+      ),
+    );
+    const identity = JSON.parse(
+      await readFile(
+        resolve(workspaceRoot, packagePath, 'dist/build-info.json'),
+        'utf8',
+      ),
+    );
+    assert(
+      identity.version === manifest.version &&
+        identity.package === manifest.name &&
+        identity.revision === revision,
+      `Candidate identity mismatch for ${manifest.name}.`,
+    );
     await run(
       'npm',
       [

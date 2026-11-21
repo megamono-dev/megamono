@@ -251,6 +251,10 @@ test execution, physical-device testing, signing or App Store readiness. The
 bootstrap repository additionally provides `create-megamono:e2e-apple-local-registry`
 for the macOS creation path and `create-megamono:e2e-apple-ios-local-registry`
 for a fresh pnpm iOS workspace with build/test and unsigned archive verification.
+The npm fixture requires the npm version recorded in the compatibility registry;
+use an isolated `npm exec --package=npm@<pin>` environment if your Node install
+bundles an older npm. Run the two registry fixtures sequentially, since they
+stamp the shared candidate build identities before local publication.
 
 ### Portfolio validation
 
