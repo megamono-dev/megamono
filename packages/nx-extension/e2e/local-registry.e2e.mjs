@@ -7,6 +7,10 @@ import { join, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
 const releaseVersion = await packageVersion('@megamono/nx-extension');
+const mixedWorkspace = process.argv.includes('--mixed');
+const packageTarball = process.argv
+  .find((argument) => argument.startsWith('--package-tarball='))
+  ?.slice('--package-tarball='.length);
 
 const workspaceRoot = resolve(import.meta.dirname, '../../..');
 const compatibility = JSON.parse(
@@ -196,11 +200,15 @@ try {
     npm_config_cache: npmCache,
     npm_config_userconfig: npmConfig,
   };
+  const npmVersion = await run('npm', ['--version'], { env: environment });
+  process.stdout.write(
+    `Extension fixture: npm ${npmVersion.stdout.trim()}, Node ${process.versions.node}, ${mixedWorkspace ? 'Next/Nest/Chakra workspace' : 'minimal workspace'}.\n`,
+  );
   await run(
     'npm',
     [
       'publish',
-      './packages/nx-extension',
+      packageTarball ?? './packages/nx-extension',
       '--registry',
       registry,
       '--access',
@@ -217,12 +225,31 @@ try {
         name: '@fixture/workspace',
         version: '0.0.0',
         private: true,
-        workspaces: ['apps/*'],
+        workspaces: ['apps/*', 'packages/*'],
+        ...(mixedWorkspace && {
+          dependencies: {
+            '@nestjs/common': '^11.0.0',
+            '@nestjs/core': '^11.0.0',
+            '@nestjs/platform-express': '^11.0.0',
+            next: compatibility.scaffoldPackages.next,
+            react: compatibility.scaffoldPackages.react,
+            'react-dom': compatibility.scaffoldPackages['react-dom'],
+            'reflect-metadata': '0.2.2',
+            rxjs: '7.8.2',
+          },
+        }),
         devDependencies: {
           '@megamono/nx-extension': releaseVersion,
           '@nx/devkit': compatibility.scaffoldPackages['create-nx-workspace'],
           nx: compatibility.scaffoldPackages['create-nx-workspace'],
           typescript: fixtureTypeScript,
+          ...(mixedWorkspace && {
+            '@nx/next': compatibility.scaffoldPackages['@nx/next'],
+            '@nx/nest': compatibility.scaffoldPackages['@nx/nest'],
+            '@nx/webpack': compatibility.scaffoldPackages.nx,
+            '@nestjs/schematics': '^11.0.0',
+            '@types/node': '24.19.2',
+          }),
         },
       },
       null,
@@ -230,6 +257,41 @@ try {
     )}\n`,
     'utf8',
   );
+  if (mixedWorkspace) {
+    const manifests = {
+      'apps/site': {
+        name: '@fixture/site',
+        dependencies: {
+          '@chakra-ui/react':
+            compatibility.scaffoldPackages['@chakra-ui/react'],
+          '@emotion/react': compatibility.scaffoldPackages['@emotion/react'],
+          '@fixture/theme': '*',
+        },
+      },
+      'apps/api': { name: '@fixture/api' },
+      'packages/theme': {
+        name: '@fixture/theme',
+        peerDependencies: {
+          '@chakra-ui/react': '^3.37.0',
+          '@emotion/react': '^11.14.0',
+          react: '^19.3.1',
+        },
+        devDependencies: {
+          '@chakra-ui/react':
+            compatibility.scaffoldPackages['@chakra-ui/react'],
+          '@emotion/react': compatibility.scaffoldPackages['@emotion/react'],
+          react: compatibility.scaffoldPackages.react,
+        },
+      },
+    };
+    for (const [directory, manifest] of Object.entries(manifests)) {
+      await mkdir(resolve(fixtureRoot, directory), { recursive: true });
+      await writeFile(
+        resolve(fixtureRoot, directory, 'package.json'),
+        `${JSON.stringify({ ...manifest, version: '0.0.0', private: true }, null, 2)}\n`,
+      );
+    }
+  }
   await writeFile(
     resolve(fixtureRoot, 'nx.json'),
     `${JSON.stringify({ plugins: ['@megamono/nx-extension'] }, null, 2)}\n`,
@@ -238,7 +300,9 @@ try {
   await run('npm', ['install', '--audit=false', '--fund=false'], {
     cwd: fixtureRoot,
     env: environment,
+    timeoutMs: 300_000,
   });
+  process.stdout.write('Extension fixture: initial workspace installed.\n');
   await run(
     'npm',
     [
@@ -257,6 +321,25 @@ try {
     ],
     { cwd: fixtureRoot, env: environment },
   );
+  process.stdout.write(
+    'Extension fixture: generator and peer checks passed.\n',
+  );
+  if (mixedWorkspace) {
+    await run('npm', ['ls', 'yaml', 'vite', '--all'], {
+      cwd: fixtureRoot,
+      env: environment,
+    });
+    const rootManifest = JSON.parse(
+      await readFile(resolve(fixtureRoot, 'package.json'), 'utf8'),
+    );
+    assert(
+      rootManifest.dependencies.next === compatibility.scaffoldPackages.next &&
+        rootManifest.dependencies['@nestjs/core'] === '^11.0.0' &&
+        !rootManifest.devDependencies.yaml &&
+        !rootManifest.overrides,
+      'Extension generation must preserve the root application and resolution policy.',
+    );
+  }
 
   const show = await run(
     'npm',
@@ -305,6 +388,12 @@ try {
       generatedManifest.devDependencies.esbuild === '0.28.2',
     'Qualified app-local peers were not declared.',
   );
+  if (!packageTarball) {
+    assert(
+      generatedManifest.devDependencies.yaml === '2.9.1',
+      'The extension must declare the YAML 2 peer required by Vite.',
+    );
+  }
   const installedPlugin = JSON.parse(
     await readFile(
       resolve(fixtureRoot, 'node_modules/@megamono/nx-extension/package.json'),
@@ -496,7 +585,7 @@ try {
   );
   succeeded = true;
   process.stdout.write(
-    `nx-extension local-registry e2e passed (TypeScript ${fixtureTypeScript}): published generator, peer verification, serial builds/packages, production JSX, WXT Vitest, separate test types, disabled shared-code auto-imports, typechecking after .wxt deletion, least privilege, display name, and Safari boundary verified.\n`,
+    `nx-extension local-registry e2e passed (TypeScript ${fixtureTypeScript}, ${mixedWorkspace ? 'Next/Nest/Chakra npm workspace' : 'minimal npm workspace'}): published generator, peer verification, serial builds/packages, production JSX, WXT Vitest, separate test types, disabled shared-code auto-imports, typechecking after .wxt deletion, least privilege, display name, and Safari boundary verified.\n`,
   );
 } finally {
   verdaccio.kill('SIGTERM');

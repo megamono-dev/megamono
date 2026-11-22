@@ -9,6 +9,10 @@ export const EXTENSION_TOOLCHAIN = {
   vite: '8.2.2',
   esbuild: '0.28.2',
   vitest: '4.1.11',
+  // Vite's optional YAML peer can otherwise resolve an incompatible hoisted
+  // YAML 1 from Next/Nest tooling in npm workspaces. Own this config dependency
+  // at the extension, without overriding older consumers elsewhere.
+  yaml: '2.9.1',
 } as const;
 
 export function extensionTypeScript(tree: Tree): string {
@@ -61,7 +65,38 @@ function installed(
 export function verifyExtensionToolchain(root: string): void {
   const app = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const issues: string[] = [];
-  for (const name of ['wxt', 'vite', 'esbuild', 'vitest', 'typescript']) {
+  const checked = new Set<string>();
+  const checkPeers = (item: NonNullable<ReturnType<typeof installed>>) => {
+    if (checked.has(item.root)) return;
+    checked.add(item.root);
+    const { manifest } = item;
+    if (
+      manifest.engines?.node &&
+      !satisfies(process.versions.node, manifest.engines.node)
+    )
+      issues.push(
+        `${manifest.name}: Node ${process.versions.node} does not satisfy ${manifest.engines.node}`,
+      );
+    for (const [peer, range] of Object.entries(
+      manifest.peerDependencies ?? {},
+    )) {
+      const dependency = installed(item.root, peer);
+      if (!dependency && manifest.peerDependenciesMeta?.[peer]?.optional)
+        continue;
+      if (
+        !dependency ||
+        !validRange(range) ||
+        !satisfies(dependency.manifest.version, range)
+      )
+        issues.push(`${manifest.name}: peer ${peer} must satisfy ${range}`);
+      // npm may hoist WXT/Vitest alongside a different compatible Vite. Follow
+      // that actual compiler/bundler context, including its own peer and Node
+      // requirements, rather than demanding identity with the app declaration.
+      if (dependency && ['vite', 'esbuild', 'typescript'].includes(peer))
+        checkPeers(dependency);
+    }
+  };
+  for (const name of [...Object.keys(EXTENSION_TOOLCHAIN), 'typescript']) {
     const item = installed(root, name);
     const selected = app.devDependencies?.[name];
     if (
@@ -75,36 +110,7 @@ export function verifyExtensionToolchain(root: string): void {
       );
       continue;
     }
-    const { manifest } = item;
-    if (
-      manifest.engines?.node &&
-      !satisfies(process.versions.node, manifest.engines.node)
-    )
-      issues.push(
-        `${name}: Node ${process.versions.node} does not satisfy ${manifest.engines.node}`,
-      );
-    for (const [peer, range] of Object.entries(
-      manifest.peerDependencies ?? {},
-    )) {
-      const dependency = installed(item.root, peer);
-      if (!dependency && manifest.peerDependenciesMeta?.[peer]?.optional)
-        continue;
-      if (
-        !dependency ||
-        !validRange(range) ||
-        !satisfies(dependency.manifest.version, range)
-      )
-        issues.push(`${name}: peer ${peer} must satisfy ${range}`);
-      // Ensure the build and test tools use the explicitly reviewed app-local
-      // compiler/bundler rather than a different compatible peer instance.
-      if (dependency && ['vite', 'esbuild', 'typescript'].includes(peer)) {
-        const direct = installed(root, peer);
-        if (direct && dependency.manifest.version !== direct.manifest.version)
-          issues.push(
-            `${name}: peer ${peer} differs from the selected app-local version`,
-          );
-      }
-    }
+    checkPeers(item);
   }
   if (issues.length)
     throw new Error(

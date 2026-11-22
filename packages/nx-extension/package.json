@@ -80,6 +80,17 @@
           "command": "node packages/nx-extension/e2e/local-registry.e2e.mjs",
           "cwd": "."
         }
+      },
+      "e2e-mixed-npm": {
+        "executor": "nx:run-commands",
+        "cache": false,
+        "dependsOn": [
+          "build"
+        ],
+        "options": {
+          "command": "node packages/nx-extension/e2e/local-registry.e2e.mjs --mixed",
+          "cwd": "."
+        }
       }
     },
     "tags": [

@@ -64,11 +64,26 @@ describe('extension toolchain selection and verification', () => {
     json(join(root, 'node_modules/vite/package.json'), {
       name: 'vite',
       version: EXTENSION_TOOLCHAIN.vite,
-      peerDependencies: { esbuild: '^0.27.0 || ^0.28.0', optional: '^1.0.0' },
+      peerDependencies: {
+        esbuild: '^0.27.0 || ^0.28.0',
+        yaml: '^2.4.2',
+        optional: '^1.0.0',
+      },
       peerDependenciesMeta: {
         esbuild: { optional: true },
+        yaml: { optional: true },
         optional: { optional: true },
       },
+    });
+    expect(() => verifyExtensionToolchain(root)).not.toThrow();
+    json(join(root, 'node_modules/yaml/package.json'), {
+      name: 'yaml',
+      version: '1.10.3',
+    });
+    expect(() => verifyExtensionToolchain(root)).toThrow('peer yaml');
+    json(join(root, 'node_modules/yaml/package.json'), {
+      name: 'yaml',
+      version: EXTENSION_TOOLCHAIN.yaml,
     });
     expect(() => verifyExtensionToolchain(root)).not.toThrow();
     json(join(root, 'node_modules/esbuild/package.json'), {
@@ -92,8 +107,26 @@ describe('extension toolchain selection and verification', () => {
     });
     rmSync(join(root, 'node_modules/wxt'), { recursive: true });
     symlinkSync(physical, join(root, 'node_modules/wxt'), 'dir');
+    expect(() => verifyExtensionToolchain(root)).not.toThrow();
+    json(join(physical, '../vite/package.json'), {
+      name: 'vite',
+      version: '7.0.0',
+    });
+    expect(() => verifyExtensionToolchain(root)).toThrow('peer vite');
+    json(join(physical, '../vite/package.json'), {
+      name: 'vite',
+      version: '8.1.4',
+      engines: { node: '>=99' },
+      peerDependencies: { yaml: '^2.4.2' },
+      peerDependenciesMeta: { yaml: { optional: true } },
+    });
+    json(join(physical, '../yaml/package.json'), {
+      name: 'yaml',
+      version: '1.10.3',
+    });
+    expect(() => verifyExtensionToolchain(root)).toThrow('peer yaml');
     expect(() => verifyExtensionToolchain(root)).toThrow(
-      'differs from the selected app-local version',
+      'does not satisfy >=99',
     );
   });
 });

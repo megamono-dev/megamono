@@ -220,13 +220,22 @@ unbounded or catalog/workspace alias declarations require explicit review rather
 than silently widening the repository toolchain. Existing app toolchains are not
 rewritten on rerun.
 
-The scaffold pins WXT `0.21.4`, Vite `8.2.2`, esbuild `0.28.2`, and Vitest `4.1.11`
+The scaffold pins WXT `0.21.4`, Vite `8.2.2`, esbuild `0.28.2`, Vitest `4.1.11`, and YAML `2.9.1`
 at the extension package. Root bundler dependencies remain untouched. Generation
 requires Node 22.12+ (22.x), 24.x, or 26.x, matching the combined toolchain requirements.
 After installation the generator checks the selected packages' versions, Node
 engines, required peers and present optional peers in their actual resolution
 contexts. This catches pnpm virtual-store mismatches as well as root hoisting;
 it does not certify every dependency in the workspace.
+Compatible compiler/bundler peers may have different versions from the direct
+app declarations. Their own Node and peer requirements are still checked in
+the actual installed context; version inequality alone is not a conflict.
+
+YAML is declared explicitly because npm can otherwise resolve Vite's optional
+YAML peer to an incompatible YAML 1 installation from other workspace tooling.
+Existing extensions can add `yaml@2.9.1` to their own development dependencies,
+reinstall with their established package manager, and rerun the check below.
+Older YAML consumers elsewhere in the workspace keep their own supported version.
 
 Both the main CLI and the leaf generator support `--skipInstall`. That also defers
 peer verification. Use the workspace's established install/store settings, then

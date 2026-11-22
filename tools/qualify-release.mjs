@@ -38,6 +38,7 @@ for (const target of [
   'nx-cargo:e2e-local-registry',
   'nx-cloudflare:e2e-local-registry',
   'nx-extension:e2e-local-registry',
+  'nx-extension:e2e-mixed-npm',
   '@megamono/cli:e2e-local-packages',
   '@megamono/cli:e2e-ephemeral-survey',
   '@megamono/plugin:e2e-collections-local-registry',
