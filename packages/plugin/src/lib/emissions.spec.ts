@@ -7,7 +7,7 @@ import {
   getPlaystackEmission,
 } from './emissions';
 
-const packageRoot = resolve(import.meta.dirname, '../..');
+const packageRoot = resolve(__dirname, '../..');
 
 function sourceFiles(root: string): string[] {
   return readdirSync(root)

@@ -20,7 +20,7 @@ interface CollectionRegistry {
 
 function readJson(path: string): unknown {
   return JSON.parse(
-    readFileSync(join(resolve(import.meta.dirname, '../..'), path), 'utf8'),
+    readFileSync(join(resolve(__dirname, '../..'), path), 'utf8'),
   );
 }
 
