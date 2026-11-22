@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-22T01:06:27.605396+00:00",
+  "scope": "Indie generator and local setup feedback",
+  "version": "0.1.0-next.2",
+  "implementationCommits": {
+    "appleDerivedDataIgnore": "d003d34",
+    "springbarExecutableDiscovery": "ddc7bba",
+    "npmExtensionPeerResolution": "b4726be",
+    "consumerOwnedChakraSystem": "d03dbec",
+    "nextSecurityPatch": "a0aabb7"
+  },
+  "findings": {
+    "npmExtension": {
+      "reproduced": true,
+      "baseline": "Unchanged packed extension generator fails after installation in a mixed Next/Nest/Chakra npm workspace: WXT and Vitest resolve a compatible Vite 8.3.8 while the app directly declares Vite 8.2.2; the checker incorrectly requires equal versions.",
+      "fix": "Keep direct declarations checked; validate actual compiler/bundler peer contexts recursively, including Node engines and required/present optional peers. Declare YAML 2.9.1 at the extension to prevent optional YAML peer conflicts without root overrides.",
+      "regressions": "Compatible different Vite accepted; incompatible Vite, incompatible resolved YAML and incompatible resolved Node engines rejected."
+    },
+    "appleIgnore": {
+      "fix": "Direct native app generation and core workspace initialization ignore .nx/apple/ while preserving existing ignore rules."
+    },
+    "springbar": {
+      "fix": "Discover executable helpers in standard macOS app bundles or PATH, or honor an explicit SPRINGBAR_MCP_PATH; missing helpers report deferred setup with retry guidance.",
+      "externalPrerequisite": "Springbar and its helper must be installed/configured. Connected agent MCP tools do not automatically expose a CLI executable. No live Springbar workspace or services were changed."
+    },
+    "theme": {
+      "reproduced": "Indie already declares React, Chakra and Emotion as peers plus development dependencies. Distinct supports-color optional-peer contexts still produce separate physical Chakra/Emotion installations.",
+      "fix": "Export shared configuration data through theme/config and construct each system using the consuming app runtime; retain the root system export for older consumers.",
+      "migration": "Existing application-owned themes/providers are preserved and require the migration documented in packages/plugin/README.md. No Indie source files were modified."
+    }
+  },
+  "qualification": {
+    "host": "darwin-arm64",
+    "node": "24.22.1",
+    "pnpm": "11.28.9",
+    "unitTests": {
+      "plugin": {
+        "passed": 1238,
+        "skipped": 1
+      },
+      "appFocusedAfterNextPatch": 64,
+      "cli": 157,
+      "creator": 131,
+      "apple": 65,
+      "extension": 32
+    },
+    "staticChecks": "Build, lint and typechecking passed for changed packages; plugin lint retains three pre-existing non-null assertion warnings.",
+    "npmConsumers": {
+      "versions": ["11.20.0", "11.21.1"],
+      "workspace": "Nx 23.2.1, TypeScript 6.0.3, Next.js, NestJS and Chakra",
+      "checks": [
+        "generator installation and peer verification",
+        "npm ls yaml vite --all",
+        "preserved root dependency/override policy",
+        "Chrome and Firefox production builds and packaging",
+        "WXT Vitest and production JSX",
+        "typechecking after removal of .wxt state"
+      ]
+    },
+    "themeConsumer": {
+      "next": "16.4.6",
+      "checks": [
+        "clean generated site and web with intentionally distinct Chakra/Emotion peer contexts",
+        "data-only config does not initialize the theme UI runtime",
+        "SSR provider rendering from both apps",
+        "theme source typechecking with deliberate failure probe",
+        "lint with React Hooks failure probe",
+        "Next production build",
+        "production server from workspace root with injected PORT=0",
+        "development server from app directory with injected PORT=0"
+      ]
+    },
+    "releasePolicy": "Passed for all 10 public packages.",
+    "limits": [
+      "Local consumer qualification; Linux CI has not been run in this session.",
+      "No public npm publication or downstream application migration is claimed."
+    ]
+  },
+  "additionalSecurityFix": {
+    "from": "16.4.3",
+    "to": "16.4.6",
+    "reason": "Generated-site build identified the old Next.js pin as vulnerable. Updated canonical scaffold registries and matching ESLint preset.",
+    "references": [
+      "https://nextjs.org/blog/november-2026-security-release",
+      "https://registry.npmjs.org/next/latest"
+    ],
+    "lockfileVerification": "Manifest, installed Next.js and lockfile agree on 16.4.6. Importer changes are limited to Next.js and its Nx peer context; unrelated package resolution records are unchanged."
+  }
+}
