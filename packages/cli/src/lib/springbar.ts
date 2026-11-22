@@ -1,7 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { existsSync, lstatSync } from 'node:fs';
+import { accessSync, constants, lstatSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
-import { resolve } from 'node:path';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
 
 export interface SpringbarAppIntent {
   app: string;
@@ -237,12 +238,66 @@ export function springbarSetupArguments(
   };
 }
 
-function springbarBinary(): string {
-  const override = process.env['SPRINGBAR_MCP_PATH'];
-  if (override) return override;
-  const bundled =
-    '/Applications/Springbar.app/Contents/Resources/bin/springbar-mcp';
-  return existsSync(bundled) ? bundled : 'springbar-mcp';
+export function resolveSpringbarMcpExecutable(
+  options: {
+    environment?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
+    homeDirectory?: string;
+    applicationsDirectories?: readonly string[];
+  } = {},
+): string {
+  const environment = options.environment ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const executable = (path: string): boolean => {
+    try {
+      if (!statSync(path).isFile()) return false;
+      accessSync(path, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const paths = (environment.PATH ?? environment.Path ?? '')
+    .split(platform === 'win32' ? ';' : delimiter)
+    .filter(Boolean);
+  const findCommand = (name: string): string | undefined => {
+    if (isAbsolute(name) || /[\\/]/.test(name)) {
+      const path = resolve(name);
+      return executable(path) ? path : undefined;
+    }
+    for (const directory of paths) {
+      const path = join(directory, name);
+      if (executable(path)) return path;
+    }
+    return undefined;
+  };
+  const override = environment.SPRINGBAR_MCP_PATH?.trim();
+  if (override) {
+    const selected = findCommand(override);
+    if (selected) return selected;
+    throw new Error(
+      'SPRINGBAR_MCP_PATH does not identify an executable Springbar MCP program. Point it to the bundled springbar-mcp file, not the application directory.',
+    );
+  }
+  if (platform === 'darwin') {
+    for (const directory of options.applicationsDirectories ?? [
+      join(options.homeDirectory ?? homedir(), 'Applications'),
+      '/Applications',
+    ]) {
+      const path = join(
+        directory,
+        'Springbar.app/Contents/Resources/bin/springbar-mcp',
+      );
+      if (executable(path)) return path;
+    }
+  }
+  const selected = findCommand(
+    platform === 'win32' ? 'springbar-mcp.exe' : 'springbar-mcp',
+  );
+  if (selected) return selected;
+  throw new Error(
+    'Springbar setup is deferred because its MCP executable is unavailable. Install Springbar, put springbar-mcp on PATH, or set SPRINGBAR_MCP_PATH to the helper path from Springbar’s MCP configuration. Megamono does not install Springbar; an agent with the connected Springbar tools can use the retry intent.',
+  );
 }
 
 export const configureSpringbarWithMcp: SpringbarConfigurator = async (
@@ -255,12 +310,14 @@ export const configureSpringbarWithMcp: SpringbarConfigurator = async (
         'Existing springbar.toml preserved; manage updates with Springbar.',
     };
   }
-  const child = spawn(springbarBinary(), [], {
-    stdio: ['pipe', 'pipe', 'pipe'],
-    shell: false,
-  });
-  const client = new McpClient(child);
+  let client: McpClient | undefined;
   try {
+    client = new McpClient(
+      spawn(resolveSpringbarMcpExecutable(), [], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        shell: false,
+      }),
+    );
     await client.request('initialize', {
       protocolVersion: '2025-06-18',
       capabilities: {},
@@ -300,7 +357,7 @@ export const configureSpringbarWithMcp: SpringbarConfigurator = async (
       `Springbar handoff was not applied: ${detail}`,
     );
   } finally {
-    client.close();
+    client?.close();
   }
 };
 
@@ -341,7 +398,7 @@ async function connectSpringbar<T>(
   operation: (call: SpringbarToolCaller) => Promise<T>,
 ): Promise<T> {
   const client = new McpClient(
-    spawn(springbarBinary(), [], {
+    spawn(resolveSpringbarMcpExecutable(), [], {
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
     }),

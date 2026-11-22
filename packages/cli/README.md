@@ -368,7 +368,12 @@ provisioning, or health-repair actions are started. Existing-workspace setup doe
 not invent database services, environment values, or service dependencies.
 
 Springbar and its MCP server must already be available. The connector uses the
-bundled macOS `springbar-mcp`, a PATH executable, or `SPRINGBAR_MCP_PATH`. A missing
+bundled macOS `springbar-mcp` in either `/Applications` or `~/Applications`,
+a PATH executable, or an explicit `SPRINGBAR_MCP_PATH`. The override selects an
+executable file, including a helper inside a development build; an invalid
+override is reported without selecting another installation. Megamono does not
+install the Springbar app or its bridge. If only your agent has a connected
+Springbar MCP, use the printed retry intent with those tools. A missing
 server/daemon or setup error exits `3` with retry guidance. If core init already
 succeeded it stays applied; commit/review those changes before retrying
 `megamono add springbar`. After a lost setup response, inspect `springbar.toml`

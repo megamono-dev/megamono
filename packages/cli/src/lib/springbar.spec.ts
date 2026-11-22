@@ -1,6 +1,7 @@
 import {
   chmod,
   mkdtemp,
+  mkdir,
   readFile,
   rm,
   symlink,
@@ -12,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   configureSpringbarWorkspace,
   configureSpringbarWithMcp,
+  resolveSpringbarMcpExecutable,
   type SpringbarConnection,
 } from './springbar.js';
 
@@ -44,6 +46,60 @@ function connection(names = ['api']) {
 }
 
 describe('Springbar optional setup', () => {
+  it('discovers an executable helper in a user-installed app without requiring PATH installation', async () => {
+    const root = await fixture();
+    const helper = join(
+      root,
+      'Applications/Springbar.app/Contents/Resources/bin/springbar-mcp',
+    );
+    await mkdir(join(helper, '..'), { recursive: true });
+    await writeFile(helper, '#!/bin/sh\nexit 0\n');
+    await chmod(helper, 0o755);
+    expect(
+      resolveSpringbarMcpExecutable({
+        environment: {},
+        platform: 'darwin',
+        homeDirectory: root,
+        applicationsDirectories: [join(root, 'Applications')],
+      }),
+    ).toBe(helper);
+  });
+  it('honors an explicit helper and refuses to silently replace an invalid override', async () => {
+    const root = await fixture();
+    const helper = join(root, 'springbar-mcp');
+    await writeFile(helper, '#!/bin/sh\nexit 0\n');
+    await chmod(helper, 0o755);
+    expect(
+      resolveSpringbarMcpExecutable({
+        environment: { SPRINGBAR_MCP_PATH: helper },
+        platform: 'linux',
+      }),
+    ).toBe(helper);
+    expect(() =>
+      resolveSpringbarMcpExecutable({
+        environment: { SPRINGBAR_MCP_PATH: join(root, 'missing'), PATH: root },
+        platform: 'linux',
+      }),
+    ).toThrow('SPRINGBAR_MCP_PATH');
+  });
+  it('requires an executable file and explains missing integration prerequisites', async () => {
+    const root = await fixture();
+    const helper = join(root, 'springbar-mcp');
+    await writeFile(helper, 'not executable');
+    expect(() =>
+      resolveSpringbarMcpExecutable({
+        environment: { PATH: root },
+        platform: 'linux',
+      }),
+    ).toThrow('Springbar setup is deferred');
+    await chmod(helper, 0o755);
+    expect(
+      resolveSpringbarMcpExecutable({
+        environment: { PATH: root },
+        platform: 'linux',
+      }),
+    ).toBe(helper);
+  });
   it('qualifies the real stdio connector without a live daemon or service startup', async () => {
     const workspaceRoot = await fixture();
     const binary = join(workspaceRoot, 'springbar-mcp');

@@ -146,7 +146,7 @@ describe('configureSpringbarWithMcp', () => {
       const intent = createSpringbarIntent(options(['web'], []), {});
       await expect(configureSpringbarWithMcp(intent)).resolves.toMatchObject({
         configured: false,
-        message: expect.stringContaining('ENOENT'),
+        message: expect.stringContaining('SPRINGBAR_MCP_PATH'),
         retry: {
           inspect: { tool: 'inspect_candidates' },
           setup: { tool: 'setup_workspace' },
