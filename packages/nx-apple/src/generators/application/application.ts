@@ -477,6 +477,20 @@ function registerPlugin(tree: Tree, scope: string): void {
   });
 }
 
+function ignoreDerivedData(tree: Tree): void {
+  const current = tree.read('.gitignore', 'utf8') ?? '';
+  if (
+    current
+      .split(/\r?\n/)
+      .some((line) => /^\/?\.nx(?:\/apple)?\/?$/.test(line.trim()))
+  )
+    return;
+  tree.write(
+    '.gitignore',
+    `${current}${current && !current.endsWith('\n') ? '\n' : ''}\n# Xcode derived data from @megamono/nx-apple targets\n.nx/apple/\n`,
+  );
+}
+
 export async function appleApplicationGenerator(
   tree: Tree,
   schema: AppleApplicationGeneratorSchema,
@@ -521,12 +535,14 @@ export async function appleApplicationGenerator(
     if (!filesMatch || !projectMatches)
       throw new Error(`Apple application directory is not empty: ${root}.`);
     registerPlugin(tree, options.scope);
+    ignoreDerivedData(tree);
     return;
   }
   for (const [path, content] of Object.entries(files))
     tree.write(path, content);
   writeJson(tree, `${root}/project.json`, configuration);
   registerPlugin(tree, options.scope);
+  ignoreDerivedData(tree);
   if (!options.skipFormat) await formatFiles(tree);
 }
 export default appleApplicationGenerator;

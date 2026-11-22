@@ -23,6 +23,27 @@ function generatedFiles(tree: Tree): Record<string, string> {
 }
 
 describe('appleApplicationGenerator', () => {
+  it('ignores native derived data once while retaining repository ignore rules', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    const existing = '# Repository rules\nprivate/\n!keep.txt\n';
+    tree.write('.gitignore', existing);
+    await appleApplicationGenerator(tree, options);
+    await appleApplicationGenerator(tree, options);
+    const ignored = tree.read('.gitignore', 'utf8') ?? '';
+    expect(ignored.startsWith(existing)).toBe(true);
+    expect(
+      ignored.split('\n').filter((line) => line === '.nx/apple/'),
+    ).toHaveLength(1);
+    expect(ignored.split('\n')).not.toContain('.nx/');
+  });
+  it('retains an existing broader Nx ignore without duplicating native rules', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    tree.write('.gitignore', '# Existing cache policy\n/.nx/\n');
+    await appleApplicationGenerator(tree, options);
+    expect(tree.read('.gitignore', 'utf8')).toBe(
+      '# Existing cache policy\n/.nx/\n',
+    );
+  });
   it('preserves a native project name independently of the Nx name and app root', async () => {
     const tree = createTreeWithEmptyWorkspace();
     await appleApplicationGenerator(tree, {

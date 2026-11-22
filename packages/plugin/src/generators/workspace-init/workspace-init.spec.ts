@@ -531,6 +531,7 @@ export default [
       '# megamono ignore entries start',
     );
     expect(tree.read('.gitignore', 'utf8')).toContain('.megamono/graph.json');
+    expect(tree.read('.gitignore', 'utf8')).toContain('.nx/apple/');
     expect(tree.read('.gitignore', 'utf8')).toContain('.megamono/health.json');
     expect(tree.read('.prettierignore', 'utf8')).toContain(
       '.megamono/graph.json',

@@ -2459,6 +2459,7 @@ export async function workspaceInitGenerator(
         )
       : false;
   const ignored = [
+    '.nx/apple/',
     ...(modules.has('docs') ? [`${docsContract.output}/`] : []),
     '.megamono/graph.json',
     ...(modules.has('health') ? ['.megamono/health.json'] : []),
