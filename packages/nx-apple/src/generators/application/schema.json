@@ -7,12 +7,16 @@
   "properties": {
     "name": {
       "type": "string",
-      "description": "Nx project, Xcode project, target, and scheme name.",
+      "description": "Nx project name; also the default Xcode project, target, and scheme name.",
       "$default": {
         "$source": "argv",
         "index": 0
       },
       "x-prompt": "What should the Apple project be called?"
+    },
+    "xcodeProjectName": {
+      "type": "string",
+      "description": "Case-preserving native project, target and scheme name, without .xcodeproj. Independent of the Nx name and directory."
     },
     "directory": {
       "type": "string",

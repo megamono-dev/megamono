@@ -641,6 +641,7 @@ describe('Apple creation CLI', () => {
           'indie-apple-options',
           'apple',
           '--apple-platforms=ios,macos',
+          '--apple-project-name=Indie',
           '--apple-target-layout=multiplatform',
           '--apple-device-family=universal',
           '--package-manager=pnpm',
@@ -656,6 +657,7 @@ describe('Apple creation CLI', () => {
       }
       const text = output.mock.calls.map(([value]) => String(value)).join('');
       expect(text).toContain('--applePlatforms=ios,macos');
+      expect(text).toContain('--appleProjectName=Indie');
       expect(text).toContain('--name=apple');
       expect(text).toContain('--appleTargetLayout=multiplatform');
       expect(text).toContain('--appleDeviceFamily=universal');

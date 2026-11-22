@@ -20,6 +20,7 @@ export interface AppGeneratorSchema {
   readonly styling?: import('../../lib/web-styling').WebStyling;
   readonly router?: 'pages' | 'app';
   readonly applePlatforms?: string;
+  readonly appleProjectName?: string;
   readonly appleTargetLayout?: 'multiplatform' | 'separate';
   readonly appleDeviceFamily?: 'universal' | 'iphone' | 'ipad';
   readonly manifestVersion?: 2 | 3;

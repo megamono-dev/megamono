@@ -25,6 +25,7 @@ interface AppTarget {
 }
 interface NormalizedOptions {
   projectName: string;
+  xcodeProjectName: string;
   moduleName: string;
   appTypeName: string;
   directory: string;
@@ -42,6 +43,11 @@ function normalizeOptions(
   const projectName = names(options.name?.trim() ?? '').fileName;
   if (!projectName || !/^[a-z0-9][a-z0-9-]*$/.test(projectName))
     throw new Error('Apple application name must contain letters or numbers.');
+  const xcodeProjectName = options.xcodeProjectName?.trim() ?? projectName;
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(xcodeProjectName))
+    throw new Error(
+      'Xcode project name must contain letters, numbers, spaces, underscores or hyphens, without a path or .xcodeproj extension.',
+    );
   const directory = normalizePath(options.directory?.trim() || 'apps/apple')
     .replace(/^\.\//, '')
     .replace(/\/$/, '');
@@ -51,7 +57,7 @@ function normalizeOptions(
     directory.split('/').some((part) => part === '..' || part === '.')
   )
     throw new Error('Apple application directory must be workspace-relative.');
-  const rawModule = names(projectName).className;
+  const rawModule = names(xcodeProjectName).className;
   const moduleName = /^[A-Za-z_]/.test(rawModule)
     ? rawModule
     : `App${rawModule}`;
@@ -105,7 +111,7 @@ function normalizeOptions(
   const targets: AppTarget[] = groups.map((group) => {
     const suffix = groups.length > 1 ? `-${group[0]}` : '';
     return {
-      name: `${projectName}${suffix}`,
+      name: `${xcodeProjectName}${suffix}`,
       platforms: group,
       bundleIdentifier: `${bundleIdentifier}${groups.length > 1 ? `.${group[0]}` : ''}`,
     };
@@ -124,10 +130,11 @@ function normalizeOptions(
   };
   return {
     projectName,
+    xcodeProjectName,
     moduleName,
     appTypeName: `${moduleName}App`,
     directory,
-    displayName: options.displayName?.trim() || projectName,
+    displayName: options.displayName?.trim() || xcodeProjectName,
     scope,
     tags: [
       ...new Set(
@@ -438,7 +445,7 @@ function renderProject(options: NormalizedOptions): string {
 }
 
 function renderScheme(options: NormalizedOptions, target: AppTarget): string {
-  const container = `container:${options.projectName}.xcodeproj`;
+  const container = `container:${options.xcodeProjectName}.xcodeproj`;
   const ref = (test = false) =>
     `<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${objectId(`${target.name}-${test ? 'tests' : 'app'}-target`)}" BuildableName="${target.name}${test ? 'Tests.xctest' : '.app'}" BlueprintName="${target.name}${test ? 'Tests' : ''}" ReferencedContainer="${container}"></BuildableReference>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -479,11 +486,11 @@ export async function appleApplicationGenerator(
   const options = normalizeOptions(schema);
   const root = options.directory;
   const files: Record<string, string> = {
-    [`${root}/${options.projectName}.xcodeproj/project.pbxproj`]:
+    [`${root}/${options.xcodeProjectName}.xcodeproj/project.pbxproj`]:
       renderProject(options),
     ...Object.fromEntries(
       options.targets.map((target) => [
-        `${root}/${options.projectName}.xcodeproj/xcshareddata/xcschemes/${target.name}.xcscheme`,
+        `${root}/${options.xcodeProjectName}.xcodeproj/xcshareddata/xcschemes/${target.name}.xcscheme`,
         renderScheme(options, target),
       ]),
     ),

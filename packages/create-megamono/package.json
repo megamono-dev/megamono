@@ -140,6 +140,24 @@
           "command": "node packages/create-megamono/e2e/apple-local-registry.e2e.mjs --platform=ios",
           "cwd": "."
         }
+      },
+      "e2e-apple-named-local-registry": {
+        "executor": "nx:run-commands",
+        "cache": false,
+        "dependsOn": [
+          "build",
+          {
+            "projects": [
+              "@megamono/plugin",
+              "nx-apple"
+            ],
+            "target": "build"
+          }
+        ],
+        "options": {
+          "command": "node packages/create-megamono/e2e/apple-local-registry.e2e.mjs --platform=ios --project-name=Indie",
+          "cwd": "."
+        }
       }
     },
     "tags": [

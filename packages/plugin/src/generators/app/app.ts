@@ -147,6 +147,7 @@ interface NormalizedAppOptions {
   readonly styling?: ResolvedWebStyling;
   readonly router?: 'pages' | 'app';
   readonly applePlatforms?: string;
+  readonly appleProjectName?: string;
   readonly appleTargetLayout?: 'multiplatform' | 'separate';
   readonly appleDeviceFamily?: 'universal' | 'iphone' | 'ipad';
   readonly manifestVersion?: 2 | 3;
@@ -444,12 +445,24 @@ async function normalizeOptions(
     );
   if (
     type !== 'apple' &&
-    [raw.applePlatforms, raw.appleTargetLayout, raw.appleDeviceFamily].some(
-      (value) => value !== undefined,
-    )
+    [
+      raw.applePlatforms,
+      raw.appleTargetLayout,
+      raw.appleDeviceFamily,
+      raw.appleProjectName,
+    ].some((value) => value !== undefined)
   )
     throw new AppGeneratorError(
       'Apple options apply only to apple applications.',
+      2,
+      'options',
+    );
+  if (
+    raw.appleProjectName !== undefined &&
+    !/^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(raw.appleProjectName.trim())
+  )
+    throw new AppGeneratorError(
+      'Apple project name must contain letters, numbers, spaces, underscores or hyphens, without a path or .xcodeproj extension.',
       2,
       'options',
     );
@@ -491,6 +504,9 @@ async function normalizeOptions(
     ...(router ? { router } : {}),
     ...(raw.applePlatforms !== undefined
       ? { applePlatforms: raw.applePlatforms }
+      : {}),
+    ...(raw.appleProjectName !== undefined
+      ? { appleProjectName: raw.appleProjectName.trim() }
       : {}),
     ...(raw.appleTargetLayout
       ? { appleTargetLayout: raw.appleTargetLayout }
@@ -1739,7 +1755,10 @@ async function createDelegatedApp(
     return [
       await generator('@megamono/nx-apple', 'appleApplicationGenerator')(tree, {
         ...common,
-        displayName: options.workspaceName,
+        displayName: options.appleProjectName ?? options.workspaceName,
+        ...(options.appleProjectName
+          ? { xcodeProjectName: options.appleProjectName }
+          : {}),
         bundleIdentifier: `com.${options.scope}.${options.name}`,
         ...(options.applePlatforms !== undefined
           ? { platforms: options.applePlatforms }

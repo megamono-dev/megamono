@@ -1217,6 +1217,48 @@ describe('app generator', () => {
 });
 
 describe('Apple app platform delegation', () => {
+  it('keeps the Nx identity and apps/apple while naming the native project Indie', async () => {
+    const tree = workspace();
+    await appGenerator(tree, {
+      type: 'apple',
+      name: 'apple',
+      scope: 'indie-int',
+      applePlatforms: 'ios,macos',
+      appleProjectName: 'Indie',
+      yes: true,
+      interactive: false,
+      skipInstall: true,
+    });
+    expect(tree.exists('apps/apple/Indie.xcodeproj/project.pbxproj')).toBe(
+      true,
+    );
+    expect(readJson(tree, 'apps/apple/project.json').name).toBe(
+      'indie-int-apple',
+    );
+    expect(readJson(tree, 'apps/apple/megamono.apple.json').schemes).toEqual({
+      ios: 'Indie',
+      macos: 'Indie',
+    });
+    expect(tree.read('apps/apple/App/ContentView.swift', 'utf8')).toContain(
+      '"Indie"',
+    );
+  });
+  it.each(['', '../Indie', 'Indie.xcodeproj'])(
+    'rejects an invalid native project name before mutation: %j',
+    async (appleProjectName) => {
+      const tree = workspace();
+      const before = snapshot(tree);
+      await expect(
+        appGenerator(tree, {
+          type: 'apple',
+          appleProjectName,
+          yes: true,
+          interactive: false,
+        }),
+      ).rejects.toThrow('Apple project name');
+      expect(snapshot(tree)).toBe(before);
+    },
+  );
   it('passes the selected platforms, layout and device family to nx-apple', async () => {
     const tree = workspace();
     await appGenerator(tree, {
@@ -1248,6 +1290,7 @@ describe('Apple app platform delegation', () => {
       appGenerator(tree, {
         type: 'site',
         applePlatforms: 'ios',
+        appleProjectName: 'Indie',
         yes: true,
         interactive: false,
       }),

@@ -52,6 +52,7 @@ Options:
   --package-access=<mode> restricted (default) or public; does not publish
   --styling=<choice>       ${WEB_STYLING_OPTIONS.join(', ')}
   --apple-platforms=<ids>  ios, ipados, macos, watchos, tvos, visionos (default macos)
+  --apple-project-name=<name> Native project, targets and schemes, e.g. Indie
   --apple-target-layout=<choice> multiplatform (default) or separate
   --apple-device-family=<choice> universal, iphone, ipad
   Apple descriptors: apple:ios+macos uses apps/apple; apple:name:ios+macos names an app
@@ -497,6 +498,7 @@ export async function main(
         styling: { type: 'string' },
         router: { type: 'string' },
         'apple-platforms': { type: 'string' },
+        'apple-project-name': { type: 'string' },
         'apple-target-layout': { type: 'string' },
         'apple-device-family': { type: 'string' },
         'service-runner': { type: 'string' },
@@ -592,6 +594,7 @@ export async function main(
       styling: parsed.values.styling,
       router: parsed.values.router,
       applePlatforms: commaList(parsed.values['apple-platforms']),
+      appleProjectName: parsed.values['apple-project-name'],
       appleTargetLayout: parsed.values['apple-target-layout'],
       appleDeviceFamily: parsed.values['apple-device-family'],
       serviceRunner: parsed.values.springbar

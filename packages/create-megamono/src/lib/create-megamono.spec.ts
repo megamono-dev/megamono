@@ -1644,6 +1644,23 @@ describe('executePlan', () => {
 });
 
 describe('Apple application creation', () => {
+  it('passes a branded Xcode name without changing the default Nx app identity', () => {
+    const plan = createPlan(
+      options('/workspace', {
+        apps: ['apple'],
+        applePlatforms: ['ios', 'macos'],
+        appleProjectName: ' Indie ',
+        verify: 'build',
+      }),
+    );
+    expect(plan.options.appleProjectName).toBe('Indie');
+    expect(plan.options.appInstances[0]).toMatchObject({
+      name: 'apple',
+      directory: 'apps/apple',
+    });
+    expect(renderPlan(plan)).toContain('--appleProjectName=Indie');
+    expect(renderPlan(plan)).toContain('--projects=acme-tools-apple');
+  });
   it('keeps the iOS shorthand in the default Apple project and forwards platform choices', () => {
     const plan = createPlan(
       options('/workspace', { apps: ['apple:ios'], packageManager: 'pnpm' }),
@@ -1709,6 +1726,10 @@ describe('Apple application creation', () => {
     expect(renderPlan(plan)).toContain('--applePlatforms=macos');
   });
   it.each([
+    { apps: ['apple'], appleProjectName: '' },
+    { apps: ['apple'], appleProjectName: '../Indie' },
+    { apps: ['apple'], appleProjectName: 'Indie.xcodeproj' },
+    { apps: ['web'], appleProjectName: 'Indie' },
     { apps: ['apple'], applePlatforms: ['android'] },
     { apps: ['apple'], applePlatforms: [] },
     { apps: ['apple'], applePlatforms: ['ios', 'ios'] },

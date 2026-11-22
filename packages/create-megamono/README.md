@@ -95,6 +95,7 @@ Use the locally published candidate while reviewing platform support:
 
 ```sh
 create-megamono indie-int apple \
+  --apple-project-name=Indie \
   --apple-platforms=ios,macos \
   --apple-target-layout=multiplatform \
   --apple-device-family=universal \
@@ -104,8 +105,9 @@ create-megamono indie-int apple \
   --interactive=false
 ```
 
-This creates `apps/apple`, project `indie-int-apple`, with one Xcode project
-containing the selected SwiftUI platforms and unit tests. Build with
+This creates `apps/apple/Indie.xcodeproj`, with native target/scheme `Indie`
+and Nx project `indie-int-apple`. The selected SwiftUI platforms and unit tests
+stay in this one Xcode project. Build with
 `pnpm exec nx run indie-int-apple:build-ios` or
 `pnpm exec nx run indie-int-apple:build-macos`, test with the corresponding
 `test-ios` or `test-macos` target, or open its `.xcodeproj` in Xcode.
@@ -121,6 +123,10 @@ another platform does not create another app directory.
 `apple:reader:ios+macos` explicitly selects a named app with several platforms;
 `apple:phone:ios apple:desktop:macos` creates separate application projects.
 An explicit global `--apple-platforms` selection applies to every Apple app.
+
+`--apple-project-name` preserves the requested case for the native project,
+targets, schemes and default display name. It does not rename the app directory
+or Nx project. Supply the base name, such as `Indie`, without `.xcodeproj`.
 
 `--apple-target-layout=multiplatform` shares supported platforms in one target;
 `separate` creates one native target per platform inside each app's Xcode
@@ -140,6 +146,7 @@ prints the actual platform flags passed to each generator.
 | `--database-name`       | Database project name                                                                                         |
 | `--styling`             | `chakra`, `emotion`, `tailwind`, `panda`, `stylex`, `css-modules`, `inline`                                   |
 | `--apple-platforms`     | `ios`, `ipados`, `macos`, `watchos`, `tvos`, `visionos`; comma-separated                                      |
+| `--apple-project-name`  | Case-preserving native name, such as `Indie`; defaults to the Nx project name                                 |
 | `--apple-target-layout` | `multiplatform` (default), `separate`                                                                         |
 | `--apple-device-family` | `universal`, `iphone`, `ipad`; iOS/iPadOS only                                                                |
 | `--router`              | `pages` (default), `app`                                                                                      |

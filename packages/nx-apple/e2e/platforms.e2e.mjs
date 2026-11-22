@@ -47,15 +47,24 @@ const cases = [
   ['shared-macos', 'ios,macos,tvos,visionos,watchos', 'macos'],
   ['separate-ios', 'ios,macos', 'ios', 'separate'],
   ['separate-macos', 'ios,macos', 'macos', 'separate'],
+  ['named-ios', 'ios,macos', 'ios', 'multiplatform', 'Indie'],
+  ['named-macos', 'ios,macos', 'macos', 'multiplatform', 'Indie'],
 ];
 try {
-  for (const [name, platforms, platform, targetLayout] of cases) {
+  for (const [
+    name,
+    platforms,
+    platform,
+    targetLayout,
+    xcodeProjectName,
+  ] of cases) {
     const consumer = join(root, name);
     const tree = createTreeWithEmptyWorkspace();
     await appleApplicationGenerator(tree, {
       name: 'apple-fixture',
       platforms,
       targetLayout,
+      xcodeProjectName,
       directory: 'apps/apple',
       skipFormat: true,
     });
@@ -65,7 +74,7 @@ try {
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, change.content);
     }
-    const manifest = 'apps/apple/apple-fixture.xcodeproj/project.pbxproj';
+    const manifest = `apps/apple/${xcodeProjectName ?? 'apple-fixture'}.xcodeproj/project.pbxproj`;
     const collected = await collectAppleManifests(
       [manifest, 'apps/apple/megamono.apple.json'],
       consumer,
@@ -79,6 +88,7 @@ try {
       project.targets[platforms.includes(',') ? `build-${platform}` : 'build'];
     assert.equal(target.executor, '@megamono/nx-apple:xcode');
     assert.equal(target.options.platform, platform);
+    if (xcodeProjectName) assert.equal(target.options.scheme, xcodeProjectName);
     const options = { ...target.options, codeSigningAllowed: false };
     const args = appleXcodeArguments(
       options,

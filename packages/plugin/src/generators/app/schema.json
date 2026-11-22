@@ -122,6 +122,10 @@
       "enum": ["none", "springbar"],
       "default": "none"
     },
+    "appleProjectName": {
+      "type": "string",
+      "description": "Case-preserving Xcode project, target and scheme name, without .xcodeproj; independent of the Nx name and application directory."
+    },
     "applePlatforms": {
       "type": "string",
       "description": "Comma-separated platforms for an Apple app: ios, ipados, macos, watchos, tvos, visionos. Defaults to macos."

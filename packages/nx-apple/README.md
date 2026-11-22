@@ -53,6 +53,7 @@ shared scheme:
 ```sh
 npm exec nx -- generate @megamono/nx-apple:application \
   --name=my-workspace-apple \
+  --xcodeProjectName=Indie \
   --directory=apps/apple \
   --platforms=ios,macos \
   --targetLayout=multiplatform \
@@ -64,6 +65,12 @@ npm exec nx -- generate @megamono/nx-apple:application \
 Rerun without `--dry-run` to create it. Use Swift for package execution and macOS
 with Xcode for Xcode applications. Review schemes, SDK destinations, signing,
 and archive/export settings for your own application before release.
+
+`--xcodeProjectName=Indie` creates `apps/apple/Indie.xcodeproj` and native
+target/scheme `Indie`, while the Nx name remains `my-workspace-apple`.
+The case-preserving native name is independent of the directory; omit it to
+retain the Nx name for the native project. Separate layouts append platform
+suffixes to native targets/schemes inside the same named Xcode project.
 
 ## Requirements and help
 
@@ -253,6 +260,8 @@ test execution, physical-device testing, signing or App Store readiness. The
 bootstrap repository additionally provides `create-megamono:e2e-apple-local-registry`
 for the macOS creation path and `create-megamono:e2e-apple-ios-local-registry`
 for a fresh pnpm iOS workspace with build/test and unsigned archive verification.
+`create-megamono:e2e-apple-named-local-registry` verifies that `Indie.xcodeproj`
+and its native scheme coexist with the workspace's original Nx project name.
 The npm fixture requires the npm version recorded in the compatibility registry;
 use a Node toolchain containing that npm version if your Node install bundles
 an older npm. Nx prepends the active Node executable's directory to `PATH`, so

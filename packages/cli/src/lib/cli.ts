@@ -330,6 +330,7 @@ Next.js router: --router=pages|app (web/site only; default pages)
 Android options: --displayName=<product-name> --applicationId=<reverse-DNS-id>
   Defaults to apps/android; --name selects apps/<name>. JDK 17 and Android SDK 36 required to build.
 Apple options: --applePlatforms=ios,macos --appleTargetLayout=multiplatform|separate
+  --appleProjectName=Indie (native project, targets and schemes)
   --appleDeviceFamily=universal|iphone|ipad (apple only)
 Extension options: --displayName=<product-name> --manifestVersion=2|3
   --contentScriptMatches=<patterns> explicitly opts into page access.

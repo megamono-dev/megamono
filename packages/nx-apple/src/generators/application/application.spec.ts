@@ -23,6 +23,83 @@ function generatedFiles(tree: Tree): Record<string, string> {
 }
 
 describe('appleApplicationGenerator', () => {
+  it('preserves a native project name independently of the Nx name and app root', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    await appleApplicationGenerator(tree, {
+      ...options,
+      deploymentTarget: undefined,
+      platforms: 'ios,macos',
+      xcodeProjectName: 'Indie',
+    });
+    expect(tree.exists('apps/apple/Indie.xcodeproj/project.pbxproj')).toBe(
+      true,
+    );
+    expect(
+      tree.exists('apps/apple/acme-tools-apple.xcodeproj/project.pbxproj'),
+    ).toBe(false);
+    expect(readJson(tree, 'apps/apple/project.json').name).toBe(
+      'acme-tools-apple',
+    );
+    expect(readJson(tree, 'apps/apple/megamono.apple.json').schemes).toEqual({
+      ios: 'Indie',
+      macos: 'Indie',
+    });
+    expect(
+      tree.read(
+        'apps/apple/Indie.xcodeproj/xcshareddata/xcschemes/Indie.xcscheme',
+        'utf8',
+      ),
+    ).toContain('ReferencedContainer="container:Indie.xcodeproj"');
+    expect(
+      tree.read('apps/apple/Indie.xcodeproj/project.pbxproj', 'utf8'),
+    ).toContain('PRODUCT_MODULE_NAME = Indie;');
+    expect(tree.read('apps/apple/Tests/IndieTests.swift', 'utf8')).toContain(
+      '@testable import Indie',
+    );
+    const before = generatedFiles(tree);
+    await appleApplicationGenerator(tree, {
+      ...options,
+      deploymentTarget: undefined,
+      platforms: 'ios,macos',
+      xcodeProjectName: 'Indie',
+    });
+    expect(generatedFiles(tree)).toEqual(before);
+  });
+
+  it('keeps separate native platform targets within the named Xcode project', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    await appleApplicationGenerator(tree, {
+      ...options,
+      deploymentTarget: undefined,
+      platforms: 'ios,macos',
+      targetLayout: 'separate',
+      xcodeProjectName: 'Indie',
+    });
+    expect(readJson(tree, 'apps/apple/megamono.apple.json').schemes).toEqual({
+      ios: 'Indie-ios',
+      macos: 'Indie-macos',
+    });
+    for (const scheme of ['Indie-ios', 'Indie-macos'])
+      expect(
+        tree.read(
+          `apps/apple/Indie.xcodeproj/xcshareddata/xcschemes/${scheme}.xcscheme`,
+          'utf8',
+        ),
+      ).toContain('container:Indie.xcodeproj');
+  });
+
+  it.each(['', '../Indie', 'Indie.xcodeproj', 'Indie&Co', 'Indie\nApp'])(
+    'rejects unsafe native project names before mutation: %j',
+    async (xcodeProjectName) => {
+      const tree = createTreeWithEmptyWorkspace();
+      const before = generatedFiles(tree);
+      await expect(
+        appleApplicationGenerator(tree, { ...options, xcodeProjectName }),
+      ).rejects.toThrow('Xcode project name');
+      expect(generatedFiles(tree)).toEqual(before);
+    },
+  );
+
   it('creates a deterministic SwiftUI app, unit tests, and shared scheme', async () => {
     const first = createTreeWithEmptyWorkspace();
     const second = createTreeWithEmptyWorkspace();

@@ -144,6 +144,13 @@ Interactive creation asks for the Apple platforms and target layout. Dry-run and
 resume retain the selected values and pass them through `@megamono/plugin:app`
 to `@megamono/nx-apple:application`.
 
+`--apple-project-name=Indie` independently selects `apps/apple/Indie.xcodeproj`
+and the native target/scheme base name, preserving case. The Nx project remains
+`<scope>-apple`. It forwards as `appleProjectName` through the app preset and
+`xcodeProjectName` in the native generator; directory, bundle identifier and
+architectural scope retain their own configuration. Unsafe path/extension names
+are rejected before mutation.
+
 One SwiftUI target can share iOS/iPadOS, macOS, tvOS and visionOS; watchOS is a
 separate standalone target. Separate layout creates platform-specific targets
 and schemes sharing sources. iPadOS uses the iOS SDK and iPad device family.

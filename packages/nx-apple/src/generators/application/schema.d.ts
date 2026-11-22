@@ -2,6 +2,7 @@ import type { AppleDeviceFamily, AppleTargetLayout } from '../../lib/platforms';
 
 export interface AppleApplicationGeneratorSchema {
   name: string;
+  xcodeProjectName?: string;
   directory?: string;
   displayName?: string;
   bundleIdentifier?: string;

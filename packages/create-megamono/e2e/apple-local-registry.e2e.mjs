@@ -9,6 +9,10 @@ const workspaceRoot = resolve(import.meta.dirname, '../../..');
 const selectedPlatform =
   process.argv.find((arg) => arg.startsWith('--platform='))?.split('=')[1] ??
   'macos';
+const requestedNativeProjectName = process.argv
+  .find((arg) => arg.startsWith('--project-name='))
+  ?.slice('--project-name='.length);
+const nativeProjectName = requestedNativeProjectName ?? 'acme-tools-apple';
 if (!['macos', 'ios'].includes(selectedPlatform))
   throw new Error('Apple registry fixture supports macos or ios.');
 if (process.platform !== 'darwin')
@@ -246,6 +250,9 @@ try {
       '--directory=acme-tools',
       '--apps=apple',
       `--apple-platforms=${selectedPlatform}`,
+      ...(requestedNativeProjectName
+        ? [`--apple-project-name=${requestedNativeProjectName}`]
+        : []),
       `--package-manager=${selectedPlatform === 'ios' ? 'pnpm' : 'npm'}`,
       '--interactive=false',
       '--verify=build',
@@ -267,6 +274,10 @@ try {
     ).stdout,
   );
   assert(project.root === 'apps/apple', 'Created Apple project root is wrong.');
+  assert(
+    project.name === 'acme-tools-apple',
+    'Native name changed the Nx project identity.',
+  );
   assert(project.targets.build, 'Created Apple build target is missing.');
   assert(project.targets.test, 'Created Apple test target is missing.');
   assert(project.targets.archive, 'Created Apple archive target is missing.');
@@ -285,7 +296,7 @@ try {
   const pbx = await readFile(
     resolve(
       destination,
-      'apps/apple/acme-tools-apple.xcodeproj/project.pbxproj',
+      `apps/apple/${nativeProjectName}.xcodeproj/project.pbxproj`,
     ),
     'utf8',
   );
@@ -297,9 +308,10 @@ try {
     await readFile(
       resolve(
         destination,
+        project.targets.build.options.derivedDataPath,
         selectedPlatform === 'ios'
-          ? '.nx/apple/acme-tools-apple/Build/Products/Debug-iphonesimulator/acme-tools-apple.app/Info.plist'
-          : '.nx/apple/acme-tools-apple/Build/Products/Debug/acme-tools-apple.app/Contents/Info.plist',
+          ? `Build/Products/Debug-iphonesimulator/${nativeProjectName}.app/Info.plist`
+          : `Build/Products/Debug/${nativeProjectName}.app/Contents/Info.plist`,
       ),
       'utf8',
     ),
@@ -313,6 +325,15 @@ try {
   assert(
     project.targets.build.options.platform === selectedPlatform,
     'Native platform inference selected the wrong SDK.',
+  );
+  assert(
+    project.targets.build.options.scheme === nativeProjectName,
+    'Native scheme name was not retained.',
+  );
+  assert(
+    project.targets.build.options.container ===
+      `apps/apple/${nativeProjectName}.xcodeproj`,
+    'Native project filename was not retained.',
   );
   const archive = await run(
     selectedPlatform === 'ios' ? 'pnpm' : 'npm',
@@ -343,7 +364,8 @@ try {
   await readFile(
     resolve(
       destination,
-      '.nx/apple/acme-tools-apple/acme-tools-apple.xcarchive/Info.plist',
+      project.targets.archive.options.archivePath,
+      'Info.plist',
     ),
   );
   succeeded = true;

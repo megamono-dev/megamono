@@ -94,6 +94,7 @@ export interface CreateMegamonoInput {
   styling?: string;
   router?: string;
   applePlatforms?: readonly string[];
+  appleProjectName?: string;
   appleTargetLayout?: string;
   appleDeviceFamily?: string;
   serviceRunner?: string;
@@ -127,6 +128,7 @@ export interface NormalizedCreateOptions {
   styling: WebStyling;
   router: 'pages' | 'app';
   applePlatforms?: ApplePlatform[];
+  appleProjectName?: string;
   appleTargetLayout?: 'multiplatform' | 'separate';
   appleDeviceFamily?: 'universal' | 'iphone' | 'ipad';
   serviceRunner: ServiceRunner;
@@ -465,10 +467,20 @@ export function normalizeCreateOptions(
       input.applePlatforms,
       input.appleTargetLayout,
       input.appleDeviceFamily,
+      input.appleProjectName,
     ].some((value) => value !== undefined)
   )
     throw new CreateMegamonoError(
       'Apple options require an apple application.',
+      2,
+    );
+  const appleProjectName = input.appleProjectName?.trim();
+  if (
+    input.appleProjectName !== undefined &&
+    !/^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(appleProjectName ?? '')
+  )
+    throw new CreateMegamonoError(
+      'Apple project name must contain letters, numbers, spaces, underscores or hyphens, without a path or .xcodeproj extension.',
       2,
     );
   const applePlatforms =
@@ -536,6 +548,7 @@ export function normalizeCreateOptions(
     apps,
     appInstances,
     ...(applePlatforms ? { applePlatforms } : {}),
+    ...(appleProjectName ? { appleProjectName } : {}),
     ...(appleTargetLayout ? { appleTargetLayout } : {}),
     ...(appleDeviceFamily ? { appleDeviceFamily } : {}),
     packages,
@@ -838,6 +851,9 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
           ...(app.type === 'apple'
             ? [
                 `--applePlatforms=${(app.applePlatforms ?? options.applePlatforms ?? ['macos']).join(',')}`,
+                ...(options.appleProjectName
+                  ? [`--appleProjectName=${options.appleProjectName}`]
+                  : []),
                 `--appleTargetLayout=${options.appleTargetLayout ?? 'multiplatform'}`,
                 ...(options.appleDeviceFamily
                   ? [`--appleDeviceFamily=${options.appleDeviceFamily}`]
