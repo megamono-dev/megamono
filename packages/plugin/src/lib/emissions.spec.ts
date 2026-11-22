@@ -1,11 +1,13 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { GENERATOR_AVAILABILITY } from './availability';
 import {
   PLAYSTACK_EMISSIONS,
   compatiblePlaystackPackageVersion,
   getPlaystackEmission,
 } from './emissions';
+
+const packageRoot = resolve(import.meta.dirname, '../..');
 
 function sourceFiles(root: string): string[] {
   return readdirSync(root)
@@ -35,7 +37,7 @@ describe('Playstack emission registry', () => {
   });
 
   it('registers every Playstack package named by a generator source', () => {
-    const root = join(process.cwd(), 'src/generators');
+    const root = join(packageRoot, 'src/generators');
     for (const path of sourceFiles(root)) {
       const source = readFileSync(path, 'utf8');
       const packages = [
@@ -44,7 +46,7 @@ describe('Playstack emission registry', () => {
       for (const packageName of new Set(packages)) {
         expect(
           getPlaystackEmission(packageName),
-          `${relative(process.cwd(), path)} emits unregistered ${packageName}`,
+          `${relative(packageRoot, path)} emits unregistered ${packageName}`,
         ).toBeDefined();
       }
     }

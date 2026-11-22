@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   GENERATOR_AVAILABILITY,
   GeneratorAvailabilityError,
@@ -19,7 +19,9 @@ interface CollectionRegistry {
 }
 
 function readJson(path: string): unknown {
-  return JSON.parse(readFileSync(join(process.cwd(), path), 'utf8'));
+  return JSON.parse(
+    readFileSync(join(resolve(import.meta.dirname, '../..'), path), 'utf8'),
+  );
 }
 
 function publishedEntries(
