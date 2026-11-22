@@ -23,7 +23,7 @@ const versions = {
   nx: compatibility.scaffoldPackages['@nx/expo'],
   expo: compatibility.expoSdks.defaultVersion,
   webReact: '19.3.1',
-  next: '16.4.3',
+  next: '16.4.6',
   typesReact: '19.3.0',
   typesReactDom: '19.3.0',
   typescript: '6.0.3',

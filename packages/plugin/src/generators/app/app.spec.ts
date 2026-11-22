@@ -215,13 +215,13 @@ describe('app generator', () => {
     const root = readJson(tree, 'package.json');
     const app = readJson(tree, 'apps/site/package.json');
     const framework = {
-      next: '16.4.3',
+      next: '16.4.6',
       react: '19.3.1',
       'react-dom': '19.3.1',
     };
     expect(root.dependencies).toMatchObject(framework);
     expect(app.dependencies).toMatchObject(framework);
-    expect(root.devDependencies['eslint-config-next']).toBe('16.4.3');
+    expect(root.devDependencies['eslint-config-next']).toBe('16.4.6');
   });
 
   it('retains existing workspace framework declarations when adding a web app', async () => {
@@ -274,7 +274,7 @@ describe('app generator', () => {
       JSON.stringify({
         name: '@fixture/site',
         dependencies: {
-          next: '16.4.3',
+          next: '16.4.6',
           react: '19.3.1',
           'react-dom': '19.3.1',
         },
