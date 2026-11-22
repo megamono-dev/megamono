@@ -426,6 +426,21 @@ ignores WXT's `.output/` and `.wxt/` directories.
 
 The generated Chakra theme declares React, Chakra and Emotion as peers with
 matching development dependencies and uses bundler-oriented typechecking.
+New themes export `megamonoThemeConfig` through `@<scope>/theme/config`. This
+entry contains configuration data and type-only imports. Each app constructs
+`createSystem(defaultConfig, megamonoThemeConfig)` using its own Chakra runtime.
+Peer declarations alone cannot prevent pnpm from installing separate Chakra
+and Emotion instances for different optional-peer contexts.
+
+Existing themes and providers are not rewritten. To adopt this pattern, move
+the object passed to `defineConfig` into `src/lib/config.ts`, export it as
+`megamonoThemeConfig` with `satisfies SystemConfig`, and import `SystemConfig`
+with `import type`. Add the `./config` package export pointing to this source
+file. Update each app's provider to import this config and call `createSystem`
+with `defaultConfig` from the app's `@chakra-ui/react`. Retain the root system
+export for older consumers while migrating them. Configuration modules should
+not import runtime components, hooks or Chakra helpers from the theme package.
+
 The generated Chakra app and theme configs check application source and skip dependency declaration
 checking because Chakra 3.37 contains an incompatible `cornerShape` declaration.
 This workaround can be removed after the upstream declaration is corrected.

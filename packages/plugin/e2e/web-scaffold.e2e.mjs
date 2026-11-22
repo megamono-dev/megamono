@@ -92,6 +92,7 @@ try {
       nx: require('nx/package.json').version,
       '@nx/devkit': require('@nx/devkit/package.json').version,
       typescript: require('typescript/package.json').version,
+      'supports-color': '7.2.0',
       '@megamono/plugin': 'file:./plugin.tgz',
     },
   });
@@ -110,6 +111,35 @@ try {
     interactive: false,
     yes: true,
     skipInstall: true,
+  });
+  await appGenerator(tree, {
+    type: 'web',
+    scope: 'fixture',
+    styling: 'chakra',
+    interactive: false,
+    yes: true,
+    skipInstall: true,
+  });
+  // Reproduce the different optional peer contexts seen in a mixed workspace.
+  // The shared theme must remain safe even when these physical copies differ.
+  for (const app of ['site', 'web']) {
+    const path = `apps/${app}/package.json`;
+    const manifest = readJson(tree, path);
+    writeJson(tree, path, {
+      ...manifest,
+      devDependencies: {
+        ...manifest.devDependencies,
+        'supports-color': '8.1.1',
+      },
+    });
+  }
+  const themeManifest = readJson(tree, 'packages/theme/package.json');
+  writeJson(tree, 'packages/theme/package.json', {
+    ...themeManifest,
+    devDependencies: {
+      ...themeManifest.devDependencies,
+      'supports-color': '7.2.0',
+    },
   });
   execFileSync('pnpm', ['pack', '--out', join(root, 'plugin.tgz')], {
     cwd: join(workspace, 'packages/plugin'),
@@ -176,11 +206,35 @@ try {
   rmSync(broken);
   const themeRequire = createRequire(join(root, 'packages/theme/package.json'));
   const appRequire = createRequire(join(root, 'apps/site/package.json'));
-  for (const singleton of ['react', '@chakra-ui/react', '@emotion/react'])
-    assert.equal(
+  assert.equal(themeRequire.resolve('react'), appRequire.resolve('react'));
+  for (const singleton of ['@chakra-ui/react', '@emotion/react'])
+    assert.notEqual(
       themeRequire.resolve(singleton),
       appRequire.resolve(singleton),
+      'The fixture must exercise distinct optional peer contexts.',
     );
+  run([
+    '-e',
+    `
+    const assert = require('node:assert/strict');
+    const { createRequire } = require('node:module');
+    const root = ${JSON.stringify(root)};
+    const theme = createRequire(root + '/packages/theme/package.json');
+    const themeChakra = theme.resolve('@chakra-ui/react');
+    const themeEmotion = theme.resolve('@emotion/react');
+    for (const app of ['site', 'web']) {
+      const use = createRequire(root + '/apps/' + app + '/package.json');
+      const { megamonoThemeConfig } = use('@fixture/theme/config');
+      assert(!require.cache[themeChakra] && !require.cache[themeEmotion], 'Theme config must not initialize its own UI runtime.');
+      const React = use('react');
+      const { renderToString } = use('react-dom/server');
+      const { ChakraProvider, Box, createSystem, defaultConfig } = use('@chakra-ui/react');
+      const html = renderToString(React.createElement(ChakraProvider, { value: createSystem(defaultConfig, megamonoThemeConfig) }, React.createElement(Box, null, 'consumer-owned theme')));
+      assert(html.includes('consumer-owned theme'));
+      assert(!require.cache[themeChakra] && !require.cache[themeEmotion], 'Provider rendering must use the app runtime.');
+    }
+  `,
+  ]);
   const project = JSON.parse(
     run([nx, 'show', 'project', 'fixture-site', '--json']),
   );

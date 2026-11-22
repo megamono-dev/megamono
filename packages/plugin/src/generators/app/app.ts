@@ -713,10 +713,10 @@ function workspaceDependency(options: NormalizedAppOptions): string {
   return packageManagerAdapter(options.packageManager).workspaceDependency('*');
 }
 
-function themeSystemSource(): string {
-  return `import { createSystem, defaultConfig, defineConfig } from '@chakra-ui/react';
+function themeConfigSource(): string {
+  return `import type { SystemConfig } from '@chakra-ui/react';
 
-const config = defineConfig({
+export const megamonoThemeConfig = {
   globalCss: {
     html: { bg: '#000000', colorScheme: 'dark' },
     body: { bg: '#000000', color: '#ffffff', margin: '0' },
@@ -742,9 +742,17 @@ const config = defineConfig({
       },
     },
   },
-});
+} satisfies SystemConfig;
+`;
+}
 
-export const megamonoSystem = createSystem(defaultConfig, config);
+function themeSystemSource(): string {
+  return `import { createSystem, defaultConfig } from '@chakra-ui/react';
+import { megamonoThemeConfig } from './config';
+
+// Compatibility export. Applications should create their system from the
+// shared config using their own Chakra runtime.
+export const megamonoSystem = createSystem(defaultConfig, megamonoThemeConfig);
 `;
 }
 
@@ -987,6 +995,10 @@ async function ensureTheme(
     // Publish a source entry rather than relying solely on TS path aliases.
     exports: {
       '.': { types: './src/index.ts', default: './src/index.ts' },
+      './config': {
+        types: './src/lib/config.ts',
+        default: './src/lib/config.ts',
+      },
     },
     peerDependencies: {
       ...((value.peerDependencies as Record<string, string> | undefined) ?? {}),
@@ -1005,6 +1017,11 @@ async function ensureTheme(
     "export { megamonoSystem } from './lib/system';\n",
   );
   tree.write(`${themeRoot}/src/lib/system.ts`, themeSystemSource());
+  tree.write(`${themeRoot}/src/lib/config.ts`, themeConfigSource());
+  tree.write(
+    `${themeRoot}/README.md`,
+    `# Shared theme\n\nEdit \`src/lib/config.ts\` for shared tokens and global styles. The \`./config\` export contains data and type-only imports. Each application creates its Chakra system with its own installed runtime, so workspace peer contexts cannot bind the provider to the theme library's separate Chakra or Emotion instance.\n\nReact, Chakra and Emotion remain peer dependencies, with development dependencies for authoring and type checking. The root \`megamonoSystem\` export is retained for older consumers; new apps use \`megamonoThemeConfig\` from \`@${options.scope}/theme/config\` and call \`createSystem(defaultConfig, megamonoThemeConfig)\` in the app.\n`,
+  );
   updateJson(tree, `${themeRoot}/tsconfig.lib.json`, (value) => ({
     ...value,
     compilerOptions: {
@@ -1154,6 +1171,23 @@ async function createWebApp(
     ...frameworkDependencies,
     ...dependencies,
   });
+  const consumerTheme =
+    styling === 'chakra' &&
+    tree.exists('packages/theme/src/lib/config.ts') &&
+    tree.exists('packages/theme/package.json') &&
+    readJson<{ exports?: Record<string, { default?: string }> }>(
+      tree,
+      'packages/theme/package.json',
+    ).exports?.['./config']?.default === './src/lib/config.ts';
+  const chakraImports =
+    styling !== 'chakra'
+      ? ''
+      : consumerTheme
+        ? `import { ChakraProvider, createSystem, defaultConfig } from '@chakra-ui/react';\nimport { megamonoThemeConfig } from '@${options.scope}/theme/config';\n`
+        : `import { ChakraProvider } from '@chakra-ui/react';\nimport { megamonoSystem } from '@${options.scope}/theme';\n`;
+  const chakraInitialization = consumerTheme
+    ? '\nconst megamonoSystem = createSystem(defaultConfig, megamonoThemeConfig);\n'
+    : '';
   const e2eRoot = `${options.directory}-e2e`;
   if (tree.exists(`${e2eRoot}/package.json`))
     updatePackage(tree, `${e2eRoot}/package.json`, options);
@@ -1163,7 +1197,7 @@ async function createWebApp(
     tree.delete(`${routeRoot}/global.css`);
     tree.write(
       `${routeRoot}/providers.tsx`,
-      `'use client';\n\nimport type { ReactNode } from 'react';\n${styling === 'chakra' ? `import { ChakraProvider } from '@chakra-ui/react';\nimport { megamonoSystem } from '@${options.scope}/theme';\n` : ''}\nexport function Providers({ children }: { children: ReactNode }) {\n  return ${styling === 'chakra' ? '<ChakraProvider value={megamonoSystem}>{children}</ChakraProvider>' : '<>{children}</>'};\n}\n`,
+      `'use client';\n\nimport type { ReactNode } from 'react';\n${chakraImports}${chakraInitialization}\nexport function Providers({ children }: { children: ReactNode }) {\n  return ${styling === 'chakra' ? '<ChakraProvider value={megamonoSystem}>{children}</ChakraProvider>' : '<>{children}</>'};\n}\n`,
     );
     tree.write(
       `${routeRoot}/layout.tsx`,
@@ -1177,7 +1211,7 @@ async function createWebApp(
     tree.delete(`${options.directory}/src/pages/styles.css`);
     tree.write(
       `${options.directory}/src/pages/_app.tsx`,
-      `import { ChakraProvider } from '@chakra-ui/react';\nimport { megamonoSystem } from '@${options.scope}/theme';\nimport type { AppProps } from 'next/app';\n\nexport default function App({ Component, pageProps }: AppProps) {\n  return <ChakraProvider value={megamonoSystem}><Component {...pageProps} /></ChakraProvider>;\n}\n`,
+      `${chakraImports}import type { AppProps } from 'next/app';\n${chakraInitialization}\nexport default function App({ Component, pageProps }: AppProps) {\n  return <ChakraProvider value={megamonoSystem}><Component {...pageProps} /></ChakraProvider>;\n}\n`,
     );
   } else {
     tree.write(

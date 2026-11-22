@@ -6,6 +6,7 @@ import {
   readJson,
   readProjectConfiguration,
   updateJson,
+  writeJson,
 } from '@nx/devkit';
 import { parse } from 'yaml';
 import { runInNewContext } from 'node:vm';
@@ -800,6 +801,10 @@ describe('app generator', () => {
             .exports,
         ).toEqual({
           '.': { types: './src/index.ts', default: './src/index.ts' },
+          './config': {
+            types: './src/lib/config.ts',
+            default: './src/lib/config.ts',
+          },
         });
       }
       expect(tree.exists('apps/site/src/pages')).toBe(false);
@@ -821,7 +826,7 @@ describe('app generator', () => {
           'value={megamonoSystem}',
         );
         tree.write(
-          'packages/theme/src/lib/system.ts',
+          'packages/theme/src/lib/config.ts',
           '// application-owned customization\n',
         );
       }
@@ -918,6 +923,13 @@ describe('app generator', () => {
       '@emotion/react': app.dependencies['@emotion/react'],
     });
     expect(theme.devDependencies).toMatchObject(theme.peerDependencies);
+    expect(theme.exports['./config']).toEqual({
+      types: './src/lib/config.ts',
+      default: './src/lib/config.ts',
+    });
+    expect(tree.read('packages/theme/src/lib/config.ts', 'utf8')).toContain(
+      'import type { SystemConfig }',
+    );
     expect(readJson(tree, 'packages/theme/tsconfig.lib.json')).toMatchObject({
       compilerOptions: {
         module: 'ESNext',
@@ -941,6 +953,74 @@ describe('app generator', () => {
     );
     expect(tree.read('apps/site/scripts/next-server.cjs', 'utf8')).toContain(
       'process.env.PORT',
+    );
+  });
+
+  it.each(['pages', 'app'] as const)(
+    'binds shared theme data to each %s app runtime',
+    async (router) => {
+      const tree = workspace();
+      for (const type of ['site', 'web'] as const)
+        await appGenerator(tree, {
+          type,
+          scope: 'acme',
+          styling: 'chakra',
+          router,
+          yes: true,
+          interactive: false,
+          skipInstall: true,
+        });
+      for (const type of ['site', 'web']) {
+        const provider =
+          tree.read(
+            `apps/${type}/src/${router === 'app' ? 'app/providers.tsx' : 'pages/_app.tsx'}`,
+            'utf8',
+          ) ?? '';
+        expect(provider).toContain("from '@acme/theme/config'");
+        expect(provider).toContain(
+          'createSystem(defaultConfig, megamonoThemeConfig)',
+        );
+        expect(provider).not.toContain(
+          "import { megamonoSystem } from '@acme/theme'",
+        );
+      }
+      const config =
+        tree.read('packages/theme/src/lib/config.ts', 'utf8') ?? '';
+      expect(config).toContain('satisfies SystemConfig');
+      expect(config).not.toMatch(/import\s*\{[^}]*createSystem/);
+      expect(tree.read('packages/theme/src/lib/system.ts', 'utf8')).toContain(
+        'export const megamonoSystem',
+      );
+    },
+  );
+
+  it('preserves an existing theme root export when it has no shared config contract', async () => {
+    const tree = workspace();
+    addProjectConfiguration(tree, 'acme-theme', {
+      root: 'packages/theme',
+      projectType: 'library',
+    });
+    writeJson(tree, 'packages/theme/package.json', {
+      name: '@acme/theme',
+      private: true,
+      exports: { '.': './src/index.ts' },
+    });
+    const owned =
+      '// Existing customized theme\nexport const megamonoSystem = {};\n';
+    tree.write('packages/theme/src/index.ts', owned);
+    await appGenerator(tree, {
+      type: 'site',
+      scope: 'acme',
+      styling: 'chakra',
+      router: 'pages',
+      yes: true,
+      interactive: false,
+      skipInstall: true,
+    });
+    expect(tree.read('packages/theme/src/index.ts', 'utf8')).toBe(owned);
+    expect(tree.exists('packages/theme/src/lib/config.ts')).toBe(false);
+    expect(tree.read('apps/site/src/pages/_app.tsx', 'utf8')).toContain(
+      "import { megamonoSystem } from '@acme/theme'",
     );
   });
 
@@ -1033,7 +1113,7 @@ describe('app generator', () => {
       }
       if (styling === 'chakra') {
         expect(source).toContain('<chakra.main');
-        expect(tree.read('packages/theme/src/lib/system.ts', 'utf8')).toContain(
+        expect(tree.read('packages/theme/src/lib/config.ts', 'utf8')).toContain(
           'Helvetica Neue',
         );
       }
