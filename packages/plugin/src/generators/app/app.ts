@@ -1028,6 +1028,7 @@ async function ensureTheme(
       ...value.compilerOptions,
       module: 'ESNext',
       moduleResolution: 'Bundler',
+      rootDir: 'src',
       lib: ['ES2022', 'DOM', 'DOM.Iterable'],
       // Chakra 3.37 ships a cornerShape declaration absent from its CSS type
       // dependency. Check our source while skipping third-party declarations.

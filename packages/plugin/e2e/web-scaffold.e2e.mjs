@@ -196,6 +196,9 @@ try {
   );
   rmSync(hookProbe);
   run([typescript, '-p', 'packages/theme/tsconfig.lib.json', '--noEmit']);
+  // TypeScript 6 requires an explicit rootDir when emitting the source theme's
+  // declarations through its composite project, not only a noEmit check.
+  run([typescript, '--build', 'packages/theme/tsconfig.lib.json']);
   const broken = join(root, 'packages/theme/src/source-error.ts');
   writeFileSync(broken, 'export const sourceError: string = 1;\n');
   assert.throws(
