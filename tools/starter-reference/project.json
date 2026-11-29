@@ -1,0 +1,35 @@
+{
+  "name": "starter-reference",
+  "projectType": "application",
+  "tags": ["platform:node", "scope:shared", "type:util"],
+  "targets": {
+    "prepare": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node tools/starter-reference/prepare.mjs",
+        "cwd": "."
+      }
+    },
+    "dev": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "cache": false,
+      "dependsOn": ["prepare"],
+      "options": {
+        "command": "node tools/starter-reference/serve.mjs pages",
+        "cwd": "."
+      }
+    },
+    "app": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "cache": false,
+      "dependsOn": ["prepare"],
+      "options": {
+        "command": "node tools/starter-reference/serve.mjs app",
+        "cwd": "."
+      }
+    }
+  }
+}

@@ -1,0 +1,67 @@
+task = []
+
+[workspace]
+name = "Megamono Starter References"
+key = "megamono-starters"
+root_domain = "starters.megamono"
+
+[workspace.service_defaults]
+
+[workspace.service_defaults.readiness]
+kind = "http"
+target = "/"
+startup_timeout_seconds = 120
+
+[derive]
+
+[worktree]
+copy = []
+link = []
+setup = []
+
+[tasks]
+
+[[unit]]
+name = "starter-pages"
+working_dir = "."
+command = "pnpm exec nx run starter-reference:dev --output-style=stream"
+package_manager = "pnpm"
+hostnames = ["pages.starters.megamono.test"]
+mode = "manual"
+subtype = "app"
+role = "site"
+source = "byo"
+enabled = true
+id = "unt_wks_workspace_users_ryanhefner_code_org_megamono_megamono_workspace"
+
+[unit.runtime]
+kind = "node"
+version = "24.22.1"
+manager = "nvm"
+
+[unit.launch]
+application = "starter-pages"
+target = "server"
+surface = "web"
+framework = "nextjs"
+
+[[unit]]
+name = "starter-app"
+working_dir = "."
+command = "pnpm exec nx run starter-reference:app --output-style=stream"
+package_manager = "pnpm"
+hostnames = ["app.starters.megamono.test"]
+mode = "manual"
+subtype = "app"
+role = "site"
+id = "unt_wks_workspace_users_ryanhefner_code_org_megamono_megamono_starter_app"
+
+[unit.runtime]
+kind = "node"
+version = "24.22.1"
+manager = "nvm"
+
+[unit.readiness]
+kind = "http"
+target = "/"
+startup_timeout_seconds = 120
