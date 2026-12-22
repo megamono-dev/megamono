@@ -20,7 +20,8 @@ export default async function* serveNodeExecutor(
   { portName, ...options }: ServeNodeExecutorSchema,
   context: ExecutorContext,
 ): AsyncGenerator<{ success: boolean }> {
-  const { projectName, targetName, projectsConfigurations } = context;
+  const { projectName, targetName, configurationName, projectsConfigurations } =
+    context;
   const project = projectsConfigurations.projects[projectName ?? ''];
   const target = project?.targets?.[targetName ?? ''];
   if (!projectName || !targetName || !target)
@@ -30,7 +31,12 @@ export default async function* serveNodeExecutor(
   const port = process.env.PORT || configuredPort(context.root, portName);
   if (port) process.env.PORT = port;
   yield* await runExecutor<{ success: boolean }>(
-    { project: projectName, target: targetName },
+    {
+      project: projectName,
+      target: targetName,
+      // @nx/js:node derives NODE_ENV from the configuration's name.
+      configuration: configurationName,
+    },
     options,
     {
       ...context,
@@ -42,12 +48,14 @@ export default async function* serveNodeExecutor(
             ...project,
             targets: {
               ...project.targets,
-              // The resolved options already include the configuration.
+              // The resolved options already include the configuration's.
               [targetName]: {
                 ...target,
                 executor: NODE_EXECUTOR,
                 options: {},
-                configurations: {},
+                configurations: configurationName
+                  ? { [configurationName]: {} }
+                  : {},
                 defaultConfiguration: undefined,
               },
             },

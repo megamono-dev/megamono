@@ -172,6 +172,7 @@ describe('Next.js runtime contract', () => {
     [undefined, { ports: { site: 41001 } }, '41001'],
     ['48123', { ports: { site: 41001 } }, '48123'],
     [undefined, { ports: {} }, '45000'],
+    [undefined, { ports: { site: '41001' } }, '45000'],
     [undefined, undefined, '45000'],
   ])(
     'prefers PORT=%s, then megamono.json ports.site (%j)',

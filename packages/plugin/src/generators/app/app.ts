@@ -919,7 +919,7 @@ module.exports = {
           ).replace(
             /module\.exports = async function\s*\(\) \{\n/,
             (start) =>
-              `${start}  // Resolve the port as the development server does: PORT, then megamono.json.\n  const { ports } = readJsonFile(\`\${workspaceRoot}/megamono.json\`);\n  process.env.PORT ||= String(ports?.['${options.name}'] ?? ${options.port});\n\n`,
+              `${start}  // Resolve the port as the development server does: PORT, then megamono.json.\n  const configured = readJsonFile(\`\${workspaceRoot}/megamono.json\`).ports?.['${options.name}'];\n  process.env.PORT ||= String(Number.isInteger(configured) ? configured : ${options.port});\n\n`,
           )}`,
         );
     }
@@ -937,7 +937,8 @@ import { nxE2EPreset } from '@nx/playwright/preset';
 // Resolve the port as the development server does: PORT, then megamono.json.
 function configuredPort(): number | undefined {
   try {
-    return readJsonFile(\`\${workspaceRoot}/megamono.json\`).ports?.['${options.name}'];
+    const value = readJsonFile(\`\${workspaceRoot}/megamono.json\`).ports?.['${options.name}'];
+    return Number.isInteger(value) ? value : undefined;
   } catch {
     // Nx also loads this file while a new workspace has no megamono.json yet.
     return undefined;

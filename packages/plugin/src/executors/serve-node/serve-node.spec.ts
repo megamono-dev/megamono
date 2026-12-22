@@ -63,6 +63,7 @@ describe('serve-node', () => {
     ['48123', { ports: { api: 41001 } }, '48123'],
     ['', { ports: { api: 41001 } }, '41001'],
     [undefined, { ports: { site: 41001 } }, undefined],
+    [undefined, { ports: { api: '41001' } }, undefined],
     [undefined, undefined, undefined],
   ])(
     'prefers PORT=%s, then megamono.json (%j)',
@@ -94,7 +95,11 @@ describe('serve-node', () => {
     ));
     expect(runExecutor).toHaveBeenCalledOnce();
     const [description, options, delegated] = runExecutor.mock.calls[0];
-    expect(description).toEqual({ project: 'acme-api', target: 'serve' });
+    expect(description).toEqual({
+      project: 'acme-api',
+      target: 'serve',
+      configuration: 'development',
+    });
     expect(options).toEqual({
       buildTarget: 'acme-api:build:development',
       watch: false,
@@ -104,11 +109,25 @@ describe('serve-node', () => {
     ).toMatchObject({
       executor: '@nx/js:node',
       options: {},
-      configurations: {},
+      configurations: { development: {} },
     });
     expect(
       original.projectsConfigurations.projects['acme-api'].targets?.serve
         .executor,
     ).toBe('@megamono/plugin:serve-node');
+  });
+
+  it('keeps the selected configuration, which sets NODE_ENV', async () => {
+    for await (const _ of serveNode(
+      { portName: 'api', buildTarget: 'acme-api:build:production' },
+      { ...context(), configurationName: 'production' },
+    ));
+    const [description, , delegated] = runExecutor.mock.calls[0];
+    expect(description.configuration).toBe('production');
+    // Nx rejects a configuration name that the target doesn't list.
+    expect(
+      delegated.projectsConfigurations.projects['acme-api'].targets.serve
+        .configurations,
+    ).toEqual({ production: {} });
   });
 });
