@@ -1057,12 +1057,18 @@ export function surveyWorkspaceInit(
         workspaceProjects,
       );
       const appTypeMissing =
-        classification.kind === 'application'
+        classification.kind === 'application' &&
+        !['megamono', 'megamono-docs'].includes(name)
           ? missingAppTypeReason(treeFiles(tree), project.root, {
               name,
               tags: [
                 ...(project.tags ?? []),
                 `type:${classification.type ?? 'app'}`,
+                // The platform adoption would add, which can rule a type out.
+                ...(classification.platform &&
+                !project.tags?.some((tag) => tag.startsWith('platform:'))
+                  ? [`platform:${classification.platform}`]
+                  : []),
               ],
             })
           : undefined;

@@ -313,7 +313,7 @@ describe('app type tags', () => {
     );
     expect(reason('apps/tool', {})).toMatch(/don't show a type/);
     expect(reason('apps/web', next, { tags: ['platform:node'] })).toMatch(
-      /`platform:` tag/,
+      /`app:web`, which doesn't fit `platform:node`/,
     );
     // Nothing to say about these.
     expect(reason('apps/web', next)).toBeUndefined();

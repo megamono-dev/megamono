@@ -177,11 +177,12 @@ function decideFromFiles(
       reason:
         "it could be a site or a web app, and it isn't named `site` or `web`",
     };
-  if (
-    value('platform:').some((platform) => !PLATFORMS[type].includes(platform))
-  )
+  const conflict = value('platform:').find(
+    (platform) => !PLATFORMS[type].includes(platform),
+  );
+  if (conflict !== undefined)
     return {
-      reason: `its files show ${appTypeTag(type)}, which doesn't fit its \`platform:\` tag`,
+      reason: `its files show \`${appTypeTag(type)}\`, which doesn't fit \`platform:${conflict}\``,
     };
   return { type };
 }
