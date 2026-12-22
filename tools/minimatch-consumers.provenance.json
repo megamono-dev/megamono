@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "scope": "Megamono repository tooling only: explicitly reviewed local migrations to the pinned minimatch11/glob14 public APIs. Not emitted to adopted workspaces, not upstream package releases, and not advisory exclusions.",
   "upstreamSources": [
-    "https://raw.githubusercontent.com/isaacs/minimatch/v11.0.1/changelog.md",
-    "https://raw.githubusercontent.com/isaacs/node-glob/v14.0.3/changelog.md"
+    "https://raw.githubusercontent.com/isaacs/minimatch/v11.0.15/changelog.md",
+    "https://raw.githubusercontent.com/isaacs/node-glob/v14.0.9/changelog.md"
   ],
   "semantics": [
     "Preserve Nx compile-failure behavior using an empty parsed set check, cache/exact-match shortcuts, and negated-regex empty-input behavior.",
@@ -15,17 +15,17 @@
   "dependencies": {
     "minimatch": {
       "name": "minimatch",
-      "version": "11.0.4",
-      "manifestSha256": "6b31405e9b7b9a3613bd001ebf468b7a7d7a7a1b5c83fa5f00240631a0c369b5",
-      "tarball": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.4.tgz",
-      "tarballIntegrity": "sha512-/UJ1dEoVQTjPNDh6SGlUo+ueLMmoHTas4q+8yaAR/5t6nLAIiBDJtoYUh20IYleix7ehiQkgczb84PE3uzHkxg=="
+      "version": "11.0.15",
+      "manifestSha256": "7b4729cc35e0a6e2be33d883828c42dfd4959d70d47672a62138f556a3133989",
+      "tarball": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.15.tgz",
+      "tarballIntegrity": "sha512-L/XAHCdt0oIB4bHqDAg6NpWGNYJ31chVkNcTWl22hmYikJGieeRpGIYQzQ4a59mI+T7++Zyb325wA3dhB4mhAQ=="
     },
     "glob": {
       "name": "glob",
-      "version": "14.0.3",
-      "manifestSha256": "89a2a1a6fe096f20e0a4d3d4817c1c487afd1f0bf80d5f73be9085f8e95f2939",
-      "tarball": "https://registry.npmjs.org/glob/-/glob-14.0.3.tgz",
-      "tarballIntegrity": "sha512-A1vjIwC3qpdCso45Iw127gnp7sPhqgY8lUQhDrArIs+GbmfaaVPFuoyy7WyLT9EPZCRZ7j7aLdwUhQmHWesEow=="
+      "version": "14.0.9",
+      "manifestSha256": "aee7641b127560fdcca23b84e7c33fb8665d09cc502fa2773ea32195c915062c",
+      "tarball": "https://registry.npmjs.org/glob/-/glob-14.0.9.tgz",
+      "tarballIntegrity": "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw=="
     }
   },
   "packages": [

@@ -1,0 +1,333 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-22T14:14:21.519Z",
+  "repository": "megamono-dev/megamono",
+  "sourceParentRevision": "9c722a34447bd675af6c673ad97c5152ca20e6f1",
+  "scope": "Megamono repository tooling, published package dependency pins, and new-workspace pins; not release approval.",
+  "dependencySha256": {
+    "package.json": "2f312173055e088e00810f80c436f47c9e88bff967125ccdabc2275d510a1378",
+    "pnpm-workspace.yaml": "d921c14d268c0e60bed78669a3c6cb545311c270f83dc57f55dd4a73582b0167",
+    "pnpm-lock.yaml": "7c190d9dd897fd486064e926b6ca82c3e5332de5f258dc3f8a62c50c7cac0f3e"
+  },
+  "audit": {
+    "command": "pnpm run security:audit",
+    "before": {
+      "reportSha256": "6e5f027bccbe876a49c457432298e51ce0f4f790d7e1cc088ea46992842893d0",
+      "vulnerabilities": {
+        "info": 0,
+        "low": 0,
+        "moderate": 10,
+        "high": 5,
+        "critical": 2
+      },
+      "totalDependencies": 1654,
+      "advisories": [
+        {
+          "name": "cross-spawn",
+          "installed": ["7.0.6"],
+          "title": "cross-spawn: Command injection on Windows when spawning batch files",
+          "severity": "critical",
+          "range": ">=7.0.0 <7.1.0",
+          "patched": ">=7.1.0",
+          "url": "https://github.com/advisories/GHSA-ghv9-86vm-4v8m"
+        },
+        {
+          "name": "cross-spawn",
+          "installed": ["7.0.6"],
+          "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+          "severity": "high",
+          "range": ">=7.0.4 <7.1.0",
+          "patched": ">=7.1.0",
+          "url": "https://github.com/advisories/GHSA-m6qr-m48x-3xhh"
+        },
+        {
+          "name": "cross-spawn",
+          "installed": ["7.0.6"],
+          "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+          "severity": "high",
+          "range": ">=7.0.0 <7.1.1",
+          "patched": ">=7.1.1",
+          "url": "https://github.com/advisories/GHSA-w3gc-668g-rf8f"
+        },
+        {
+          "name": "css-what",
+          "installed": ["7.0.0"],
+          "title": "css-what: Deeply nested selectors overflow the parser call stack",
+          "severity": "moderate",
+          "range": ">=2.0.0 <8.1.0",
+          "patched": ">=8.1.0",
+          "url": "https://github.com/advisories/GHSA-2xp8-p559-r942"
+        },
+        {
+          "name": "css-what",
+          "installed": ["7.0.0"],
+          "title": "css-what accepts and re-emits raw CSS structural delimiters in selectors (scope-escape / CSS injection in consumers)",
+          "severity": "moderate",
+          "range": ">=3.0.0 <8.1.0",
+          "patched": ">=8.1.0",
+          "url": "https://github.com/advisories/GHSA-4x64-245j-54h4"
+        },
+        {
+          "name": "css-what",
+          "installed": ["7.0.0"],
+          "title": "css-what: Serializing deeply nested selector ASTs exhausts the call stack",
+          "severity": "moderate",
+          "range": ">=3.0.0 <8.1.0",
+          "patched": ">=8.1.0",
+          "url": "https://github.com/advisories/GHSA-9j36-46c5-8qff"
+        },
+        {
+          "name": "glob",
+          "installed": ["14.0.3"],
+          "title": "Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces",
+          "severity": "moderate",
+          "range": ">=14.0.0 <14.0.6",
+          "patched": ">=14.0.6",
+          "url": "https://github.com/advisories/GHSA-c6wh-w8c3-cv3g"
+        },
+        {
+          "name": "glob",
+          "installed": ["14.0.3"],
+          "title": "Glob : `ignore` patterns lack the braceExpandMax limit applied to `pattern`",
+          "severity": "moderate",
+          "range": ">=13.0.5 <=14.0.5",
+          "patched": ">=14.0.6",
+          "url": "https://github.com/advisories/GHSA-qxr8-q827-836c"
+        },
+        {
+          "name": "minimatch",
+          "installed": ["11.0.4"],
+          "title": "minimatch: minimatch.escape() output matches more or less than the literal input",
+          "severity": "moderate",
+          "range": ">=7.4.0 <=11.0.7",
+          "patched": ">=11.0.8",
+          "url": "https://github.com/advisories/GHSA-c859-jr93-m5j4"
+        },
+        {
+          "name": "minimatch",
+          "installed": ["11.0.4"],
+          "title": "minimatch: Quadratic compile time for long wildcard patterns (regression in 11.0.0 `mergeRows`)",
+          "severity": "high",
+          "range": ">=11.0.0 <=11.0.6",
+          "patched": ">=11.0.7",
+          "url": "https://github.com/advisories/GHSA-cf2h-pxjq-68xw"
+        },
+        {
+          "name": "minimatch",
+          "installed": ["11.0.4"],
+          "title": "minimatch: Global pattern cache retains large expansions, enabling memory exhaustion",
+          "severity": "moderate",
+          "range": ">=11.0.3 <=11.0.7",
+          "patched": ">=11.0.8",
+          "url": "https://github.com/advisories/GHSA-hqmv-qgp3-jx75"
+        },
+        {
+          "name": "parse5",
+          "installed": ["8.0.1"],
+          "title": "parse5: denial of service through incorrect low-surrogate pairing",
+          "severity": "high",
+          "range": ">=7.0.0 <8.1.1",
+          "patched": ">=8.1.1",
+          "url": "https://github.com/advisories/GHSA-wp8c-jm64-5g84"
+        },
+        {
+          "name": "semver",
+          "installed": ["7.8.5"],
+          "title": "node-semver has Regular Expression Denial of Service (ReDoS) in range parsing",
+          "severity": "moderate",
+          "range": ">=7.0.0 <7.8.6",
+          "patched": ">=7.8.6",
+          "url": "https://github.com/advisories/GHSA-rfgr-cjwv-66j6"
+        },
+        {
+          "name": "semver",
+          "installed": ["6.3.1"],
+          "title": "node-semver has Regular Expression Denial of Service (ReDoS) in range parsing",
+          "severity": "moderate",
+          "range": ">=6.0.0 <6.3.2",
+          "patched": ">=6.3.2",
+          "url": "https://github.com/advisories/GHSA-rfgr-cjwv-66j6"
+        },
+        {
+          "name": "terser",
+          "installed": ["5.51.2"],
+          "title": "Terser: Input sourcemap sourcesContent leaks, revealing input source code",
+          "severity": "moderate",
+          "range": ">=5.0.0 <5.51.3",
+          "patched": ">=5.51.3",
+          "url": "https://github.com/advisories/GHSA-6jpm-p5cq-9q44"
+        },
+        {
+          "name": "vite",
+          "installed": ["8.3.5"],
+          "title": "Vite: Network-exposed development server permits remote code execution",
+          "severity": "critical",
+          "range": ">=8.3.0 <8.3.7",
+          "patched": ">=8.3.7",
+          "url": "https://github.com/advisories/GHSA-p4f5-76q4-ffq7"
+        },
+        {
+          "name": "ws",
+          "installed": ["8.22.0"],
+          "title": "ws: Memory exhaustion DoS via unbounded automatic pong responses",
+          "severity": "high",
+          "range": ">=8.0.0 <8.23.0",
+          "patched": ">=8.23.0",
+          "url": "https://github.com/advisories/GHSA-37g9-w4hg-h9qr"
+        }
+      ]
+    },
+    "after": {
+      "exitCode": 0,
+      "vulnerabilities": {
+        "info": 0,
+        "low": 0,
+        "moderate": 0,
+        "high": 0,
+        "critical": 0
+      },
+      "totalDependencies": 1658,
+      "advisories": [],
+      "activeExceptions": 0
+    }
+  },
+  "selected": [
+    {
+      "package": "vite@8.3.7",
+      "publishedAt": "2026-11-09T10:25:29.212Z",
+      "integrity": "sha512-oxh0dMxrayBr33ScJvvBJ2HBQ2jc1TBrXKR2NyL/MJ9WPuX19mN2DXWUmywKdyw5RFVQBo8hmtb2FMC0LHrnng=="
+    },
+    {
+      "package": "cross-spawn@7.1.2",
+      "publishedAt": "2026-11-29T03:57:00.653Z",
+      "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="
+    },
+    {
+      "package": "minimatch@11.0.15",
+      "publishedAt": "2026-12-17T17:42:49.107Z",
+      "integrity": "sha512-L/XAHCdt0oIB4bHqDAg6NpWGNYJ31chVkNcTWl22hmYikJGieeRpGIYQzQ4a59mI+T7++Zyb325wA3dhB4mhAQ=="
+    },
+    {
+      "package": "ws@8.23.4",
+      "publishedAt": "2026-12-18T17:26:21.695Z",
+      "integrity": "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw=="
+    },
+    {
+      "package": "parse5@8.1.1",
+      "publishedAt": "2026-11-07T21:41:41.804Z",
+      "integrity": "sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w=="
+    },
+    {
+      "package": "glob@14.0.9",
+      "publishedAt": "2026-12-08T18:26:02.858Z",
+      "integrity": "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw=="
+    },
+    {
+      "package": "terser@5.51.4",
+      "publishedAt": "2026-11-20T18:14:23.263Z",
+      "integrity": "sha512-VPi1CkDvCWLGUVIToctNBG+NdHbSXwOPjHJnQ3pdB0XknaldnI76wSkAFOGxV2ZdkzOP5d6gpQ5c58XvDghRvw=="
+    },
+    {
+      "package": "css-what@8.1.0",
+      "publishedAt": "2026-12-02T01:40:01.683Z",
+      "integrity": "sha512-P7VMq265N8+Qgb8o6dPpyGgq4oPa8kLaLKOadQva5Tk+JwPALXRh9TIqN3U4moxXJIUFrMFbgqg9D54FuWpGgQ=="
+    },
+    {
+      "package": "semver@7.8.6",
+      "publishedAt": "2026-11-02T17:05:43.359Z",
+      "integrity": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw=="
+    },
+    {
+      "package": "semver@6.3.2",
+      "publishedAt": "2026-11-02T19:47:36.521Z",
+      "integrity": "sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ=="
+    }
+  ],
+  "reviewedArtifacts": {
+    "minimatch": {
+      "name": "minimatch",
+      "version": "11.0.15",
+      "manifestSha256": "7b4729cc35e0a6e2be33d883828c42dfd4959d70d47672a62138f556a3133989",
+      "tarball": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.15.tgz",
+      "tarballIntegrity": "sha512-L/XAHCdt0oIB4bHqDAg6NpWGNYJ31chVkNcTWl22hmYikJGieeRpGIYQzQ4a59mI+T7++Zyb325wA3dhB4mhAQ=="
+    },
+    "glob": {
+      "name": "glob",
+      "version": "14.0.9",
+      "manifestSha256": "aee7641b127560fdcca23b84e7c33fb8665d09cc502fa2773ea32195c915062c",
+      "tarball": "https://registry.npmjs.org/glob/-/glob-14.0.9.tgz",
+      "tarballIntegrity": "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw=="
+    }
+  },
+  "deepmergeProviders": {
+    "sources": {
+      "cve": {
+        "url": "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/93xxx/CVE-2026-93753.json",
+        "checkedAt": "2026-12-22T14:09:58.842Z",
+        "rawSha256": "99aac8731934595bfb682e0acca0bb6812dcc12b00a6201a5bd44cb10e1d8499"
+      },
+      "github": {
+        "url": "https://api.github.com/advisories/GHSA-gcqx-w48m-w2h4",
+        "checkedAt": "2026-12-22T14:09:59.305Z",
+        "rawSha256": "77332887a9d9588698c81b95ee3015dcb361461d9b04f5a5d6ca621daff982e2"
+      },
+      "npm": {
+        "url": "https://registry.npmjs.org/deepmerge/latest",
+        "checkedAt": "2026-12-22T14:09:58.871Z",
+        "rawSha256": "e59831a9bf2293e70f9c296253e7fad50116bc5bbea8078bcb2e3a1486014da0"
+      },
+      "npmAdvisory": {
+        "url": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+        "checkedAt": "2026-12-22T14:09:58.931Z",
+        "rawSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      }
+    },
+    "facts": {
+      "cve": {
+        "id": "CVE-2026-93753",
+        "state": "REJECTED",
+        "assigner": "VulnCheck",
+        "updatedAt": "2026-11-02T16:33:19.357Z",
+        "rejectedAt": "2026-11-02T16:33:19.357Z",
+        "reasons": [
+          "This CVE ID has been rejected because it does not describe a security vulnerability."
+        ]
+      },
+      "github": {
+        "id": "GHSA-gcqx-w48m-w2h4",
+        "updatedAt": "2026-11-16T18:55:42Z",
+        "withdrawnAt": "2026-11-16T18:55:38Z",
+        "state": "withdrawn",
+        "severity": "low",
+        "affected": [
+          {
+            "package": {
+              "ecosystem": "npm",
+              "name": "deepmerge"
+            },
+            "vulnerable_version_range": ">= 4.2.0, <= 4.3.1",
+            "first_patched_version": null,
+            "vulnerable_functions": []
+          }
+        ]
+      },
+      "npm": {
+        "latest": "4.3.1",
+        "requestedVersions": ["4.3.1"],
+        "advisoryReturned": false,
+        "reportedAdvisories": []
+      }
+    }
+  },
+  "publishedUpstreamNotYetReportedByNpm": [
+    {
+      "package": "glob",
+      "installed": "14.0.9",
+      "advisory": "GHSA-ph72-6qx5-m2gq",
+      "severity": "low",
+      "range": ">= 10.4.0, <= 15.0.4",
+      "patched": "15.0.5",
+      "source": "https://github.com/isaacs/node-glob/security/advisories/GHSA-ph72-6qx5-m2gq"
+    }
+  ]
+}

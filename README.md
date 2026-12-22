@@ -64,8 +64,9 @@ Nx 23.3.1 pins Undici 7.29.0. The scoped `nx` override selects patched Undici
 scaffolds stay on Nx 23.2.1 until a newer release includes the patched dependency.
 
 Version-qualified overrides move the reviewed Jest, test-exclude, and Rollup
-CommonJS consumers to glob 14.0.3, and twelve reviewed consumers to minimatch
-11.0.4. Eight compiled files in Nx, Verdaccio, fork checker, and the CommonJS
+CommonJS consumers to glob 14.0.9, and twelve reviewed consumers to minimatch
+11.0.15. svgo and css-select use css-what 8.1.0, and Nx and Verdaccio use semver
+7.8.6. Eight compiled files in Nx, Verdaccio, fork checker, and the CommonJS
 plugin receive guarded compatibility patches for the removed matching APIs and
 glob's named ESM export. `tools/minimatch-consumers.provenance.json` records exact
 owner versions, tarball integrities, manifests, and original/patched file hashes.
@@ -328,12 +329,9 @@ Qualification first checks both installed patch sets, runs the tooling
 consumer fixtures, and executes `pnpm run security:audit` across all dependency
 classes at the low-severity threshold. An unaccepted advisory or registry failure
 stops admission before builds or publication. The same audit also runs in CI.
-A [time-limited deepmerge exception](docs/audits/deepmerge-release-admission-20261113.md)
-accepts only the reviewed low finding for version 4.3.1 in three development
-configuration consumers, following rejection of CVE-2026-93753. The raw registry
-finding remains visible; changes to severity, version, consumer, production use,
-or availability of a patched version require review. The exception expires on
-December 13, 2026; it is not an upstream code fix or a clean registry audit.
+No audit exception is active. The time-limited deepmerge exception was retired
+after its advisory was withdrawn; see the
+[December advisory audit](docs/audits/tooling-advisories-20261222.md).
 `pnpm run tooling:review-minimatch`
 prints actual installed consumer resolutions and bounded legacy API evidence;
 it is an inventory, not an audit exception or release approval. See the

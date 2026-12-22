@@ -111,7 +111,7 @@
     "@tauri-apps/api": "2.12.4",
     "@tauri-apps/cli": "2.12.4",
     "@tauri-apps/plugin-opener": "2.7.2",
-    "vite": "8.3.5",
+    "vite": "8.3.7",
     "vitest": "4.1.12",
     "create-cloudflare": "2.74.4",
     "wrangler": "4.153.0",

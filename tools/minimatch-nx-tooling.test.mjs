@@ -46,7 +46,7 @@ test('the nine named/class API consumers resolve the qualified minimatch', () =>
     const consumer = createRequire(require.resolve(name));
     assert.equal(
       consumer('minimatch/package.json').version,
-      baseline ? (name === '@swc/cli' ? '9.0.9' : '10.2.5') : '11.0.4',
+      baseline ? (name === '@swc/cli' ? '9.0.9' : '10.2.5') : '11.0.15',
       name,
     );
   }
