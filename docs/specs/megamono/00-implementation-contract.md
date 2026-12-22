@@ -40,19 +40,19 @@ This document is normative. When another spec uses an older package name, comman
 
 Megamono distinguishes a pinned scaffold baseline from a broader adoption range. A new workspace is deterministic and moves forward as one tested stack; initializing an existing workspace does not require an otherwise unnecessary Nx upgrade.
 
-| Surface                            | New workspace scaffold                         | Existing-workspace adoption             |
-| ---------------------------------- | ---------------------------------------------- | --------------------------------------- |
-| Node.js                            | `>=22`; the recommended version pinned         | `>=22`; 18.18 to 21 with a warning      |
-| npm                                | `>=11`; default and exactly pinned             | `>=9`; detected and preserved           |
-| pnpm                               | `>=11`; exactly pinned compatibility option    | `>=8`; detected and preserved           |
-| Yarn                               | `>=1.22`; exactly pinned compatibility option  | `>=1.22`; detected and preserved        |
-| Bun                                | `>=1.1`; exactly pinned compatibility option   | `>=1.1`; detected and preserved         |
-| Nx core adoption                   | `>=23.1 <24`                                   | `>=17 <25`                              |
-| TypeScript                         | `>=6.0 <6.1`                                   | `>=5.2 <7`                              |
-| Platform/deployment inference      | `>=23.1 <24`                                   | `>=18 <25`                              |
-| Optional Playstack handoff         | Node `>=22`; ESLint `^9` when lint is selected | Same per-capability gate                |
-| Operating systems for core tooling | macOS and Linux                                | Any Node-supported host                 |
-| Windows                            | Unsupported for new-workspace bootstrap in v1  | Supported for platform-neutral adoption |
+| Surface                            | New workspace scaffold                              | Existing-workspace adoption             |
+| ---------------------------------- | --------------------------------------------------- | --------------------------------------- |
+| Node.js                            | `>=22`; the recommended version pinned              | `>=22`; 18.18 to 21 with a warning      |
+| npm                                | `>=11`; default and exactly pinned                  | `>=9`; detected and preserved           |
+| pnpm                               | `>=11`; exactly pinned compatibility option         | `>=8`; detected and preserved           |
+| Yarn                               | `>=1.22`; exactly pinned compatibility option       | `>=1.22`; detected and preserved        |
+| Bun                                | `>=1.1`; exactly pinned compatibility option        | `>=1.1`; detected and preserved         |
+| Nx core adoption                   | `>=23.1 <24`                                        | `>=17 <25`                              |
+| TypeScript                         | `>=6.0 <6.1`                                        | `>=5.2 <7`                              |
+| Platform/deployment inference      | `>=23.1 <24`                                        | `>=18 <25`                              |
+| Optional Playstack handoff         | Node `>=22`; ESLint `>=9 <11` when lint is selected | Same per-capability gate                |
+| Operating systems for core tooling | macOS and Linux                                     | Any Node-supported host                 |
+| Windows                            | Unsupported for new-workspace bootstrap in v1       | Supported for platform-neutral adoption |
 
 Node.js and package managers have a minimum and no maximum. `spec-megamono-0030` defines what happens on a vulnerable, end-of-life, denied or newer version, and `runtimePolicy` in `compatibility.json` holds the data. When npm or Bun runs with a newer major than the pinned one, a new workspace records the running version, because neither switches to the recorded one. Otherwise it records the pinned version.
 
