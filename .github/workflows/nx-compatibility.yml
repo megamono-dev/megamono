@@ -53,15 +53,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Every line that still gets security fixes, plus one lane past its
+          # end of life: existing workspaces there can adopt with a warning.
           - nx: 17.1.2
             typescript: 5.2.2
-            node: 20
+            node: 22
           - nx: 18.3.5
             typescript: 5.4.5
-            node: 20
+            node: 22
           - nx: 19.8.14
             typescript: 5.5.4
-            node: 20
+            node: 22
           - nx: 20.0.1
             typescript: 5.6.2
             node: 20
@@ -101,7 +103,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
-          check-latest: ${{ matrix.node == 26 }}
+          # A cached older patch may be one the runtime policy flags.
+          check-latest: true
           # The authoring cache was restored on Node 24. Auto-detection here
           # would execute pnpm 11 under the older consumer runtime.
           package-manager-cache: false
@@ -151,11 +154,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build packed fixture prerequisites on the authoring runtime
-        run: pnpm exec nx run-many -t build --projects=@megamono/plugin,nx-apple,nx-cargo,nx-cloudflare,nx-extension,nx-render --output-style=static
+        run: pnpm exec nx run-many -t build --projects=@megamono/plugin,@megamono/cli,create-megamono,nx-apple,nx-cargo,nx-cloudflare,nx-extension,nx-render --output-style=static
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
-          check-latest: ${{ matrix.node == 26 }}
+          # A cached older patch may be one the runtime policy flags.
+          check-latest: true
           package-manager-cache: false
       - name: Use the npm consumer CLI
         shell: bash
@@ -163,6 +167,12 @@ jobs:
       - name: Qualify the Node 22 packed portfolio
         if: matrix.node == 22
         run: node packages/plugin/e2e/portfolio-compatibility.e2e.mjs
+      # Node 26 builds fresh workspaces in its own job below.
+      - name: Create a fresh workspace on the minimum line
+        if: matrix.node == 22
+        run: node packages/create-megamono/e2e/selection-matrix-local-registry.e2e.mjs
+        env:
+          MEGAMONO_MATRIX_CASES: packages-npm
       - name: Qualify the packed portfolio
         if: matrix.node == 24 || matrix.node == 26
         run: pnpm exec nx run @megamono/plugin:e2e-portfolio-compatibility --output-style=static
@@ -223,3 +233,74 @@ jobs:
           MEGAMONO_NX_VERSION: next
           MEGAMONO_TYPESCRIPT_VERSION: next
           MEGAMONO_FUTURE_NX: 'true'
+
+  # Never blocking. A failure here opens an issue, and never a version cap.
+  newest:
+    name: Newest Node / ${{ matrix.channel }}
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [release, nightly]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.9
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build packed fixture prerequisites on the authoring runtime
+        run: pnpm exec nx run-many -t build --projects=@megamono/plugin,@megamono/cli,create-megamono,nx-apple,nx-cargo,nx-cloudflare,nx-extension,nx-render --output-style=static
+      - name: Find the newest Node, and keep this one for the test registry
+        id: node
+        run: |
+          echo "version=$(node tools/newest-node.mjs "$CHANNEL")" >> "$GITHUB_OUTPUT"
+          echo "MEGAMONO_MATRIX_REGISTRY_NODE=$(node -p process.execPath)" >> "$GITHUB_ENV"
+        env:
+          CHANNEL: ${{ matrix.channel }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          package-manager-cache: false
+      - name: Use the newest npm
+        shell: bash
+        run: |
+          npm install --global npm@latest
+          node --version
+          npm --version
+      - name: Adopt Megamono in the packed consumer
+        run: node packages/plugin/e2e/nx-compatibility.e2e.mjs
+        env:
+          MEGAMONO_NX_VERSION: 24.0.4
+          MEGAMONO_TYPESCRIPT_VERSION: 6.0.3
+      - name: Create fresh workspaces with the newest npm and pnpm
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node packages/create-megamono/e2e/selection-matrix-local-registry.e2e.mjs
+        env:
+          MEGAMONO_MATRIX_CASES: packages-npm,packages-pnpm
+          MEGAMONO_MATRIX_NPM: latest
+          MEGAMONO_MATRIX_PNPM: latest
+      - name: Open an issue, or add to the open one
+        if: failure() && github.event_name == 'schedule'
+        shell: bash
+        run: |
+          title="Megamono fails on the newest Node ($CHANNEL)"
+          body="Node ${NODE_VERSION:-unknown} failed the compatibility lane: $RUN_URL"
+          number=$(gh issue list --state open --limit 200 --json number,title |
+            jq -r --arg title "$title" 'map(select(.title == $title))[0].number // empty')
+          if [ -n "$number" ]; then gh issue comment "$number" --body "$body"
+          else gh issue create --title "$title" --body "$body"; fi
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          NODE_VERSION: ${{ steps.node.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

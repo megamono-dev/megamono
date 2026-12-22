@@ -6,7 +6,7 @@
   "targets": {
     "check": {
       "executor": "@megamono/plugin:check",
-      "cache": true,
+      "cache": false,
       "inputs": [
         "{workspaceRoot}/megamono.json",
         "{workspaceRoot}/.megamono/artifacts.json",

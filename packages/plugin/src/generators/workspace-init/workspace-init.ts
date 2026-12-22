@@ -75,6 +75,7 @@ import {
 import { createWorkspaceInitPostFlushCallback } from '../../lib/workspace-init-execution';
 import { ensureManagedSkillsProjection } from '../../lib/skills-projection';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
+import { RUNTIME_POLICY } from '../../lib/workspace-runtime';
 import {
   applyDocsAdoptionMap,
   readDocsAdoptionMap,
@@ -991,7 +992,12 @@ function workflowToolchain(
       ? manifest.engines.node
       : undefined);
   const nxMajor = nxWorkspaceCapabilities(tree).major;
-  const defaultNode = nxMajor >= 23 ? '24' : nxMajor >= 21 ? '22' : '20';
+  // A major, so CI takes its newest patch. Older Nx stays on the oldest line
+  // that still gets security fixes.
+  const defaultNode =
+    RUNTIME_POLICY.node[nxMajor >= 23 ? 'recommended' : 'minimum'].split(
+      '.',
+    )[0];
   const declaredManager =
     typeof manifest.packageManager === 'string'
       ? manifest.packageManager.split('@')[1]
@@ -1682,6 +1688,8 @@ export async function workspaceInitGenerator(
       ? {
           host: assessWorkspaceInitHostReadiness(tree, hostState, {
             packageManager: options.packageManager,
+            ci: options.ci,
+            bootstrap: options.bootstrap,
           }),
         }
       : {}),
@@ -1718,11 +1726,14 @@ export async function workspaceInitGenerator(
     !options.dryRun &&
     process.env.NX_DRY_RUN !== 'true'
   ) {
-    assertWorkspaceInitPreflight(
+    const runtime = assertWorkspaceInitPreflight(
       tree,
       hostState ?? (await collectWorkspaceInitHostState(tree.root)),
-      { bootstrap: options.bootstrap, packageManager },
+      { bootstrap: options.bootstrap, packageManager, ci: options.ci },
     );
+    // The survey below lists the information; a warning also needs to stand out.
+    for (const { message, severity } of runtime)
+      if (severity === 'warning') logger.warn(message);
   }
   let existingConfig: ReturnType<typeof megamonoConfigSchema.parse> | undefined;
   if (tree.exists('megamono.json')) {

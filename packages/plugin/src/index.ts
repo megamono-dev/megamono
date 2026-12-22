@@ -129,6 +129,32 @@ export {
   type ProjectAdoptionType,
 } from './lib/project-adoption';
 export {
+  cappedRangeFix,
+  minimumNodeIssue,
+  minimumNodeRange,
+  nodePinFix,
+  nodePinRefusal,
+  packageManagerMatches,
+  readNodeDeclarations,
+  runtimePolicyIssue,
+  type CappedRangeFix,
+  type NodeDeclarations,
+  type NodePin,
+  type NodePinFix,
+  type NodeRuntimePolicy,
+  type PackageManagerRuntimePolicy,
+  type RuntimeDenyRule,
+  type RuntimeFinding,
+  type RuntimeFindingCode,
+  type RuntimePolicy,
+  type RuntimeSeverity,
+  type RuntimeState,
+} from './lib/runtime-policy';
+export {
+  RUNTIME_POLICY,
+  workspaceRuntimeFindings,
+} from './lib/workspace-runtime';
+export {
   assessWorkspaceInitHostReadiness,
   assertWorkspaceMutationGitPreflight,
   assertWorkspaceInitPreflight,

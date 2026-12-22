@@ -252,7 +252,7 @@ async function workspace(
     await json(
       join(root, 'node_modules', '@megamono', 'plugin', 'compatibility.json'),
       {
-        playstackIntegration: { node: '>=20', eslint: '^9.0.0' },
+        playstackIntegration: { eslint: '^9.0.0' },
         scaffoldPackages: {},
       },
     );
@@ -316,7 +316,7 @@ function io(
       stderr: (message) => stderr.push(message),
       workspaceMutationState: async () => mutationState,
       activeToolchainState: async () => ({
-        node: 'v22.23.1',
+        node: 'v26.15.1',
         npm: '11.5.2',
         pnpm: '11.24.0',
         yarn: '4.9.4',
@@ -702,18 +702,18 @@ describe('@megamono/cli', () => {
     const nodeResult = await runMegamonoCli(['init', '--only=agents'], {
       ...harness.value,
       activeToolchainState: async () => ({
-        node: 'v27.0.0',
-        pnpm: '6.18.0',
+        node: 'v18.17.0',
+        pnpm: '11.24.0',
       }),
     });
     expect(nodeResult.exitCode).toBe(3);
-    expect(harness.stderr.join('\n')).toContain('Node.js v27.0.0');
+    expect(harness.stderr.join('\n')).toContain("Node 18.17.0 can't be used");
     expect(harness.invocations).toEqual([]);
 
     const managerResult = await runMegamonoCli(['init', '--only=agents'], {
       ...harness.value,
       activeToolchainState: async () => ({
-        node: 'v22.23.1',
+        node: 'v26.15.1',
         pnpm: '6.18.0',
       }),
     });
@@ -727,7 +727,7 @@ describe('@megamono/cli', () => {
     const harness = io(root);
     const result = await runMegamonoCli(['init', '--only=agents'], {
       ...harness.value,
-      activeToolchainState: async () => ({ node: 'v26.13.1', pnpm: '11.24.0' }),
+      activeToolchainState: async () => ({ node: 'v26.15.1', pnpm: '11.24.0' }),
     });
     expect(result.exitCode).toBe(0);
     expect(harness.stderr).toEqual([]);
@@ -741,16 +741,45 @@ describe('@megamono/cli', () => {
     ]);
   });
 
-  it('refuses Node 25 before delegating to Nx', async () => {
+  it.each([
+    ['v20.20.2', 'reached end of life'],
+    ['v24.22.0', 'has known security problems'],
+  ])('stops init on Node %s only with --ci', async (node, message) => {
     const root = await workspace('pnpm');
     const harness = io(root);
-    const result = await runMegamonoCli(['init', '--only=agents'], {
+    const active = {
       ...harness.value,
-      activeToolchainState: async () => ({ node: 'v25.0.0', pnpm: '11.24.0' }),
-    });
-    expect(result.exitCode).toBe(3);
-    expect(harness.stderr.join('\n')).toContain('Node.js v25.0.0');
-    expect(harness.invocations).toEqual([]);
+      activeToolchainState: async () => ({ node, pnpm: '11.24.0' }),
+    };
+    // The plugin's own preflight reports the warning, so it appears once.
+    const local = await runMegamonoCli(['init', '--only=agents'], active);
+    expect(local.exitCode).toBe(0);
+    expect(harness.stderr).toEqual([]);
+    expect(harness.invocations).toHaveLength(1);
+    const ci = await runMegamonoCli(['init', '--only=agents', '--ci'], active);
+    expect(ci.exitCode).toBe(3);
+    expect(harness.stderr.join('\n')).toContain(message);
+    expect(harness.invocations).toHaveLength(1);
+  });
+
+  it('runs on a newer Node and package manager, with a line for each', async () => {
+    const root = await workspace('pnpm');
+    const harness = io(root);
+    const result = await runMegamonoCli(
+      ['generate', 'docs-spec', '--title=Example'],
+      {
+        ...harness.value,
+        activeToolchainState: async () => ({
+          node: 'v27.0.0',
+          pnpm: '12.30.1',
+        }),
+      },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(harness.stderr).toEqual([
+      expect.stringContaining('Node 27.0.0 is newer than Megamono has tested'),
+      expect.stringContaining('pnpm 12.30.1 is newer than Megamono has tested'),
+    ]);
   });
 
   it('rejects an active package-manager major that differs from the workspace pin', async () => {
@@ -765,7 +794,7 @@ describe('@megamono/cli', () => {
     const harness = io(root);
     const result = await runMegamonoCli(['init', '--only=agents'], {
       ...harness.value,
-      activeToolchainState: async () => ({ node: 'v22.23.1', pnpm: '10.9.0' }),
+      activeToolchainState: async () => ({ node: 'v26.15.1', pnpm: '10.9.0' }),
     });
     expect(result.exitCode).toBe(3);
     expect(harness.stderr.join('\n')).toContain(
@@ -2003,7 +2032,7 @@ describe('@megamono/cli', () => {
     ).toBe(3);
     expect(playstack.invocations).toEqual([]);
     expect(playstack.stderr.at(-1)).toContain(
-      'Playstack packages require Node >=20',
+      'Playstack packages need Node >=22',
     );
   });
 
@@ -2013,7 +2042,7 @@ describe('@megamono/cli', () => {
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
     await json(manifestPath, {
       ...manifest,
-      engines: { node: '>=20 <25' },
+      engines: { node: '>=22 <25' },
       devDependencies: { ...manifest.devDependencies, eslint: '^8.57.0' },
     });
     const harness = io(root);
@@ -2037,7 +2066,7 @@ describe('@megamono/cli', () => {
       const root = await workspace('npm');
       await json(
         join(root, 'node_modules/@megamono/plugin/compatibility.json'),
-        { playstackIntegration: { node: '>=20', eslint: '>=9 <11' } },
+        { playstackIntegration: { eslint: '>=9 <11' } },
       );
       const manifest = JSON.parse(
         await readFile(join(root, 'package.json'), 'utf8'),

@@ -3,7 +3,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { compatibilityFiles, syncReleasePins } from './sync-release-pins.mjs';
+import {
+  compatibilityFiles,
+  sharedSourceFiles,
+  syncReleasePins,
+  syncSharedSource,
+} from './sync-release-pins.mjs';
 
 test('next and latest versions synchronize both scaffold registries without changing third-party pins', async () => {
   const root = await mkdtemp(join(tmpdir(), 'megamono-release-pins-'));
@@ -51,10 +56,11 @@ test('checks and synchronizes complete canonical SDK metadata without requiring 
       },
     };
     await put(compatibilityFiles[0], canonical);
-    await put(compatibilityFiles[1], {
-      scaffoldPackages: canonical.scaffoldPackages,
-      obsoleteSection: true,
-    });
+    for (const file of compatibilityFiles.slice(1))
+      await put(file, {
+        scaffoldPackages: canonical.scaffoldPackages,
+        obsoleteSection: true,
+      });
     await put('packages/plugin/package.json', {
       name: '@megamono/plugin',
       version: '0.1.0',
@@ -74,10 +80,34 @@ test('checks and synchronizes complete canonical SDK metadata without requiring 
     );
     await syncReleasePins(root);
     await syncReleasePins(root, true);
-    assert.equal(
-      await readFile(join(root, compatibilityFiles[1]), 'utf8'),
-      before[0],
-    );
+    for (const file of compatibilityFiles.slice(1))
+      assert.equal(await readFile(join(root, file), 'utf8'), before[0]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('checks and copies the source the plugin and the CLI share', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'megamono-shared-source-'));
+  const [canonical, ...copies] = sharedSourceFiles;
+  try {
+    for (const file of sharedSourceFiles)
+      await mkdir(dirname(join(root, file)), { recursive: true });
+    // Missing, then out of date.
+    for (const source of [
+      'export const one = 1;\n',
+      'export const two = 2;\n',
+    ]) {
+      await writeFile(join(root, canonical), source);
+      await assert.rejects(
+        syncSharedSource(root, true),
+        /run node tools\/sync-release-pins\.mjs/,
+      );
+      await syncSharedSource(root);
+      await syncSharedSource(root, true);
+      for (const file of copies)
+        assert.equal(await readFile(join(root, file), 'utf8'), source);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -318,8 +318,9 @@ belong to personal and organization accounts; switching accounts rotates the
 session and scopes later hosted operations to that account. For a local
 Springbar environment, pass `--service-url=https://app.megamono.test` or set
 `MEGAMONO_SERVICE_URL`. Structural commands never require a login.
-Hosted auth commands require Node.js 20 or newer; this does not narrow the
-Node.js 18.18 baseline for repository-only CLI operations.
+Hosted auth commands need Node.js 22 or newer. Commands that only use your
+repository also run on 18.18 to 21, which are past their end of life, with a
+warning. `megamono init --ci` and `megamono:check --ci` stop there instead.
 
 Hosted commands also require the compatible optional `@playstack/client-auth`
 peer. Its distribution and service configuration are separate from local

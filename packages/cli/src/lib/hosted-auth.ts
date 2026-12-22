@@ -1,6 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { RUNTIME_POLICY } from './runtime-data.js';
+import { minimumNodeIssue } from './runtime-policy.js';
 
 export interface HostedAccount {
   readonly id: string;
@@ -223,11 +225,15 @@ async function responseError(response: Response): Promise<Error> {
 }
 
 async function defaultModules(): Promise<ClientAuthModules> {
-  if (Number.parseInt(process.versions.node.split('.')[0] ?? '', 10) < 20) {
+  const nodeIssue = minimumNodeIssue(
+    undefined,
+    process.version,
+    RUNTIME_POLICY,
+  );
+  if (nodeIssue)
     throw new Error(
-      'Hosted authentication requires Node.js 20 or newer; repository commands remain available on Node.js 18.18.',
+      `Signing in needs ${nodeIssue} Commands that only use your repository still work.`,
     );
-  }
   try {
     const packageName = '@playstack/client-auth';
     const loopbackName = '@playstack/client-auth/loopback';

@@ -5,7 +5,30 @@ import { fileURLToPath } from 'node:url';
 export const compatibilityFiles = [
   'packages/plugin/compatibility.json',
   'packages/create-megamono/compatibility.json',
+  'packages/cli/compatibility.json',
 ];
+
+// Source both the CommonJS plugin and the ES module CLI compile for themselves.
+export const sharedSourceFiles = [
+  'packages/plugin/src/lib/runtime-policy.ts',
+  'packages/cli/src/lib/runtime-policy.ts',
+];
+
+export async function syncSharedSource(root, check) {
+  const [canonicalFile, ...copies] = sharedSourceFiles;
+  const canonical = await readFile(join(root, canonicalFile), 'utf8');
+  for (const file of copies) {
+    const current = await readFile(join(root, file), 'utf8').catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (current === canonical) continue;
+    if (check)
+      throw new Error(
+        `${file}: differs from ${canonicalFile}; run node tools/sync-release-pins.mjs`,
+      );
+    await writeFile(join(root, file), canonical);
+  }
+}
 
 export async function syncReleasePins(root, check = false) {
   const canonicalFile = compatibilityFiles[0];
@@ -48,8 +71,8 @@ export async function syncReleasePins(root, check = false) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  await syncReleasePins(
-    dirname(dirname(fileURLToPath(import.meta.url))),
-    process.argv.includes('--check'),
-  );
+  const root = dirname(dirname(fileURLToPath(import.meta.url)));
+  const check = process.argv.includes('--check');
+  await syncReleasePins(root, check);
+  await syncSharedSource(root, check);
 }

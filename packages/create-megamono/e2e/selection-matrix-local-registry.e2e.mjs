@@ -568,6 +568,16 @@ async function verifyCase(root, testCase, environment, createCliPath) {
         (packageManager === 'npm'),
     `${testCase.id}: generated lockfile does not match ${packageManager}.`,
   );
+  assert(
+    packageManifest.engines.node ===
+      `>=${compatibility.runtimePolicy.node.minimum.split('.', 1)[0]}`,
+    `${testCase.id}: engines.node is ${packageManifest.engines.node}.`,
+  );
+  assert(
+    (await readFile(resolve(destination, '.nvmrc'), 'utf8')).trim() ===
+      compatibility.runtimePolicy.node.recommended,
+    `${testCase.id}: .nvmrc doesn't pin the recommended Node.`,
+  );
   const healthWorkflow = await readFile(
     resolve(destination, '.github/workflows/megamono-health.yml'),
     'utf8',
@@ -827,8 +837,8 @@ await run(
     '--ignore-scripts',
     '--no-audit',
     '--no-fund',
-    `npm@${compatibility.packageManagers.npm}`,
-    `pnpm@${compatibility.packageManagers.pnpm}`,
+    `npm@${process.env.MEGAMONO_MATRIX_NPM ?? compatibility.packageManagers.npm}`,
+    `pnpm@${process.env.MEGAMONO_MATRIX_PNPM ?? compatibility.packageManagers.pnpm}`,
   ],
   {
     cwd: temporaryRoot,
@@ -839,15 +849,11 @@ await run(
   },
 );
 for (const manager of ['npm', 'pnpm']) {
-  const cli = resolve(
-    consumerTools,
-    'node_modules',
-    manager,
-    manager === 'npm' ? 'bin/npm-cli.js' : 'bin/pnpm.cjs',
-  );
+  // pnpm 12 ships a script with no shebang, which only a shell can start.
+  const cli = resolve(consumerTools, 'node_modules/.bin', manager);
   await writeFile(
     resolve(commandBin, manager),
-    `#!/usr/bin/env node\nrequire(${JSON.stringify(cli)});\n`,
+    `#!/bin/sh\nexec ${JSON.stringify(cli)} "$@"\n`,
     'utf8',
   );
   await chmod(resolve(commandBin, manager), 0o755);
@@ -893,7 +899,8 @@ await writeFile(
 const verdaccio = consumerRegistry
   ? undefined
   : spawn(
-      process.execPath,
+      // The registry is a tool here, and Verdaccio refuses a Node prerelease.
+      process.env.MEGAMONO_MATRIX_REGISTRY_NODE ?? process.execPath,
       [
         resolve(workspaceRoot, 'node_modules/verdaccio/bin/verdaccio'),
         '--config',

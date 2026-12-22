@@ -35,11 +35,11 @@ the Java launcher support Windows paths as well, with cross-host CI qualificatio
 
 ## Development
 
-Use Node 24.22.1 (`nvm use`) or Node 26.13.1+ (26.x), with pnpm 11.28.9,
-to maintain this repository. CI uses the committed pnpm lockfile. Node 24
-remains the default pin; Node 26 also runs blocking build, lint, unit, tooling,
-and fresh-workspace checks. Isolated packed consumers cover Node 20/22/24
-and Node 26 with supported Nx 22–24 anchors. Node 26 users who manage Yarn
+Use the Node in `.nvmrc` (`nvm use`), or any version from 24.22.1 up, with pnpm
+11.28.9, to maintain this repository. CI uses the committed pnpm lockfile. Node
+26 runs blocking build, lint, unit, tooling, and fresh-workspace checks. Packed
+consumers cover Node 22, 24 and 26, and Node 20 past its end of life. Node's
+newest release and nightly run on a schedule and never block. Node 26 users who manage Yarn
 or pnpm through [Corepack](https://github.com/nodejs/corepack#how-to-install)
 must install Corepack explicitly before enabling it; direct manager installs
 remain supported.
@@ -78,7 +78,7 @@ ACL ordering, watch/issue filters, and actual Jest, Vitest, and Rollup consumers
 The Rollup test engine is pinned to 4.67.4. Recheck these overrides and patches
 when upgrading the owning tools. They apply only to this repository's toolchain;
 Megamono does not emit them into adopted workspaces or narrow its published
-Node 18 adoption range. Use the committed lockfile with `pnpm install --frozen-lockfile`; installed
+Node range. Use the committed lockfile with `pnpm install --frozen-lockfile`; installed
 resolutions are verified so stale nested optional dependencies cannot silently
 bypass the scoped overrides.
 
@@ -104,12 +104,22 @@ pnpm exec nx graph
 
 ## Compatibility
 
-New workspaces use pinned Node 24, npm 11 by default (or an explicitly selected
-pnpm, Yarn, or Bun baseline), Nx 23.2.1, and TypeScript 6. `megamono init`
-preserves existing npm 9–11, pnpm 8–11, Yarn 1.22–4, or Bun 1.x workspaces on
-Node 18.18–24 or 26, Nx 17–24, and TypeScript 5.2–6. Node 26 is also
-supported for new workspaces, whose default runtime pin remains Node 24.
-The selected Nx release and application tools must support the active Node version. Read-only survey remains
+Megamono runs on Node 22 and up. There's no upper limit: on a Node or package
+manager newer than the ones Megamono has tested, you get one line that says so.
+New workspaces pin Node 26 and use npm 11 by default (or the pnpm, Yarn, or Bun
+you pick), Nx 23.2.1, and TypeScript 6. `megamono init` keeps an existing
+workspace's npm 9, pnpm 8, Yarn 1.22, or Bun 1.1 or newer, Nx 17–24, and
+TypeScript 5.2–6.
+
+| Node                                        | On your machine                               | In CI (`megamono:check --ci`) |
+| ------------------------------------------- | --------------------------------------------- | ----------------------------- |
+| Has known security problems                 | A warning that names the version to use       | An error                      |
+| Past its end of life, such as 18.18+ and 20 | A warning; `create-megamono` stops below 22   | An error                      |
+| Below 18.18                                 | An error, because Megamono doesn't run there  | An error                      |
+| Pinned in the repository to one of these    | A warning that names the file and the version | An error                      |
+
+The versions and dates ship in the package, and every message says how old they
+are. The selected Nx release and application tools must support the active Node version. Read-only survey remains
 available when mutation toolchains are not ready. Apple, Cargo, Cloudflare, extension, and Render inference plugins require Nx 18 or newer. CI verifies
 packed packages against every supported Nx major and monitors Nx's `next` release in a
 non-blocking canary.
@@ -132,8 +142,7 @@ pnpm exec create-megamono <name> \
 ```
 
 Activate the repository's Node pin before publishing. pnpm checks the authoring
-engine range before the script starts: Node 26 requires 26.13.1 or newer within
-26.x; 26.13.0 is below that minimum. The publisher reuses the invoking pnpm CLI
+engine range before the script starts: Node 24.22.1 or newer. The publisher reuses the invoking pnpm CLI
 so an older global pnpm cannot replace the selected repository version.
 
 The guided flow selects applications, a named database adapter, web styling for

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -14,56 +16,93 @@ import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { indexes, newestNode } from './newest-node.mjs';
 
 const runner = fileURLToPath(new URL('./qualify-release.mjs', import.meta.url));
 const { satisfies } = createRequire(
   new URL('../packages/cli/package.json', import.meta.url),
 )('semver');
 
-test('every public package admits Node 26 without widening its Nx peer contract', () => {
-  const registry = JSON.parse(
-    readFileSync(
-      new URL('../packages/plugin/compatibility.json', import.meta.url),
-      'utf8',
+const root = new URL('../', import.meta.url);
+const json = (path) => JSON.parse(readFileSync(new URL(path, root), 'utf8'));
+const { runtimePolicy } = json('packages/plugin/compatibility.json');
+const supportedLines = Object.entries(runtimePolicy.node.lines)
+  .filter(([, { eol }]) => eol >= runtimePolicy.node.dataAsOf)
+  .map(([line]) => line);
+
+/** Everything wrong with a manifest's `engines`: it takes a minimum and no maximum. */
+function engineProblems({ name, engines }) {
+  if (!engines?.node) return [`${name} declares no engines.node`];
+  return Object.entries(engines).flatMap(([engine, range]) =>
+    satisfies('999999.0.0', range)
+      ? []
+      : [`${name} engines.${engine} has an upper bound: ${range}`],
+  );
+}
+
+// Read from disk, so a new package is covered the day it's added.
+const publishedPackages = readdirSync(new URL('packages/', root), {
+  withFileTypes: true,
+})
+  .filter(
+    (entry) =>
+      entry.isDirectory() &&
+      existsSync(new URL(`packages/${entry.name}/package.json`, root)),
+  )
+  .map((entry) => json(`packages/${entry.name}/package.json`))
+  .filter((manifest) => !manifest.private);
+
+test('no published package has an upper bound in engines', () => {
+  assert(publishedPackages.length >= 10);
+  assert.deepEqual(
+    [...publishedPackages, json('package.json')].flatMap(engineProblems),
+    [],
+  );
+  for (const range of [
+    '>=22 <27',
+    '>=24 <25 || >=26 <27',
+    '^26.0.0',
+    '26.x',
+    '26.15.1',
+  ])
+    for (const engine of ['node', 'pnpm', 'npm'])
+      assert.equal(
+        engineProblems({
+          name: 'capped',
+          engines: { node: '>=22', [engine]: range },
+        }).length,
+        1,
+        `${engine} ${range}`,
+      );
+});
+
+test('every published package starts at the policy minimum and keeps its Nx range', () => {
+  for (const manifest of publishedPackages) {
+    assert.equal(
+      manifest.engines.node,
+      `>=${runtimePolicy.node.minimum.split('.', 1)[0]}`,
+      manifest.name,
+    );
+    for (const peer of ['nx', '@nx/devkit'])
+      if (manifest.peerDependencies?.[peer])
+        assert(
+          !satisfies('26.0.0', manifest.peerDependencies[peer]),
+          `${manifest.name} ${peer} peer`,
+        );
+  }
+});
+
+test('the repository pins the Node it recommends', () => {
+  assert.equal(
+    readFileSync(new URL('.nvmrc', root), 'utf8').trim(),
+    runtimePolicy.node.recommended,
+  );
+  assert(
+    satisfies(
+      runtimePolicy.node.recommended,
+      json('package.json').engines.node,
     ),
   );
-  for (const name of [
-    'cli',
-    'plugin',
-    'create-megamono',
-    'nx-apple',
-    'nx-cargo',
-    'nx-cloudflare',
-    'nx-extension',
-    'nx-render',
-    'nx-laravel',
-    'nx-nativephp',
-  ]) {
-    const manifest = JSON.parse(
-      readFileSync(
-        new URL(`../packages/${name}/package.json`, import.meta.url),
-        'utf8',
-      ),
-    );
-    assert(satisfies('26.13.1', manifest.engines.node), manifest.name);
-    assert(satisfies('24.22.1', manifest.engines.node), manifest.name);
-    assert(!satisfies('25.0.0', manifest.engines.node), manifest.name);
-    assert(!satisfies('27.0.0', manifest.engines.node), manifest.name);
-    if (manifest.peerDependencies?.nx) {
-      assert(
-        !satisfies('26.0.0', manifest.peerDependencies.nx),
-        `${manifest.name} Nx peers`,
-      );
-      assert(
-        !satisfies('26.0.0', manifest.peerDependencies['@nx/devkit']),
-        `${manifest.name} devkit peers`,
-      );
-    }
-    if (name === 'cli' || name === 'plugin')
-      assert.equal(manifest.engines.node, registry.adoptionToolchains.node);
-    if (name === 'create-megamono')
-      assert.equal(manifest.engines.node, registry.toolchains.node);
-  }
 });
 
 test('the blocking workflow covers the published Node 26 compatibility anchors', () => {
@@ -92,7 +131,31 @@ test('the blocking workflow covers the published Node 26 compatibility anchors',
       .map((entry) => entry.nx),
     ['22.2.3', '23.3.1', '24.0.4'],
   );
-  assert(workflow.jobs.portfolio.strategy.matrix.node.includes(26));
+  const minimum = runtimePolicy.node.minimum.split('.', 1)[0];
+  const covered = workflow.jobs.stable.strategy.matrix.include.map(({ node }) =>
+    String(node),
+  );
+  // The minimum and every supported line, and one lane past its end of life.
+  assert(covered.includes(minimum));
+  assert.deepEqual(
+    supportedLines.filter((line) => !covered.includes(line)),
+    [],
+  );
+  assert.equal(
+    covered.filter((line) => !supportedLines.includes(line)).length,
+    1,
+  );
+  assert.deepEqual(
+    workflow.jobs.portfolio.strategy.matrix.node.map(String),
+    supportedLines,
+  );
+  assert(
+    workflow.jobs.portfolio.steps.some(
+      (step) =>
+        step.if === `matrix.node == ${minimum}` &&
+        step.run?.includes('create-megamono/e2e/selection-matrix'),
+    ),
+  );
   const node26 = workflow.jobs.node26;
   assert.notEqual(node26['continue-on-error'], true);
   assert(node26.steps.some((step) => step.with?.['node-version'] === 26));
@@ -115,6 +178,47 @@ test('the blocking workflow covers the published Node 26 compatibility anchors',
         step.env?.MEGAMONO_MATRIX_VERIFY === 'build',
     ),
   );
+});
+
+test('the newest Node lane reports and never blocks', () => {
+  const { newest } = parse(
+    readFileSync(
+      new URL('.github/workflows/nx-compatibility.yml', root),
+      'utf8',
+    ),
+  ).jobs;
+  assert.equal(newest['continue-on-error'], true);
+  assert.equal(
+    newest.if,
+    "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+  );
+  assert.deepEqual(newest.strategy.matrix.channel, Object.keys(indexes));
+  assert.equal(newest['runs-on'], 'ubuntu-latest');
+  for (const script of [
+    'packages/plugin/e2e/nx-compatibility.e2e.mjs',
+    'packages/create-megamono/e2e/selection-matrix-local-registry.e2e.mjs',
+  ])
+    assert(
+      newest.steps.some((step) => step.run === `node ${script}`),
+      script,
+    );
+  assert.equal(
+    newestNode([
+      { version: 'v26.15.1' },
+      { version: 'v27.0.0-alpha.0.4.0' },
+      { version: 'v27.0.0-alpha.0.3.0' },
+      { version: 'v24.24.0' },
+    ]),
+    '27.0.0-alpha.0.4.0',
+  );
+  assert.equal(
+    newestNode([
+      { version: 'v28.0.0-nightly20261221aaaaaaaaaa' },
+      { version: 'v28.0.0-nightly20261222c3a70ab0ab' },
+    ]),
+    '28.0.0-nightly20261222c3a70ab0ab',
+  );
+  assert.throws(() => newestNode([]), /lists no versions/);
 });
 
 test('consumer runtime switches never execute the authoring pnpm cache CLI', () => {

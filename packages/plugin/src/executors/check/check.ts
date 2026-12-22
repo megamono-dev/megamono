@@ -17,6 +17,7 @@ import { inspectWorkspaceDependencies } from '../../lib/workspace-dependency-hea
 import { validateInstalledSkills } from '../../lib/managed-skills';
 import { validateManagedArtifactRegistry } from '../../lib/managed-artifacts';
 import { validatePackageSources } from '../../lib/package-sources';
+import { workspaceRuntimeFindings } from '../../lib/workspace-runtime';
 import type { CheckExecutorSchema } from './schema';
 
 const runExecutor: PromiseExecutor<CheckExecutorSchema> = async (
@@ -119,6 +120,19 @@ const runExecutor: PromiseExecutor<CheckExecutorSchema> = async (
           })),
         }),
       );
+    const runtime = workspaceRuntimeFindings(context.root, {
+      ci: packageSourceProfile === 'ci' || packageSourceProfile === 'release',
+    });
+    const information = runtime.filter(
+      ({ severity }) => severity === 'information',
+    );
+    add(
+      runtime.flatMap(({ code, message, path, severity }) =>
+        severity === 'information'
+          ? []
+          : [{ code, message, severity, ...(path ? { path } : {}) }],
+      ),
+    );
     const baseline = evaluateIdentityBaseline(structure.diagnostics, config);
     diagnostics.push(...baseline.errors);
     diagnostics.push(...checkAdoptionRatchets(diagnostics, config));
@@ -146,6 +160,7 @@ const runExecutor: PromiseExecutor<CheckExecutorSchema> = async (
               (diagnostic) => diagnostic.severity === 'error',
             ),
             diagnostics,
+            information,
           },
           null,
           2,
@@ -158,6 +173,8 @@ const runExecutor: PromiseExecutor<CheckExecutorSchema> = async (
       if (diagnostic.severity === 'error') logger.error(message);
       else logger.warn(message);
     }
+    for (const { code, message } of information)
+      logger.info(`INFO ${code} ${message}`);
     if (!success) return { success: false };
     if (options.verbose) logger.info('Megamono structural checks passed.');
     return { success: true };

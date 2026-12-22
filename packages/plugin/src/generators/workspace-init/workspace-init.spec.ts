@@ -1760,11 +1760,11 @@ export default [
       yes: true,
       bootstrap: true,
       toolchainPin: 'both',
-      toolchainNode: '22.23.1',
+      toolchainNode: '22.24.0',
     });
 
-    expect(tree.read('.nvmrc', 'utf8')).toBe('22.23.1\n');
-    expect(tree.read('.node-version', 'utf8')).toBe('22.23.1\n');
+    expect(tree.read('.nvmrc', 'utf8')).toBe('22.24.0\n');
+    expect(tree.read('.node-version', 'utf8')).toBe('22.24.0\n');
   });
 
   it('emits only the configured platform jobs and toolchains', async () => {
