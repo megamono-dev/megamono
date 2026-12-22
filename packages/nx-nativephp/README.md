@@ -8,7 +8,7 @@ inferred NativePHP targets while keeping each app's Laravel root independent.
 
 ## Upgrading from the previous package name
 
-This package replaces `@megamono/nx-phpnative`. When upgrading, replace that
+Renamed from `@megamono/nx-phpnative`. When upgrading, replace that
 development dependency with `@megamono/nx-nativephp` and replace the old plugin
 entry in `nx.json` with `@megamono/nx-nativephp`. Register
 `@megamono/nx-laravel` first. Existing application roots and NativePHP target
