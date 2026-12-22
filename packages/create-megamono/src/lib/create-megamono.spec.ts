@@ -769,6 +769,19 @@ describe('createPlan', () => {
     expect(rendered).not.toContain('@nx/vitest');
   });
 
+  it('assigns every Worker a distinct recorded port', () => {
+    const plan = createPlan(
+      options('/workspace', {
+        apps: ['worker', 'worker:events'],
+        verify: 'none',
+      }),
+    );
+    const rendered = renderPlan(plan);
+    expect(rendered).toContain('--port=8787');
+    expect(rendered).toContain('--port=8790');
+    expect(rendered).toContain('--ports={\\"worker\\":8787,\\"events\\":8790}');
+  });
+
   it('initializes governance once before composing each shared app preset', () => {
     const plan = createPlan(
       options('/workspace', {

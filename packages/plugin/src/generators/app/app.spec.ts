@@ -885,6 +885,9 @@ describe('app generator', () => {
     expect(tree.read('apps/web-e2e/playwright.config.mts', 'utf8')).toContain(
       'pnpm exec nx run fixture-web:serve --port=${port}',
     );
+    expect(tree.read('apps/web-e2e/playwright.config.mts', 'utf8')).toContain(
+      "process.env['PORT'] || String(ports['web'] ?? 45451)",
+    );
     expect(
       readProjectConfiguration(tree, 'fixture-web').targets?.serve,
     ).toMatchObject({
@@ -1053,6 +1056,21 @@ describe('app generator', () => {
     expect(tree.read('apps/api/src/main.ts', 'utf8')).toContain(
       'process.env.PORT || 45449',
     );
+    expect(
+      readProjectConfiguration(tree, 'fixture-api').targets?.serve.options
+        .runtimeArgs,
+    ).toEqual(['--require', './apps/api/scripts/dev-port.cjs']);
+    expect(tree.read('apps/api/scripts/dev-port.cjs', 'utf8')).toContain(
+      "configuredPort() ?? '45449'",
+    );
+    const setup =
+      tree.read('apps/api-e2e/src/support/global-setup.ts', 'utf8') ?? '';
+    expect(
+      setup.indexOf("require('../../../api/scripts/dev-port.cjs')"),
+    ).toBeGreaterThan(-1);
+    expect(
+      setup.indexOf("require('../../../api/scripts/dev-port.cjs')"),
+    ).toBeLessThan(setup.indexOf('process.env.PORT'));
   });
 
   it.each([

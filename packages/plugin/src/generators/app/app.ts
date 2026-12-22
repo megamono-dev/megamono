@@ -1,6 +1,7 @@
 import { preserveWorkspaceYaml } from '../../lib/preserve-workspace-yaml';
 import { wireGeneratedReactLint } from '../../lib/generated-react-lint';
 import { wireExpoValidation } from '../../lib/expo-validation';
+import { configureApiDevPort, configureWorkerDevPort } from './dev-port';
 import { prepareNextInference, configureNextRuntime } from './web-runtime';
 import {
   canInferGeneratedLibrary,
@@ -908,6 +909,18 @@ module.exports = {
           );
         }
       }
+      const setup = `${e2eRoot}/src/support/global-setup.ts`;
+      const devPort = `${options.directory}/scripts/dev-port.cjs`;
+      if (tree.exists(setup) && tree.exists(devPort))
+        // Teardown and the test workers inherit the PORT this sets.
+        tree.write(
+          setup,
+          (tree.read(setup, 'utf8') ?? '').replace(
+            /module\.exports = async function\s*\(\) \{\n/,
+            (start) =>
+              `${start}  // Resolve the port as the development server does.\n  require('${posix.relative(posix.dirname(setup), devPort)}');\n\n`,
+          ),
+        );
     }
     return;
   }
@@ -919,8 +932,15 @@ module.exports = {
     `import { defineConfig, devices } from '@playwright/test';
 import { workspaceRoot } from '@nx/devkit';
 import { nxE2EPreset } from '@nx/playwright/preset';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-const port = process.env['PORT'] || '${port}';
+// Resolve the port as the development server does: PORT, then megamono.json.
+const megamono = join(workspaceRoot, 'megamono.json');
+const ports: Record<string, number> = existsSync(megamono)
+  ? (JSON.parse(readFileSync(megamono, 'utf8')).ports ?? {})
+  : {};
+const port = process.env['PORT'] || String(ports['${options.name}'] ?? ${port});
 const baseURL = process.env['BASE_URL'] || \`http://localhost:\${port}\`;
 
 export default defineConfig({
@@ -1437,6 +1457,14 @@ async function createApiApp(
       ),
     );
   }
+  if (options.port)
+    configureApiDevPort(
+      tree,
+      options.projectName,
+      options.directory,
+      options.port,
+      options.name,
+    );
   configureE2ePackage(tree, options);
   return callbacks;
 }
@@ -1779,12 +1807,19 @@ async function createDelegatedApp(
     return [];
   }
   if (options.type === 'worker') {
-    return [
-      await generator('@megamono/nx-cloudflare', 'workerGenerator')(
+    const callback = await generator(
+      '@megamono/nx-cloudflare',
+      'workerGenerator',
+    )(tree, common);
+    if (options.port)
+      configureWorkerDevPort(
         tree,
-        common,
-      ),
-    ];
+        options.projectName,
+        options.directory,
+        options.port,
+        options.name,
+      );
+    return [callback];
   }
   if (options.type === 'apple') {
     return [
