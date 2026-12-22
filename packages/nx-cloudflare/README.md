@@ -18,7 +18,7 @@ current Worker generator.
 Install the plugin and compatible Wrangler tooling at the workspace root:
 
 ```sh
-npm install --save-dev @megamono/nx-cloudflare@next 'wrangler@^4.105.0'
+npm install --save-dev @megamono/nx-cloudflare 'wrangler@^4.105.0'
 ```
 
 Add the plugin to the existing `plugins` array in `nx.json`:

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
 const publicPackages = new Map([
@@ -76,7 +77,37 @@ const expectedProjects = [
 ];
 const expectedRepository = 'git+https://github.com/megamono-dev/megamono.git';
 const expectedRegistry = 'https://registry.npmjs.org';
+// READMEs are frozen into each npm version, so they describe the stable release.
+// This one line in the root README is the only place that explains `@next`.
+const channelsNote = {
+  readme: 'README.md',
+  line: 'For early builds, add `@next` to the package name, as in `npx create-megamono@next my-workspace`.',
+};
+const earlyBuildWording = [
+  // The dist-tag, after a package name or alone. `@next/...` and `@next-auth/...` are npm scopes.
+  /(?<=[\w-])@next(?![\w-])|@next(?![\w/-])/g,
+  /--tag[=\s]+["']?next\b/g,
+  // Prose wraps, so the words can be on two lines.
+  /\bpre[-\s]?releas(?:e|es|ed)\b|\bpreview[-\s]+releases?\b/gi,
+];
+const pinnedEarlyBuild =
+  /(?:@megamono\/[\w-]+|create-megamono)@[\^~]?\d+\.\d+\.\d+-[\w.-]+|\b\d+\.\d+\.\d+-next\.\d+/g;
 const failures = [];
+
+/** Every README in the repository. Git leaves out ignored output such as node_modules and dist. */
+function readmes() {
+  const files = execFileSync(
+    'git',
+    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  ).split('\0');
+  return [...new Set([channelsNote.readme, ...files])].filter(
+    (path) =>
+      /^readme(?:[._-].*)?\.(?:md|mdx|markdown|txt|rst)$|^readme$/i.test(
+        basename(path),
+      ) && !/(?:^|\/)(?:node_modules|dist|\.yalc)\//.test(path),
+  );
+}
 
 const nx = JSON.parse(await readFile(join(root, 'nx.json'), 'utf8'));
 const packageGroup = nx.release?.groups?.megamono;
@@ -154,6 +185,43 @@ for (const [name, definition] of publicPackages) {
   }
   if (manifest.publishConfig?.access !== 'public') {
     fail('publish access must be public');
+  }
+}
+
+for (const path of readmes()) {
+  let content;
+  try {
+    content = await readFile(join(root, path), 'utf8');
+  } catch (error) {
+    // Deleted here, but still in Git's index.
+    if (error.code !== 'ENOENT') throw error;
+    if (path !== channelsNote.readme) continue;
+    content = '';
+  }
+  const patterns = [...earlyBuildWording];
+  if (path === channelsNote.readme) {
+    // Blank the note, rather than remove it, to keep the line numbers.
+    const lines = content.split('\n');
+    const note = lines.indexOf(channelsNote.line);
+    if (note === -1) {
+      failures.push(
+        `${path}: the channels note is missing or changed; it must be this whole line: ${channelsNote.line}`,
+      );
+    } else {
+      lines[note] = '';
+      content = lines.join('\n');
+    }
+  } else {
+    // The root README's release instructions name an exact version.
+    patterns.push(pinnedEarlyBuild);
+  }
+  for (const match of patterns.flatMap((pattern) => [
+    ...content.matchAll(pattern),
+  ])) {
+    const line = content.slice(0, match.index).split('\n').length;
+    failures.push(
+      `${path}:${line}: "${match[0].replace(/\s+/g, ' ')}" belongs only in the channels note in ${channelsNote.readme}; describe the stable release`,
+    );
   }
 }
 

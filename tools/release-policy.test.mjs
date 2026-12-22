@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -26,6 +26,10 @@ function fixture(t) {
     join(root, 'tools/check-release-policy.mjs'),
   );
   copyFileSync(join(workspace, 'nx.json'), join(root, 'nx.json'));
+  copyFileSync(join(workspace, 'README.md'), join(root, 'README.md'));
+  copyFileSync(join(workspace, '.gitignore'), join(root, '.gitignore'));
+  const git = spawnSync('git', ['init', '--quiet'], { cwd: root });
+  assert.equal(git.status, 0, String(git.stderr));
   for (const name of readdirSync(join(workspace, 'packages'))) {
     const directory = join('packages', name);
     const manifest = JSON.parse(
@@ -57,6 +61,127 @@ test('accepts the current ten-package release inventory and listing metadata', (
   const result = check(fixture(t));
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /all 10 Megamono packages/);
+});
+
+const channelsNote =
+  'For early builds, add `@next` to the package name, as in `npx create-megamono@next my-workspace`.';
+
+function write(root, path, text) {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+function editRootReadme(root, edit) {
+  const path = join(root, 'README.md');
+  writeFileSync(path, edit(readFileSync(path, 'utf8')));
+}
+
+for (const [text, reported] of [
+  ['npm install --global @megamono/cli@next', '@next'],
+  ['The `@next` tag', '@next'],
+  ['https://unpkg.com/create-megamono@next/', '@next'],
+  ['npm install @megamono/cli --tag next', '--tag next'],
+  ['npm install @megamono/cli --tag=next', '--tag=next'],
+  ['npm install @megamono/cli@0.1.0-next.1', '@megamono/cli@0.1.0-next.1'],
+  ['npx create-megamono@^0.2.0-beta.1', 'create-megamono@^0.2.0-beta.1'],
+  ['Version 0.1.0-next.1', '0.1.0-next.1'],
+  ['Install the public prerelease.', 'prerelease'],
+  ['Pre-release builds', 'Pre-release'],
+  ['A pre release', 'pre release'],
+  ['A preview release', 'preview release'],
+  ['A preview\nrelease', 'preview release'],
+  [channelsNote, '@next'],
+]) {
+  test(`rejects ${JSON.stringify(text)} in a package README`, (t) => {
+    const root = fixture(t);
+    write(root, 'packages/cli/README.md', `# CLI\n\n${text}\n`);
+    const result = check(root);
+    assert.equal(result.status, 1);
+    assert.ok(
+      result.stderr.includes(`packages/cli/README.md:3: "${reported}"`),
+      result.stderr,
+    );
+  });
+}
+
+test('accepts npm scopes that start with next and ordinary preview wording', (t) => {
+  const root = fixture(t);
+  write(
+    root,
+    'packages/cli/README.md',
+    'Uses `@next/eslint-plugin-next` and `@next-auth/prisma-adapter`.\nPreview the plan before you release. Nx 23.3.1 is supported.\n',
+  );
+  const result = check(root);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('allows an exact early version in the root README, but not a second note', (t) => {
+  const root = fixture(t);
+  editRootReadme(root, (text) => `${text}specifier=0.1.0-next.7\n`);
+  assert.equal(check(root).status, 0);
+  editRootReadme(root, (text) => `${text}${channelsNote}\n`);
+  const result = check(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /- README\.md:\d+: "@next"/);
+});
+
+for (const [change, edit] of [
+  ['deleted', (text) => text.replace(`${channelsNote}\n`, '')],
+  [
+    'extended',
+    (text) => text.replace(channelsNote, `${channelsNote} Try the prerelease.`),
+  ],
+  ['reworded', (text) => text.replace('For early builds, add', 'Add')],
+]) {
+  test(`requires the whole channels note when it is ${change}`, (t) => {
+    const root = fixture(t);
+    editRootReadme(root, edit);
+    const result = check(root);
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /README\.md: the channels note is missing or changed/,
+    );
+  });
+}
+
+test('requires the root README itself', (t) => {
+  const root = fixture(t);
+  rmSync(join(root, 'README.md'));
+  const result = check(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /README\.md: the channels note is missing/);
+});
+
+for (const path of [
+  'docs/guides/README.md',
+  'packages/cli/README.zh-CN.md',
+  '.github/README.md',
+  '.agents/skills/example/readme.txt',
+]) {
+  test(`checks ${path}`, (t) => {
+    const root = fixture(t);
+    write(root, path, 'example@next\n');
+    const result = check(root);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(`- ${path}:1: "@next"`), result.stderr);
+  });
+}
+
+test('ignores installed and generated READMEs', (t) => {
+  const root = fixture(t);
+  for (const directory of [
+    'node_modules/example',
+    'packages/cli/node_modules/example',
+    'packages/cli/dist',
+    'tmp/example',
+    '.nx/cache/example',
+    '.yalc/@megamono/cli',
+  ]) {
+    write(root, `${directory}/README.md`, 'example@next\n');
+  }
+  const result = check(root);
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('rejects invalid listing metadata on packages added after the original PR', (t) => {

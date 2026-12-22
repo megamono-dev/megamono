@@ -18,7 +18,7 @@ Swift package and Xcode references become project dependencies in the Nx graph.
 From your existing Nx workspace root:
 
 ```sh
-npm install --save-dev @megamono/nx-apple@next
+npm install --save-dev @megamono/nx-apple
 ```
 
 Add the plugin to the existing `plugins` array in `nx.json`:

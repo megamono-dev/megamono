@@ -14,11 +14,11 @@ dependencies; it does not scaffold a new Rust package or replace Cargo.
 
 ## Get started
 
-Install the public prerelease at your workspace root. Have Cargo and the Rust
+Install the plugin at your workspace root. Have Cargo and the Rust
 toolchain available; the `lint` target uses Clippy.
 
 ```sh
-npm install --save-dev @megamono/nx-cargo@next
+npm install --save-dev @megamono/nx-cargo
 ```
 
 Add the plugin to your existing `nx.json` registrations:
