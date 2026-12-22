@@ -157,7 +157,7 @@
   },
   "expoSdks": {
     "schemaVersion": 1,
-    "defaultVersion": "57.0.33",
+    "defaultVersion": "57.0.34",
     "snapshots": {
       "53": {
         "version": "53.0.27",
@@ -307,26 +307,26 @@
         }
       },
       "57": {
-        "version": "57.0.33",
+        "version": "57.0.34",
         "source": {
-          "metadata": "https://registry.npmjs.org/expo/57.0.33",
-          "tarball": "https://registry.npmjs.org/expo/-/expo-57.0.33.tgz",
-          "integrity": "sha512-IbGSGrglkN55O1VhJT7CeCRchaFgPxUotC73jQ8/PB7LEob8r65dbDCV3aZeZUqIbVzslNHKcRjrrXdsNEp3WA==",
-          "tarballSha256": "47afe1901a1755f987af6a3498ad09d7567f33f89b96c26a767f234baa4cc51f",
-          "manifestSha256": "f500504a40f48ef3eeb66bb514a58f9289cd7e9554077f4e83efa52855d7fe3e",
-          "bundledNativeModulesSha256": "51fc5c19ce188ddc1261357e654f28e26177c87d209d75e324a5b386cbb70902"
+          "metadata": "https://registry.npmjs.org/expo/57.0.34",
+          "tarball": "https://registry.npmjs.org/expo/-/expo-57.0.34.tgz",
+          "integrity": "sha512-xBSP4O+pbc5FT0yOIgMUaW1iwFZwzvrqZwfNbLk03q8HCWov8xYoccw+KmovehK23J5Jqxze+ySTMu2Ty0loDw==",
+          "tarballSha256": "ce5cd8bc56d73d4e5997bfbbf2ed3fcae91542718019d61f7e7be7aa965f8bda",
+          "manifestSha256": "c8bafd61ceecef49c2b0c65632bb6e301c8b0b4297db684f668982c003688196",
+          "bundledNativeModulesSha256": "a2818678a31e42e0053d5823e839c61a3d44433f7a1e187a6541d7b283af3b87"
         },
         "requirements": {
           "@babel/runtime": "^7.20.0",
-          "@expo/cli": "^57.0.34",
+          "@expo/cli": "^57.0.35",
           "@expo/metro": "~56.0.2",
           "@expo/metro-config": "~57.0.14",
-          "@expo/metro-runtime": "~57.0.18",
+          "@expo/metro-runtime": "~57.0.19",
           "@expo/vector-icons": "^15.0.2",
           "@types/react": "~19.2.0",
           "babel-preset-expo": "~57.0.17",
           "expo-font": "~57.0.4",
-          "expo-splash-screen": "~57.0.11",
+          "expo-splash-screen": "~57.0.12",
           "expo-status-bar": "~57.0.1",
           "expo-system-ui": "~57.0.4",
           "jest-expo": "~57.0.6",
@@ -336,7 +336,7 @@
           "react-native-svg": "15.15.4",
           "react-native-web": "~0.21.0"
         },
-        "requirementsSha256": "a5f3df6f141ed616ea4a92d85f8908bf8b4ca3367ee9fe492685c8ed4054900f",
+        "requirementsSha256": "a1512307dba966a62bd48e73d66f6e420a742cd3ba4acf56bb1f46ba2bbe94fc",
         "reactNativePeerReact": {
           "range": "^19.2.3",
           "metadata": "https://registry.npmjs.org/react-native/0.86.3",

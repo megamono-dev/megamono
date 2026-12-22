@@ -19,7 +19,7 @@ describe('published Expo SDK metadata selection', () => {
       JSON.stringify(registry.snapshots[54].requirements),
     );
     expect(selectExpoSdk(tree, registry, undefined, names, []).version).toBe(
-      '57.0.33',
+      '57.0.34',
     );
   });
   it('selects the exact reviewed default and its real Native peer requirement', () => {
@@ -27,8 +27,8 @@ describe('published Expo SDK metadata selection', () => {
     const before = tree.listChanges();
     const sdk = selectExpoSdk(tree, registry, undefined, names);
     expect(sdk).toMatchObject({
-      version: '57.0.33',
-      declaration: '57.0.33',
+      version: '57.0.34',
+      declaration: '57.0.34',
       source: 'verified-snapshot',
       requirements: {
         react: '19.2.3',
@@ -99,6 +99,8 @@ describe('published Expo SDK metadata selection', () => {
     const requirements = {
       ...registry.snapshots[57].requirements,
       '@expo/cli': '^57.0.33',
+      '@expo/metro-runtime': '~57.0.18',
+      'expo-splash-screen': '~57.0.11',
     };
     tree.write(
       'node_modules/expo/package.json',
@@ -118,7 +120,33 @@ describe('published Expo SDK metadata selection', () => {
     expect(tree.listChanges()).toEqual(before);
   });
 
-  it.each(['57.0.31', '57.0.32'])(
+  it('retains authored SDK57.0.33 metadata when a newer default is available', () => {
+    const tree = createTreeWithEmptyWorkspace();
+    const requirements = {
+      ...registry.snapshots[57].requirements,
+      '@expo/cli': '^57.0.34',
+      '@expo/metro-runtime': '~57.0.18',
+      'expo-splash-screen': '~57.0.11',
+    };
+    tree.write(
+      'node_modules/expo/package.json',
+      JSON.stringify({ name: 'expo', version: '57.0.33' }),
+    );
+    tree.write(
+      'node_modules/expo/bundledNativeModules.json',
+      JSON.stringify(requirements),
+    );
+    const before = tree.listChanges();
+    expect(selectExpoSdk(tree, registry, '57.0.33', names)).toMatchObject({
+      version: '57.0.33',
+      declaration: '57.0.33',
+      source: 'installed',
+      requirements,
+    });
+    expect(tree.listChanges()).toEqual(before);
+  });
+
+  it.each(['57.0.31', '57.0.32', '57.0.33'])(
     'requires installed metadata for exact %s instead of upgrading it',
     (version) => {
       const tree = createTreeWithEmptyWorkspace();
