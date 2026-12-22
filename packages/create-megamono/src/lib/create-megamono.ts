@@ -666,9 +666,17 @@ function generatedE2eProjects(options: NormalizedCreateOptions): string[] {
     .map(({ name }) => `${options.scope}-${name}-e2e`);
 }
 
+type PortedAppInstance = AppInstance & {
+  type: 'api' | 'site' | 'web' | 'worker';
+};
+
+function hasPort(app: AppInstance): app is PortedAppInstance {
+  return ['api', 'site', 'web', 'worker'].includes(app.type);
+}
+
 function scaffoldPort(
   options: NormalizedCreateOptions,
-  app: AppInstance & { type: 'api' | 'site' | 'web' },
+  app: PortedAppInstance,
 ): number {
   const hash = [...options.scope].reduce(
     (value, character) => (value * 31 + (character.codePointAt(0) ?? 0)) >>> 0,
@@ -680,12 +688,12 @@ function scaffoldPort(
   const instanceOffset = siblings.findIndex(
     (candidate) => candidate.name === app.name,
   );
-  return (
-    40_000 +
-    (hash % 8_000) +
-    { api: 0, site: 1, web: 2 }[app.type] +
-    instanceOffset * 3
-  );
+  // Workers keep Wrangler's familiar default, outside the hashed range.
+  const base =
+    app.type === 'worker'
+      ? 8787
+      : 40_000 + (hash % 8_000) + { api: 0, site: 1, web: 2 }[app.type];
+  return base + instanceOffset * 3;
 }
 
 function requestedPorts(
@@ -693,10 +701,7 @@ function requestedPorts(
 ): Readonly<Record<string, number>> {
   return Object.fromEntries(
     options.appInstances
-      .filter(
-        (app): app is AppInstance & { type: 'api' | 'site' | 'web' } =>
-          app.type === 'api' || app.type === 'site' || app.type === 'web',
-      )
+      .filter(hasPort)
       .map((app) => [app.name, scaffoldPort(options, app)]),
   );
 }
@@ -828,12 +833,7 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
   });
 
   for (const app of options.appInstances) {
-    const port =
-      app.type === 'api' || app.type === 'site' || app.type === 'web'
-        ? [
-            `--port=${scaffoldPort(options, app as AppInstance & { type: 'api' | 'site' | 'web' })}`,
-          ]
-        : [];
+    const port = hasPort(app) ? [`--port=${scaffoldPort(options, app)}`] : [];
     steps.push(
       commandStep(
         `generate-${app.name}`,

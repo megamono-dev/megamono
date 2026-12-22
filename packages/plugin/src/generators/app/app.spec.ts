@@ -10,6 +10,7 @@ import {
 } from '@nx/devkit';
 import { parse } from 'yaml';
 import { runInNewContext } from 'node:vm';
+import { ModuleKind, transpileModule } from 'typescript';
 import * as nodePath from 'node:path';
 
 function workspace() {
@@ -39,6 +40,52 @@ function snapshot(tree: ReturnType<typeof workspace>): string {
     )
     .sort()
     .join('\n');
+}
+
+/** The generated servers ignore a port that isn't an integer; so must e2e. */
+function e2ePortCases(generated: number) {
+  return [
+    [undefined, 41001, '41001'],
+    ['48123', 41001, '48123'],
+    [undefined, '41001', String(generated)],
+    [undefined, undefined, String(generated)],
+  ] as const;
+}
+
+/** Run a generated e2e file against a megamono.json with these ports. */
+function evaluateGenerated(
+  source: string,
+  env: Record<string, string | undefined>,
+  ports: Record<string, unknown>,
+  waited: number[] = [],
+): unknown {
+  const module = { exports: {} as unknown };
+  const { outputText } = transpileModule(
+    source.replace('import.meta.dirname', "'/workspace'"),
+    { compilerOptions: { module: ModuleKind.CommonJS } },
+  );
+  runInNewContext(outputText, {
+    module,
+    exports: module.exports,
+    process: { env },
+    console: { log: () => undefined },
+    require: (name: string) =>
+      ({
+        '@nx/devkit': {
+          workspaceRoot: '/workspace',
+          readJsonFile: () => ({ ports }),
+        },
+        '@nx/node/utils': {
+          waitForPortOpen: async (port: number) => waited.push(port),
+        },
+        '@nx/playwright/preset': { nxE2EPreset: () => ({}) },
+        '@playwright/test': {
+          defineConfig: (config: unknown) => config,
+          devices: {},
+        },
+      })[name],
+  });
+  return module.exports;
 }
 
 describe('app generator', () => {
@@ -885,6 +932,21 @@ describe('app generator', () => {
     expect(tree.read('apps/web-e2e/playwright.config.mts', 'utf8')).toContain(
       'pnpm exec nx run fixture-web:serve --port=${port}',
     );
+    expect(tree.read('apps/web-e2e/playwright.config.mts', 'utf8')).toContain(
+      "process.env['PORT'] || String(configuredPort() ?? 45451)",
+    );
+    for (const [port, configured, expected] of e2ePortCases(45451)) {
+      const { default: config } = evaluateGenerated(
+        tree.read('apps/web-e2e/playwright.config.mts', 'utf8') ?? '',
+        { PORT: port },
+        { web: configured },
+      ) as { default: { use: { baseURL: string } } };
+      expect(config.use.baseURL).toBe(`http://localhost:${expected}`);
+    }
+    // The generated platform boundary rejects Node built-ins in web projects.
+    expect(
+      tree.read('apps/web-e2e/playwright.config.mts', 'utf8'),
+    ).not.toContain("from 'node:");
     expect(
       readProjectConfiguration(tree, 'fixture-web').targets?.serve,
     ).toMatchObject({
@@ -1053,6 +1115,22 @@ describe('app generator', () => {
     expect(tree.read('apps/api/src/main.ts', 'utf8')).toContain(
       'process.env.PORT || 45449',
     );
+    expect(
+      readProjectConfiguration(tree, 'fixture-api').targets?.serve,
+    ).toMatchObject({
+      executor: '@megamono/plugin:serve-node',
+      options: { buildTarget: 'fixture-api:build', portName: 'api' },
+    });
+    const setup =
+      tree.read('apps/api-e2e/src/support/global-setup.ts', 'utf8') ?? '';
+    for (const [port, configured, expected] of e2ePortCases(45449)) {
+      const env: Record<string, string | undefined> = { PORT: port };
+      const waited: number[] = [];
+      const run = evaluateGenerated(setup, env, { api: configured }, waited);
+      await (run as () => Promise<void>)();
+      expect(env.PORT).toBe(expected);
+      expect(waited).toEqual([Number(expected)]);
+    }
   });
 
   it.each([

@@ -59,6 +59,11 @@
       "implementation": "./dist/executors/audit-production/audit-production",
       "schema": "./dist/executors/audit-production/schema.json",
       "description": "Audit one project's production dependency closure against registry security advisories"
+    },
+    "serve-node": {
+      "implementation": "./dist/executors/serve-node/serve-node",
+      "schema": "./dist/executors/serve-node/schema.json",
+      "description": "Serve a Node application with @nx/js:node on its megamono.json port"
     }
   }
 }

@@ -14,6 +14,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const workspaceRoot = resolve(import.meta.dirname, '../../..');
+// A PORT injected into this process would override every port under test.
+delete process.env.PORT;
 const compatibility = JSON.parse(
   await readFile(
     resolve(workspaceRoot, 'packages/create-megamono/compatibility.json'),
@@ -76,6 +78,18 @@ const matrixCases = [
     ],
     packageManager: 'pnpm',
     positionalApps: true,
+  },
+  {
+    id: 'dev-ports',
+    apps: ['site', 'api'],
+    packageManager: 'pnpm',
+    serve: true,
+  },
+  {
+    id: 'dev-ports-worker',
+    apps: ['worker:events'],
+    packageManager: 'pnpm',
+    serve: true,
   },
   {
     id: 'web-npm',
@@ -236,6 +250,143 @@ async function exists(path) {
 function appInstance(descriptor) {
   const [type, requestedName] = descriptor.split(':');
   return { type, name: requestedName ?? type };
+}
+
+/** Start a project's serve target and require its app to answer on one port. */
+async function assertServes(projectName, port, { packageManager, cwd, env }) {
+  assert(
+    !(await answers(port)),
+    `${projectName}: port ${port} was already in use before serving.`,
+  );
+  const invocation = nxInvocation(packageManager, ['serve', projectName]);
+  const server = spawn(invocation.command, invocation.args, {
+    cwd,
+    env,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  for (const stream of [server.stdout, server.stderr])
+    stream.on('data', (chunk) => {
+      output += chunk;
+    });
+  try {
+    const deadline = Date.now() + 180_000;
+    while (!(await answers(port))) {
+      if (server.exitCode !== null || Date.now() > deadline)
+        throw new Error(
+          `${projectName} did not answer on port ${port}.\n${output}`,
+        );
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 250));
+    }
+    process.stdout.write(`${projectName} answered on port ${port}.\n`);
+  } finally {
+    const stopped = new Promise((resolvePromise) =>
+      server.once('close', resolvePromise),
+    );
+    if (server.exitCode === null) {
+      process.kill(-server.pid, 'SIGTERM');
+      await stopped;
+    }
+    for (let attempt = 0; attempt < 40 && (await answers(port)); attempt += 1)
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 250));
+  }
+}
+
+async function answers(port) {
+  try {
+    await fetch(`http://localhost:${port}`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** megamono.json `ports` is the only place a development port is recorded. */
+async function verifyDevelopmentPorts(testCase, scope, destination, base) {
+  const { packageManager } = testCase;
+  const env = { ...process.env, ...base };
+  const configPath = resolve(destination, 'megamono.json');
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const playwright = async (name, port) => {
+    const { stdout } = await run(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        "const { default: config } = await import('./playwright.config.mts'); console.log(JSON.stringify([config.use.baseURL, config.webServer.url, config.webServer.command]));",
+      ],
+      {
+        cwd: resolve(destination, `apps/${name}-e2e`),
+        env: { ...env, ...port },
+      },
+    );
+    return JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
+  };
+  for (const descriptor of testCase.apps) {
+    const { type, name } = appInstance(descriptor);
+    const projectName = `${scope}-${name}`;
+    const assigned = config.ports?.[name];
+    assert(
+      Number.isInteger(assigned),
+      `${testCase.id}: megamono.json has no port for ${name}.`,
+    );
+    const changed = await availablePort();
+    const injected = await availablePort();
+    for (const [port, PORT] of [
+      [assigned, undefined],
+      [changed, undefined],
+      [injected, String(injected)],
+    ]) {
+      if (port === changed)
+        await writeFile(
+          configPath,
+          `${JSON.stringify({ ...config, ports: { ...config.ports, [name]: changed } }, null, 2)}\n`,
+          'utf8',
+        );
+      const injection = PORT === undefined ? {} : { PORT };
+      await assertServes(projectName, port, {
+        packageManager,
+        // Resolution never depends on the invoking directory.
+        cwd:
+          port === changed ? resolve(destination, `apps/${name}`) : destination,
+        env: { ...env, ...injection },
+      });
+      if (type === 'site' || type === 'web') {
+        const [baseURL, url, command] = await playwright(name, injection);
+        assert(
+          baseURL === `http://localhost:${port}` &&
+            url === baseURL &&
+            command.endsWith(`${projectName}:serve --port=${port}`),
+          `${testCase.id}: Playwright uses ${baseURL} (${command}), not port ${port}.`,
+        );
+        process.stdout.write(
+          `${projectName}-e2e Playwright uses ${baseURL}.\n`,
+        );
+      }
+    }
+    if (type !== 'worker') {
+      const lint = nxInvocation(packageManager, [
+        'run',
+        `${projectName}-e2e:lint`,
+        '--output-style=static',
+      ]);
+      await run(lint.command, lint.args, { cwd: destination, env });
+    }
+    if (type === 'api') {
+      const e2e = nxInvocation(packageManager, [
+        'run',
+        `${projectName}-e2e:e2e`,
+        '--output-style=static',
+      ]);
+      await run(e2e.command, e2e.args, { cwd: destination, env });
+      process.stdout.write(
+        `${projectName}-e2e passed against port ${changed} from megamono.json.\n`,
+      );
+    }
+  }
 }
 
 async function verifyCase(root, testCase, environment, createCliPath) {
@@ -616,6 +767,8 @@ async function verifyCase(root, testCase, environment, createCliPath) {
       /^sha256:[a-f0-9]{64}$/.test(skillArtifact.templateHash),
     `${testCase.id}: managed skill provenance is invalid.`,
   );
+  if (testCase.serve)
+    await verifyDevelopmentPorts(testCase, scope, destination, caseEnvironment);
   await rm(destination, { recursive: true, force: true });
   await rm(npmCache, { recursive: true, force: true });
   process.stdout.write(
