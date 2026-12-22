@@ -111,7 +111,7 @@ Node 18.18–24 or 26, Nx 17–24, and TypeScript 5.2–6. Node 26 is also
 supported for new workspaces, whose default runtime pin remains Node 24.
 The selected Nx release and application tools must support the active Node version. Read-only survey remains
 available when mutation toolchains are not ready. Apple, Cargo, Cloudflare, extension, and Render inference plugins require Nx 18 or newer. CI verifies
-packed packages against every supported Nx major and monitors `nx@next` in a
+packed packages against every supported Nx major and monitors Nx's `next` release in a
 non-blocking canary.
 
 New Tauri desktop applications require Rust 1.90 or newer. Their Cargo
@@ -238,10 +238,12 @@ repository chooses to commit those files.
 
 ## Public validation releases
 
-All ten packages publish publicly from `megamono-dev/megamono`. The manual release workflow derives publication behavior from a protected channel rather than accepting independent access, prerelease, or dist-tag values:
+All ten packages publish publicly from `megamono-dev/megamono`. The manual release workflow derives publication behavior from a protected channel rather than accepting independent access, release type, or dist-tag values:
 
-- `next` publishes `X.Y.Z-next.N` packages to npm's `next` dist-tag from `main` or a `release/*` branch and creates a GitHub prerelease.
+- `next` publishes `X.Y.Z-next.N` packages to npm's `next` dist-tag from `main` or a `release/*` branch and creates a GitHub release that isn't marked as the latest.
 - `latest` publishes stable packages to npm's `latest` dist-tag from `main` only and creates the latest GitHub release. Promotion requires a clean checkout, matching published npm `next` versions, and a source tree identical to each package's registry-reported `gitHead`. Missing revision history or changed source requires another evaluated `next` release first.
+
+For early builds, add `@next` to the package name, as in `npx create-megamono@next my-workspace`.
 
 The fixed `megamono` release group contains the nine `@megamono/*` packages. `create-megamono` retains an independent version and tag while participating in the same guarded workflow. The workflow serializes every channel, reruns packed consumer fixtures, derives first-release behavior from Git tags, and publishes with npm trusted publishing rather than a long-lived token.
 
@@ -297,7 +299,7 @@ and the plugin name in `nx.json`; NativePHP application targets remain unchanged
 The GitHub environments `npm-next` and `npm-latest` are already configured.
 `GITHUB_TOKEN` and OIDC credentials are supplied automatically by GitHub.
 
-Dispatch the initial prerelease from clean, synchronized `main` after successful
+Dispatch the first `next` release from clean, synchronized `main` after successful
 CI, native-execution, and supported Nx compatibility checks. The example initial
 version is `0.1.0-next.0` for all ten packages:
 
@@ -311,8 +313,8 @@ registry versions, dist-tags, source revisions, and tarball exports. It then run
 all thirteen packed-consumer gates, followed by the complete app-selection matrix
 and five production/browser cases using packages installed from public npm.
 Consumer verification never publishes to public npm.
-The GitHub prerelease is created only after these checks pass; stable promotion
-requires that completed prerelease and its matching source revision. Stable
+The GitHub release for `next` is created only after these checks pass; stable promotion
+requires that completed `next` release and its matching source revision. Stable
 releases retain full pre-publication qualification and check published artifacts
 plus representative registry consumers afterward.
 
@@ -356,7 +358,7 @@ Git bundle preserves the release commit and tags even if they have not been
 pushed yet. Inspect each package's exact registry version and finish the missing
 publications from that recorded checkout. Never reset a published version or
 reuse it for different bytes. If post-publication consumer checks fail, the
-release commit and tags are already pushed, but no GitHub prerelease is created;
+release commit and tags are already pushed, but no GitHub release is created;
 fix the problem and publish a new `next` version before stable promotion.
 
 Register the publisher for every package with the authenticated npm CLI. Review

@@ -17,10 +17,10 @@ For PHP desktop or mobile applications, pair this package with
 
 ## Get started
 
-Install the public prerelease at the root of a compatible Nx workspace:
+Install the plugin at the root of a compatible Nx workspace:
 
 ```sh
-npm install --save-dev @megamono/nx-laravel@next
+npm install --save-dev @megamono/nx-laravel
 ```
 
 To discover existing applications and packages, merge this registration into

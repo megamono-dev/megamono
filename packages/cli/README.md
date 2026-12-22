@@ -26,10 +26,10 @@ and feedback submission require a separately configured service.
 
 ## Get started
 
-Install the current public prerelease, then run a survey from your workspace root:
+Install the CLI, then run a survey from your workspace root:
 
 ```sh
-npm install --global @megamono/cli@next
+npm install --global @megamono/cli
 cd my-workspace
 megamono adopt
 ```
@@ -43,7 +43,7 @@ use npm; keep your repository's existing package manager if it uses another one.
 
 ```sh
 git switch -c chore/adopt-megamono
-npm install --save-dev @megamono/plugin@next
+npm install --save-dev @megamono/plugin
 git add package.json package-lock.json
 git commit -m "chore: add Megamono workspace tooling"
 megamono adopt --profile=pilot --dry-run
@@ -125,7 +125,7 @@ semantics; it does not mutate real adopters or qualify their application runtime
 Ordinary write/install commands retain the selected package manager.
 
 ```sh
-npm install --global @megamono/cli@next
+npm install --global @megamono/cli
 megamono adopt
 megamono adopt --survey --local-packages=yalc
 megamono adopt --profile=pilot --dry-run

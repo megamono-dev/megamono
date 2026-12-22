@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
 const publicPackages = new Map([
@@ -76,7 +76,23 @@ const expectedProjects = [
 ];
 const expectedRepository = 'git+https://github.com/megamono-dev/megamono.git';
 const expectedRegistry = 'https://registry.npmjs.org';
+// READMEs are frozen into each npm version, so they describe the stable release.
+// This one line in the root README is the only place that explains `@next`.
+const channelsNote = { readme: 'README.md', start: 'For early builds, ' };
+const generatedDirectories = new Set(['node_modules', 'dist', 'tmp']);
 const failures = [];
+
+async function* readmes(directory) {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (!entry.name.startsWith('.') && !generatedDirectories.has(entry.name))
+        yield* readmes(path);
+    } else if (/^readme(\.\w+)?$/i.test(entry.name)) {
+      yield path;
+    }
+  }
+}
 
 const nx = JSON.parse(await readFile(join(root, 'nx.json'), 'utf8'));
 const packageGroup = nx.release?.groups?.megamono;
@@ -154,6 +170,26 @@ for (const [name, definition] of publicPackages) {
   }
   if (manifest.publishConfig?.access !== 'public') {
     fail('publish access must be public');
+  }
+}
+
+for await (const path of readmes(root)) {
+  const name = relative(root, path);
+  let noteAllowed = name === channelsNote.readme;
+  for (const [index, line] of (await readFile(path, 'utf8'))
+    .split('\n')
+    .entries()) {
+    if (noteAllowed && line.startsWith(channelsNote.start)) {
+      noteAllowed = false;
+      continue;
+    }
+    // `@next/...` is an npm scope, not the dist-tag.
+    const wording = line.match(/@next\b(?!\/)|\bpre-?releases?\b/i)?.[0];
+    if (wording) {
+      failures.push(
+        `${name}:${index + 1}: "${wording}" belongs only in the channels note in ${channelsNote.readme}; describe the stable release`,
+      );
+    }
   }
 }
 

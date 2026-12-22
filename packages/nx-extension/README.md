@@ -17,7 +17,7 @@ only their declared build, development, test, and lint scripts.
 Install at the Nx workspace root and add the plugin to your existing `nx.json`:
 
 ```sh
-npm install --save-dev @megamono/nx-extension@next
+npm install --save-dev @megamono/nx-extension
 ```
 
 ```json

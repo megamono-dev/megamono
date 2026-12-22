@@ -22,12 +22,12 @@ the local plugin for you. Platform inference is available through the separate
 
 ## Get started in an existing workspace
 
-Start from a clean branch and install the current public prerelease at the
-workspace root. Keep your existing package manager; the examples use npm.
+Start from a clean branch and install the plugin at the workspace root. Keep
+your existing package manager; the examples use npm.
 
 ```sh
 git switch -c chore/adopt-megamono
-npm install --save-dev @megamono/plugin@next
+npm install --save-dev @megamono/plugin
 git add package.json package-lock.json
 git commit -m "chore: add Megamono workspace tooling"
 npm exec nx -- generate @megamono/plugin:workspace-init --survey
@@ -523,10 +523,10 @@ package-authored decisions use `--decisions`. Migration work records
 boundary per package integration.
 
 Signed Yalc builds may add SemVer build metadata to the installed package version
-without rewriting its integration manifest. This metadata does not change the
-release/prerelease contract. Plans retain the full installed version and hash
+without rewriting its integration manifest. This metadata does not change
+which release the manifest matches. Plans retain the full installed version and hash
 the installed artifact, so changing a build still invalidates qualified evidence.
-Different releases, prereleases, and invalid versions fail before writes.
+Versions that differ in any other part, and invalid versions, fail before writes.
 Re-running verification wiring accepts Nx's empty `options`/`configurations`
 and default `parallelism: true` graph metadata. Non-default settings and other
 target edits remain conflicts; generated source does not copy graph defaults.
