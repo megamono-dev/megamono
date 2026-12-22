@@ -1,3 +1,7 @@
+# Repository instructions
+
+Before writing anything people will read, such as a README, a docs page, a command's help or an error message, read [docs/WRITING.md](docs/WRITING.md) and follow it.
+
 <!-- nx configuration start-->
 <!-- Leave the start & end comments to automatically receive updates. -->
 
