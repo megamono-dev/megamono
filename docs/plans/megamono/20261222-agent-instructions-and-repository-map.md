@@ -22,7 +22,7 @@ external_references: []
 
 Each step is one ticket and one pull request. When a ticket lands, run the `plan-sync` skill and tick only that ticket's step.
 
-- [ ] **MM-050 · Rules and map renderer.** A standalone render module in `@megamono/plugin`, and `workspace-init` writing the `agents.instructions` and `agents.map` sections in place of the Affected CI-only section. Includes the size budgets and the per-scope form for large workspaces. Spec sections: "The rules section" and "The repository map".
+- [x] **MM-050 · Rules and map renderer.** A standalone render module in `@megamono/plugin`, and `workspace-init` writing the `agents.instructions` and `agents.map` sections in place of the Affected CI-only section. Includes the size budgets and the per-scope form for large workspaces. Spec sections: "The rules section" and "The repository map".
 - [ ] **MM-051 · `megamono:agents` and freshness.** The `agents-sync` executor with `--check`, generators re-rendering the map, the `agents-map-stale` and `agents-instructions-outdated` findings, and the `spec-drift` health fingerprints. After MM-050. Spec section: "Keeping it current".
 - [ ] **MM-052 · Project notes.** `AGENTS.md` sections and `CLAUDE.md` pointers in platform projects, the `agents.projectNotes` setting, the lists each platform plugin supplies, and the Notes column in the map. After MM-050 and MM-051. Spec section: "Project-level notes".
 - [x] **MM-053 · Skill discovery checks.** Skill-name checks across every directory in the discovery table, by real path, with the `skill-duplicate-copy`, `skill-duplicate-name` and `agents-gemini-context` findings and a fixture for each tool. Spec section: "Skill discovery across agent tools".
