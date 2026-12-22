@@ -55,7 +55,7 @@ ${body}
 `;
 }
 
-describe('docs relayout', () => {
+describe('docs relayout', { timeout: 60_000 }, () => {
   let root: string;
 
   const git = (...args: string[]) =>

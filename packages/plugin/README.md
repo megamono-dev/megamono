@@ -1285,8 +1285,8 @@ indexes and stages the result. It needs a clean Git tree and never replaces a
 file. Links in code blocks stay as they are, and the plan lists any old path it
 finds outside a link. To go back, run it with `--to=nested`.
 
-If the target is missing, add it to `docs/project.json`, or run `workspace-init`
-again:
+If your repository was set up before this target existed, add it to
+`docs/project.json`:
 
 ```json
 "relayout": { "executor": "@megamono/plugin:docs-relayout", "cache": false }
