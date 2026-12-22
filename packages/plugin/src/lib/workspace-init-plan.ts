@@ -27,6 +27,7 @@ import {
 } from './package-manager';
 import { workspaceInitDependencyAssessments } from './dependency-compatibility';
 import { planExpoValidation } from './expo-validation';
+import { findRenamedNativePhpPackage } from './renamed-packages';
 import {
   createWorkspaceInventory,
   type WorkspaceInventory,
@@ -1169,6 +1170,9 @@ export function surveyWorkspaceInit(
       files.includes(path),
     ),
   };
+  const renamedNativePhp = findRenamedNativePhpPackage(tree, {
+    packageManager: options.host?.selectedPackageManager ?? undefined,
+  });
   const recommendations: readonly WorkspaceInitSurveyRecommendation[] = [
     ...(equivalentAffectedCi.length > 0
       ? [
@@ -1203,6 +1207,16 @@ export function surveyWorkspaceInit(
               .flatMap(({ paths }) => paths),
             reason:
               'Review the generated Render service project map and pass it with --renderServiceProjects; root-level Render commands must not be attached to guessed Nx projects.',
+          },
+        ]
+      : []),
+    ...(renamedNativePhp
+      ? [
+          {
+            module: 'inference' as const,
+            action: 'configure' as const,
+            paths: renamedNativePhp.paths,
+            reason: renamedNativePhp.message,
           },
         ]
       : []),

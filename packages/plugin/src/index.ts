@@ -191,6 +191,11 @@ export {
   type PackageManagerAdapter,
 } from './lib/package-manager';
 export {
+  RENAMED_NATIVEPHP_PACKAGE,
+  findRenamedNativePhpPackage,
+  type RenamedPackageFinding,
+} from './lib/renamed-packages';
+export {
   formatDiagnostic,
   hasErrors,
   type Diagnostic,
