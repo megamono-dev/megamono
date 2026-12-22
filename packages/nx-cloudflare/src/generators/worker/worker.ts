@@ -8,7 +8,7 @@ import {
 } from '@nx/devkit';
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { subset, validRange } from 'semver';
+import { satisfies, subset, validRange } from 'semver';
 import {
   CLOUDFLARE_COMPATIBILITY_DATE,
   WRANGLER_VERSION,
@@ -27,7 +27,7 @@ import {
 } from '../shared';
 
 const PLUGIN_NAME = '@megamono/nx-cloudflare';
-// The plugin's own version, so a workspace that already has it never conflicts.
+// Read from the package, so it can't fall behind at the next release.
 const PLUGIN_VERSION: string = JSON.parse(
   readFileSync(join(__dirname, '../../../package.json'), 'utf8'),
 ).version;
@@ -231,6 +231,12 @@ function missingDependencies(tree: Tree): Record<string, string> {
       name === PLUGIN_NAME &&
       installed !== undefined &&
       isExactYalcPackage(tree, name, version, installed);
+    // npm saves a caret range, so accept any range that includes this version.
+    const compatiblePlugin =
+      name === PLUGIN_NAME &&
+      installed !== undefined &&
+      validRange(installed) !== null &&
+      satisfies(version, installed);
     const compatibleWrangler =
       name === 'wrangler' &&
       installed !== undefined &&
@@ -240,6 +246,7 @@ function missingDependencies(tree: Tree): Record<string, string> {
       installed &&
       installed !== version &&
       !exactYalcPackage &&
+      !compatiblePlugin &&
       !compatibleWrangler
     )
       throw new CloudflareGeneratorError(

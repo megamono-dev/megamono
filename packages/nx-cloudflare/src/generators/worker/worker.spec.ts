@@ -78,29 +78,39 @@ describe('workerGenerator', () => {
     ).rejects.toBeInstanceOf(CloudflareGeneratorError);
   });
 
-  it('accepts the installed plugin version and rejects any other', async () => {
-    const declare = (version: string) => {
-      const tree = createTreeWithEmptyWorkspace();
-      const packageJson = JSON.parse(tree.read('package.json', 'utf8') ?? '{}');
-      packageJson.devDependencies = { '@megamono/nx-cloudflare': version };
-      tree.write('package.json', JSON.stringify(packageJson));
-      return tree;
-    };
+  function declarePlugin(version: string) {
+    const tree = createTreeWithEmptyWorkspace();
+    const packageJson = JSON.parse(tree.read('package.json', 'utf8') ?? '{}');
+    packageJson.devDependencies = { '@megamono/nx-cloudflare': version };
+    tree.write('package.json', JSON.stringify(packageJson));
+    return tree;
+  }
 
-    const tree = declare(pluginVersion);
-    await workerGenerator(tree, { name: 'events' });
-    expect(tree.exists('apps/events/wrangler.jsonc')).toBe(true);
-    expect(
-      JSON.parse(tree.read('package.json', 'utf8') ?? '{}').devDependencies,
-    ).toMatchObject({ '@megamono/nx-cloudflare': pluginVersion });
+  it.each([pluginVersion, `^${pluginVersion}`, `~${pluginVersion}`])(
+    'accepts and keeps the plugin declared as %s',
+    async (declared) => {
+      const tree = declarePlugin(declared);
+      await workerGenerator(tree, { name: 'events' });
+      expect(tree.exists('apps/events/wrangler.jsonc')).toBe(true);
+      expect(
+        JSON.parse(tree.read('package.json', 'utf8') ?? '{}').devDependencies,
+      ).toMatchObject({ '@megamono/nx-cloudflare': declared });
+    },
+  );
 
-    await expect(
-      workerGenerator(declare('0.0.0-other'), { name: 'events' }),
-    ).rejects.toMatchObject({
-      kind: 'conflict',
-      diagnosticCode: 'cloudflare-generator-conflict',
-    });
-  });
+  it.each(['0.0.1', '^0.0.1', '^99.0.0', 'next', 'file:../nx-cloudflare'])(
+    'rejects the plugin declared as %s',
+    async (declared) => {
+      const tree = declarePlugin(declared);
+      await expect(
+        workerGenerator(tree, { name: 'events' }),
+      ).rejects.toMatchObject({
+        kind: 'conflict',
+        diagnosticCode: 'cloudflare-generator-conflict',
+      });
+      expect(tree.exists('apps/events/wrangler.jsonc')).toBe(false);
+    },
+  );
 
   it('retains an exact plugin copied from the yalc store', async () => {
     const tree = createTreeWithEmptyWorkspace();
