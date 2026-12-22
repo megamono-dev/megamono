@@ -101,11 +101,84 @@ no exception is active, and any advisory at low severity or above now blocks. Th
 scope, expiry, and report-integrity checks remain, with their tests, for any
 future reviewed exception.
 
+## Follow-up: domutils and postcss-selector-parser
+
+GitHub published these advisories later on December 22, and the audit failed
+again with an unchanged lockfile. Unlabelled advisories are moderate:
+
+| Package                 | Was   | Now   | Advisories                                                                                                     | How                                        |
+| ----------------------- | ----- | ----- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| domutils                | 3.2.2 | 4.1.2 | GHSA-42h4-gpjh-8xhf (high), GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp | css-select 7.0.0, scoped to svgo 4.1.0     |
+| postcss-selector-parser | 7.1.7 | 7.1.8 | GHSA-67xj-gfww-g738                                                                                            | Lockfile, within all eight declared ranges |
+
+Every path to both packages comes from this repository's development
+dependencies: `@nx/next`, `@nx/expo`, `@nx/webpack` and `webpack`. css-select is
+the only package that uses domutils, and svgo is the only one that uses
+css-select. The eight postcss-selector-parser consumers belong to cssnano and
+CSS Modules. No published package reaches either one through its production
+dependencies.
+
+### Why css-select moves with domutils
+
+Overriding domutils alone isn't safe. domutils 4 removed the deprecated `isTag`
+export, and css-select 6 calls it through its default adapter. With that pair,
+`selectAll` fails with `adapter.isTag is not a function`. svgo passes its own
+adapter, so it kept working and would have hidden the break.
+
+css-select 7.0.0 declares domutils 4 and css-what 8 and takes `isTag` from
+domhandler. svgo 4.1.0 is still the latest release and declares css-select 6, so
+the override is scoped to that exact version. It replaces the
+`css-select@6.0.0>css-what` override. css-select's own dependencies move with it:
+boolbase 2.0.0, nth-check 3.0.1, domhandler 6.0.1, domelementtype 3.0.0 and
+dom-serializer 3.2.0. dom-serializer now shares the entities 9.0.0 that parse5
+already used, so entities 4.5.0 is gone. postcss-selector-parser 7.1.8 no longer
+depends on cssesc.
+
+domutils 4.1.2 was selected over 4.1.0, the first fix, because it requires
+dom-serializer 3.2.0. That version includes fixes for GHSA-q2fm-67v7-6h8w and
+GHSA-w993-rw2g-cjqj, which npm's audit doesn't report yet.
+postcss-selector-parser stays at the first fix: 7.2.0 broke CSS Modules names,
+and 7.2.1 reverted that.
+
+These css-select dependencies are ESM-only and require Node 20.19 or later. svgo's
+CommonJS entry loads them with `require()` on the supported Node 24 and 26.
+css-select 7 also limits `:enabled` to form elements, which SVG doesn't have.
+
+svgo's output was identical before and after for four plugin configurations,
+each through its CommonJS and ESM entries. So was the output of cssnano and the
+CSS Modules plugins for one stylesheet each. `tools/domutils-tooling.test.mjs`
+keeps ten selectors, run through svgo and through css-select's default adapter,
+and a deeply nested document that overflows the stack in 3.2.2. The test fails
+without the override. These are bounded cases, not proof of equivalence for every
+selector or stylesheet.
+
+All eight selected versions are at least 18 days old. pnpm's default minimum
+release age is one day, and the repository adds no trust policy or exclusion.
+
+### Who else is affected
+
+Nothing published changes here, but some new workspaces still get the affected
+versions. Resolving the current new-workspace pins on December 22 found three:
+
+- **Mobile apps** get domutils 3.2.2 in production, through react-native-svg
+  15.15.4 and css-select 5.2.2. The latest react-native-svg, 15.16.2, still
+  declares css-select 5. It needs an upstream release.
+- **Browser extensions** get domutils 3.2.2 in development, through WXT 0.21.5,
+  linkedom and htmlparser2 10. WXT and linkedom are at their latest releases, so
+  this also needs an upstream release.
+- **Web apps styled with Panda CSS** get postcss-selector-parser 7.1.1, an exact
+  pin in Panda CSS 1.12.1. Panda CSS 1.12.3 pins the fixed 7.1.8, so moving the
+  Megamono pin would fix it. That's separate work.
+
+The override in this repository doesn't reach any of them. The Nx packages a new
+workspace installs don't bring in svgo, because `@nx/webpack` is an optional peer.
+
 ## Result
 
-The audit reports zero advisories across 1,658 dependencies, with no exceptions.
-The [evidence snapshot](tooling-advisories-20261222.evidence.json) records the
-reports, artifacts, and provider responses.
+The audit reports zero advisories across 1,657 dependencies, with no exceptions.
+The first set of upgrades reached zero across 1,658, before the follow-up. The
+[evidence snapshot](tooling-advisories-20261222.evidence.json) records the
+reports, artifacts, and provider responses for both, the second under `followUp`.
 
 One published advisory remains outside npm's audit data: GHSA-ph72-6qx5-m2gq
 (low) affects glob through 15.0.4 and has no 14.x fix. It concerns the
