@@ -1,3 +1,4 @@
+import { code } from './text';
 import {
   INSTRUCTIONS_END,
   INSTRUCTIONS_START,
@@ -43,18 +44,18 @@ export const RULE_PARTS: readonly RulePart[] = [
         id: 'read-docs',
         when: hasDocs,
         text: ({ docsRoot }) =>
-          `Read \`${docsRoot}/INDEX.md\`, then the accepted specs for the projects you're touching, their decisions and any in-progress plan.`,
+          `Read ${code(`${docsRoot}/INDEX.md`)}, then the accepted specs for the projects you're touching, their decisions and any in-progress plan.`,
       },
       {
         id: 'read-design',
         when: (context) => !hasDocs(context),
         text: ({ docsRoot }) =>
-          `Read \`${docsRoot}/DESIGN.md\` and the repository guidance above.`,
+          `Read ${code(`${docsRoot}/DESIGN.md`)} and the repository guidance above.`,
       },
       {
         id: 'ui-work',
         text: ({ docsRoot }) =>
-          `Before UI work, read \`${docsRoot}/DESIGN.md\` and any \`${docsRoot}/design/\` handoff. If a visual reference and an accepted spec disagree, follow the spec and report it.`,
+          `Before UI work, read ${code(`${docsRoot}/DESIGN.md`)} and any ${code(`${docsRoot}/design/`)} handoff. If a visual reference and an accepted spec disagree, follow the spec and report it.`,
       },
     ],
   },

@@ -1,4 +1,5 @@
 import { mappedProjects } from './context';
+import { code, escapeText } from './text';
 import {
   MAP_END,
   MAP_START,
@@ -7,13 +8,14 @@ import {
   sectionBytes,
   type AgentProject,
   type AgentsContext,
-  type AdoptedModule,
 } from './types';
 
 /** Every session loads this section, so it has a hard limit. */
 export const MAP_BUDGET_BYTES = 8 * 1024;
 /** Above this, the Projects table shows one row per scope. */
 export const MAX_PROJECT_ROWS = 40;
+/** Above this, databases are counted. Each one also has a project. */
+export const MAX_DATABASES = 40;
 const MAX_SKILL_DESCRIPTION = 100;
 const TYPE_ORDER = ['app', 'feature', 'ui', 'data', 'util'];
 const EMPTY = '—';
@@ -21,6 +23,8 @@ const EMPTY = '—';
 /** How much each part shows. A smaller form is used only to meet the budget. */
 export interface MapForm {
   readonly projects: 'rows' | 'scopes' | 'count';
+  readonly databases: 'names' | 'count';
+  readonly services: 'names' | 'count';
   readonly skills: 'descriptions' | 'names' | 'count';
 }
 
@@ -35,16 +39,6 @@ export interface MapPart {
     context: AgentsContext,
     form: MapForm,
   ) => string | undefined;
-}
-
-/** Keep a value inside its table cell, and out of the section's delimiters. */
-function escapeText(value: string): string {
-  return value
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replaceAll('<!--', '&lt;!--')
-    .replaceAll('\\', '\\\\')
-    .replaceAll('|', '\\|');
 }
 
 function table(
@@ -128,9 +122,7 @@ function projectRows(context: AgentsContext, projects: AgentProject[]): string {
       ],
       rows,
     ),
-    ...(scopes.length > 0
-      ? [`Scopes: ${scopes.map((scope) => `\`${scope}\``).join(', ')}.`]
-      : []),
+    ...(scopes.length > 0 ? [`Scopes: ${scopes.map(code).join(', ')}.`] : []),
   ].join('\n\n');
 }
 
@@ -197,30 +189,40 @@ function renderProjects(
     : projectRows(context, projects);
 }
 
-function renderServices({
-  services,
-  databases,
-}: AgentsContext): string | undefined {
+function renderServices(
+  { services, databases }: AgentsContext,
+  form: MapForm,
+): string | undefined {
   const names: Record<string, string> = {
     springbar: 'Springbar',
     prisma: 'Prisma',
     drizzle: 'Drizzle',
   };
+  const label = (name: string) => names[name] ?? escapeText(name);
+  const counted = (title: string, count: number) =>
+    `${title}: ${count}, listed in \`megamono.json\`.`;
+  const databaseEntries = Object.entries(databases);
   const facts = [
     ...(services.runner === 'none'
       ? []
       : [
-          `Runner: ${names[services.runner] ?? services.runner}${services.runnerFile ? ` (\`${services.runnerFile}\`)` : ''}.`,
+          `Runner: ${label(services.runner)}${services.runnerFile ? ` (${code(services.runnerFile)})` : ''}.`,
         ]),
     ...(services.names.length > 0
-      ? [`Services: ${services.names.join(', ')}.`]
+      ? [
+          form.services === 'count'
+            ? counted('Services', services.names.length)
+            : `Services: ${services.names.map(escapeText).join(', ')}.`,
+        ]
       : []),
-    ...Object.entries(databases)
-      .sort(([left], [right]) => compareText(left, right))
-      .map(
-        ([name, { adapter, project }]) =>
-          `Database \`${name}\` (${names[adapter] ?? adapter}) lives in \`${escapeText(project)}\`.`,
-      ),
+    ...(form.databases === 'count' && databaseEntries.length > 0
+      ? [counted('Databases', databaseEntries.length)]
+      : databaseEntries
+          .sort(([left], [right]) => compareText(left, right))
+          .map(
+            ([name, { adapter, project }]) =>
+              `Database ${code(name)} (${label(adapter)}) lives in ${code(project)}.`,
+          )),
   ];
   return facts.length > 0 ? facts.join(' ') : undefined;
 }
@@ -229,7 +231,8 @@ function renderServices({
  * One row of "Add structure with". To add one, append it to `STRUCTURE_ROWS`.
  * Options and values come from the generator's schema: an option it doesn't have
  * is dropped, one it requires is added, and the row disappears when the
- * generator doesn't resolve in this workspace.
+ * generator doesn't resolve in this workspace. A generator that runs an Nx
+ * plugin fails without it, so name those packages too.
  */
 export interface StructureRow {
   readonly label: string;
@@ -245,7 +248,10 @@ export interface StructureRow {
     readonly prefix: string;
     readonly kinds: readonly string[];
   };
-  readonly module?: AdoptedModule;
+  /** Packages the generator loads from the workspace. */
+  readonly needs?: readonly string[];
+  /** The same for one of the listed values, when only some need a package. */
+  readonly valueNeeds?: Readonly<Record<string, readonly string[]>>;
 }
 
 export const STRUCTURE_ROWS: readonly StructureRow[] = [
@@ -254,12 +260,23 @@ export const STRUCTURE_ROWS: readonly StructureRow[] = [
     generator: 'app',
     options: ['type', 'name', 'scope'],
     values: ['type'],
+    valueNeeds: {
+      web: ['@nx/next'],
+      site: ['@nx/next'],
+      api: ['@nx/nest'],
+      worker: ['@megamono/nx-cloudflare'],
+      mobile: ['@nx/expo'],
+      apple: ['@megamono/nx-apple'],
+      extension: ['@megamono/nx-extension', '@nx/eslint'],
+    },
   },
   {
     label: 'A library',
     generator: 'library',
     options: ['name', 'scope', 'type'],
     values: ['type'],
+    // Nx's library generator loads @nx/eslint, and won't fetch it in a dry run.
+    needs: ['@nx/js', '@nx/eslint'],
   },
   {
     label: 'A database',
@@ -278,10 +295,28 @@ export const STRUCTURE_ROWS: readonly StructureRow[] = [
   },
 ];
 
+function allowedValues(
+  { generators }: AgentsContext,
+  row: StructureRow,
+  option: string,
+): string[] {
+  const allowed = generators.get(row.generator ?? '')?.options[option]?.enum;
+  return Array.isArray(allowed) ? allowed.map(String) : [];
+}
+
+function missingPackages(
+  { packages }: AgentsContext,
+  needs: readonly string[] = [],
+): string[] {
+  return needs.filter((name) => !packages.has(name));
+}
+
 function structureCells(
-  { nx, generators }: AgentsContext,
+  context: AgentsContext,
   row: StructureRow,
 ): string[] | undefined {
+  const { nx, generators } = context;
+  if (missingPackages(context, row.needs).length > 0) return undefined;
   const kinds = row.family
     ? row.family.kinds.filter((kind) =>
         generators.has(`${row.family?.prefix}${kind}`),
@@ -314,8 +349,11 @@ function structureCells(
   const values = [
     ...(row.family ? [`kind: ${kinds.join(', ')}`] : []),
     ...(row.values ?? []).flatMap((option) => {
-      const allowed = members[0].options[option]?.enum;
-      return Array.isArray(allowed) ? [`${option}: ${allowed.join(', ')}`] : [];
+      const allowed = allowedValues(context, row, option).filter(
+        (value) =>
+          missingPackages(context, row.valueNeeds?.[value]).length === 0,
+      );
+      return allowed.length > 0 ? [`${option}: ${allowed.join(', ')}`] : [];
     }),
     ...(row.family
       ? members.flatMap((member, index) => {
@@ -337,17 +375,42 @@ function structureCells(
   ];
 }
 
+/** What this workspace could add once it has the package, such as `api`. */
+function structureNeeds(context: AgentsContext): string | undefined {
+  const waiting = new Map<string, string[]>();
+  const add = (label: string, needs?: readonly string[]) => {
+    const missing = missingPackages(context, needs)
+      .map((name) => `\`${name}\``)
+      .join(', ');
+    if (missing) waiting.set(missing, [...(waiting.get(missing) ?? []), label]);
+  };
+  for (const row of STRUCTURE_ROWS) {
+    if (!context.generators.has(row.generator ?? '')) continue;
+    add(row.label.toLowerCase(), row.needs);
+    for (const option of row.values ?? [])
+      for (const value of allowedValues(context, row, option))
+        add(value, row.valueNeeds?.[value]);
+  }
+  return waiting.size > 0
+    ? `These need a package in the root \`package.json\` first: ${[...waiting]
+        .map(([packages, labels]) => `${labels.join(', ')} (${packages})`)
+        .join('; ')}.`
+    : undefined;
+}
+
 function renderStructure(context: AgentsContext): string | undefined {
   const rows = STRUCTURE_ROWS.flatMap((row) => {
     const cells = structureCells(context, row);
     return cells ? [cells] : [];
   });
+  const needs = structureNeeds(context);
   return rows.length > 0
     ? [
         'Work on a branch and commit first. Add `--dry-run` to see the plan without writing anything.',
         table(['To add', 'Run', 'Values'], rows),
+        ...(needs ? [needs] : []),
       ].join('\n\n')
-    : undefined;
+    : needs;
 }
 
 /** The first sentence, cut on a word boundary when it's too long. */
@@ -402,7 +465,7 @@ function renderVerify(context: AgentsContext): string | undefined {
       : []),
     ...(hasTarget('megamono-docs', 'validate')
       ? [
-          `\`${nx} run megamono-docs:validate\` when files in \`${docsRoot}/\` changed`,
+          `\`${nx} run megamono-docs:validate\` when files in ${code(`${docsRoot}/`)} changed`,
         ]
       : []),
   ];
@@ -420,7 +483,7 @@ export const MAP_PARTS: readonly MapPart[] = [
   { id: 'verify', title: 'Verify', render: renderVerify },
 ];
 
-function renderForm(context: AgentsContext, form: MapForm): string {
+export function renderMapForm(context: AgentsContext, form: MapForm): string {
   const parts = MAP_PARTS.flatMap(({ title, render }) => {
     const content = render(context, form);
     return content === undefined ? [] : [`### ${title}\n\n${content}`];
@@ -442,20 +505,36 @@ export function mapBytes(body: string): number {
  * Forms to try, largest first. The first two are spec 0020's steps. The last two
  * only matter for workspaces whose names alone would pass the limit.
  */
-export function mapForms(projectCount: number): readonly MapForm[] {
-  const projects = projectCount > MAX_PROJECT_ROWS ? 'scopes' : 'rows';
+export function mapForms(
+  projectCount: number,
+  databaseCount = 0,
+): readonly MapForm[] {
+  const full = {
+    projects: projectCount > MAX_PROJECT_ROWS ? 'scopes' : 'rows',
+    databases: databaseCount > MAX_DATABASES ? 'count' : 'names',
+    services: 'names',
+  } as const;
+  const scopes = { projects: 'scopes', databases: 'count' } as const;
   return [
-    { projects, skills: 'descriptions' },
-    { projects, skills: 'names' },
-    { projects: 'scopes', skills: 'names' },
-    { projects: 'count', skills: 'count' },
+    { ...full, skills: 'descriptions' },
+    { ...full, skills: 'names' },
+    { ...full, ...scopes, skills: 'names' },
+    {
+      projects: 'count',
+      databases: 'count',
+      services: 'count',
+      skills: 'count',
+    },
   ];
 }
 
 export function renderMap(context: AgentsContext): string {
   let body = '';
-  for (const form of mapForms(mappedProjects(context).length)) {
-    body = renderForm(context, form);
+  for (const form of mapForms(
+    mappedProjects(context).length,
+    Object.keys(context.databases).length,
+  )) {
+    body = renderMapForm(context, form);
     if (mapBytes(body) < MAP_BUDGET_BYTES) break;
   }
   return body;

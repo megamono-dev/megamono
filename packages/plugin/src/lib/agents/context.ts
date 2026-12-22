@@ -176,6 +176,19 @@ export function mappedProjects(context: AgentsContext): AgentProject[] {
   );
 }
 
+/** Read from the manifest, not node_modules, so every checkout agrees. */
+function declaredPackages(files: WorkspaceFiles): ReadonlySet<string> {
+  const manifest = JSON.parse(files.read('package.json') ?? '{}') as Record<
+    string,
+    object | undefined
+  >;
+  return new Set(
+    ['dependencies', 'devDependencies', 'optionalDependencies'].flatMap(
+      (section) => Object.keys(manifest[section] ?? {}),
+    ),
+  );
+}
+
 /**
  * Collect everything both sections use. Pass projects from the resolved Nx
  * graph, so inferred projects and targets are included.
@@ -216,6 +229,7 @@ export function readAgentsContext(
         : {}),
     },
     databases: config.databases,
+    packages: declaredPackages(files),
     generators: new Map(
       publishedGenerators()
         .filter((generator) => resolvesWith(generator, modules))

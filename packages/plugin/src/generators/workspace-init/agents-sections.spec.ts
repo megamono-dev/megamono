@@ -21,6 +21,22 @@ import { workspaceInitGenerator } from './workspace-init';
 const EVERY_MODULE = 'docs,agents,ci,release,lint,skills,health,inference';
 // Outside src, because the build copies Markdown from there into the package.
 const SNAPSHOTS = '../../../tests/agents-sections';
+/** What the app and library generators load, so the map offers all of them. */
+const GENERATOR_PACKAGES = Object.fromEntries(
+  [
+    '@nx/eslint',
+    '@nx/expo',
+    '@nx/js',
+    '@nx/nest',
+    '@nx/next',
+    '@megamono/nx-apple',
+    '@megamono/nx-cloudflare',
+    '@megamono/nx-extension',
+  ].map((name) => [
+    name,
+    (compatibility.scaffoldPackages as Record<string, string>)[name],
+  ]),
+);
 const { generators } = JSON.parse(
   readFileSync(join(__dirname, '../../../generators.json'), 'utf8'),
 ) as { generators: Record<string, unknown> };
@@ -91,6 +107,7 @@ async function initAcme(packageManager: PackageManager = 'npm') {
   updateJson(tree, 'package.json', (manifest) => ({
     ...manifest,
     packageManager: `${packageManager}@${compatibility.packageManagers[packageManager]}`,
+    devDependencies: { ...manifest.devDependencies, ...GENERATOR_PACKAGES },
   }));
   await workspaceInitGenerator(tree, {
     only: EVERY_MODULE,
@@ -202,7 +219,7 @@ describe('the AGENTS.md sections workspace-init writes', () => {
           ],
           targets: { lint: { executor: 'nx:noop' } },
         });
-      await init(tree, EVERY_MODULE);
+      await init(tree, 'agents');
 
       const source = agents(tree);
       const map = source.slice(
@@ -320,6 +337,19 @@ describe('the AGENTS.md sections workspace-init writes', () => {
     expect(agents(tree)).toContain('### Our projects');
     expect(agents(tree)).toContain('### Affected CI');
     // The old hash stays, so the check keeps reporting the edit.
+    expect(artifact(tree, 'agents.map').installedHash).toBe(installedHash);
+  });
+
+  it('keeps updating a CRLF checkout, and records the same hashes', async () => {
+    const tree = acme();
+    await init(tree, 'agents');
+    const { installedHash } = artifact(tree, 'agents.map');
+    tree.write('AGENTS.md', agents(tree).replaceAll('\n', '\r\n'));
+
+    await init(tree, 'ci');
+
+    expect(agents(tree)).toContain('### Affected CI\r\n');
+    expect(agents(tree)).not.toMatch(/[^\r]\n/);
     expect(artifact(tree, 'agents.map').installedHash).toBe(installedHash);
   });
 

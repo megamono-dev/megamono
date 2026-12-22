@@ -51,6 +51,8 @@ export interface AgentsContext {
       { readonly adapter: DatabaseAdapter; readonly project: string }
     >
   >;
+  /** Packages the root package.json declares. */
+  readonly packages: ReadonlySet<string>;
   /** Generators that resolve in this workspace, by name. */
   readonly generators: ReadonlyMap<string, AgentGenerator>;
   readonly skills: readonly AgentSkill[];

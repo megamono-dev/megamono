@@ -8,7 +8,7 @@ import {
 } from './rules';
 import { PACKAGE_MANAGERS, packageManagerAdapter } from '../package-manager';
 import { ADOPTION_MODULES } from '../config';
-import type { AgentProject, AgentsContext } from './types';
+import type { AgentGenerator, AgentProject, AgentsContext } from './types';
 
 function context(overrides: Partial<AgentsContext> = {}): AgentsContext {
   return {
@@ -19,6 +19,7 @@ function context(overrides: Partial<AgentsContext> = {}): AgentsContext {
     ports: {},
     services: { runner: 'none', names: [] },
     databases: {},
+    packages: new Set(['@nx/js', '@nx/eslint']),
     generators: new Map(),
     skills: [],
     ...overrides,
@@ -255,16 +256,90 @@ describe('the repository map', () => {
   );
 
   it('shortens in a fixed order', () => {
-    expect(mapForms(40)).toEqual([
-      { projects: 'rows', skills: 'descriptions' },
-      { projects: 'rows', skills: 'names' },
-      { projects: 'scopes', skills: 'names' },
-      { projects: 'count', skills: 'count' },
+    const named = { databases: 'names', services: 'names' };
+    const counted = { databases: 'count', services: 'names' };
+    expect(mapForms(40, 40)).toEqual([
+      { projects: 'rows', ...named, skills: 'descriptions' },
+      { projects: 'rows', ...named, skills: 'names' },
+      { projects: 'scopes', ...counted, skills: 'names' },
+      {
+        projects: 'count',
+        databases: 'count',
+        services: 'count',
+        skills: 'count',
+      },
     ]);
-    expect(mapForms(41)[0]).toEqual({
+    expect(mapForms(41, 41)[0]).toEqual({
       projects: 'scopes',
+      ...counted,
       skills: 'descriptions',
     });
+  });
+
+  it('counts databases above 40, and services only when nothing else fits', () => {
+    const databases = (count: number) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [
+          `database-${index}`,
+          {
+            adapter: 'prisma' as const,
+            project: `acme-prisma-database-${index}`,
+          },
+        ]),
+      );
+    const names = Array.from({ length: 900 }, (_, index) => `service-${index}`);
+    const services = (map: string) => part(map, 'Services');
+
+    const forty = renderMap(context({ databases: databases(40) }));
+    expect(services(forty)).toContain('Database `database-39` (Prisma)');
+
+    const many = renderMap(
+      context({
+        databases: databases(150),
+        services: { runner: 'none', names: ['postgres'] },
+      }),
+    );
+    expect(services(many)).toBe(
+      'Services: postgres. Databases: 150, listed in `megamono.json`.',
+    );
+    expect(mapBytes(many)).toBeLessThan(8192);
+
+    const most = renderMap(
+      context({ services: { runner: 'none', names }, skills: manySkills(80) }),
+    );
+    expect(services(most)).toBe('Services: 900, listed in `megamono.json`.');
+    expect(mapBytes(most)).toBeLessThan(8192);
+  });
+
+  it('offers a generator only once the packages it loads are declared', () => {
+    const generators = new Map<string, AgentGenerator>([
+      [
+        'app',
+        {
+          name: 'app',
+          required: [],
+          options: { type: { enum: ['web', 'site', 'api', 'desktop'] } },
+        },
+      ],
+      ['library', { name: 'library', required: [], options: { name: {} } }],
+    ]);
+    const structure = (...packages: string[]) =>
+      part(
+        renderMap(context({ generators, packages: new Set(packages) })),
+        'Add structure with',
+      );
+
+    const none = structure('@nx/js');
+    expect(none).toContain('| type: desktop |');
+    expect(none).not.toContain('plugin:library');
+    expect(none).toContain(
+      'These need a package in the root `package.json` first: web, site (`@nx/next`); api (`@nx/nest`); a library (`@nx/eslint`).',
+    );
+
+    const all = structure('@nx/js', '@nx/eslint', '@nx/next', '@nx/nest');
+    expect(all).toContain('| type: web, site, api, desktop |');
+    expect(all).toContain('plugin:library --name=<name>`');
+    expect(all).not.toContain('These need');
   });
 
   it('lists services and databases by name only', () => {
