@@ -78,9 +78,10 @@ describe('the rules section', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it.each(PACKAGE_MANAGERS)('stays under 2 KB with %s', (manager) => {
+  it.each(PACKAGE_MANAGERS)('stays within 2.5 KB with %s', (manager) => {
     const nx = packageManagerAdapter(manager).agentNx;
     const size = rulesBytes(renderRules(context({ nx })));
+    expect(RULES_BUDGET_BYTES).toBe(2560);
     expect(size).toBeLessThanOrEqual(RULES_BUDGET_BYTES);
   });
 

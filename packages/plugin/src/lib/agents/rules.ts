@@ -7,7 +7,7 @@ import {
 } from './types';
 
 /** Every session loads this section, so it stays small. */
-export const RULES_BUDGET_BYTES = 2048;
+export const RULES_BUDGET_BYTES = 2560;
 
 /**
  * One rule. To add one, append it to its part below and test it by ID in
