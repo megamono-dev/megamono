@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const workspace = fileURLToPath(new URL('..', import.meta.url));
 
@@ -112,6 +113,12 @@ test('rejects empty package documentation even when the file exists', (t) => {
 const canonicalDescription =
   'Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision.';
 const sharedKeywords = ['megamono', 'nx', 'nx-plugin', 'monorepo'];
+/** The form npm publishes, so it has nothing to rewrite. */
+const repositoryFor = (directory) => ({
+  type: 'git',
+  url: 'git+https://github.com/megamono-dev/megamono.git',
+  directory: `packages/${directory}`,
+});
 
 /** Read packages/ itself, so a package missing from every release list is still checked. */
 function listingProblems(root) {
@@ -122,6 +129,8 @@ function listingProblems(root) {
       private: unpublished,
       description = '',
       keywords = [],
+      homepage,
+      repository,
     } = JSON.parse(
       readFileSync(join(root, 'packages', directory, 'package.json'), 'utf8'),
     );
@@ -141,15 +150,23 @@ function listingProblems(root) {
     if (!keywords.some((keyword) => !sharedKeywords.includes(keyword))) {
       problems.push(`${name}: keywords must include the package's own words`);
     }
+    if (!/^https:\/\/megamono\.com(?:\/|$)/.test(homepage)) {
+      problems.push(`${name}: homepage must be on https://megamono.com`);
+    }
+    if (!isDeepStrictEqual(repository, repositoryFor(directory))) {
+      problems.push(
+        `${name}: repository must be this one, with directory packages/${directory}`,
+      );
+    }
   }
   return problems;
 }
 
-test('every published package has the canonical description and shared keywords', () => {
+test('every published package has the canonical description, shared keywords and links', () => {
   assert.deepEqual(listingProblems(workspace), []);
 });
 
-test('reports a new package without the canonical description or shared keywords', (t) => {
+test('reports a new package without the canonical description, shared keywords or links', (t) => {
   const root = fixture(t);
   const add = (directory, manifest) => {
     mkdirSync(join(root, 'packages', directory));
@@ -162,6 +179,8 @@ test('reports a new package without the canonical description or shared keywords
   add('nx-copied', {
     description: canonicalDescription,
     keywords: sharedKeywords,
+    homepage: 'https://megamono.com.example/docs',
+    repository: repositoryFor('nx-cargo'),
   });
   add('internal', { private: true });
   assert.deepEqual(listingProblems(root), [
@@ -170,7 +189,11 @@ test('reports a new package without the canonical description or shared keywords
       (keyword) => `@megamono/nx-bare: keywords must include ${keyword}`,
     ),
     "@megamono/nx-bare: keywords must include the package's own words",
+    '@megamono/nx-bare: homepage must be on https://megamono.com',
+    '@megamono/nx-bare: repository must be this one, with directory packages/nx-bare',
     '@megamono/nx-copied: description must also say what the package does',
     "@megamono/nx-copied: keywords must include the package's own words",
+    '@megamono/nx-copied: homepage must be on https://megamono.com',
+    '@megamono/nx-copied: repository must be this one, with directory packages/nx-copied',
   ]);
 });
