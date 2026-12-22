@@ -2,10 +2,11 @@
   "name": "@megamono/cli",
   "version": "0.1.0-next.2",
   "license": "MIT",
-  "description": "Adopt and maintain existing Nx monorepos with the Megamono CLI: workspace setup, project generators, documentation, and repository health checks.",
+  "description": "Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. This package gives you the megamono command, which surveys the repo you have, adds apps and libraries, and runs health checks.",
   "keywords": [
     "megamono",
     "nx",
+    "nx-plugin",
     "monorepo",
     "workspace",
     "cli",

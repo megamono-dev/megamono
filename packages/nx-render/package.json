@@ -2,7 +2,7 @@
   "name": "@megamono/nx-render",
   "version": "0.1.0-next.2",
   "license": "MIT",
-  "description": "Nx plugin for Render Blueprints: map services to projects, run service commands, validate configuration, and propose Blueprint adoption.",
+  "description": "Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. This plugin connects the services in your Render Blueprint to their Nx projects, and lets Nx run their build and start commands.",
   "keywords": [
     "megamono",
     "nx",
