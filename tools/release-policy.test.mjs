@@ -59,6 +59,48 @@ test('accepts the current ten-package release inventory and listing metadata', (
   assert.match(result.stdout, /all 10 Megamono packages/);
 });
 
+test('rejects early-build wording in any README outside the channels note', (t) => {
+  const root = fixture(t);
+  const append = (path, text) =>
+    writeFileSync(
+      join(root, path),
+      `${readFileSync(join(root, path), 'utf8')}${text}\n`,
+    );
+  append('packages/cli/README.md', 'npm install --global @megamono/cli@next');
+  append('packages/nx-cargo/README.md', 'Install the public prerelease.');
+  // The channels note is allowed once, and only in the root README.
+  append('README.md', 'For early builds, add `@next` again.');
+  append('packages/plugin/README.md', 'For early builds, add `@next`.');
+  mkdirSync(join(root, 'docs/guides'), { recursive: true });
+  writeFileSync(join(root, 'docs/guides/README.md'), 'Pre-release builds\n');
+  const result = check(root);
+  assert.equal(result.status, 1);
+  for (const pattern of [
+    /packages\/cli\/README\.md:\d+: "@next"/,
+    /packages\/nx-cargo\/README\.md:\d+: "prerelease"/,
+    /- README\.md:\d+: "@next"/,
+    /packages\/plugin\/README\.md:\d+: "@next"/,
+    /docs\/guides\/README\.md:1: "Pre-release"/,
+  ]) {
+    assert.match(result.stderr, pattern);
+  }
+  assert.equal(result.stderr.match(/channels note/g).length, 5);
+});
+
+test('ignores npm scopes and installed or generated READMEs', (t) => {
+  const root = fixture(t);
+  writeFileSync(
+    join(root, 'packages/plugin/README.md'),
+    'Uses `@next/eslint-plugin-next`.\n',
+  );
+  for (const directory of ['node_modules/example', 'tmp/example']) {
+    mkdirSync(join(root, directory), { recursive: true });
+    writeFileSync(join(root, directory, 'README.md'), 'example@next\n');
+  }
+  const result = check(root);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('rejects invalid listing metadata on packages added after the original PR', (t) => {
   const root = fixture(t);
   const path = join(root, 'packages/nx-extension/package.json');
@@ -174,46 +216,4 @@ test('reports a new package without the canonical description or shared keywords
     '@megamono/nx-copied: description must also say what the package does',
     "@megamono/nx-copied: keywords must include the package's own words",
   ]);
-});
-
-test('rejects early-build wording in any README outside the channels note', (t) => {
-  const root = fixture(t);
-  const append = (path, text) =>
-    writeFileSync(
-      join(root, path),
-      `${readFileSync(join(root, path), 'utf8')}${text}\n`,
-    );
-  append('packages/cli/README.md', 'npm install --global @megamono/cli@next');
-  append('packages/nx-cargo/README.md', 'Install the public prerelease.');
-  // The channels note is allowed once, and only in the root README.
-  append('README.md', 'For early builds, add `@next` again.');
-  append('packages/plugin/README.md', 'For early builds, add `@next`.');
-  mkdirSync(join(root, 'docs/guides'), { recursive: true });
-  writeFileSync(join(root, 'docs/guides/README.md'), 'Pre-release builds\n');
-  const result = check(root);
-  assert.equal(result.status, 1);
-  for (const pattern of [
-    /packages\/cli\/README\.md:\d+: "@next"/,
-    /packages\/nx-cargo\/README\.md:\d+: "prerelease"/,
-    /- README\.md:\d+: "@next"/,
-    /packages\/plugin\/README\.md:\d+: "@next"/,
-    /docs\/guides\/README\.md:1: "Pre-release"/,
-  ]) {
-    assert.match(result.stderr, pattern);
-  }
-  assert.equal(result.stderr.match(/channels note/g).length, 5);
-});
-
-test('ignores npm scopes and installed or generated READMEs', (t) => {
-  const root = fixture(t);
-  writeFileSync(
-    join(root, 'packages/plugin/README.md'),
-    'Uses `@next/eslint-plugin-next`.\n',
-  );
-  for (const directory of ['node_modules/example', 'tmp/example']) {
-    mkdirSync(join(root, directory), { recursive: true });
-    writeFileSync(join(root, directory, 'README.md'), 'example@next\n');
-  }
-  const result = check(root);
-  assert.equal(result.status, 0, result.stderr);
 });
