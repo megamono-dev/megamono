@@ -38,6 +38,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(sandbox, { recursive: true, force: true });
 });
 
@@ -601,6 +602,8 @@ describe('where the findings appear', () => {
   });
 
   it('reports them in megamono:check, which still passes on warnings', async () => {
+    // In CI the check also wants a lockfile, which this fixture doesn't have.
+    vi.stubEnv('CI', '');
     const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
     const context = {
       root,
