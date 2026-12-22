@@ -1,6 +1,12 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { workerGenerator } from './worker';
 import { CloudflareGeneratorError } from '../shared';
+
+const { version: pluginVersion } = JSON.parse(
+  readFileSync(join(__dirname, '../../../package.json'), 'utf8'),
+) as { version: string };
 
 describe('workerGenerator', () => {
   it('plans without mutation and then creates only repository conventions', async () => {
@@ -41,7 +47,7 @@ describe('workerGenerator', () => {
     expect(
       JSON.parse(tree.read('package.json', 'utf8') ?? '{}').devDependencies,
     ).toMatchObject({
-      '@megamono/nx-cloudflare': '0.0.1',
+      '@megamono/nx-cloudflare': pluginVersion,
       wrangler: '4.153.0',
     });
   });
@@ -72,6 +78,30 @@ describe('workerGenerator', () => {
     ).rejects.toBeInstanceOf(CloudflareGeneratorError);
   });
 
+  it('accepts the installed plugin version and rejects any other', async () => {
+    const declare = (version: string) => {
+      const tree = createTreeWithEmptyWorkspace();
+      const packageJson = JSON.parse(tree.read('package.json', 'utf8') ?? '{}');
+      packageJson.devDependencies = { '@megamono/nx-cloudflare': version };
+      tree.write('package.json', JSON.stringify(packageJson));
+      return tree;
+    };
+
+    const tree = declare(pluginVersion);
+    await workerGenerator(tree, { name: 'events' });
+    expect(tree.exists('apps/events/wrangler.jsonc')).toBe(true);
+    expect(
+      JSON.parse(tree.read('package.json', 'utf8') ?? '{}').devDependencies,
+    ).toMatchObject({ '@megamono/nx-cloudflare': pluginVersion });
+
+    await expect(
+      workerGenerator(declare('0.0.0-other'), { name: 'events' }),
+    ).rejects.toMatchObject({
+      kind: 'conflict',
+      diagnosticCode: 'cloudflare-generator-conflict',
+    });
+  });
+
   it('retains an exact plugin copied from the yalc store', async () => {
     const tree = createTreeWithEmptyWorkspace();
     const packageJson = JSON.parse(tree.read('package.json', 'utf8') ?? '{}');
@@ -84,7 +114,7 @@ describe('workerGenerator', () => {
       '.yalc/@megamono/nx-cloudflare/package.json',
       JSON.stringify({
         name: '@megamono/nx-cloudflare',
-        version: '0.0.1',
+        version: pluginVersion,
       }),
     );
 
@@ -111,7 +141,7 @@ describe('workerGenerator', () => {
     expect(
       JSON.parse(tree.read('package.json', 'utf8') ?? '{}').devDependencies,
     ).toMatchObject({
-      '@megamono/nx-cloudflare': '0.0.1',
+      '@megamono/nx-cloudflare': pluginVersion,
       wrangler: '^4.105.0',
     });
   });

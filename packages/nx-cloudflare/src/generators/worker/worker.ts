@@ -6,7 +6,8 @@ import {
   type GeneratorCallback,
   type Tree,
 } from '@nx/devkit';
-import { relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { subset, validRange } from 'semver';
 import {
   CLOUDFLARE_COMPATIBILITY_DATE,
@@ -26,7 +27,10 @@ import {
 } from '../shared';
 
 const PLUGIN_NAME = '@megamono/nx-cloudflare';
-const PLUGIN_VERSION = '0.0.1';
+// The plugin's own version, so a workspace that already has it never conflicts.
+const PLUGIN_VERSION: string = JSON.parse(
+  readFileSync(join(__dirname, '../../../package.json'), 'utf8'),
+).version;
 
 interface NormalizedWorkerOptions {
   readonly projectName: string;
