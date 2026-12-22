@@ -120,7 +120,7 @@
     },
     "defaultScope": {
       "type": "string",
-      "description": "Scope tag value assigned to projects that have no scope tag.",
+      "description": "Scope tag value assigned to projects that have no scope tag, and the scope option of each inference plugin this run registers.",
       "default": "shared"
     },
     "defaultPlatform": {

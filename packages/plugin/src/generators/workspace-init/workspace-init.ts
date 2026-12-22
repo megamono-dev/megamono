@@ -55,6 +55,7 @@ import {
   WorkspaceInitError,
   createWorkspaceInitPlan,
   parseRenderServiceProjects,
+  type RenderServiceProjects,
   parseWorkspaceInitModules,
   renderWorkspaceInitCompletion,
   renderWorkspaceInitPlan,
@@ -1595,6 +1596,76 @@ function projectGraphFromTree(
   };
 }
 
+/** The plugins that take a `scope` option for the projects they infer. */
+const SCOPED_PLUGINS = new Set([
+  '@megamono/nx-apple',
+  '@megamono/nx-cargo',
+  '@megamono/nx-cloudflare',
+  '@megamono/nx-extension',
+  '@megamono/nx-laravel',
+  '@megamono/nx-nativephp',
+  '@megamono/nx-render',
+]);
+
+interface PluginRegistration {
+  readonly plugin?: unknown;
+  readonly options?: Readonly<Record<string, unknown>>;
+}
+
+function pluginRegistration(entry: unknown): PluginRegistration {
+  if (typeof entry === 'string') return { plugin: entry };
+  return entry && typeof entry === 'object' ? entry : {};
+}
+
+function readNxPlugins(tree: Tree): readonly unknown[] {
+  const { plugins } = readJson<{ plugins?: unknown }>(tree, 'nx.json');
+  return Array.isArray(plugins) ? plugins : [];
+}
+
+/** Add the reviewed service map to a Render plugin that's already registered. */
+function withRenderMapping(
+  plugins: readonly unknown[],
+  serviceProjects: RenderServiceProjects,
+): readonly unknown[] {
+  if (Object.keys(serviceProjects).length === 0) return plugins;
+  return plugins.map((entry) => {
+    const registration = pluginRegistration(entry);
+    return registration.plugin === '@megamono/nx-render'
+      ? {
+          ...registration,
+          options: { ...registration.options, serviceProjects },
+        }
+      : entry;
+  });
+}
+
+/**
+ * An existing registration keeps its scope, so say when the requested one
+ * wasn't used. Nx fills in `shared` when the flag is left out.
+ */
+function reportUnappliedScope(
+  plugins: readonly unknown[],
+  scope = 'shared',
+): void {
+  if (scope === 'shared') return;
+  for (const entry of plugins) {
+    const registration = pluginRegistration(entry);
+    if (
+      typeof registration.plugin !== 'string' ||
+      !SCOPED_PLUGINS.has(registration.plugin) ||
+      registration.options?.scope === scope
+    )
+      continue;
+    const replacement = {
+      ...registration,
+      options: { ...registration.options, scope },
+    };
+    logger.warn(
+      `--defaultScope=${scope} wasn't applied to ${registration.plugin}, because nx.json already registers it. To use this scope, replace its entry in "plugins" in nx.json with:\n${JSON.stringify(replacement, null, 2)}`,
+    );
+  }
+}
+
 export async function workspaceInitGenerator(
   tree: Tree,
   options: WorkspaceInitGeneratorSchema,
@@ -1805,6 +1876,18 @@ export async function workspaceInitGenerator(
         2,
       ),
     );
+  const renderServiceProjects = options.renderServiceProjects
+    ? parseRenderServiceProjects(
+        tree,
+        options.renderServiceProjects,
+        workspaceSurvey.inventory,
+      )
+    : {};
+  if (requestedModules.includes('inference'))
+    reportUnappliedScope(
+      withRenderMapping(readNxPlugins(tree), renderServiceProjects),
+      options.defaultScope,
+    );
   if (options.dryRun || process.env.NX_DRY_RUN === 'true') {
     return () => undefined;
   }
@@ -1819,6 +1902,12 @@ export async function workspaceInitGenerator(
   }
   const planConfirmed = true;
   const modules = new Set(requestedModules);
+  // Shared files describe the whole workspace, so render them from every
+  // adopted module. `modules` holds only the ones this run was asked for.
+  const adoptedModules = new Set([
+    ...(existingConfig?.adoption.modules ?? []),
+    ...requestedModules,
+  ]);
   const docsAdoptionEntries = modules.has('docs')
     ? readDocsAdoptionMap(tree, options.docsAdoptionMap)
     : [];
@@ -2094,6 +2183,11 @@ export async function workspaceInitGenerator(
         'Expo validation uses a locally installed expo-doctor compatible with each app SDK and Node version. Megamono does not install or upgrade it. Run each app’s expo-doctor target before building; direct EAS commands need their own checks.',
       );
   }
+  const docsProjectHasHealth = Boolean(
+    projects.get('megamono-docs')?.targets?.health,
+  );
+  const coreProjectNeedsHealth =
+    modules.has('health') && !modules.has('docs') && !docsProjectHasHealth;
   const coreProjectCanUpdate = managedArtifactCanUpdate(
     tree,
     'core.project',
@@ -2132,9 +2226,7 @@ export async function workspaceInitGenerator(
         'verify-runtime': verifyRuntimeTarget,
         'verify-dependencies': verifyDependenciesTarget,
         'verify-container': verifyContainerTarget,
-        ...(modules.has('health') && !modules.has('docs')
-          ? { health: healthTarget }
-          : {}),
+        ...(coreProjectNeedsHealth ? { health: healthTarget } : {}),
       },
     });
   } else if (coreProjectCanUpdate) {
@@ -2143,7 +2235,7 @@ export async function workspaceInitGenerator(
     ensureVerifyRuntimeTarget(tree);
     ensureVerifyDependenciesTarget(tree);
     ensureVerifyContainerTarget(tree);
-    if (modules.has('health') && !modules.has('docs')) ensureHealthTarget(tree);
+    if (coreProjectNeedsHealth) ensureHealthTarget(tree);
   } else {
     logger.warn(
       'Megamono artifact core.project is modified or repository-owned; left .megamono/project.json unchanged. Set megamono:check cache to false: cached governance checks are not qualified for all graph, source, and installed-artifact changes. Restore managed ownership explicitly before retrying automatic updates.',
@@ -2167,7 +2259,7 @@ export async function workspaceInitGenerator(
         'megamono-docs',
         docsProjectConfiguration(
           docsRoot,
-          modules.has('health'),
+          modules.has('health') || docsProjectHasHealth,
           docsContract.loader,
           docsContract.output,
         ),
@@ -2178,7 +2270,7 @@ export async function workspaceInitGenerator(
         'megamono-docs',
         docsProjectConfiguration(
           docsRoot,
-          modules.has('health'),
+          modules.has('health') || docsProjectHasHealth,
           docsContract.loader,
           docsContract.output,
         ),
@@ -2235,37 +2327,16 @@ export async function workspaceInitGenerator(
           : {}),
       }
     : {};
-  const renderServiceProjects = options.renderServiceProjects
-    ? parseRenderServiceProjects(
-        tree,
-        options.renderServiceProjects,
-        workspaceSurvey.inventory,
-      )
-    : {};
   if (modules.has('inference') && Object.keys(inference).length > 0) {
     updateJson(tree, 'nx.json', (value) => {
       const plugins: unknown[] = Array.isArray(value.plugins)
         ? value.plugins
         : [];
-      const renderPlugin =
-        Object.keys(renderServiceProjects).length > 0
-          ? {
-              plugin: '@megamono/nx-render',
-              options: { serviceProjects: renderServiceProjects },
-            }
-          : '@megamono/nx-render';
-      const configuredPlugins = plugins.map((plugin) => {
-        const name =
-          typeof plugin === 'string'
-            ? plugin
-            : plugin && typeof plugin === 'object' && 'plugin' in plugin
-              ? String(plugin.plugin)
-              : null;
-        return name === '@megamono/nx-render' &&
-          Object.keys(renderServiceProjects).length > 0
-          ? renderPlugin
-          : plugin;
-      });
+      const hasRenderMapping = Object.keys(renderServiceProjects).length > 0;
+      const configuredPlugins = withRenderMapping(
+        plugins,
+        renderServiceProjects,
+      );
       const pluginNames = new Set(
         configuredPlugins.flatMap((plugin) =>
           typeof plugin === 'string'
@@ -2277,15 +2348,34 @@ export async function workspaceInitGenerator(
       );
       const additions = Object.values(inference)
         .filter(({ plugin }) => !pluginNames.has(plugin))
-        .map(({ plugin }) =>
-          plugin === '@megamono/nx-render' ? renderPlugin : plugin,
-        );
+        .map(({ plugin }) => {
+          const pluginOptions = {
+            // The plugins use `shared` themselves when no scope is set.
+            ...(defaultScope === 'shared' ? {} : { scope: defaultScope }),
+            ...(plugin === '@megamono/nx-render' && hasRenderMapping
+              ? { serviceProjects: renderServiceProjects }
+              : {}),
+          };
+          return Object.keys(pluginOptions).length > 0
+            ? { plugin, options: pluginOptions }
+            : plugin;
+        });
       return { ...value, plugins: [...configuredPlugins, ...additions] };
     });
-    if ('apple' in inference) configuredPlatforms.add('apple');
-    if ('cargo' in inference) configuredPlatforms.add('rust');
-    if ('cloudflare' in inference) configuredPlatforms.add('worker');
-    if ('extension' in inference) configuredPlatforms.add('extension');
+  }
+  // Inferred projects have no tags to read here. Unless this run registers
+  // their plugin, keep the platforms megamono.json already records for them.
+  for (const [manifest, platform] of [
+    ['apple', 'apple'],
+    ['cargo', 'rust'],
+    ['cloudflare', 'worker'],
+    ['extension', 'extension'],
+  ] as const) {
+    if (
+      manifest in inference &&
+      (modules.has('inference') || existingConfig?.platforms.includes(platform))
+    )
+      configuredPlatforms.add(platform);
   }
   if (configuredPlatforms.size === 0) {
     configuredPlatforms.add(defaultPlatform ?? 'node');
@@ -2296,8 +2386,6 @@ export async function workspaceInitGenerator(
       configuredPlatforms.add(platform);
   }
 
-  const adoptedModules = new Set(existingConfig?.adoption.modules ?? []);
-  for (const module of requestedModules) adoptedModules.add(module);
   const reductions = [
     ...(existingConfig?.adoption.reductions ?? []).filter(
       ({ module }) => !requestedModules.includes(module),
@@ -2460,10 +2548,12 @@ export async function workspaceInitGenerator(
       : false;
   const ignored = [
     '.nx/apple/',
-    ...(modules.has('docs') ? [`${docsContract.output}/`] : []),
+    ...(adoptedModules.has('docs') ? [`${docsContract.output}/`] : []),
     '.megamono/graph.json',
-    ...(modules.has('health') ? ['.megamono/health.json'] : []),
-    ...(configuredReleaseProjects.length > 0 ? ['.yalc/', 'yalc.lock'] : []),
+    ...(adoptedModules.has('health') ? ['.megamono/health.json'] : []),
+    ...(adoptedModules.has('release') && releaseProjects(tree).length > 0
+      ? ['.yalc/', 'yalc.lock']
+      : []),
   ];
   const ignoreTemplate = `\n${ignored.join('\n')}\n`;
   const gitignoreCanUpdate = applyManagedSectionTemplate(
@@ -2560,9 +2650,13 @@ export async function workspaceInitGenerator(
     }
   }
   if (modules.has('skills')) logManagedSkills(applyManagedSkillTemplates(tree));
+  const healthTargetName =
+    modules.has('docs') || docsProjectHasHealth
+      ? 'megamono-docs:health'
+      : 'megamono:health';
   const healthWorkflow = renderHealthWorkflow(
     config.health.cadence === 'disabled' ? 'weekly' : config.health.cadence,
-    modules.has('docs') ? 'megamono-docs:health' : 'megamono:health',
+    healthTargetName,
     packageManager,
     workflowToolchain(tree, packageManager),
   );
@@ -3074,7 +3168,10 @@ export async function workspaceInitGenerator(
     );
   }
 
-  const completion = renderWorkspaceInitCompletion(adoptionPlan);
+  const completion = renderWorkspaceInitCompletion(
+    adoptionPlan,
+    healthTargetName,
+  );
   logger.info(completion);
   if (options.report) tree.write(options.report, completion);
 
