@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ExecutorContext } from '@nx/devkit';
 import docsRelayoutExecutor from '../executors/docs-relayout/docs-relayout';
+import { refreshAgentsRules } from './agents/refresh';
+import { AGENTS_SECTIONS } from './agents/sections';
 import { DEFAULT_MEGAMONO_CONFIG, readMegamonoConfig } from './config';
 import { generateDocsIndexes, validateRepositoryDocs } from './docs';
 import type { DocsLayout } from './docs-layout';
@@ -21,6 +23,10 @@ import {
   planDocsRelayout,
   setConfiguredLayout,
 } from './docs-relayout';
+import {
+  hashArtifactBytes,
+  writeArtifactRegistryToDisk,
+} from './managed-artifacts';
 
 interface DocumentOptions {
   readonly type?: 'spec' | 'plan' | 'decision';
@@ -245,6 +251,65 @@ describe('docs relayout', { timeout: 60_000 }, () => {
         .trim()
         .split('\n'),
     ).toHaveLength(3);
+  });
+
+  it('updates the rules in AGENTS.md, and nothing else there', async () => {
+    const [rules, map] = AGENTS_SECTIONS;
+    write(
+      'megamono.json',
+      `${JSON.stringify({
+        ...(await config()),
+        adoption: {
+          ...DEFAULT_MEGAMONO_CONFIG.adoption,
+          modules: ['agents', 'docs'],
+        },
+      })}\n`,
+    );
+    write(
+      'AGENTS.md',
+      `# Ours\n\n${[rules, map].map(({ startDelimiter, endDelimiter }) => `${startDelimiter}\nold\n${endDelimiter}`).join('\n\n')}\n`,
+    );
+    mkdirSync(join(root, '.megamono'), { recursive: true });
+    writeArtifactRegistryToDisk(root, {
+      schemaVersion: 1,
+      artifacts: [rules, map].map(({ id, startDelimiter, endDelimiter }) => ({
+        id,
+        module: 'agents',
+        mode: 'managed-section' as const,
+        target: 'AGENTS.md',
+        sourceVersion: '0.1.0',
+        templateHash: hashArtifactBytes('\nold\n'),
+        installedHash: hashArtifactBytes('\nold\n'),
+        state: 'managed' as const,
+        ejectable: true,
+        startDelimiter,
+        endDelimiter,
+      })),
+    });
+    refreshAgentsRules(root);
+    await reindex();
+    commit();
+    const before = snapshot();
+    expect(read('AGENTS.md')).toContain('`docs/specs/<project>/NN-<slug>.md`');
+
+    const good = await plan('flat');
+    await expect(
+      applyDocsRelayout(root, await config(), {
+        ...good,
+        edits: [{ path: 'missing/x.md', content: 'x', changes: [] }],
+      }),
+    ).rejects.toThrow('everything is back as it was');
+    expect(snapshot()).toEqual(before);
+
+    expect(await relayout('flat')).toEqual({ success: true });
+    expect(read('AGENTS.md')).toContain('`docs/specs/<project>-NN-<slug>.md`');
+    expect(read('AGENTS.md')).toContain(
+      `${map.startDelimiter}\nold\n${map.endDelimiter}`,
+    );
+    expect(git('diff', '--name-only')).toBe('');
+    commit();
+    expect(await relayout('nested')).toEqual({ success: true });
+    expect(snapshot()).toEqual(before);
   });
 
   it('refuses a tree with changes, tracked or not', async () => {

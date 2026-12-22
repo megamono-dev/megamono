@@ -27,6 +27,7 @@ const everyField: Required<AgentsContext> & {
     ]),
   ),
   docsRoot: 'docs-root',
+  docsLayout: 'nested',
   projects: [
     {
       name: 'project-name',
@@ -63,7 +64,13 @@ const everyField: Required<AgentsContext> & {
 /** Megamono's own values, not the workspace's. */
 const OURS = new Set(['nx', 'modules', 'packages', 'generators']);
 /** Compared with a fixed name, never printed. */
-const COMPARED = new Set(['application', 'megamono-docs', 'lint', 'validate']);
+const COMPARED = new Set([
+  'application',
+  'megamono-docs',
+  'lint',
+  'validate',
+  'nested',
+]);
 
 /** Rebuild a value, passing each text in it through `change`. */
 function mapText(value: unknown, change: (text: string) => string): unknown {
@@ -101,6 +108,11 @@ const values = [...found].filter((text) => !COMPARED.has(text));
 
 const sections: [string, string, (context: AgentsContext) => string][] = [
   [INSTRUCTIONS_START, INSTRUCTIONS_END, renderRules],
+  [
+    INSTRUCTIONS_START,
+    INSTRUCTIONS_END,
+    (context) => renderRules({ ...context, docsLayout: 'flat' }),
+  ],
   ...[...mapForms(1), ...mapForms(41)].map(
     (form): [string, string, (context: AgentsContext) => string] => [
       MAP_START,

@@ -1,3 +1,4 @@
+import type { DocsLayout } from '../docs-layout';
 import type { ADOPTION_MODULES, DatabaseAdapter } from '../config';
 
 export type AdoptedModule = (typeof ADOPTION_MODULES)[number];
@@ -37,6 +38,8 @@ export interface AgentsContext {
   readonly nx: string;
   readonly modules: ReadonlySet<AdoptedModule>;
   readonly docsRoot: string;
+  /** Where specs and plans go. A missing setting means nested. */
+  readonly docsLayout: DocsLayout;
   readonly projects: readonly AgentProject[];
   readonly ports: Readonly<Record<string, number>>;
   readonly services: {

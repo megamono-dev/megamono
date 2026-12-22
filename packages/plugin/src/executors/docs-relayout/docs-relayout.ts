@@ -37,7 +37,7 @@ export function renderRelayoutPlan(plan: RelayoutPlan): string {
     ...(plan.config
       ? [`${plan.config.path}: docs.layout becomes "${plan.to}"`]
       : []),
-    'The docs indexes are regenerated.',
+    'The docs indexes and the Megamono rules in AGENTS.md are updated to match.',
   ];
   if (plan.mentions.length > 0)
     lines.push(

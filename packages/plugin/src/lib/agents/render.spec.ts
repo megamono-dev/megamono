@@ -1,5 +1,5 @@
 import { mapBytes, mapForms, renderMap, useWhen } from './map';
-import { readAcceptedSpecs } from './context';
+import { readAcceptedSpecs, readAgentsContext } from './context';
 import {
   RULES_BUDGET_BYTES,
   RULE_PARTS,
@@ -7,7 +7,8 @@ import {
   rulesBytes,
 } from './rules';
 import { PACKAGE_MANAGERS, packageManagerAdapter } from '../package-manager';
-import { ADOPTION_MODULES } from '../config';
+import { ADOPTION_MODULES, DEFAULT_MEGAMONO_CONFIG } from '../config';
+import { DOCS_LAYOUTS } from '../docs-layout';
 import type { AgentGenerator, AgentProject, AgentsContext } from './types';
 
 function context(overrides: Partial<AgentsContext> = {}): AgentsContext {
@@ -15,6 +16,7 @@ function context(overrides: Partial<AgentsContext> = {}): AgentsContext {
     nx: 'npm exec -- nx',
     modules: new Set(ADOPTION_MODULES),
     docsRoot: 'docs',
+    docsLayout: 'nested',
     projects: [],
     ports: {},
     services: { runner: 'none', names: [] },
@@ -79,11 +81,49 @@ describe('the rules section', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it.each(PACKAGE_MANAGERS)('stays within 2.5 KB with %s', (manager) => {
+  it.each(
+    PACKAGE_MANAGERS.flatMap((manager) =>
+      DOCS_LAYOUTS.map((docsLayout) => [manager, docsLayout] as const),
+    ),
+  )('stays within 2.5 KB with %s and %s docs', (manager, docsLayout) => {
     const nx = packageManagerAdapter(manager).agentNx;
-    const size = rulesBytes(renderRules(context({ nx })));
+    const size = rulesBytes(renderRules(context({ nx, docsLayout })));
     expect(RULES_BUDGET_BYTES).toBe(2560);
     expect(size).toBeLessThanOrEqual(RULES_BUDGET_BYTES);
+  });
+
+  it.each([
+    [
+      'nested',
+      'nested',
+      'Specs go at `docs/specs/<project>/NN-<slug>.md` and plans at `docs/plans/<project>/<date>-<slug>.md`.',
+    ],
+    [
+      'flat',
+      'flat',
+      'Specs go at `docs/specs/<project>-NN-<slug>.md` and plans at `docs/plans/<project>-<date>-<slug>.md`.',
+    ],
+    [
+      'no',
+      undefined,
+      'Specs go at `docs/specs/<project>/NN-<slug>.md` and plans at `docs/plans/<project>/<date>-<slug>.md`.',
+    ],
+  ] as const)('says where documents go with %s layout', (_, layout, line) => {
+    const config = {
+      ...DEFAULT_MEGAMONO_CONFIG,
+      adoption: { ...DEFAULT_MEGAMONO_CONFIG.adoption, modules: ['docs'] },
+      docs: { ...DEFAULT_MEGAMONO_CONFIG.docs, layout },
+    };
+    const value = readAgentsContext(
+      {
+        read: (path) =>
+          path === 'megamono.json' ? JSON.stringify(config) : null,
+        children: () => [],
+      },
+      new Map(),
+    );
+    expect(lineText('docs-layout', value)).toBe(line);
+    expect(renderRules(value)).toContain(`- ${line}\n`);
   });
 
   it('leaves out the parts of modules that are not adopted', () => {

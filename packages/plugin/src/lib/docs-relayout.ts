@@ -12,6 +12,8 @@ import {
 import { basename, dirname, join, posix } from 'node:path';
 import { promisify } from 'node:util';
 import { isMap, parseDocument } from 'yaml';
+import { refreshAgentsRules } from './agents/refresh';
+import { AGENTS_PATH } from './agents/types';
 import type { MegamonoConfig } from './config';
 import { hasErrors } from './diagnostics';
 import {
@@ -546,6 +548,7 @@ export async function applyDocsRelayout(
     `${docsRoot}/INDEX.md`,
     `${docsRoot}/archives/INDEX.md`,
     '.megamono/artifacts.json',
+    AGENTS_PATH,
   ];
   const created = new Set(plan.moves.map(({ to }) => to));
   const edited = [
@@ -580,6 +583,8 @@ export async function applyDocsRelayout(
           .join('\n'),
       );
     await generateDocsIndexes(root, next, validation.documents);
+    // The rules name the layout's paths.
+    refreshAgentsRules(root);
     const changed = [];
     for (const path of [...edited, ...generated])
       if (await pathExists(join(root, path))) changed.push(path);
