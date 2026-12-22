@@ -16,9 +16,11 @@ import { nodePinRefusal } from './runtime-policy';
 import { RUNTIME_POLICY } from './workspace-runtime';
 import { readDocsAdoptionMap } from './docs-adoption';
 import { parsePackageRegistries } from './package-sources';
+import { inferAppTypeTags } from './app-type';
 import {
   classifyProjectForAdoption,
   readProjectAdoptionResolutions,
+  treeFiles,
   type ProjectAdoptionPlatform,
   type ProjectAdoptionResolutions,
 } from './project-adoption';
@@ -1909,6 +1911,13 @@ export function createWorkspaceInitPlan(
           ? ['visibility:internal']
           : []),
       ];
+      if (project.type === 'application')
+        additions.push(
+          ...inferAppTypeTags(treeFiles(tree), project.root, {
+            name: project.name,
+            tags: [...project.tags, ...additions],
+          }),
+        );
       if (additions.length === 0) continue;
       operation(
         operations,

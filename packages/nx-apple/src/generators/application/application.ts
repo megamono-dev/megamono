@@ -16,6 +16,7 @@ import {
   type ApplePlatform,
   type AppleSdkPlatform,
 } from '../../lib/platforms';
+import { withAppTypeTag } from '../../lib/app-type';
 import type { AppleApplicationGeneratorSchema } from './schema';
 
 interface AppTarget {
@@ -138,13 +139,16 @@ function normalizeOptions(
     scope,
     tags: [
       ...new Set(
-        (
-          options.tags ||
-          `platform:apple,scope:${scope},type:app,visibility:internal`
-        )
-          .split(',')
-          .map((tag) => tag.trim())
-          .filter(Boolean),
+        withAppTypeTag(
+          (
+            options.tags ||
+            `platform:apple,scope:${scope},type:app,visibility:internal`
+          )
+            .split(',')
+            .map((tag) => tag.trim())
+            .filter(Boolean),
+          'apple',
+        ),
       ),
     ].sort(),
     skipFormat: options.skipFormat ?? false,

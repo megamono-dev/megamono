@@ -9,6 +9,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { satisfies, subset, validRange } from 'semver';
+import { withAppTypeTag } from '../../lib/app-type';
 import {
   CLOUDFLARE_COMPATIBILITY_DATE,
   WRANGLER_VERSION,
@@ -82,7 +83,7 @@ function normalizedOptions(
     workerName,
     directory,
     scope,
-    tags: [...new Set(tags)].sort(),
+    tags: [...new Set(withAppTypeTag(tags, 'worker'))].sort(),
     dryRun: options.dryRun ?? false,
   };
 }

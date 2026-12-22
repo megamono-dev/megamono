@@ -463,6 +463,39 @@ Nx generators, executors, and ESLint rules for Megamono workspaces. The package
 implements versioned workspace configuration, documentation lifecycle tooling,
 repository structural checks, and deterministic repository health reporting.
 
+#### Application types
+
+Every generated application carries one `app:<type>` tag next to its `type:`,
+`scope:`, `platform:` and `visibility:` tags: `app:web`, `app:site`, `app:api`,
+`app:worker`, `app:mobile`, `app:desktop`, `app:apple`, `app:android` or
+`app:extension`. Libraries and e2e projects don't get one. No import rule reads
+the tag, and `megamono:check` doesn't require it.
+
+When you adopt a workspace, `workspace-init` adds the tag to the applications
+whose own folder shows one type. The preview lists each tag first. The
+`@megamono/nx-*` plugins use the same rule for the projects they find.
+
+| Tag             | What the project's folder has to show                                   |
+| --------------- | ----------------------------------------------------------------------- |
+| `app:site`      | A Next.js or Laravel app whose folder or project is named `site`        |
+| `app:web`       | A Next.js or Laravel app whose folder or project is named `web`         |
+| `app:api`       | `src/main.ts` starts a Nest HTTP server                                 |
+| `app:worker`    | A Wrangler config with a `main` entry, and no static assets or frontend |
+| `app:mobile`    | Expo or React Native, or NativePHP for mobile                           |
+| `app:desktop`   | Tauri, or NativePHP for desktop                                         |
+| `app:apple`     | An Xcode project that builds an app                                     |
+| `app:android`   | An Android manifest in `app/`, with Gradle settings                     |
+| `app:extension` | WXT, or a browser extension manifest                                    |
+
+Nothing is added when the folder shows two types, none of these, or one that
+contradicts the project's `platform:` tag. A Rust command line tool, a Next.js
+app named `portal` and a Laravel app with `routes/api.php` all stay untagged.
+
+A tag you set yourself wins. If `project.json` or the `nx` section of
+`package.json` already has a tag that starts with `app:`, Megamono keeps it and
+adds no other. To correct a type, or to name one that isn't clear, add the tag
+there.
+
 ### Initialize an existing workspace
 
 #### Adopt an existing email preview

@@ -6,6 +6,7 @@ export {
   composerEdges,
   commandTarget,
   ownedComposer,
+  withInferredAppType,
 } from './lib/laravel';
 export type { LaravelOptions, ComposerManifest } from './lib/laravel';
 export {

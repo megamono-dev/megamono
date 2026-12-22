@@ -621,6 +621,37 @@ describe('platform-aware Apple inference', () => {
       deploymentTargets: { ios: '18.0' },
     });
   });
+  it('tags an Xcode app as one, unless it builds no app or has a type already', async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-type-'));
+    const appTags = async (
+      name: string,
+      product: string,
+      project: object = {},
+    ) => {
+      const pbx = `apps/${name}/App.xcodeproj/project.pbxproj`;
+      await mkdir(resolve(root, `apps/${name}/App.xcodeproj`), {
+        recursive: true,
+      });
+      await writeFile(
+        resolve(root, pbx),
+        `isa = PBXProject; productType = "com.apple.product-type.${product}";`,
+      );
+      await writeFile(
+        resolve(root, `apps/${name}/project.json`),
+        JSON.stringify(project),
+      );
+      const { records } = await collectAppleManifests([pbx], root);
+      const [[, { projects }]] = projectsFromAppleManifests(records, root);
+      return projects[`apps/${name}`].tags?.filter((tag) =>
+        tag.startsWith('app:'),
+      );
+    };
+    expect(await appTags('mac', 'application')).toEqual(['app:apple']);
+    expect(await appTags('kit', 'framework')).toEqual([]);
+    expect(
+      await appTags('tagged', 'application', { tags: ['app:desktop'] }),
+    ).toEqual([]);
+  });
   it('fails closed on an invalid platform manifest and does not invent a Swift project for the metadata file', async () => {
     const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-invalid-platform-'));
     const pbx = 'apps/Indie.xcodeproj/project.pbxproj';

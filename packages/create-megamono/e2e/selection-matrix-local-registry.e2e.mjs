@@ -703,6 +703,12 @@ async function verifyCase(root, testCase, environment, createCliPath) {
       project.tags.includes(`platform:${appPlatforms[app]}`),
       `${testCase.id}: ${projectName} platform tag is missing.`,
     );
+    // The resolved graph joins generated tags with each plugin's inferred ones.
+    assert(
+      project.tags.filter((tag) => tag.startsWith('app:')).join() ===
+        `app:${app}`,
+      `${testCase.id}: ${projectName} needs one app:${app} tag; found ${project.tags.join(', ')}.`,
+    );
     assert(
       project.tags.includes(`scope:${scope}`),
       `${testCase.id}: ${projectName} scope tag is missing.`,

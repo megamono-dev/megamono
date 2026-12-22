@@ -15,7 +15,12 @@ import {
   applicationPlan,
   registerLaravelProject,
 } from './generators/application';
-import { composerEdges, composerProject, ownedComposer } from './lib/laravel';
+import {
+  composerEdges,
+  composerProject,
+  createNodes,
+  ownedComposer,
+} from './lib/laravel';
 import { materializeLaravel } from './executors/setup';
 
 describe('Laravel workspace support', () => {
@@ -28,6 +33,7 @@ describe('Laravel workspace support', () => {
         herdDomain: `acme-${name}`,
       });
     const project = readProjectConfiguration(tree, 'portal');
+    expect(project.tags).toContain('app:web');
     expect(project.targets?.setup.cache).toBe(false);
     expect(project.targets?.['herd-link'].options?.args).toEqual([
       'link',
@@ -56,6 +62,40 @@ describe('Laravel workspace support', () => {
       registerLaravelProject(tree, { name: 'app', directory }),
     ).toThrow();
     expect(tree.listChanges()).toEqual(before);
+  });
+  it('infers a type for pages-only Laravel apps, never for libraries', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-laravel-type-'));
+    const infer = createNodes[1] as unknown as (
+      file: string,
+      options: object,
+      context: { workspaceRoot: string },
+    ) => Promise<{ projects: Record<string, { tags?: string[] }> }>;
+    const appTags = async (path: string, files: Record<string, string>) => {
+      await mkdir(join(root, path, 'routes'), { recursive: true });
+      for (const [name, content] of Object.entries(files))
+        await writeFile(join(root, path, name), content);
+      const { projects } = await infer(
+        `${path}/composer.json`,
+        {},
+        { workspaceRoot: root },
+      );
+      return projects[path].tags?.filter((tag) => tag.startsWith('app:'));
+    };
+    const laravel = {
+      artisan: '',
+      'composer.json': '{"require":{"laravel/framework":"^13"}}',
+      'routes/web.php': '',
+    };
+    try {
+      expect(await appTags('apps/web', laravel)).toEqual(['app:web']);
+      expect(await appTags('apps/portal', laravel)).toEqual([]);
+      expect(
+        await appTags('apps/site', { ...laravel, 'routes/api.php': '' }),
+      ).toEqual([]);
+      expect(await appTags('libs/web', { 'composer.json': '{}' })).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
   it('distinguishes Laravel applications and Composer libraries with safe, non-cached targets', () => {
     expect(

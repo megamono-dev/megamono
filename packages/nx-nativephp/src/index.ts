@@ -5,6 +5,7 @@ import {
   composerProject,
   commandTarget,
   ownedComposer,
+  withInferredAppType,
   type LaravelOptions,
   type ComposerManifest,
 } from '@megamono/nx-laravel';
@@ -72,7 +73,10 @@ export const createNodes: CreateNodes<LaravelOptions> = [
           throw new Error(
             `NativePHP requires a complete Laravel application at ${root}.`,
           );
-        const base = composerProject(root, manifest, true, options);
+        const base = withInferredAppType(
+          context,
+          composerProject(root, manifest, true, options),
+        );
         return [
           [
             [file],

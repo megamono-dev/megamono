@@ -24,6 +24,7 @@ describe('workerGenerator', () => {
     ).toMatchObject({
       name: 'events',
       tags: [
+        'app:worker',
         'platform:worker',
         'scope:platform',
         'type:app',

@@ -62,23 +62,14 @@ import {
   type ResolvedWebStyling,
   type WebStyling,
 } from '../../lib/web-styling';
+import { APP_TYPES, appTypeTag, isAppTypeTag } from '../../lib/app-type';
 import {
   billboardCss,
   billboardGlobalCss,
   billboardSource as styledBillboardSource,
 } from './web-billboard';
 
-export const APP_TYPES = [
-  'web',
-  'site',
-  'api',
-  'worker',
-  'mobile',
-  'desktop',
-  'apple',
-  'android',
-  'extension',
-] as const satisfies readonly AppType[];
+export { APP_TYPES };
 
 const APP_TYPE_SET = new Set<string>(APP_TYPES);
 const APP_LABELS: Record<AppType, string> = {
@@ -495,6 +486,7 @@ async function normalizeOptions(
     packageName: `@${scope}/${name}`,
     platform: selectedPlatform,
     tags: [
+      appTypeTag(type),
       `platform:${selectedPlatform}`,
       `scope:${scope}`,
       'type:app',
@@ -582,10 +574,12 @@ function projectMatches(
   options: NormalizedAppOptions,
 ): boolean {
   const tags = new Set(project.tags ?? []);
+  // Apps generated before `app:` tags existed still count as the same app.
+  const typed = [...tags].some(isAppTypeTag);
   return (
     project.root === options.directory &&
     project.projectType === 'application' &&
-    options.tags.every((tag) => tags.has(tag))
+    options.tags.every((tag) => tags.has(tag) || (isAppTypeTag(tag) && !typed))
   );
 }
 
@@ -703,7 +697,10 @@ function updatePackage(
       ...((value.nx as Record<string, unknown> | undefined) ?? {}),
       ...(e2e ? { name: `${options.projectName}-e2e` } : {}),
       projectType: 'application',
-      tags: options.tags,
+      // An e2e project isn't an app, so it doesn't say which kind it is.
+      tags: e2e
+        ? options.tags.filter((tag) => !isAppTypeTag(tag))
+        : options.tags,
     },
   });
   if (tree.exists(path)) updateJson(tree, path, update);

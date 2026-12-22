@@ -1845,6 +1845,65 @@ export default [
     expect(tree.read('.node-version', 'utf8')).toBe('22.24.0\n');
   });
 
+  it('tags adopted apps with their type only where it is clear', async () => {
+    const add = (
+      name: string,
+      root: string,
+      files: Record<string, string>,
+      tags: string[] = [],
+      projectType: 'application' | 'library' = 'application',
+    ) => {
+      addProjectConfiguration(tree, name, {
+        root,
+        projectType,
+        tags,
+        targets: {},
+      });
+      for (const [path, content] of Object.entries(files))
+        tree.write(`${root}/${path}`, content);
+    };
+    const next = { 'next.config.js': 'module.exports = {};' };
+    add('web', 'apps/web', next);
+    add('portal', 'apps/portal', next);
+    add('site', 'apps/site', next, ['app:web']);
+    add('site-e2e', 'apps/site-e2e', { 'playwright.config.ts': '' });
+    add('ui', 'libs/ui', {}, [], 'library');
+    const appTags = () =>
+      Object.fromEntries(
+        ['web', 'portal', 'site', 'site-e2e', 'ui'].map((name) => [
+          name,
+          (readProjectConfiguration(tree, name).tags ?? []).filter((tag) =>
+            tag.startsWith('app:'),
+          ),
+        ]),
+      );
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    const adopt = { ...options, defaultPlatform: 'web' } as const;
+    try {
+      await workspaceInitGenerator(tree, { ...adopt, dryRun: true });
+      expect(
+        info.mock.calls
+          .flat()
+          .join('\n')
+          .match(/\bapp:[a-z]+/g),
+      ).toEqual(['app:web']);
+    } finally {
+      info.mockRestore();
+    }
+
+    await workspaceInitGenerator(tree, adopt);
+    const expected = {
+      web: ['app:web'],
+      portal: [],
+      site: ['app:web'],
+      'site-e2e': [],
+      ui: [],
+    };
+    expect(appTags()).toEqual(expected);
+    await workspaceInitGenerator(tree, adopt);
+    expect(appTags()).toEqual(expected);
+  });
+
   it('emits only the configured platform jobs and toolchains', async () => {
     addProjectConfiguration(tree, 'apple-app', {
       root: 'apps/apple',

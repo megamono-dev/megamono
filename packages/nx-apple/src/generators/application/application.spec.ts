@@ -152,6 +152,7 @@ describe('appleApplicationGenerator', () => {
       projectType: 'application',
       sourceRoot: 'apps/apple/App',
       tags: [
+        'app:apple',
         'platform:apple',
         'scope:acme-tools',
         'type:app',

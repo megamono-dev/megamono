@@ -5,6 +5,7 @@ import {
 } from '@nx/devkit';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
+import { inferAppTypeTags, workspaceFiles } from './app-type';
 import {
   manifestVersions,
   wxtTargets,
@@ -114,6 +115,11 @@ function recordForConfig(
           ? []
           : [`scope:${options.scope ?? 'shared'}`]),
         'type:app',
+        ...inferAppTypeTags(workspaceFiles(workspaceRoot), root, {
+          name: projectName,
+          tags: configuredTags,
+          known: 'extension',
+        }),
       ]),
     ].sort(),
     storeCommands,
@@ -238,13 +244,14 @@ function recordForManifest(
         (value): value is string => typeof value === 'string',
       )
     : [];
+  const projectName =
+    (typeof packageManifest.nx?.name === 'string'
+      ? packageManifest.nx.name
+      : packageName) ?? basename(root);
   return {
     configPath: normalizedConfig,
     root,
-    projectName:
-      (typeof packageManifest.nx?.name === 'string'
-        ? packageManifest.nx.name
-        : packageName) ?? basename(root),
+    projectName,
     ...(packageName ? { packageName } : {}),
     tags: [
       ...new Set([
@@ -254,6 +261,11 @@ function recordForManifest(
           ? []
           : [`scope:${options.scope ?? 'shared'}`]),
         'type:app',
+        ...inferAppTypeTags(workspaceFiles(workspaceRoot), root, {
+          name: projectName,
+          tags: configuredTags,
+          known: 'extension',
+        }),
       ]),
     ].sort(),
     storeCommands: {},

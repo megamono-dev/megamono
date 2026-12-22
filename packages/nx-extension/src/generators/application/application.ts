@@ -11,6 +11,7 @@ import {
   type Tree,
 } from '@nx/devkit';
 import type { ExtensionApplicationSchema } from './schema';
+import { withAppTypeTag } from '../../lib/app-type';
 import { wxtCommand, wxtTargets } from '../../lib/wxt-targets';
 import { join } from 'node:path';
 import { satisfies } from 'semver';
@@ -34,16 +35,19 @@ function slug(value: string, label: string): string {
 }
 
 function tags(options: ExtensionApplicationSchema, scope: string): string[] {
-  return [
-    ...(options.tags
-      ?.split(',')
-      .map((tag) => tag.trim())
-      .filter(Boolean) ?? []),
-    'platform:extension',
-    `scope:${scope}`,
-    'type:app',
-    'visibility:internal',
-  ]
+  return withAppTypeTag(
+    [
+      ...(options.tags
+        ?.split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean) ?? []),
+      'platform:extension',
+      `scope:${scope}`,
+      'type:app',
+      'visibility:internal',
+    ],
+    'extension',
+  )
     .filter((tag, index, values) => values.indexOf(tag) === index)
     .sort();
 }
