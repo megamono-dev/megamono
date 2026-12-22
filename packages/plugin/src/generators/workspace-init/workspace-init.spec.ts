@@ -2271,16 +2271,17 @@ export default [
 
     const updated = tree.read('AGENTS.md', 'utf8') ?? '';
     expect(updated).toContain('# Repository-owned instructions');
-    expect(updated).toContain('## Affected CI');
+    expect(updated).toContain('## Working in this repository');
     expect(updated).not.toContain('## Old managed instructions');
   });
 
   it('preserves a modified managed AGENTS section', async () => {
     await workspaceInitGenerator(tree, { only: 'agents', yes: true });
     const customized = (tree.read('AGENTS.md', 'utf8') ?? '').replace(
-      '## Affected CI',
-      '## Repository-customized CI',
+      '## Working in this repository',
+      '## How we work here',
     );
+    expect(customized).toContain('## How we work here');
     tree.write('AGENTS.md', customized);
 
     await workspaceInitGenerator(tree, { only: 'agents', yes: true });
@@ -2385,6 +2386,37 @@ export default [
       await workspaceInitGenerator(tree, { only: 'inference', yes: true });
 
       expect(tree.read('.gitignore', 'utf8')).toBe(complete);
+    });
+
+    it('updates an ignore section in a CRLF checkout, and keeps its line endings', async () => {
+      const complete = tree.read('.gitignore', 'utf8') ?? '';
+      const [before, rest] = complete.split('# megamono ignore entries start');
+      const [section, after] = rest.split('# megamono ignore entries end');
+      const older = section.replace('.megamono/health.json\n', '');
+      expect(older).not.toBe(section);
+      const registry = readJson(tree, '.megamono/artifacts.json');
+      const entry = registry.artifacts.find(
+        ({ id }: { id: string }) => id === 'core.gitignore',
+      );
+      const { installedHash } = entry;
+      entry.installedHash = hashArtifactBytes(older);
+      tree.write('.megamono/artifacts.json', JSON.stringify(registry));
+      const crlf = (text: string) => text.replaceAll('\n', '\r\n');
+      tree.write(
+        '.gitignore',
+        crlf(
+          `${before}# megamono ignore entries start${older}# megamono ignore entries end${after}`,
+        ),
+      );
+
+      await workspaceInitGenerator(tree, { only: 'inference', yes: true });
+
+      expect(tree.read('.gitignore', 'utf8')).toBe(crlf(complete));
+      expect(
+        readJson(tree, '.megamono/artifacts.json').artifacts.find(
+          ({ id }: { id: string }) => id === 'core.gitignore',
+        ).installedHash,
+      ).toBe(installedHash);
     });
 
     it('leaves an ignore section the repository edited alone', async () => {

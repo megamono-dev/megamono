@@ -19,6 +19,7 @@ export const ARTIFACT_HASH_PATTERN = /^sha256:[a-f0-9]{64}$/;
 
 export const RESERVED_ARTIFACT_IDS = [
   'agents.instructions',
+  'agents.map',
   'agents.claude-pointer',
   'ci.affected',
   'health.workflow',
@@ -693,6 +694,19 @@ export function extractManagedSection(
   return content.slice(bodyStart, end);
 }
 
+/**
+ * Hash a section of a shared text file. Git can check the file out with other
+ * line endings, which is not an edit.
+ */
+export function hashManagedSection(section: string): string {
+  return hashArtifactBytes(section.replaceAll('\r\n', '\n'));
+}
+
+/** Whether every line of a file ends in CRLF. */
+export function usesCrlf(source: string): boolean {
+  return source.includes('\r\n') && !/(?:^|[^\r])\n/.test(source);
+}
+
 function diskFileSet(
   workspaceRoot: string,
   artifact: ManagedArtifactEntry,
@@ -732,7 +746,7 @@ export function computeDiskArtifactHash(
     artifact.startDelimiter,
     artifact.endDelimiter,
   );
-  return section === undefined ? undefined : hashArtifactBytes(section);
+  return section === undefined ? undefined : hashManagedSection(section);
 }
 
 export function inspectManagedArtifacts(

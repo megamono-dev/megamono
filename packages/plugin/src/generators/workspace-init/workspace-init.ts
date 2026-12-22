@@ -43,6 +43,8 @@ import {
 import {
   extractManagedSection,
   hashArtifactBytes,
+  hashManagedSection,
+  usesCrlf,
   readArtifactRegistry,
   upsertArtifactEntry,
   writeArtifactRegistry,
@@ -91,6 +93,15 @@ import {
 } from '../../lib/package-manager';
 import { workspaceInitDependencyAssessments } from '../../lib/dependency-compatibility';
 import { wireExpoValidation } from '../../lib/expo-validation';
+import { readAgentsContext } from '../../lib/agents/context';
+import {
+  AGENTS_SECTIONS,
+  applyAgentsSections,
+  renderAgentsSections,
+} from '../../lib/agents/sections';
+import { refreshAgentsSectionsAfterSetup } from '../../lib/agents/refresh';
+import { AGENTS_PATH } from '../../lib/agents/types';
+import { projectsForAgents, workspaceFilesInTree } from '../../lib/agents/tree';
 
 const compatibility = JSON.parse(
   readFileSync(join(__dirname, '../../../compatibility.json'), 'utf8'),
@@ -187,9 +198,6 @@ const verifyContainerTarget = {
   cache: false,
 };
 
-const AGENTS_SECTION_START = '<!-- megamono instructions start -->';
-const AGENTS_SECTION_END = '<!-- megamono instructions end -->';
-const LEGACY_AGENTS_MARKER = '<!-- megamono affected CI -->';
 const IGNORE_SECTION_START = '# megamono ignore entries start';
 const IGNORE_SECTION_END = '# megamono ignore entries end';
 const REGISTRY_SECTION_START = '# megamono package registries start';
@@ -369,6 +377,8 @@ function applyManagedSectionTemplate(
   const current = artifactEntry(tree, id);
   if (current?.state === 'ejected') return false;
   const source = tree.read(target, 'utf8') ?? '';
+  const newline = usesCrlf(source) ? '\r\n' : '\n';
+  const body = template.replaceAll('\n', newline);
   const section = extractManagedSection(source, startDelimiter, endDelimiter);
   if (!current) {
     if (section !== undefined) {
@@ -377,16 +387,17 @@ function applyManagedSectionTemplate(
       );
       return false;
     }
-    const separator = source.length === 0 || source.endsWith('\n') ? '' : '\n';
+    const separator =
+      source.length === 0 || source.endsWith('\n') ? '' : newline;
     tree.write(
       target,
-      `${source}${separator}${startDelimiter}${template}${endDelimiter}\n`,
+      `${source}${separator}${startDelimiter}${body}${endDelimiter}${newline}`,
     );
     return true;
   }
   if (
     section === undefined ||
-    hashArtifactBytes(section) !== current.installedHash
+    hashManagedSection(section) !== current.installedHash
   ) {
     logger.warn(
       `Megamono artifact ${id} is modified; left its ${target} section unchanged. Run workspace-eject to make it repository-owned.`,
@@ -396,7 +407,7 @@ function applyManagedSectionTemplate(
   const start = source.indexOf(startDelimiter);
   const bodyStart = start + startDelimiter.length;
   const end = source.indexOf(endDelimiter, bodyStart);
-  const updated = `${source.slice(0, bodyStart)}${template}${source.slice(end)}`;
+  const updated = `${source.slice(0, bodyStart)}${body}${source.slice(end)}`;
   if (updated !== source) tree.write(target, updated);
   return true;
 }
@@ -420,10 +431,12 @@ function registerFileArtifact(
         )
       : source;
   if (ownedContent === undefined) return;
-  const installedHash = hashArtifactBytes(ownedContent);
-  const templateHash = hashArtifactBytes(
-    registration.templateContent ?? ownedContent,
-  );
+  const hash =
+    registration.mode === 'managed-section'
+      ? hashManagedSection
+      : hashArtifactBytes;
+  const installedHash = hash(ownedContent);
+  const templateHash = hash(registration.templateContent ?? ownedContent);
   if (
     current &&
     current.installedHash !== installedHash &&
@@ -2731,69 +2744,24 @@ export async function workspaceInitGenerator(
           planConfirmed,
         )
       : false;
-  if (
-    modules.has('agents') &&
-    !artifactIsEjected(tree, 'agents.instructions') &&
-    !tree.exists('AGENTS.md')
-  ) {
-    const documentationGuidance = tree.exists(`${docsRoot}/INDEX.md`)
-      ? `Read ${docsRoot}/INDEX.md, accepted specs, decisions, and in-progress plans`
-      : `Read ${docsRoot}/DESIGN.md and existing repository guidance`;
-    tree.write(
-      'AGENTS.md',
-      `# Repository instructions\n\n${documentationGuidance} before changing the repository. Use Megamono generators instead of hand-rolling repository structure.\n\nBefore UI work, read ${docsRoot}/DESIGN.md and any ${docsRoot}/design/ handoff. Follow accepted specs when visual references disagree, and report the discrepancy.\n`,
-    );
-  }
-  const agentsPath = 'AGENTS.md';
-  const agents = tree.read(agentsPath, 'utf8') ?? '';
-  const agentsBody =
-    '\n## Affected CI\n\nCI checks out full history and runs `nrwl/nx-set-shas@v5` before `nx affected`. Preserve that base/head convention when changing workflows so pull requests, merge queues, and default-branch runs compute the correct project set.\n';
-  let agentsSectionCanUpdate = false;
-  if (
-    modules.has('agents') &&
-    !artifactIsEjected(tree, 'agents.instructions') &&
-    !artifactEntry(tree, 'agents.instructions') &&
-    !agents.includes(AGENTS_SECTION_START)
-  ) {
-    if (agents.includes(LEGACY_AGENTS_MARKER)) {
-      tree.write(
-        agentsPath,
-        `${agents.replace(LEGACY_AGENTS_MARKER, AGENTS_SECTION_START)}${agents.endsWith('\n') ? '' : '\n'}${AGENTS_SECTION_END}\n`,
-      );
-    } else {
-      tree.write(
-        agentsPath,
-        `${agents}${agents.endsWith('\n') || agents.length === 0 ? '' : '\n'}\n${AGENTS_SECTION_START}${agentsBody}${AGENTS_SECTION_END}\n`,
-      );
-    }
-    agentsSectionCanUpdate = true;
-  } else if (
-    modules.has('agents') &&
-    !artifactIsEjected(tree, 'agents.instructions')
-  ) {
-    const current = artifactEntry(tree, 'agents.instructions');
-    const section = extractManagedSection(
-      agents,
-      AGENTS_SECTION_START,
-      AGENTS_SECTION_END,
-    );
-    if (current && section !== undefined) {
-      if (hashArtifactBytes(section) === current.installedHash) {
-        const start = agents.indexOf(AGENTS_SECTION_START);
-        const bodyStart = start + AGENTS_SECTION_START.length;
-        const end = agents.indexOf(AGENTS_SECTION_END, bodyStart);
-        tree.write(
-          agentsPath,
-          `${agents.slice(0, bodyStart)}${agentsBody}${agents.slice(end)}`,
-        );
-        agentsSectionCanUpdate = true;
-      } else {
-        logger.warn(
-          'Megamono artifact agents.instructions is modified; left its AGENTS.md section unchanged. Run workspace-eject to make it repository-owned.',
-        );
-      }
-    }
-  }
+  // The rules depend on which modules are adopted, and the map on the whole
+  // workspace, so every run refreshes them once `agents` is adopted.
+  const agentsSource = tree.read(AGENTS_PATH, 'utf8');
+  const agents =
+    modules.has('agents') ||
+    (adoptedModules.has('agents') && agentsSource !== null)
+      ? applyAgentsSections(
+          agentsSource,
+          renderAgentsSections(
+            readAgentsContext(
+              workspaceFilesInTree(tree),
+              await projectsForAgents(tree),
+            ),
+          ),
+          readArtifactRegistry(tree).artifacts,
+        )
+      : undefined;
+  for (const warning of agents?.warnings ?? []) logger.warn(warning);
   if (
     modules.has('agents') &&
     !artifactIsEjected(tree, 'agents.claude-pointer') &&
@@ -2866,6 +2834,8 @@ export async function workspaceInitGenerator(
   await formatFiles(tree);
   for (const [path, bytes] of existingDesignAssets) tree.write(path, bytes);
   for (const [path, bytes] of existingExpoConfigs) tree.write(path, bytes);
+  // Written after formatting: the text around the sections is the repository's.
+  if (agents && agents.written.size > 0) tree.write(AGENTS_PATH, agents.source);
 
   registerFileArtifact(
     tree,
@@ -3060,23 +3030,27 @@ export async function workspaceInitGenerator(
       );
     }
   }
+  if (agents) {
+    for (const { id, startDelimiter, endDelimiter } of AGENTS_SECTIONS) {
+      if (!agents.written.has(id)) continue;
+      registerFileArtifact(
+        tree,
+        {
+          id,
+          module: 'agents',
+          mode: 'managed-section',
+          target: AGENTS_PATH,
+          ejectable: true,
+          startDelimiter,
+          endDelimiter,
+          claimExisting: true,
+          allowManagedUpdate: true,
+        },
+        pluginVersion,
+      );
+    }
+  }
   if (modules.has('agents')) {
-    registerFileArtifact(
-      tree,
-      {
-        id: 'agents.instructions',
-        module: 'agents',
-        mode: 'managed-section',
-        target: 'AGENTS.md',
-        ejectable: true,
-        startDelimiter: AGENTS_SECTION_START,
-        endDelimiter: AGENTS_SECTION_END,
-        templateContent: agentsBody,
-        claimExisting: agentsSectionCanUpdate,
-        allowManagedUpdate: agentsSectionCanUpdate,
-      },
-      pluginVersion,
-    );
     if (created.agents) {
       registerFileArtifact(
         tree,
@@ -3215,12 +3189,15 @@ export async function workspaceInitGenerator(
     tree.root,
     postFlushTasks,
   );
-  return modules.has('skills')
-    ? runTasksInSerial(
-        externalCommands,
-        linkSkillsCallback(tree.root, pluginVersion, planConfirmed),
-      )
-    : externalCommands;
+  return runTasksInSerial(
+    externalCommands,
+    ...(modules.has('skills')
+      ? [linkSkillsCallback(tree.root, pluginVersion, planConfirmed)]
+      : []),
+    ...(agents && agents.written.size > 0
+      ? [() => refreshAgentsSectionsAfterSetup(tree.root)]
+      : []),
+  );
 }
 
 export default workspaceInitGenerator;

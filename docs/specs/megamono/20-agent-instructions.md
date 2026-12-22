@@ -93,7 +93,7 @@ Contents, in order:
 6. **Affected CI** (`ci` adopted). The current paragraph, unchanged.
 7. **When this file and a check disagree, the check wins.** Report the mismatch, so the instructions can be fixed.
 
-Budget: at most 2 KB. The rules section says how to work; the map says what is here.
+Budget: at most 2.5 KB. The rules section says how to work; the map says what is here.
 
 ## The repository map (`agents.map`)
 
@@ -182,6 +182,8 @@ The map section stays under 8 KB.
 
 - **More than 40 projects:** the Projects table becomes one row per scope with project counts by type, followed by the command that lists the rest: `npm exec -- nx show projects --projects="tag:scope:<scope>"`. Every other part is unchanged.
 - **Still over 8 KB:** the Skills table drops to names only.
+- **Still over 8 KB with 40 projects or fewer:** the Projects table also becomes one row per scope.
+- **Still over 8 KB after that:** the Projects table becomes the number of projects and the command that lists them, `npm exec -- nx show projects`. The Skills table becomes the number of skills and where they are.
 - **Order of these steps:** fixed, and covered by fixtures, so the cut-over point never surprises anyone.
 
 The budget exists because every major agent tool loads the root instruction file into context on every session. A map that costs more context than it saves defeats itself.
