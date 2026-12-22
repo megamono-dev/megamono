@@ -83,6 +83,7 @@ export async function runToolingTests() {
         'tools/consumer-npm.test.mjs',
         'tools/magicast-bundle.test.mjs',
         'tools/glob-tooling.test.mjs',
+        'tools/css-what-tooling.test.mjs',
         'tools/minimatch-patch.test.mjs',
         'tools/minimatch-nx-tooling.test.mjs',
         'tools/minimatch-consumer-tooling.test.mjs',

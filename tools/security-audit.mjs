@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readToolingLock } from './tooling-lock.mjs';
@@ -60,16 +59,23 @@ export function validateExceptionScope(lock, exception) {
     throw new Error('The deepmerge lockfile scope requires a new review.');
 }
 
+/**
+ * No advisory is accepted while this is null. A replacement needs a dated review,
+ * an expiry, and the exact advisory, version, severity, and consumers.
+ */
+export const activeException = null;
+
 /** Evaluate the complete, unfiltered pnpm report; never suppress a whole package. */
 export function evaluateAudit(result, exception, now = new Date()) {
   if (result.error || result.signal || ![0, 1].includes(result.status))
     throw new Error('pnpm audit did not complete successfully.');
   if (
-    !Number.isFinite(now.getTime()) ||
-    !Number.isFinite(Date.parse(exception.reviewedAt)) ||
-    !Number.isFinite(Date.parse(exception.expiresAt)) ||
-    now < new Date(exception.reviewedAt) ||
-    now >= new Date(exception.expiresAt)
+    exception !== null &&
+    (!Number.isFinite(now.getTime()) ||
+      !Number.isFinite(Date.parse(exception.reviewedAt)) ||
+      !Number.isFinite(Date.parse(exception.expiresAt)) ||
+      now < new Date(exception.reviewedAt) ||
+      now >= new Date(exception.expiresAt))
   )
     throw new Error('The deepmerge audit exception requires a current review.');
   const report = JSON.parse(result.stdout);
@@ -100,6 +106,7 @@ export function evaluateAudit(result, exception, now = new Date()) {
       throw new Error('pnpm audit returned a malformed advisory.');
     observed[advisory.severity]++;
     const reviewed =
+      exception !== null &&
       advisory.github_advisory_id === exception.advisory &&
       advisory.url === `https://github.com/advisories/${exception.advisory}` &&
       advisory.module_name === exception.package &&
@@ -140,6 +147,7 @@ export function runSecurityAudit({
   log = console.log,
   error = console.error,
   now = new Date(),
+  exception = activeException,
 } = {}) {
   const result = run('pnpm', auditArgs, {
     cwd: root,
@@ -152,9 +160,6 @@ export function runSecurityAudit({
   if (result.stdout) log(result.stdout.trimEnd());
   if (result.stderr) error(result.stderr.trimEnd());
   try {
-    const exception = JSON.parse(
-      readFileSync(new URL('./security-audit-exception.json', import.meta.url)),
-    );
     const { accepted, blocking } = evaluateAudit(result, exception, now);
     if (accepted.length)
       validateExceptionScope(readToolingLock(root), exception);

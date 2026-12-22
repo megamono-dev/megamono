@@ -12,24 +12,30 @@ allowBuilds:
   fsevents@2.3.3: true
   esbuild@0.25.12: true
 overrides:
-  '@jest/reporters@30.5.2>glob': 14.0.3
-  jest-config@30.5.2>glob: 14.0.3
-  jest-runtime@30.5.2>glob: 14.0.3
-  test-exclude@7.0.2>glob: 14.0.3
-  test-exclude@7.0.2>minimatch: 11.0.4
-  '@eslint/config-array@0.23.5>minimatch': 11.0.4
-  '@nx/devkit@23.3.1>minimatch': 11.0.4
-  '@nx/jest@23.3.1>minimatch': 11.0.4
-  '@nx/playwright@23.3.1>minimatch': 11.0.4
-  '@nx/react@23.3.1>minimatch': 11.0.4
-  '@swc/cli@0.8.1>minimatch': 11.0.4
-  '@typescript-eslint/typescript-estree@8.72.1>minimatch': 11.0.4
-  '@verdaccio/core@8.4.0>minimatch': 11.0.4
-  eslint@10.13.0>minimatch: 11.0.4
-  fork-ts-checker-webpack-plugin@9.1.0>minimatch: 11.0.4
+  '@jest/reporters@30.5.2>glob': 14.0.9
+  jest-config@30.5.2>glob: 14.0.9
+  jest-runtime@30.5.2>glob: 14.0.9
+  test-exclude@7.0.2>glob: 14.0.9
+  test-exclude@7.0.2>minimatch: 11.0.15
+  '@eslint/config-array@0.23.5>minimatch': 11.0.15
+  '@nx/devkit@23.3.1>minimatch': 11.0.15
+  '@nx/jest@23.3.1>minimatch': 11.0.15
+  '@nx/playwright@23.3.1>minimatch': 11.0.15
+  '@nx/react@23.3.1>minimatch': 11.0.15
+  '@swc/cli@0.8.1>minimatch': 11.0.15
+  '@typescript-eslint/typescript-estree@8.72.1>minimatch': 11.0.15
+  '@verdaccio/core@8.4.0>minimatch': 11.0.15
+  eslint@10.13.0>minimatch: 11.0.15
+  fork-ts-checker-webpack-plugin@9.1.0>minimatch: 11.0.15
   nx@23.3.1>brace-expansion: 5.0.12
   nx@23.3.1>smol-toml: ^1.9.1
   nx@23.3.1>undici: 7.30.1
-  nx@23.3.1>minimatch: 11.0.4
-  '@rollup/plugin-commonjs@25.0.8>glob': 14.0.3
+  nx@23.3.1>minimatch: 11.0.15
+  '@rollup/plugin-commonjs@25.0.8>glob': 14.0.9
+  nx@23.3.1>semver: 7.8.6
+  '@verdaccio/core@8.4.0>semver': 7.8.6
+  '@verdaccio/package-filter@13.2.5>semver': 7.8.6
+  verdaccio@6.11.1>semver: 7.8.6
+  css-select@6.0.0>css-what: 8.1.0
+  svgo@4.1.0>css-what: 8.1.0
 autoInstallPeers: false

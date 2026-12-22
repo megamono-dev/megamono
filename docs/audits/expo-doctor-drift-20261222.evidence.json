@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-22T15:39:42.506Z",
+  "repository": "megamono-dev/megamono",
+  "branch": "fix/security-audit-december",
+  "failure": {
+    "run": 51082942505,
+    "job": 157734290981,
+    "url": "https://github.com/megamono-dev/megamono/actions/runs/51082942505/job/157734290981",
+    "target": "@megamono/plugin:e2e-expo-default-consumer",
+    "diagnostic": {
+      "checksPassed": 20,
+      "checksTotal": 21,
+      "package": "expo",
+      "expected": "~57.0.34",
+      "found": "57.0.33"
+    }
+  },
+  "chronology": {
+    "sources": [
+      {
+        "url": "https://api.expo.dev/v2/versions/latest",
+        "sha256": "d3da02a502e4fb4b65aacd51bf7cdabb5b75ec6197f0af8dee8fa0c4c8757ab6"
+      }
+    ],
+    "published": {
+      "expo@57.0.33": "2026-11-12T13:27:00.780Z",
+      "expo@57.0.34": "2026-11-23T13:12:05.894Z",
+      "@expo/cli@57.0.35": "2026-11-23T13:10:54.970Z",
+      "@expo/metro-runtime@57.0.19": "2026-11-23T13:11:55.761Z",
+      "expo-splash-screen@57.0.12": "2026-11-23T13:09:37.075Z"
+    },
+    "sdk57": {
+      "expoVersion": "~57.0.34",
+      "facebookReactVersion": "19.2.3",
+      "facebookReactNativeVersion": "0.86.3"
+    }
+  },
+  "repair": {
+    "defaultExpo": "57.0.34",
+    "previousDefault": "57.0.33",
+    "archiveSriVerified": true,
+    "source": {
+      "metadata": "https://registry.npmjs.org/expo/57.0.34",
+      "tarball": "https://registry.npmjs.org/expo/-/expo-57.0.34.tgz",
+      "integrity": "sha512-xBSP4O+pbc5FT0yOIgMUaW1iwFZwzvrqZwfNbLk03q8HCWov8xYoccw+KmovehK23J5Jqxze+ySTMu2Ty0loDw==",
+      "tarballSha256": "ce5cd8bc56d73d4e5997bfbbf2ed3fcae91542718019d61f7e7be7aa965f8bda",
+      "manifestSha256": "c8bafd61ceecef49c2b0c65632bb6e301c8b0b4297db684f668982c003688196",
+      "bundledNativeModulesSha256": "a2818678a31e42e0053d5823e839c61a3d44433f7a1e187a6541d7b283af3b87"
+    },
+    "metadataSha256": "ed4bd43939d644994e4b486ea53726303b5c23f9f0ffdb594087dad1567ff890",
+    "requirementsSha256": "a1512307dba966a62bd48e73d66f6e420a742cd3ba4acf56bb1f46ba2bbe94fc",
+    "method": "Requirements come from bundledNativeModules.json, then the package dependencies, then devDependencies for @types/react. The same method reproduces every recorded 57.0.33 hash.",
+    "generatedRequirementsDelta": {
+      "@expo/cli": {
+        "before": "^57.0.34",
+        "after": "^57.0.35"
+      },
+      "@expo/metro-runtime": {
+        "before": "~57.0.18",
+        "after": "~57.0.19"
+      },
+      "expo-splash-screen": {
+        "before": "~57.0.11",
+        "after": "~57.0.12"
+      }
+    },
+    "react": "19.2.3",
+    "reactNative": "0.86.3",
+    "otherSdkSnapshots": "SDK53-56 retained",
+    "authoredSdkPolicy": "Installed explicit .31/.32/.33 metadata is retained; missing older exact metadata fails without an automatic upgrade.",
+    "doctorPolicy": "Online validation and all checks remain enabled; no package exclusions, offline mode or post-generation repairs.",
+    "releaseAgePolicy": "Unchanged. Every selected version was published on 2026-11-23."
+  },
+  "qualification": {
+    "runtime": {
+      "node": "v24.24.0",
+      "npm": "11.21.3",
+      "platform": "darwin",
+      "architecture": "arm64"
+    },
+    "defaultConsumer": {
+      "status": "passed",
+      "resolved": {
+        "expo": "57.0.34",
+        "expoEngines": null,
+        "nativeEngines": {
+          "node": "^20.19.4 || ^22.13.0 || ^24.3.0 || >= 25.0.0"
+        },
+        "react": "19.2.3",
+        "native": "0.86.3",
+        "webReact": "19.3.1",
+        "doctor": "1.21.6",
+        "babelPreset": "57.0.17",
+        "typesReact": "19.2.18"
+      },
+      "packedPlugin": {
+        "filename": "megamono-plugin-0.1.0-next.2.tgz",
+        "integrity": "sha512-KWEtQkWERQtZL1ZO0q3pwGTGwbRuJJIqoPFL6Uroknb/kIPk2uEtk8nw8ATRizmMyCXyAyS1I33KGb0+rZFDBw==",
+        "sha256": "f68c2b4f67f5f198a87ca619b8ea9a8a65382f284f56cf6cbc40c8c0adb102b1"
+      },
+      "checks": [
+        {
+          "id": "public-sdk-metadata",
+          "status": "passed",
+          "durationMs": 121
+        },
+        {
+          "id": "framework-install",
+          "status": "passed",
+          "durationMs": 134946
+        },
+        {
+          "id": "normal-feature-branch-adoption",
+          "status": "passed",
+          "durationMs": 5188
+        },
+        {
+          "id": "normal-mobile-generation-and-install",
+          "status": "passed",
+          "durationMs": 107792
+        },
+        {
+          "id": "doctor-and-platform-exports",
+          "status": "passed",
+          "durationMs": 173013
+        },
+        {
+          "id": "native-bundle-react-isolation",
+          "status": "passed",
+          "durationMs": 93
+        },
+        {
+          "id": "generated-typecheck",
+          "status": "passed",
+          "durationMs": 4018
+        },
+        {
+          "id": "generated-default-jest",
+          "status": "passed",
+          "durationMs": 23534
+        }
+      ],
+      "lockfileSha256": "032d5c096eac366b232e36a0372b9ecd0c769e9495e2c9611ed67209024ec5c2"
+    },
+    "sdk54Consumer": {
+      "target": "@megamono/plugin:e2e-expo-consumer",
+      "status": "passed"
+    }
+  },
+  "limitations": [
+    "Local consumer qualification runs JavaScript exports, not native, device or cloud builds.",
+    "Hosted checks had not run on this change when it was recorded.",
+    "Expo serves live patch recommendations; reviewed pinned defaults need maintenance when upstream advice advances."
+  ]
+}

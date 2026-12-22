@@ -89,7 +89,7 @@
   },
   "dependencies": {
     "jsonc-parser": "3.3.1",
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "smol-toml": "^1.9.1",
     "tslib": "^2.8.1"
   },

@@ -44,7 +44,7 @@ test('all reviewed consumers resolve the qualified glob public API', () => {
     '@rollup/plugin-commonjs',
   ]) {
     const consumer = fromConsumer(name);
-    assert.equal(consumer('glob/package.json').version, '14.0.3', name);
+    assert.equal(consumer('glob/package.json').version, '14.0.9', name);
     const { glob } = consumer('glob');
     assert.equal(typeof glob, 'function', name);
     assert.equal(typeof glob.sync, 'function', name);
