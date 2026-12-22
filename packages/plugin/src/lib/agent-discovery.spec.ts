@@ -92,8 +92,8 @@ const paths = (findings: ReturnType<typeof inspectAgentDiscovery>) =>
   findings.map(({ files }) => files.map(({ path }) => path));
 
 /**
- * One row per tool surface. `documentation` is quoted from the page on the
- * date given. When a tool changes its directories, update the quote: the row
+ * One row per tool. `documentation` is what the page said on the date given,
+ * shortened. When a tool changes its directories, update that text: the row
  * then fails until the discovery table in the spec and AGENT_TOOLS agree.
  */
 const DOCUMENTED: readonly {
