@@ -15,7 +15,15 @@
         "{workspaceRoot}/nx.json",
         "{workspaceRoot}/docs/**/*.md",
         "{workspaceRoot}/**/package.json",
-        "{workspaceRoot}/.agents/skills/**/*"
+        "{workspaceRoot}/**/.agents/skills/**/*",
+        "{workspaceRoot}/**/.claude/skills/**/*",
+        "{workspaceRoot}/**/.cursor/skills/**/*",
+        "{workspaceRoot}/**/.opencode/skills/**/*",
+        "{workspaceRoot}/.codex/skills/**/*",
+        "{workspaceRoot}/.gemini/settings.json",
+        "{workspaceRoot}/.gemini/skills/**/*",
+        "{workspaceRoot}/.github/skills/**/*",
+        "{workspaceRoot}/**/.grok/skills/**/*"
       ]
     },
     "import": {

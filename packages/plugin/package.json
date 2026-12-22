@@ -64,6 +64,10 @@
   "nx": {
     "targets": {
       "test": {
+        "inputs": [
+          "...",
+          "{workspaceRoot}/docs/specs/megamono/20-agent-instructions.md"
+        ],
         "dependsOn": [
           "^build",
           {

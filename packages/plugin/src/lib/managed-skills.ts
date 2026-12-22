@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import matter = require('gray-matter');
+import { findDuplicateSkills } from './agent-discovery';
 import type { Diagnostic } from './diagnostics';
 import {
   ejectManagedArtifact,
@@ -678,9 +679,10 @@ export function inspectManagedSkills(
 
 export function validateInstalledSkills(workspaceRoot: string): Diagnostic[] {
   const root = join(workspaceRoot, '.agents', 'skills');
-  if (!existsSync(root) || !statSync(root).isDirectory()) return [];
+  // Names are compared across every agent tool's directories, not only this one.
+  const duplicates = findDuplicateSkills(workspaceRoot);
+  if (!existsSync(root) || !statSync(root).isDirectory()) return duplicates;
   const diagnostics: Diagnostic[] = [];
-  const names = new Map<string, string>();
   for (const entry of readdirSync(root, { withFileTypes: true }).sort(
     (left, right) => comparePaths(left.name, right.name),
   )) {
@@ -727,17 +729,6 @@ export function validateInstalledSkills(workspaceRoot: string): Diagnostic[] {
         message: 'Skill description must be a non-empty string.',
       });
     }
-    const duplicate = names.get(name);
-    if (duplicate) {
-      diagnostics.push({
-        severity: 'error',
-        code: 'skill-duplicate-name',
-        path: relativePath,
-        message: `Skill name ${name} is also declared by ${duplicate}.`,
-      });
-    } else {
-      names.set(name, relativePath);
-    }
   }
-  return diagnostics;
+  return [...diagnostics, ...duplicates];
 }

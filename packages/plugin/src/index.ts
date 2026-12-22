@@ -332,6 +332,14 @@ export {
   type ManagedSkillsHealthState,
   type ManagedSkillTemplate,
 } from './lib/managed-skills';
+export {
+  AGENT_TOOLS,
+  inspectAgentDiscovery,
+  type AgentDiscoveryCode,
+  type AgentDiscoveryFinding,
+  type AgentSkillDirectory,
+  type AgentTool,
+} from './lib/agent-discovery';
 export { megamonoEslintPlugin } from './eslint/plugin';
 export {
   checkExtensionRuntimeBoundary,
