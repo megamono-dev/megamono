@@ -44,6 +44,7 @@ import {
   extractManagedSection,
   hashArtifactBytes,
   hashManagedSection,
+  usesCrlf,
   readArtifactRegistry,
   upsertArtifactEntry,
   writeArtifactRegistry,
@@ -376,6 +377,8 @@ function applyManagedSectionTemplate(
   const current = artifactEntry(tree, id);
   if (current?.state === 'ejected') return false;
   const source = tree.read(target, 'utf8') ?? '';
+  const newline = usesCrlf(source) ? '\r\n' : '\n';
+  const body = template.replaceAll('\n', newline);
   const section = extractManagedSection(source, startDelimiter, endDelimiter);
   if (!current) {
     if (section !== undefined) {
@@ -384,16 +387,17 @@ function applyManagedSectionTemplate(
       );
       return false;
     }
-    const separator = source.length === 0 || source.endsWith('\n') ? '' : '\n';
+    const separator =
+      source.length === 0 || source.endsWith('\n') ? '' : newline;
     tree.write(
       target,
-      `${source}${separator}${startDelimiter}${template}${endDelimiter}\n`,
+      `${source}${separator}${startDelimiter}${body}${endDelimiter}${newline}`,
     );
     return true;
   }
   if (
     section === undefined ||
-    hashArtifactBytes(section) !== current.installedHash
+    hashManagedSection(section) !== current.installedHash
   ) {
     logger.warn(
       `Megamono artifact ${id} is modified; left its ${target} section unchanged. Run workspace-eject to make it repository-owned.`,
@@ -403,7 +407,7 @@ function applyManagedSectionTemplate(
   const start = source.indexOf(startDelimiter);
   const bodyStart = start + startDelimiter.length;
   const end = source.indexOf(endDelimiter, bodyStart);
-  const updated = `${source.slice(0, bodyStart)}${template}${source.slice(end)}`;
+  const updated = `${source.slice(0, bodyStart)}${body}${source.slice(end)}`;
   if (updated !== source) tree.write(target, updated);
   return true;
 }

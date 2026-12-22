@@ -702,6 +702,11 @@ export function hashManagedSection(section: string): string {
   return hashArtifactBytes(section.replaceAll('\r\n', '\n'));
 }
 
+/** Whether every line of a file ends in CRLF. */
+export function usesCrlf(source: string): boolean {
+  return source.includes('\r\n') && !/(?:^|[^\r])\n/.test(source);
+}
+
 function diskFileSet(
   workspaceRoot: string,
   artifact: ManagedArtifactEntry,

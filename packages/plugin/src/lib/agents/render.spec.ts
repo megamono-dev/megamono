@@ -311,7 +311,7 @@ describe('the repository map', () => {
     expect(mapBytes(most)).toBeLessThan(8192);
   });
 
-  it('offers a generator only once the packages it loads are declared', () => {
+  it('keeps every value, and says which need a package first', () => {
     const generators = new Map<string, AgentGenerator>([
       [
         'app',
@@ -330,16 +330,16 @@ describe('the repository map', () => {
       );
 
     const none = structure('@nx/js');
-    expect(none).toContain('| type: desktop |');
-    expect(none).not.toContain('plugin:library');
+    expect(none).toContain('| type: web, site, api, desktop |');
+    expect(none).toContain('plugin:library --name=<name>`');
     expect(none).toContain(
-      'These need a package in the root `package.json` first: web, site (`@nx/next`); api (`@nx/nest`); a library (`@nx/eslint`).',
+      'Before you run these, add the package to the root `package.json` and install it, or they fail: web, site (`@nx/next`); api (`@nx/nest`); a library (`@nx/eslint`).',
     );
 
     const all = structure('@nx/js', '@nx/eslint', '@nx/next', '@nx/nest');
     expect(all).toContain('| type: web, site, api, desktop |');
     expect(all).toContain('plugin:library --name=<name>`');
-    expect(all).not.toContain('These need');
+    expect(all).not.toContain('Before you run these');
   });
 
   it('lists services and databases by name only', () => {

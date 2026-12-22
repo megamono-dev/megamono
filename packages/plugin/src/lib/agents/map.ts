@@ -232,7 +232,8 @@ function renderServices(
  * Options and values come from the generator's schema: an option it doesn't have
  * is dropped, one it requires is added, and the row disappears when the
  * generator doesn't resolve in this workspace. A generator that runs an Nx
- * plugin fails without it, so name those packages too.
+ * plugin fails without it, so name those packages too: the line below the table
+ * lists the ones this workspace doesn't have.
  */
 export interface StructureRow {
   readonly label: string;
@@ -316,7 +317,6 @@ function structureCells(
   row: StructureRow,
 ): string[] | undefined {
   const { nx, generators } = context;
-  if (missingPackages(context, row.needs).length > 0) return undefined;
   const kinds = row.family
     ? row.family.kinds.filter((kind) =>
         generators.has(`${row.family?.prefix}${kind}`),
@@ -349,10 +349,7 @@ function structureCells(
   const values = [
     ...(row.family ? [`kind: ${kinds.join(', ')}`] : []),
     ...(row.values ?? []).flatMap((option) => {
-      const allowed = allowedValues(context, row, option).filter(
-        (value) =>
-          missingPackages(context, row.valueNeeds?.[value]).length === 0,
-      );
+      const allowed = allowedValues(context, row, option);
       return allowed.length > 0 ? [`${option}: ${allowed.join(', ')}`] : [];
     }),
     ...(row.family
@@ -375,7 +372,10 @@ function structureCells(
   ];
 }
 
-/** What this workspace could add once it has the package, such as `api`. */
+/**
+ * What fails until the workspace has a package. The table still lists these:
+ * spec 0020 asks for every value in the schema.
+ */
 function structureNeeds(context: AgentsContext): string | undefined {
   const waiting = new Map<string, string[]>();
   const add = (label: string, needs?: readonly string[]) => {
@@ -392,7 +392,9 @@ function structureNeeds(context: AgentsContext): string | undefined {
         add(value, row.valueNeeds?.[value]);
   }
   return waiting.size > 0
-    ? `These need a package in the root \`package.json\` first: ${[...waiting]
+    ? `Before you run these, add the package to the root \`package.json\` and install it, or they fail: ${[
+        ...waiting,
+      ]
         .map(([packages, labels]) => `${labels.join(', ')} (${packages})`)
         .join('; ')}.`
     : undefined;
@@ -410,7 +412,7 @@ function renderStructure(context: AgentsContext): string | undefined {
         table(['To add', 'Run', 'Values'], rows),
         ...(needs ? [needs] : []),
       ].join('\n\n')
-    : needs;
+    : undefined;
 }
 
 /** The first sentence, cut on a word boundary when it's too long. */

@@ -1,6 +1,7 @@
 import {
   extractManagedSection,
   hashManagedSection,
+  usesCrlf,
   type ManagedArtifactEntry,
 } from '../managed-artifacts';
 import { renderMap } from './map';
@@ -125,7 +126,7 @@ export function applyAgentsSections(
 ): AgentsSectionsResult {
   // A CRLF checkout is handled as LF and turned back, which loses nothing. A
   // file that mixes the two keeps each of its own lines as they are.
-  if (!original?.includes('\r\n') || /(?:^|[^\r])\n/.test(original))
+  if (original === null || !usesCrlf(original))
     return writeSections(original, sections, entries);
   const result = writeSections(
     original.replaceAll('\r\n', '\n'),

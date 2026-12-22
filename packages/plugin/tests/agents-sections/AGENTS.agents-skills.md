@@ -54,10 +54,11 @@ Work on a branch and commit first. Add `--dry-run` to see the plan without writi
 
 | To add | Run | Values |
 | --- | --- | --- |
-| An app | `npm exec -- nx g @megamono/plugin:app --type=<type> --name=<name> --scope=<scope> --yes` | type: desktop, android |
+| An app | `npm exec -- nx g @megamono/plugin:app --type=<type> --name=<name> --scope=<scope> --yes` | type: web, site, api, worker, mobile, desktop, apple, android, extension |
+| A library | `npm exec -- nx g @megamono/plugin:library --name=<name> --scope=<scope> --type=<type> --yes` | type: util, ui, data, feature |
 | A database | `npm exec -- nx g @megamono/plugin:database --name=<name> --adapter=<adapter> --scope=<scope> --yes` | adapter: prisma, drizzle |
 
-These need a package in the root `package.json` first: web, site (`@nx/next`); api (`@nx/nest`); worker (`@megamono/nx-cloudflare`); mobile (`@nx/expo`); apple (`@megamono/nx-apple`); extension (`@megamono/nx-extension`, `@nx/eslint`); a library (`@nx/js`, `@nx/eslint`).
+Before you run these, add the package to the root `package.json` and install it, or they fail: web, site (`@nx/next`); api (`@nx/nest`); worker (`@megamono/nx-cloudflare`); mobile (`@nx/expo`); apple (`@megamono/nx-apple`); extension (`@megamono/nx-extension`, `@nx/eslint`); a library (`@nx/js`, `@nx/eslint`).
 
 ### Skills
 
