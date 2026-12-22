@@ -282,6 +282,22 @@ describe('managed artifacts', () => {
           artifacts: entries,
         }).map(({ state }) => state),
       ).toEqual(['current', 'current', 'current', 'current']);
+      // Git can check a shared file out with CRLF; that isn't an edit.
+      for (const [body, state] of [
+        ['owned', 'current'],
+        ['edited', 'modified'],
+      ]) {
+        await writeFile(
+          join(root, 'section.md'),
+          `before\r\n<!-- start -->${body}\r\n<!-- end -->\r\nafter\r\n`,
+        );
+        expect(
+          inspectManagedArtifacts(root, {
+            schemaVersion: 1,
+            artifacts: [entries[1]],
+          })[0].state,
+        ).toBe(state);
+      }
       await writeFile(join(root, 'managed.txt'), 'repository edit');
       expect(
         inspectManagedArtifacts(root, {

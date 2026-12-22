@@ -43,6 +43,7 @@ import {
 import {
   extractManagedSection,
   hashArtifactBytes,
+  hashManagedSection,
   readArtifactRegistry,
   upsertArtifactEntry,
   writeArtifactRegistry,
@@ -426,10 +427,12 @@ function registerFileArtifact(
         )
       : source;
   if (ownedContent === undefined) return;
-  const installedHash = hashArtifactBytes(ownedContent);
-  const templateHash = hashArtifactBytes(
-    registration.templateContent ?? ownedContent,
-  );
+  const hash =
+    registration.mode === 'managed-section'
+      ? hashManagedSection
+      : hashArtifactBytes;
+  const installedHash = hash(ownedContent);
+  const templateHash = hash(registration.templateContent ?? ownedContent);
   if (
     current &&
     current.installedHash !== installedHash &&

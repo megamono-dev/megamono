@@ -1,6 +1,6 @@
 import {
   extractManagedSection,
-  hashArtifactBytes,
+  hashManagedSection,
   type ManagedArtifactEntry,
 } from '../managed-artifacts';
 import { renderMap } from './map';
@@ -123,6 +123,23 @@ export function applyAgentsSections(
   sections: readonly AgentsSection[],
   entries: readonly ManagedArtifactEntry[],
 ): AgentsSectionsResult {
+  // A CRLF checkout is handled as LF and turned back, which loses nothing. A
+  // file that mixes the two keeps each of its own lines as they are.
+  if (!original?.includes('\r\n') || /(?:^|[^\r])\n/.test(original))
+    return writeSections(original, sections, entries);
+  const result = writeSections(
+    original.replaceAll('\r\n', '\n'),
+    sections,
+    entries,
+  );
+  return { ...result, source: result.source.replaceAll('\n', '\r\n') };
+}
+
+function writeSections(
+  original: string | null,
+  sections: readonly AgentsSection[],
+  entries: readonly ManagedArtifactEntry[],
+): AgentsSectionsResult {
   let source = original ?? SEEDED_GUIDANCE;
   const written = new Set<AgentsSectionId>();
   const warnings: string[] = [];
@@ -138,7 +155,7 @@ export function applyAgentsSections(
     if (entry && original !== null) {
       if (
         installed === undefined ||
-        hashArtifactBytes(installed) !== entry.installedHash
+        hashManagedSection(installed) !== entry.installedHash
       ) {
         warnings.push(
           `Megamono artifact ${id} is modified; left its ${AGENTS_PATH} section unchanged. Run workspace-eject --artifact=${id} to make it repository-owned.`,

@@ -694,6 +694,14 @@ export function extractManagedSection(
   return content.slice(bodyStart, end);
 }
 
+/**
+ * Hash a section of a shared text file. Git can check the file out with other
+ * line endings, which is not an edit.
+ */
+export function hashManagedSection(section: string): string {
+  return hashArtifactBytes(section.replaceAll('\r\n', '\n'));
+}
+
 function diskFileSet(
   workspaceRoot: string,
   artifact: ManagedArtifactEntry,
@@ -733,7 +741,7 @@ export function computeDiskArtifactHash(
     artifact.startDelimiter,
     artifact.endDelimiter,
   );
-  return section === undefined ? undefined : hashArtifactBytes(section);
+  return section === undefined ? undefined : hashManagedSection(section);
 }
 
 export function inspectManagedArtifacts(

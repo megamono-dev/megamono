@@ -114,6 +114,39 @@ describe('writing the AGENTS.md sections', () => {
     expect(warnings).toEqual([]);
   });
 
+  it('updates a CRLF checkout, and keeps its line endings', () => {
+    const old = `\n${AFFECTED_CI}`;
+    const lines = (value: string) => value.replaceAll('\n', '\r\n');
+    const checkout = lines(
+      `# Ours\n\n${rulesSection.startDelimiter}${old}${rulesSection.endDelimiter}\n\nMore\n`,
+    );
+    const first = applyAgentsSections(checkout, sections, [
+      entry(rulesSection, old),
+    ]);
+    expect(first.warnings).toEqual([]);
+    expect(first.source).toBe(lines(`# Ours\n\n${both}\n\nMore\n`));
+
+    const again = applyAgentsSections(first.source, sections, installed);
+    expect(again.source).toBe(first.source);
+    expect(again.warnings).toEqual([]);
+
+    const edited = first.source.replace('new agents.map', 'our map');
+    const kept = applyAgentsSections(edited, sections, installed);
+    expect(kept.source).toBe(edited);
+    expect(kept.warnings).toHaveLength(1);
+  });
+
+  it('leaves the line endings around a section alone when a file mixes them', () => {
+    const mixed = `Ours\r\n\n${both}\nMore\r\n`;
+    const { source, warnings } = applyAgentsSections(
+      mixed,
+      sections,
+      installed,
+    );
+    expect(source).toBe(mixed);
+    expect(warnings).toEqual([]);
+  });
+
   it('leaves unregistered or removed delimiters alone', () => {
     const { source, warnings } = applyAgentsSections(both, sections, []);
     expect(source).toBe(both);
