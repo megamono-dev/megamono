@@ -128,9 +128,9 @@
           {
             "projects": [
               "@megamono/cli",
-              "@megamono/nx-apple",
-              "@megamono/nx-cargo",
-              "@megamono/nx-cloudflare",
+              "nx-apple",
+              "nx-cargo",
+              "nx-cloudflare",
               "@megamono/plugin",
               "create-megamono"
             ],
@@ -149,9 +149,9 @@
           {
             "projects": [
               "@megamono/cli",
-              "@megamono/nx-apple",
-              "@megamono/nx-cargo",
-              "@megamono/nx-cloudflare",
+              "nx-apple",
+              "nx-cargo",
+              "nx-cloudflare",
               "@megamono/plugin",
               "create-megamono"
             ],
