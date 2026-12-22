@@ -16,6 +16,8 @@ export interface AgentSkillDirectory {
 
 export interface AgentTool {
   readonly name: string;
+  /** For a tool whose apps don't all read the same directories. */
+  readonly surface?: string;
   readonly skillDirectories: readonly AgentSkillDirectory[];
 }
 
@@ -36,12 +38,22 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   { name: 'Claude Code', skillDirectories: [atRoot('.claude/skills')] },
   {
     name: 'Grok Build',
+    surface: 'App',
     skillDirectories: [
       atAnyDepth('.agents/skills'),
       atAnyDepth('.cursor/skills'),
-      atAnyDepth('.claude/skills'),
+      atRoot('.claude/skills'),
       atRoot('.codex/skills'),
+    ],
+  },
+  {
+    name: 'Grok Build',
+    surface: '`grok` in the terminal',
+    skillDirectories: [
       atAnyDepth('.grok/skills'),
+      atAnyDepth('.claude/skills'),
+      atAnyDepth('.agents/skills'),
+      atAnyDepth('.cursor/skills'),
     ],
   },
   {

@@ -15,7 +15,11 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import check from '../executors/check/check';
-import { AGENT_TOOLS, inspectAgentDiscovery } from './agent-discovery';
+import {
+  AGENT_TOOLS,
+  inspectAgentDiscovery,
+  type AgentTool,
+} from './agent-discovery';
 import { DEFAULT_MEGAMONO_CONFIG } from './config';
 import {
   renderWorkspaceInitSurvey,
@@ -96,7 +100,7 @@ const paths = (findings: ReturnType<typeof inspectAgentDiscovery>) =>
   findings.map(({ files }) => files.map(({ path }) => path));
 
 /**
- * One row per tool. `documentation` is what the page said on the date given,
+ * One row per tool, or per app of one. `documentation` is what the page said on the date given,
  * shortened. When a tool changes its directories, update that text: the row
  * then fails until the discovery table in the spec and AGENT_TOOLS agree.
  */
@@ -135,7 +139,7 @@ const DOCUMENTED: readonly {
     nestedButNotInSpec: ['.claude/skills'],
   },
   {
-    tool: 'Grok Build',
+    tool: 'Grok Build: App',
     sources: [
       {
         page: 'https://docs.grok.com/build/agents-window/skills',
@@ -143,6 +147,11 @@ const DOCUMENTED: readonly {
         documentation:
           'A `.cursor/skills/` (or `.agents/skills/`) folder anywhere inside your repository is picked up. For compatibility, Grok Build also loads skills from Claude and Codex directories: `.claude/skills/`, `.codex/skills/`, `~/.claude/skills/`, and `~/.codex/skills/`.',
       },
+    ],
+  },
+  {
+    tool: 'Grok Build: `grok` in the terminal',
+    sources: [
       {
         page: 'https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md',
         checked: '2026-12-22',
@@ -211,6 +220,7 @@ function directoriesIn(text: string): Record<string, boolean> {
   return found;
 }
 
+/** "App: …. `grok` in the terminal: …" is two rows, so neither hides the other. */
 function specRows(): Map<string, string> {
   const section = readFileSync(SPEC, 'utf8')
     .split('### Discovery table')[1]
@@ -221,16 +231,27 @@ function specRows(): Map<string, string> {
       .filter((line) => line.startsWith('|'))
       .slice(2)
       .map((line) => line.split('|').map((cell) => cell.trim()))
-      .map(([, tool, directories]) => [
-        tool.replace(/\s*\(.*\)$/, ''),
-        directories,
-      ]),
+      .flatMap(([, label, cell]) => {
+        const tool = label.replace(/\s*\(.*\)$/, '');
+        const surfaces = cell
+          .split(/\.\s/)
+          .map((sentence) => sentence.match(/^([^:]+): (.*)$/));
+        return surfaces.every((surface) => surface !== null)
+          ? surfaces.map(([, surface, directories]): [string, string] => [
+              `${tool}: ${surface}`,
+              directories,
+            ])
+          : [[tool, cell] as [string, string]];
+      }),
   );
 }
 
+const rowName = ({ name, surface }: AgentTool) =>
+  surface ? `${name}: ${surface}` : name;
+
 describe('agent tool discovery table', () => {
   it('has the same tools in the spec, the code and the fixtures', () => {
-    const tools = AGENT_TOOLS.map(({ name }) => name);
+    const tools = AGENT_TOOLS.map(rowName);
     expect([...specRows().keys()]).toEqual(tools);
     expect(DOCUMENTED.map(({ tool }) => tool)).toEqual(tools);
   });
@@ -239,7 +260,8 @@ describe('agent tool discovery table', () => {
     '$tool',
     ({ tool, sources, nestedButNotInSpec }) => {
       const directories = () =>
-        AGENT_TOOLS.find(({ name }) => name === tool)?.skillDirectories ?? [];
+        AGENT_TOOLS.find((row) => rowName(row) === tool)?.skillDirectories ??
+        [];
 
       it('matches the spec and the documented directories, and their depth', () => {
         const inCode = Object.fromEntries(
@@ -276,22 +298,20 @@ describe('agent tool discovery table', () => {
 });
 
 describe('reading the discovery table', () => {
-  it('sees a depth that is dropped from a row', () => {
-    const row = specRows().get('Grok Build') ?? '';
-    expect(directoriesIn(row)['.cursor/skills']).toBe(true);
-    expect(
-      directoriesIn(
-        row
-          .replace(', at any depth', '')
-          .replace(', from the working directory up to the root', ''),
-      ),
-    ).toEqual({
-      '.agents/skills': false,
-      '.claude/skills': false,
-      '.codex/skills': false,
-      '.cursor/skills': false,
-      '.grok/skills': false,
-    });
+  it.each([
+    ['Grok Build: App', ', at any depth'],
+    [
+      'Grok Build: `grok` in the terminal',
+      ', from the working directory up to the root',
+    ],
+    ['OpenCode', ', from the working directory up to the root'],
+  ])('notices when %s loses its depth', (tool, phrase) => {
+    const row = specRows().get(tool) ?? '';
+    expect(row).toContain(phrase);
+    expect(Object.values(directoriesIn(row))).toContain(true);
+    expect(Object.values(directoriesIn(row.replace(phrase, '')))).not.toContain(
+      true,
+    );
   });
 });
 
