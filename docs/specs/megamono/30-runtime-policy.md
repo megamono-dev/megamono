@@ -57,7 +57,7 @@ Four rules, all driven by data shipped in the package.
 1. **A minimum, no maximum.** The minimum is the oldest Node line still in security support, so `>=22` as of today. There is no upper bound anywhere: not in `compatibility.json`, not in generated `engines`, not in published packages, not in code.
 2. **Newer than tested is information, not an error.** A major above `testedThrough` gets one line: "Node 27 is newer than Megamono has tested (26). Report problems at …". Nothing refuses to run.
 3. **Known-bad versions are flagged:**
-   - **Vulnerable:** below the minimum secure patch for its line, for example 24.22.0 when 24.22.1 fixed high-severity issues.
+   - **Vulnerable:** below the minimum secure patch for its line, for example 24.22.0 when the line's `minimumSecure` is newer.
    - **End of life:** a line past its EOL date.
    - **Denied:** a specific version or range on the deny list, with a reason (a security advisory or a broken release).
 4. **Megamono never moves you onto a bad version.** Generators, `--toolchainNode`, `--toolchainPin` and `megamono upgrade` (spec 0029) refuse to write a vulnerable, end-of-life or denied version into `.nvmrc`, `.node-version`, `engines` or any other pin. Each names the nearest safe version instead.
@@ -131,7 +131,7 @@ The values above are from:
 
 **Keeping it current:**
 
-- **A scheduled workflow in `megamono-dev/megamono`** reads Node's public release index, using its `version`, `lts` and `security` fields, and the release schedule. When there's a new security release or an EOL date passes, it opens a data-only pull request that updates `runtimePolicy`. Merging it publishes a patch release. No code changes are needed to block a version.
+- **A scheduled workflow in `megamono-dev/megamono`** reads Node's public release index, using its `version`, `lts` and `security` fields, the release schedule, and Node's published security advisories. The advisories matter because the index can miss a fix: it gives `security: false` for 26.15.1, which fixed the critical CVE-2026-143945. The workflow never lowers a `minimumSecure` that's already in the file. When there's a new security release or an EOL date passes, it opens a data-only pull request that updates `runtimePolicy`. Merging it publishes a patch release. No code changes are needed to block a version.
 - **Offline by default:** Megamono never fetches this data at runtime. Every finding states `dataAsOf`, so an old package is visibly old.
 - **Opt-in refresh:** `megamono:check --refresh-runtime-data` reads the latest policy file from the release channel, for CI that wants it.
 
@@ -154,7 +154,7 @@ Package-manager majors break more often than Node majors, so the compatibility l
 
 ## Tidy and upgrade
 
-- **`node-pin-insecure`** within the same line, for example 24.22.0 to 24.22.1, is a safe tidy fix (spec 0023). It updates the pin files only.
+- **`node-pin-insecure`** within the same line, for example 24.22.0 to the line's `minimumSecure`, is a safe tidy fix (spec 0023). It updates the pin files only.
 - **Moving to another line** (an EOL line to the recommended one) is a decision.
 - **`megamono upgrade`** lists the Node pin like any other dependency, and never proposes a denied, vulnerable or end-of-life version.
 
@@ -182,7 +182,7 @@ A failure on a newer Node opens an issue, never a version cap.
 - **Newest Node:** on Node 26 and on the newest Current release, `create-megamono`, `megamono init`, `megamono adopt`, check and health all run, with at most an information line.
 - **Below the minimum:** on Node 20, `megamono init` runs with a warning locally and fails under `--ci`; `create-megamono` stops with the reason and the recommended version. On Node 18.17, both stop.
 - **Insecure pins:**
-  - `.nvmrc` 24.22.0: a warning locally, an error under `--ci` (`node-pin-insecure`), and tidy changes it to 24.22.1;
+  - `.nvmrc` 24.22.0: a warning locally, an error under `--ci` (`node-pin-insecure`), and tidy changes it to the line's `minimumSecure`;
   - `.nvmrc` 20.20.2: a warning locally, and an error under `--ci` as end of life; tidy lists the move to 26 as a decision.
 - **Refusals:** `--toolchainNode=24.22.0` and `megamono upgrade` refuse to pin a vulnerable version, and name the safe one.
 - **No upper bounds:** no published package has an upper bound in `engines.node`, `engines.pnpm` or `engines.npm`. A test fails the build if one appears.

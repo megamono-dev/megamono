@@ -27,6 +27,7 @@ references:
     spec-megamono-0015,
     spec-megamono-0016,
     spec-megamono-0017,
+    spec-megamono-0030,
   ]
 external_references: [playstack:08-data-and-prisma, playstack:45-cli]
 ---
@@ -39,19 +40,21 @@ This document is normative. When another spec uses an older package name, comman
 
 Megamono distinguishes a pinned scaffold baseline from a broader adoption range. A new workspace is deterministic and moves forward as one tested stack; initializing an existing workspace does not require an otherwise unnecessary Nx upgrade.
 
-| Surface                            | New workspace scaffold                           | Existing-workspace adoption             |
-| ---------------------------------- | ------------------------------------------------ | --------------------------------------- |
-| Node.js                            | `>=24 <25 \|\| >=26 <27`                         | `>=18.18 <25 \|\| >=26 <27`             |
-| npm                                | `>=11 <12`; default and exactly pinned           | `>=9 <12`; detected and preserved       |
-| pnpm                               | `>=11 <12`; exactly pinned compatibility option  | `>=8 <12`; detected and preserved       |
-| Yarn                               | `>=1.22 <5`; exactly pinned compatibility option | `>=1.22 <5`; detected and preserved     |
-| Bun                                | `>=1.1 <2`; exactly pinned compatibility option  | `>=1.1 <2`; detected and preserved      |
-| Nx core adoption                   | `>=23.1 <24`                                     | `>=17 <25`                              |
-| TypeScript                         | `>=6.0 <6.1`                                     | `>=5.2 <7`                              |
-| Platform/deployment inference      | `>=23.1 <24`                                     | `>=18 <25`                              |
-| Optional Playstack handoff         | Node `>=20`; ESLint `^9` when lint is selected   | Same per-capability gate                |
-| Operating systems for core tooling | macOS and Linux                                  | Any Node-supported host                 |
-| Windows                            | Unsupported for new-workspace bootstrap in v1    | Supported for platform-neutral adoption |
+| Surface                            | New workspace scaffold                         | Existing-workspace adoption             |
+| ---------------------------------- | ---------------------------------------------- | --------------------------------------- |
+| Node.js                            | `>=22`; the recommended version pinned         | `>=22`; 18.18 to 21 with a warning      |
+| npm                                | `>=11`; default and exactly pinned             | `>=9`; detected and preserved           |
+| pnpm                               | `>=11`; exactly pinned compatibility option    | `>=8`; detected and preserved           |
+| Yarn                               | `>=1.22`; exactly pinned compatibility option  | `>=1.22`; detected and preserved        |
+| Bun                                | `>=1.1`; exactly pinned compatibility option   | `>=1.1`; detected and preserved         |
+| Nx core adoption                   | `>=23.1 <24`                                   | `>=17 <25`                              |
+| TypeScript                         | `>=6.0 <6.1`                                   | `>=5.2 <7`                              |
+| Platform/deployment inference      | `>=23.1 <24`                                   | `>=18 <25`                              |
+| Optional Playstack handoff         | Node `>=22`; ESLint `^9` when lint is selected | Same per-capability gate                |
+| Operating systems for core tooling | macOS and Linux                                | Any Node-supported host                 |
+| Windows                            | Unsupported for new-workspace bootstrap in v1  | Supported for platform-neutral adoption |
+
+Node.js and package managers have a minimum and no maximum. `spec-megamono-0030` defines what happens on a vulnerable, end-of-life, denied or newer version, and `runtimePolicy` in `compatibility.json` holds the data. When npm or Bun runs with a newer major than the pinned one, a new workspace records the running version, because neither switches to the recorded one. Otherwise it records the pinned version.
 
 `create-megamono` accepts `--package-manager=npm|pnpm|yarn|bun`, defaults to npm, and records the selection in both the root `packageManager` field and `megamono.json`. Every generated install, execution, CI, verification, recovery, and local-package command uses that recorded manager. Existing-workspace adoption selects the manager from an unambiguous root lockfile or a matching `packageManager` declaration and preserves it. Nested lockfiles do not participate in root ownership. When a root lockfile supplies the only answer, Megamono records the inferred choice in `megamono.json` without adding a `packageManager` declaration. Changing managers is a separate explicit migration, never a side effect of adoption.
 
@@ -175,9 +178,9 @@ service origin in a user-only configuration file; the service URL defaults to
 `https://app.megamono.com` and may be selected with `--service-url` or
 `MEGAMONO_SERVICE_URL`. Non-loopback HTTP origins are rejected. `auth status`
 and `auth logout` work outside a repository, and no local command attempts an
-implicit login. The hosted command family applies the Playstack client's Node
-`>=20` gate only when invoked; it does not narrow the core CLI's Node 18.18
-adoption baseline.
+implicit login. The hosted command family needs the runtime policy's minimum
+Node only when invoked; commands that only use the repository keep working on
+18.18 and up, with a warning below 22.
 
 `megamono account list` shows every personal or organization membership and the
 active account. `megamono account use` accepts an exact ID, slug, or unambiguous
@@ -284,7 +287,7 @@ Each published package must pass:
 
 The compatibility suite installs packed output—not workspace source aliases—against stable anchors for every supported Nx major, 17 through 24. Nx 17 exercises `@megamono/plugin`; Nx 18 onward also exercise the inference plugins. Each fixture runs init twice, adds and reruns named Prisma and Drizzle targets, checks target metadata capability gates, compiles a consumer TypeScript import, and runs core graph/check behavior. Nx 18 onward also add a Cloudflare binding fixture, while Nx 18–24 add the supported inference surfaces exercised by that anchor. Survey fixtures assert that unresolved project and documentation classifications produce stable, copy-ready adoption-map templates without writing them. A separately packed pnpm 11 portfolio fixture runs on Node 22, 24, and 26 with the Nx 22.2/TypeScript 5.9 adoption anchor. It combines Next, Nest, Expo/React Native, root Prisma with migrations, Docker, SwiftPM with ignored `.build` checkouts, Xcode with multiple named scheme targets, mature CI/release workflows, Content Collections, and a numbered specification corpus. The fixture first proves that `agents,skills` adoption and `megamono:check` succeed without docs or lint, then expands the same workspace, so mixed-repository and partial-module adoption cannot regress. A sanitized Starterpacks-shaped fixture separately covers Nx 22 with Yarn 1, nested Pages Router and Nest applications, two existing Prisma schemas, Redis-backed Next caching, a BullMQ worker, Procfile-only Render evidence, generated output, and unrelated ignored local artifacts. It verifies both inventory completeness and a conflict-free `minimal` adoption profile without copying private product code.
 
-A scheduled and manually dispatchable `nx@next` plus `typescript@next` canary is non-blocking until that future line enters the declared peer range. Nx 24 adoption is gated by a stable 24.0.4 anchor in the blocking packed matrix, including the Laravel/NativePHP consumer on Node 24. Node 26 has blocking packed consumer anchors for Nx 22.2.3, 23.3.1, and 24.0.4, including Laravel/NativePHP. A separate Node 26 authoring job runs release-policy, tooling, build, lint, and unit checks, then builds fresh npm and pnpm workspaces from packed packages. Node 26 does not bundle Corepack: consumer fixtures install exact manager CLIs in temporary directories, activation guidance explains the prerequisite, and generated Yarn workflows install missing Corepack before invoking Yarn. Yarn setup disables setup-node’s early manager-cache probe so it cannot run before activation. Node 24 remains the default scaffold pin; each workspace must also satisfy its selected Nx and application-tool requirements. New workspaces retain the pinned Nx 23 scaffold baseline. A successful future canary does not widen supported ranges; promoting another major requires replacing any removed/deprecated executor configuration, updating peer and engine ranges, and adding a blocking stable anchor.
+A scheduled and manually dispatchable `nx@next` plus `typescript@next` canary is non-blocking until that future line enters the declared peer range. Nx 24 adoption is gated by a stable 24.0.4 anchor in the blocking packed matrix, including the Laravel/NativePHP consumer on Node 24. Node 26 has blocking packed consumer anchors for Nx 22.2.3, 23.3.1, and 24.0.4, including Laravel/NativePHP. The blocking matrix covers every Node line that still gets security fixes, and keeps one lane on Node 20, past its end of life, where adoption works and `megamono:check` fails in CI. The minimum line also creates a fresh workspace. A scheduled and manually dispatchable job runs the packed consumer and fresh workspaces on Node's newest release, alphas included, and on last night's build, with the newest npm and pnpm. It never blocks, and a scheduled failure opens an issue. A separate Node 26 authoring job runs release-policy, tooling, build, lint, and unit checks, then builds fresh npm and pnpm workspaces from packed packages. Node 26 does not bundle Corepack: consumer fixtures install exact manager CLIs in temporary directories, activation guidance explains the prerequisite, and generated Yarn workflows install missing Corepack before invoking Yarn. Yarn setup disables setup-node’s early manager-cache probe so it cannot run before activation. New workspaces pin the runtime policy's recommended Node 26 version; each workspace must also satisfy its selected Nx and application-tool requirements. New workspaces retain the pinned Nx 23 scaffold baseline. A successful future canary does not widen supported ranges; promoting another major requires replacing any removed/deprecated executor configuration, updating peer and engine ranges, and adding a blocking stable anchor.
 
 ## Cross-product contracts
 
