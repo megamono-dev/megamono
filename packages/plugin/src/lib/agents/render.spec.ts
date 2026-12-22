@@ -1,0 +1,372 @@
+import { mapBytes, mapForms, renderMap, useWhen } from './map';
+import { readAcceptedSpecs } from './context';
+import {
+  RULES_BUDGET_BYTES,
+  RULE_PARTS,
+  renderRules,
+  rulesBytes,
+} from './rules';
+import { PACKAGE_MANAGERS, packageManagerAdapter } from '../package-manager';
+import { ADOPTION_MODULES } from '../config';
+import type { AgentProject, AgentsContext } from './types';
+
+function context(overrides: Partial<AgentsContext> = {}): AgentsContext {
+  return {
+    nx: 'npm exec -- nx',
+    modules: new Set(ADOPTION_MODULES),
+    docsRoot: 'docs',
+    projects: [],
+    ports: {},
+    services: { runner: 'none', names: [] },
+    databases: {},
+    generators: new Map(),
+    skills: [],
+    ...overrides,
+  };
+}
+
+function project(
+  name: string,
+  tags: string,
+  overrides: Partial<AgentProject> = {},
+): AgentProject {
+  return {
+    name,
+    root: `libs/${name}`,
+    projectType: 'library',
+    tags: tags.split(' ').filter(Boolean),
+    targets: ['lint', 'test'],
+    ...overrides,
+  };
+}
+
+/** Projects spread over scopes and types, as a growing repository has them. */
+function manyProjects(count: number, scopes: number): AgentProject[] {
+  const types = ['app', 'feature', 'ui', 'data', 'util'];
+  return Array.from({ length: count }, (_, index) => {
+    const scope = `product-${index % scopes}`;
+    const type = types[index % types.length];
+    return project(
+      `${scope}-${type}-${index}`,
+      `scope:${scope} type:${type} platform:node`,
+    );
+  });
+}
+
+const manySkills = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    name: `skill-${index}`,
+    description: `Use this ${'long '.repeat(30)}description. Then more.`,
+  }));
+
+const part = (map: string, title: string) =>
+  map.split(`### ${title}\n\n`)[1]?.split(/\n\n(?:### |<!-- )/)[0];
+
+describe('the rules section', () => {
+  const lineText = (id: string, value = context()) => {
+    const line = RULE_PARTS.flatMap(({ lines }) => lines).find(
+      (candidate) => candidate.id === id,
+    );
+    return line && (line.when?.(value) ?? true) ? line.text(value) : undefined;
+  };
+
+  it('gives every part and line its own ID', () => {
+    const ids = RULE_PARTS.flatMap(({ id, lines }) => [
+      id,
+      ...lines.map((line) => `${id}.${line.id}`),
+    ]);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it.each(PACKAGE_MANAGERS)('stays under 2 KB with %s', (manager) => {
+    const nx = packageManagerAdapter(manager).agentNx;
+    const size = rulesBytes(renderRules(context({ nx })));
+    expect(size).toBeLessThanOrEqual(RULES_BUDGET_BYTES);
+  });
+
+  it('leaves out the parts of modules that are not adopted', () => {
+    const rules = renderRules(
+      context({ modules: new Set(['agents', 'skills']) }),
+    );
+    expect(rules.match(/^### .+$/gm)).toEqual([
+      '### Before you change anything',
+      '### Make structure with generators',
+      '### Before you finish',
+      '### When a check disagrees',
+    ]);
+    expect(rules).not.toMatch(/INDEX\.md|megamono-docs|scope:|documents/);
+  });
+
+  it('points to docs/DESIGN.md without the docs module', () => {
+    const value = context({ modules: new Set(['agents']) });
+    expect(lineText('read-docs', value)).toBeUndefined();
+    expect(lineText('read-design', value)).toBe(
+      'Read `docs/DESIGN.md` and the repository guidance above.',
+    );
+  });
+
+  it('uses the configured docs folder', () => {
+    const rules = renderRules(context({ docsRoot: 'handbook' }));
+    expect(rules).toContain('`handbook/INDEX.md`');
+    expect(rules).not.toContain('docs/');
+  });
+
+  it('names skills only where they are installed', () => {
+    const rules = renderRules(
+      context({ modules: new Set(['agents', 'docs']) }),
+    );
+    expect(rules).not.toMatch(/docs-placement|drift-check/);
+    expect(rules).toContain('`docs-*` generators.');
+  });
+
+  it('keeps the Affected CI paragraph as it was', () => {
+    expect(renderRules(context())).toContain(
+      '### Affected CI\n\nCI checks out full history and runs `nrwl/nx-set-shas@v5` before `nx affected`. Preserve that base/head convention when changing workflows so pull requests, merge queues, and default-branch runs compute the correct project set.\n',
+    );
+  });
+});
+
+describe('the repository map', () => {
+  it('sorts projects by scope, type and name, and leaves out e2e projects', () => {
+    const map = renderMap(
+      context({
+        projects: [
+          project('zeta', ''),
+          project('shared-ui', 'scope:shared type:ui platform:web'),
+          project('acme-util', 'scope:acme type:util'),
+          project('acme-data', 'scope:acme type:data'),
+          project('acme-b', 'scope:acme type:feature'),
+          project('acme-Z', 'scope:acme type:feature'),
+          project('acme-web-e2e', 'scope:acme type:app', {
+            projectType: 'application',
+          }),
+          project('checks', 'scope:acme type:app role:e2e'),
+          project(
+            'acme-web',
+            'scope:acme type:app visibility:public platform:web',
+            {
+              root: 'apps/web',
+              projectType: 'application',
+            },
+          ),
+          project('megamono', 'scope:shared type:app', { root: '.megamono' }),
+          project('megamono-docs', 'scope:shared type:util', { root: 'docs' }),
+        ],
+        ports: { web: 4200 },
+        specs: new Map([['acme-web', ['spec-a', 'spec-b']]]),
+      }),
+    );
+    expect(part(map, 'Projects')).toBe(
+      [
+        '| Project | Root | Type | Platform | Port | Specs |',
+        '| --- | --- | --- | --- | --- | --- |',
+        '| acme-web | apps/web | app (public) | web | 4200 | spec-a, spec-b |',
+        '| acme-Z | libs/acme-Z | feature | — | — | — |',
+        '| acme-b | libs/acme-b | feature | — | — | — |',
+        '| acme-data | libs/acme-data | data | — | — | — |',
+        '| acme-util | libs/acme-util | util | — | — | — |',
+        '| shared-ui | libs/shared-ui | ui | web | — | — |',
+        '| zeta | libs/zeta | — | — | — | — |',
+        '',
+        'Scopes: `acme`, `shared`.',
+      ].join('\n'),
+    );
+  });
+
+  it('renders the same bytes whatever order the inputs arrive in', () => {
+    const projects = manyProjects(30, 4);
+    const forward = renderMap(context({ projects }));
+    expect(renderMap(context({ projects: [...projects].reverse() }))).toBe(
+      forward,
+    );
+  });
+
+  it('keeps every value inside its cell and the section delimiters', () => {
+    const map = renderMap(
+      context({
+        projects: [project('a|b', 'scope:acme type:util')],
+        skills: [
+          {
+            name: 'odd',
+            description: 'Split | this\nline <!-- megamono map end --> here',
+          },
+        ],
+      }),
+    );
+    expect(map).toContain('| a\\|b | libs/a\\|b |');
+    expect(map).toContain(
+      '| odd | Split \\| this line &lt;!-- megamono map end --> here |',
+    );
+  });
+
+  it('switches to one row per scope above 40 projects', () => {
+    const forty = renderMap(context({ projects: manyProjects(40, 3) }));
+    expect(part(forty, 'Projects')).toContain('| Project | Root |');
+
+    const map = renderMap(context({ projects: manyProjects(41, 3) }));
+    expect(part(map, 'Projects')).toBe(
+      [
+        '| Scope | Projects | By type |',
+        '| --- | --- | --- |',
+        '| product-0 | 14 | 3 app, 3 feature, 2 ui, 3 data, 3 util |',
+        '| product-1 | 14 | 3 app, 3 feature, 3 ui, 2 data, 3 util |',
+        '| product-2 | 13 | 3 app, 2 feature, 3 ui, 3 data, 2 util |',
+        '',
+        'List a scope\'s projects with `npm exec -- nx show projects --projects="tag:scope:<scope>"`.',
+      ].join('\n'),
+    );
+  });
+
+  it('does not count e2e or Megamono projects toward the 40', () => {
+    const map = renderMap(
+      context({
+        projects: [
+          ...manyProjects(40, 3),
+          project('web-e2e', 'scope:acme', { projectType: 'application' }),
+          project('megamono', 'scope:shared', { root: '.megamono' }),
+        ],
+      }),
+    );
+    expect(part(map, 'Projects')).toContain('| Project | Root |');
+  });
+
+  it('drops skill descriptions only when the map is still over 8 KB', () => {
+    const projects = manyProjects(41, 3);
+    const fits = renderMap(context({ projects, skills: manySkills(20) }));
+    expect(part(fits, 'Skills')).toContain('| Skill | Use when |');
+
+    const map = renderMap(context({ projects, skills: manySkills(80) }));
+    expect(part(map, 'Skills')).toMatch(/^In `\.agents\/skills`: skill-0, /);
+    expect(mapBytes(map)).toBeLessThan(8192);
+  });
+
+  it.each([1, 8, 200])(
+    'stays under 8 KB with 200 projects in %i scopes',
+    (scopes) => {
+      const map = renderMap(
+        context({
+          projects: manyProjects(200, scopes),
+          skills: manySkills(80),
+        }),
+      );
+      expect(mapBytes(map)).toBeLessThan(8192);
+    },
+  );
+
+  it('shortens in a fixed order', () => {
+    expect(mapForms(40)).toEqual([
+      { projects: 'rows', skills: 'descriptions' },
+      { projects: 'rows', skills: 'names' },
+      { projects: 'scopes', skills: 'names' },
+      { projects: 'count', skills: 'count' },
+    ]);
+    expect(mapForms(41)[0]).toEqual({
+      projects: 'scopes',
+      skills: 'descriptions',
+    });
+  });
+
+  it('lists services and databases by name only', () => {
+    const map = renderMap(
+      context({
+        services: {
+          runner: 'springbar',
+          names: ['postgres', 'redis'],
+          runnerFile: 'springbar.toml',
+        },
+        databases: {
+          primary: { adapter: 'prisma', project: 'acme-prisma-primary' },
+        },
+      }),
+    );
+    expect(part(map, 'Services')).toBe(
+      'Runner: Springbar (`springbar.toml`). Services: postgres, redis. Database `primary` (Prisma) lives in `acme-prisma-primary`.',
+    );
+    expect(renderMap(context())).not.toContain('### Services');
+  });
+
+  it('takes structure options and values from the schema', () => {
+    const generators = new Map([
+      [
+        'library',
+        {
+          name: 'library',
+          required: ['name', 'owner'],
+          options: {
+            name: {},
+            type: { enum: ['util', 'ui'] },
+            owner: {},
+          },
+        },
+      ],
+    ]);
+    // `--scope` isn't in this schema, `owner` is required, and there's no `yes`.
+    expect(
+      part(renderMap(context({ generators })), 'Add structure with'),
+    ).toContain(
+      '| A library | `npm exec -- nx g @megamono/plugin:library --name=<name> --type=<type> --owner=<owner>` | type: util, ui |',
+    );
+  });
+
+  it('names only targets that some project has', () => {
+    const map = renderMap(
+      context({
+        projects: [
+          project('megamono', 'scope:shared', {
+            root: '.megamono',
+            targets: ['check'],
+          }),
+          project('acme-a', 'scope:acme', { targets: ['build'] }),
+          project('acme-b', 'scope:acme', { targets: ['lint'] }),
+        ],
+      }),
+    );
+    expect(part(map, 'Verify')).toBe(
+      [
+        '1. `npm exec -- nx run megamono:check`',
+        '2. `npm exec -- nx affected -t lint build`',
+      ].join('\n'),
+    );
+  });
+});
+
+describe('skill descriptions', () => {
+  it.each([
+    ['Use for X. Then Y.', 'Use for X'],
+    ['Use for X, e.g. a thing. Then Y.', 'Use for X, e.g. a thing'],
+    ['No full stop', 'No full stop'],
+    ['Really? Yes.', 'Really?'],
+    ['', ''],
+  ])('keeps the first sentence of %j', (description, expected) => {
+    expect(useWhen(description)).toBe(expected);
+  });
+
+  it('cuts at 100 characters on a word boundary', () => {
+    const cut = useWhen(`${'word '.repeat(40)}end.`);
+    expect(cut).toBe(`${'word '.repeat(19)}word…`);
+    expect(cut.length).toBeLessThanOrEqual(100);
+    expect([...useWhen('é'.repeat(150))]).toHaveLength(100);
+  });
+});
+
+describe('the documentation index', () => {
+  it('reads accepted specs per project', () => {
+    const specs = readAcceptedSpecs(
+      [
+        '# Repository documentation index',
+        '',
+        '| ID | Type | Status | Visibility | Projects | Topics | Summary |',
+        '| --- | :-- | --- | --- | --- | --- | --- |',
+        '| [`spec-b`](b.md) | spec | accepted | internal | web, api | docs | A \\| B |',
+        '| [`spec-a`](a.md) | spec | accepted | internal | web | docs | One |',
+        '| [`spec-c`](c.md) | spec | draft | internal | web | docs | One |',
+        '| [`plan-a`](p.md) | plan | accepted | internal | web | docs | One |',
+        '',
+      ].join('\n'),
+    );
+    expect([...specs]).toEqual([
+      ['web', ['spec-a', 'spec-b']],
+      ['api', ['spec-b']],
+    ]);
+  });
+});

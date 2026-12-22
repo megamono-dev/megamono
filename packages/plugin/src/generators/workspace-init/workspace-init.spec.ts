@@ -2271,16 +2271,17 @@ export default [
 
     const updated = tree.read('AGENTS.md', 'utf8') ?? '';
     expect(updated).toContain('# Repository-owned instructions');
-    expect(updated).toContain('## Affected CI');
+    expect(updated).toContain('## Working in this repository');
     expect(updated).not.toContain('## Old managed instructions');
   });
 
   it('preserves a modified managed AGENTS section', async () => {
     await workspaceInitGenerator(tree, { only: 'agents', yes: true });
     const customized = (tree.read('AGENTS.md', 'utf8') ?? '').replace(
-      '## Affected CI',
-      '## Repository-customized CI',
+      '## Working in this repository',
+      '## How we work here',
     );
+    expect(customized).toContain('## How we work here');
     tree.write('AGENTS.md', customized);
 
     await workspaceInitGenerator(tree, { only: 'agents', yes: true });

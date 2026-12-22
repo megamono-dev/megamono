@@ -557,6 +557,14 @@ function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+function adoptsAgents(tree: Tree): boolean {
+  const adoption = readJsonObject(tree, 'megamono.json').adoption as
+    { modules?: unknown } | undefined;
+  return (
+    Array.isArray(adoption?.modules) && adoption.modules.includes('agents')
+  );
+}
+
 function readJsonObject(tree: Tree, path: string): Record<string, unknown> {
   const source = tree.read(path, 'utf8');
   if (!source) return {};
@@ -1674,7 +1682,7 @@ export function createWorkspaceInitPlan(
       'agents',
       tree.exists('AGENTS.md') ? 'modify' : 'add',
       'AGENTS.md',
-      'Add the bounded Megamono repository-instructions section.',
+      'Write the Megamono rules and repository map sections.',
     );
     operation(
       operations,
@@ -1689,6 +1697,14 @@ export function createWorkspaceInitPlan(
       tree.exists(`${docsRoot}/DESIGN.md`) ? 'retain' : 'add',
       `${docsRoot}/DESIGN.md`,
       'Seed repository-owned design direction for agents and maintainers.',
+    );
+  } else if (adoptsAgents(tree) && tree.exists('AGENTS.md')) {
+    operation(
+      operations,
+      'baseline',
+      'modify',
+      'AGENTS.md',
+      'Refresh the Megamono rules and repository map sections.',
     );
   }
   if (modules.includes('ci')) {

@@ -19,6 +19,7 @@ export const ARTIFACT_HASH_PATTERN = /^sha256:[a-f0-9]{64}$/;
 
 export const RESERVED_ARTIFACT_IDS = [
   'agents.instructions',
+  'agents.map',
   'agents.claude-pointer',
   'ci.affected',
   'health.workflow',
