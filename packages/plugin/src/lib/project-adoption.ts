@@ -60,7 +60,12 @@ function readJsonObject(tree: Tree, path: string): Record<string, unknown> {
 /** The `app:<type>` rule reads a pending tree the way it reads the disk. */
 export function treeFiles(tree: Tree): AppFiles {
   return {
-    read: (path) => tree.read(path, 'utf8') ?? undefined,
+    read: (path) => {
+      const content = tree.read(path, 'utf8');
+      if (content === null && tree.isFile(path))
+        throw new Error(`${path} can't be read.`);
+      return content ?? undefined;
+    },
     list: (directory) => tree.children(directory),
   };
 }

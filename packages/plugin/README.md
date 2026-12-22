@@ -479,7 +479,7 @@ whose own folder shows one type. The preview lists each tag first. The
 | --------------- | ----------------------------------------------------------------------- |
 | `app:site`      | A Next.js or Laravel app whose folder or project is named `site`        |
 | `app:web`       | A Next.js or Laravel app whose folder or project is named `web`         |
-| `app:api`       | `src/main.ts` starts a Nest HTTP server                                 |
+| `app:api`       | `src/main.ts` starts a Nest HTTP server, with no frontend bundler       |
 | `app:worker`    | A Wrangler config with a `main` entry, and no static assets or frontend |
 | `app:mobile`    | Expo or React Native, or NativePHP for mobile                           |
 | `app:desktop`   | Tauri, or NativePHP for desktop                                         |
@@ -489,7 +489,10 @@ whose own folder shows one type. The preview lists each tag first. The
 
 Nothing is added when the folder shows two types, none of these, or one that
 contradicts the project's `platform:` tag. A Rust command line tool, a Next.js
-app named `portal` and a Laravel app with `routes/api.php` all stay untagged.
+app named `portal`, a Next.js app inside Electron and a Laravel app with
+`routes/api.php` all stay untagged. So does a project whose `projectType` is
+`library`, and one with a file that can't be read. The survey that
+`workspace-init` prints says which applications get no tag, and why.
 
 A tag you set yourself wins. If `project.json` or the `nx` section of
 `package.json` already has a tag that starts with `app:`, Megamono keeps it and

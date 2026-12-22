@@ -974,7 +974,7 @@ describe('app generator', () => {
     await again();
     expect(snapshot(tree)).toBe(first);
 
-    // An app from before `app:` tags is the same app; another type isn't.
+    // Without the tag, or with one set by hand, it's still the same app.
     const retag = (type?: string) =>
       updateProjectConfiguration(tree, 'fixture-web', {
         ...app,
@@ -983,14 +983,12 @@ describe('app generator', () => {
           ...(type ? [type] : []),
         ],
       });
-    retag();
-    const untyped = snapshot(tree);
-    await again();
-    expect(snapshot(tree)).toBe(untyped);
-    retag('app:site');
-    await expect(again()).rejects.toMatchObject({
-      diagnosticCode: 'app-conflict',
-    });
+    for (const type of [undefined, 'app:site', 'app:storefront']) {
+      retag(type);
+      const before = snapshot(tree);
+      await again();
+      expect(snapshot(tree)).toBe(before);
+    }
   });
 
   it.each(APP_TYPES)('plans one app:%s tag', async (type) => {

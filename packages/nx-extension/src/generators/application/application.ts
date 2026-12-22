@@ -11,7 +11,7 @@ import {
   type Tree,
 } from '@nx/devkit';
 import type { ExtensionApplicationSchema } from './schema';
-import { withAppTypeTag } from '../../lib/app-type';
+import { appTypeTag, withAppTypeTag } from '../../lib/app-type';
 import { wxtCommand, wxtTargets } from '../../lib/wxt-targets';
 import { join } from 'node:path';
 import { satisfies } from 'semver';
@@ -174,10 +174,12 @@ export async function extensionApplicationGenerator(
         'Existing extension manifest-version targets differ; review the application-owned configuration rather than regenerating it.',
       );
     const existingTags = new Set(existing.tags ?? []);
+    // Extensions from before `app:` tags, or retagged by hand, still match.
+    const added = appTypeTag('extension');
     if (
       existing.root === directory &&
       existing.projectType === 'application' &&
-      projectTags.every((tag) => existingTags.has(tag))
+      projectTags.every((tag) => tag === added || existingTags.has(tag))
     ) {
       return () => undefined;
     }

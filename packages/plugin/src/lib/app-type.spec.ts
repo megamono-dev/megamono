@@ -12,6 +12,7 @@ import {
   APP_TYPES,
   appTypeTag,
   inferAppTypeTags,
+  missingAppTypeReason,
   withAppTypeTag,
   workspaceFiles,
   type AppTypeOptions,
@@ -23,11 +24,7 @@ afterEach(() => {
     rmSync(root, { recursive: true, force: true });
 });
 
-function infer(
-  root: string,
-  files: Record<string, string>,
-  options?: AppTypeOptions,
-) {
+function write(root: string, files: Record<string, string>) {
   const workspace = mkdtempSync(join(tmpdir(), 'megamono-app-type-'));
   workspaces.push(workspace);
   for (const [path, content] of Object.entries(files)) {
@@ -35,7 +32,15 @@ function infer(
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, content);
   }
-  return inferAppTypeTags(workspaceFiles(workspace), root, options);
+  return workspace;
+}
+
+function infer(
+  root: string,
+  files: Record<string, string>,
+  options?: AppTypeOptions,
+) {
+  return inferAppTypeTags(workspaceFiles(write(root, files)), root, options);
 }
 
 const next = { 'next.config.js': 'module.exports = {};' };
@@ -107,6 +112,14 @@ describe('app type tags', () => {
     ['apps/api', nest, 'app:api'],
     ['apps/edge', worker, 'app:worker'],
     ['apps/edge', { 'wrangler.toml': 'main = "src/index.ts"' }, 'app:worker'],
+    [
+      'apps/edge',
+      {
+        'wrangler.toml':
+          'main = "a.ts" # assets = none\n[vars]\nHOME = "[site]"',
+      },
+      'app:worker',
+    ],
     ['apps/phone', { 'app.json': '{"expo":{}}' }, 'app:mobile'],
     [
       'apps/phone',
@@ -170,6 +183,49 @@ describe('app type tags', () => {
           "import { NestFactory } from '@nestjs/core';\nNestFactory.createMicroservice(AppModule);",
       },
     ],
+    ['Nest with Vite', 'apps/api', { ...nest, 'vite.config.ts': '' }],
+    [
+      'Next.js with Electron',
+      'apps/web',
+      { ...next, 'package.json': '{"devDependencies":{"electron":"41"}}' },
+    ],
+    [
+      'Next.js with an Electron folder',
+      'apps/web',
+      { ...next, 'electron/main.ts': '' },
+    ],
+    [
+      'Next.js with Capacitor',
+      'apps/web',
+      { ...next, 'capacitor.config.ts': '' },
+    ],
+    ...[
+      '[env.production.assets]\ndirectory = "dist"',
+      '[env.production]\nassets = { directory = "dist" }',
+      'env.production.assets.directory = "dist"',
+    ].map((toml): [string, string, Record<string, string>] => [
+      `a Worker with assets in one environment: ${toml}`,
+      'apps/edge',
+      { 'wrangler.toml': `main = "a.ts"\n${toml}` },
+    ]),
+    [
+      'a Worker with assets in one environment of wrangler.jsonc',
+      'apps/edge',
+      {
+        'wrangler.jsonc':
+          '{ "main": "a.ts", "env": { "production": { "assets": {}, }, }, }',
+      },
+    ],
+    [
+      'a library in project.json',
+      'packages/edge',
+      { ...worker, 'project.json': '{"projectType":"library"}' },
+    ],
+    [
+      'a library in package.json',
+      'packages/edge',
+      { ...worker, 'package.json': '{"nx":{"projectType":"library"}}' },
+    ],
     ['an Xcode framework', 'apps/kit', xcode('framework')],
     ['a Swift command line tool', 'apps/tool', { 'Package.swift': '' }],
     ['a Rust binary', 'apps/daemon', { 'Cargo.toml': '' }],
@@ -210,6 +266,60 @@ describe('app type tags', () => {
       'app:api',
       'type:app',
     ]);
+  });
+
+  it('reads project files the way Nx does', () => {
+    const tagged =
+      '{\n  // Serves the public API.\n  "tags": ["app:api",], /* ours */\n}';
+    expect(infer('apps/edge', { ...worker, 'project.json': tagged })).toEqual(
+      [],
+    );
+    expect(
+      infer('apps/edge', { ...worker, 'package.json': `{"nx":${tagged},}` }),
+    ).toEqual([]);
+    expect(
+      infer('apps/edge', {
+        ...worker,
+        'project.json': '{ "tags": ["type:app",], } // no app tag',
+      }),
+    ).toEqual(['app:worker']);
+  });
+
+  it('adds nothing when a file has errors or cannot be read', () => {
+    const files = { ...worker, 'project.json': '{"tags":["app:api"]' };
+    expect(infer('apps/edge', files)).toEqual([]);
+
+    const workspace = write('apps/edge', { ...files, 'project.json': '{}' });
+    const disk = workspaceFiles(workspace);
+    expect(inferAppTypeTags(disk, 'apps/edge')).toEqual(['app:worker']);
+    // A folder in the file's place can't be read either, even by root.
+    rmSync(join(workspace, 'apps/edge/project.json'));
+    mkdirSync(join(workspace, 'apps/edge/project.json'));
+    expect(inferAppTypeTags(disk, 'apps/edge')).toEqual([]);
+    expect(missingAppTypeReason(disk, 'apps/edge')).toMatch(/can't be read/);
+  });
+
+  it('says why an application gets no tag', () => {
+    const reason = (
+      root: string,
+      files: Record<string, string>,
+      options?: AppTypeOptions,
+    ) =>
+      missingAppTypeReason(workspaceFiles(write(root, files)), root, options);
+    expect(reason('apps/store', next)).toMatch(/site or a web app/);
+    expect(reason('apps/web', { ...next, ...nest })).toMatch(/more than one/);
+    expect(reason('apps/edge', { ...nest, 'vite.config.ts': '' })).toMatch(
+      /more than one/,
+    );
+    expect(reason('apps/tool', {})).toMatch(/don't show a type/);
+    expect(reason('apps/web', next, { tags: ['platform:node'] })).toMatch(
+      /`platform:` tag/,
+    );
+    // Nothing to say about these.
+    expect(reason('apps/web', next)).toBeUndefined();
+    expect(reason('apps/store', next, { tags: ['app:web'] })).toBeUndefined();
+    expect(reason('apps/store', next, { tags: ['type:ui'] })).toBeUndefined();
+    expect(reason('apps/store-e2e', next)).toBeUndefined();
   });
 
   it('leaves libraries, e2e projects and contradicting platforms alone', () => {

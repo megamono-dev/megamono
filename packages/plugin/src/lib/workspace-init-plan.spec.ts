@@ -12,6 +12,28 @@ import {
 import { RUNTIME_POLICY } from './workspace-runtime';
 
 describe('workspace init survey and plan', () => {
+  it('says which apps get no app tag, why and how to set one', () => {
+    const tree = createTreeWithEmptyWorkspace();
+    for (const [name, root] of [
+      ['store', 'apps/store'],
+      ['web', 'apps/web'],
+    ]) {
+      addProjectConfiguration(tree, name, {
+        root,
+        projectType: 'application',
+        targets: {},
+      });
+      tree.write(`${root}/next.config.js`, 'module.exports = {};');
+    }
+    const lines = renderWorkspaceInitSurvey(surveyWorkspaceInit(tree))
+      .split('\n')
+      .filter((line) => line.includes('no `app:` tag'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(
+      /^- store .*isn't named `site` or `web`\. To set one, .*project\.json/,
+    );
+  });
+
   it.each(['docs', 'handbook'])(
     'recognizes %s design assets without proposing lifecycle migration',
     (docsRoot) => {

@@ -79,6 +79,25 @@ describe('workerGenerator', () => {
     ).rejects.toBeInstanceOf(CloudflareGeneratorError);
   });
 
+  it('keeps a Worker made before app tags existed', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    await workerGenerator(tree, { name: 'events' });
+    const path = 'apps/events/project.json';
+    const project = JSON.parse(tree.read(path, 'utf8') ?? '{}');
+    expect(project.tags).toContain('app:worker');
+    const older = `${JSON.stringify(
+      {
+        ...project,
+        tags: project.tags.filter((tag: string) => tag !== 'app:worker'),
+      },
+      null,
+      2,
+    )}\n`;
+    tree.write(path, older);
+    expect(await workerGenerator(tree, { name: 'events' })).toBeUndefined();
+    expect(tree.read(path, 'utf8')).toBe(older);
+  });
+
   function declarePlugin(version: string) {
     const tree = createTreeWithEmptyWorkspace();
     const packageJson = JSON.parse(tree.read('package.json', 'utf8') ?? '{}');

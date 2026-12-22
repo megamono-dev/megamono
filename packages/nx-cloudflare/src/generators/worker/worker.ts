@@ -9,7 +9,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { satisfies, subset, validRange } from 'semver';
-import { withAppTypeTag } from '../../lib/app-type';
+import { appTypeTag, withAppTypeTag } from '../../lib/app-type';
 import {
   CLOUDFLARE_COMPATIBILITY_DATE,
   WRANGLER_VERSION,
@@ -93,9 +93,32 @@ function relativeJsonPath(fromDirectory: string, target: string): string {
   return path.startsWith('.') ? path : `./${path}`;
 }
 
+function projectFile(
+  options: NormalizedWorkerOptions,
+  tags: readonly string[],
+): string {
+  return `${JSON.stringify(
+    {
+      name: options.projectName,
+      projectType: 'application',
+      sourceRoot: `${options.directory}/src`,
+      tags,
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 function renderedFiles(
+  tree: Tree,
   options: NormalizedWorkerOptions,
 ): Record<string, string> {
+  // A Worker from before `app:` tags keeps its project.json on a rerun.
+  const projectPath = `${options.directory}/project.json`;
+  const untagged = projectFile(
+    options,
+    options.tags.filter((tag) => tag !== appTypeTag('worker')),
+  );
   const schema = relativeJsonPath(
     options.directory,
     'node_modules/wrangler/config-schema.json',
@@ -105,16 +128,10 @@ function renderedFiles(
     'tsconfig.base.json',
   );
   return {
-    [`${options.directory}/project.json`]: `${JSON.stringify(
-      {
-        name: options.projectName,
-        projectType: 'application',
-        sourceRoot: `${options.directory}/src`,
-        tags: options.tags,
-      },
-      null,
-      2,
-    )}\n`,
+    [projectPath]:
+      readTreeText(tree, projectPath) === untagged
+        ? untagged
+        : projectFile(options, options.tags),
     [`${options.directory}/wrangler.jsonc`]: `${JSON.stringify(
       {
         $schema: schema,
@@ -266,7 +283,7 @@ export async function workerGenerator(
   schema: WorkerGeneratorSchema,
 ): Promise<GeneratorCallback | void> {
   const options = normalizedOptions(schema);
-  const files = renderedFiles(options);
+  const files = renderedFiles(tree, options);
   const operations: CloudflareGeneratorPlanOperation[] = [];
   let changed = false;
   for (const [path, content] of Object.entries(files)) {

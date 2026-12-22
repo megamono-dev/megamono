@@ -16,7 +16,7 @@ import { nodePinRefusal } from './runtime-policy';
 import { RUNTIME_POLICY } from './workspace-runtime';
 import { readDocsAdoptionMap } from './docs-adoption';
 import { parsePackageRegistries } from './package-sources';
-import { inferAppTypeTags } from './app-type';
+import { inferAppTypeTags, missingAppTypeReason } from './app-type';
 import {
   classifyProjectForAdoption,
   readProjectAdoptionResolutions,
@@ -110,6 +110,8 @@ export interface WorkspaceInitSurveyProject {
   readonly evidence: readonly string[];
   readonly targets: readonly string[];
   readonly tags: readonly string[];
+  /** Why adoption can't choose an `app:` tag, when it can't. */
+  readonly appTypeMissing?: string;
 }
 
 export interface WorkspaceInitDocumentationClassification {
@@ -1054,6 +1056,16 @@ export function surveyWorkspaceInit(
         options.defaultPlatform as ProjectAdoptionPlatform | undefined,
         workspaceProjects,
       );
+      const appTypeMissing =
+        classification.kind === 'application'
+          ? missingAppTypeReason(treeFiles(tree), project.root, {
+              name,
+              tags: [
+                ...(project.tags ?? []),
+                `type:${classification.type ?? 'app'}`,
+              ],
+            })
+          : undefined;
       return {
         name,
         root: project.root,
@@ -1063,6 +1075,7 @@ export function surveyWorkspaceInit(
         evidence: classification.evidence,
         targets: Object.keys(project.targets ?? {}).sort(compare),
         tags: [...(project.tags ?? [])].sort(compare),
+        ...(appTypeMissing ? { appTypeMissing } : {}),
       };
     })
     .sort((left, right) => compare(left.name, right.name));
@@ -2150,7 +2163,7 @@ ${values(survey.host.activation)}`
 ${values(
   survey.projects.map(
     (project) =>
-      `${project.name} — ${project.type}${project.platform ? ` (${project.platform})` : ''} at ${project.root}; targets: ${project.targets.join(', ') || 'none'}; tags: ${project.tags.join(', ') || 'none'}; evidence: ${project.evidence.join(', ')}`,
+      `${project.name} — ${project.type}${project.platform ? ` (${project.platform})` : ''} at ${project.root}; targets: ${project.targets.join(', ') || 'none'}; tags: ${project.tags.join(', ') || 'none'}; evidence: ${project.evidence.join(', ')}${project.appTypeMissing ? `; no \`app:\` tag, because ${project.appTypeMissing}. To set one, add it to \`tags\` in its project.json, or under \`nx\` in its package.json` : ''}`,
   ),
 )}
 

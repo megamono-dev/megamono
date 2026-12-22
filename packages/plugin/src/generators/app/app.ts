@@ -574,12 +574,12 @@ function projectMatches(
   options: NormalizedAppOptions,
 ): boolean {
   const tags = new Set(project.tags ?? []);
-  // Apps generated before `app:` tags existed still count as the same app.
-  const typed = [...tags].some(isAppTypeTag);
+  // Apps from before `app:` tags, or retagged by hand, are still the same app.
+  const added = appTypeTag(options.type);
   return (
     project.root === options.directory &&
     project.projectType === 'application' &&
-    options.tags.every((tag) => tags.has(tag) || (isAppTypeTag(tag) && !typed))
+    options.tags.every((tag) => tag === added || tags.has(tag))
   );
 }
 
