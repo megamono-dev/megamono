@@ -2,11 +2,19 @@ import type { DependencyFindingIdentity } from './dependency-policy-contract';
 
 export type DiagnosticSeverity = 'error' | 'warning';
 
+export interface DiagnosticFile {
+  readonly path: string;
+  /** The tool that wrote the file, when it's known. */
+  readonly writtenBy?: string;
+}
+
 export interface Diagnostic {
   readonly severity: DiagnosticSeverity;
   readonly code: string;
   readonly message: string;
   readonly path?: string;
+  /** Every file involved, for findings that are about more than one. */
+  readonly files?: readonly DiagnosticFile[];
   readonly identity?: DependencyFindingIdentity;
 }
 

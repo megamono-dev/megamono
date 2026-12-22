@@ -14,6 +14,7 @@ import { validateRepositoryDocs } from '../../lib/docs';
 import { analyzeWorkspaceStructure } from '../../lib/structural-check';
 import { checkProjectPreflights } from '../../lib/project-preflight';
 import { inspectWorkspaceDependencies } from '../../lib/workspace-dependency-health';
+import { findGeminiContext } from '../../lib/agent-discovery';
 import { validateInstalledSkills } from '../../lib/managed-skills';
 import { validateManagedArtifactRegistry } from '../../lib/managed-artifacts';
 import { validatePackageSources } from '../../lib/package-sources';
@@ -86,6 +87,7 @@ const runExecutor: PromiseExecutor<CheckExecutorSchema> = async (
       })),
     );
     add(validateInstalledSkills(context.root));
+    add(findGeminiContext(context.root));
     add(validateManagedArtifactRegistry(context.root));
     const excludedNames = [
       ...new Set(

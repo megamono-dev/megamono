@@ -1,0 +1,624 @@
+import { logger, type ExecutorContext } from '@nx/devkit';
+import { FsTree } from 'nx/src/generators/tree';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import check from '../executors/check/check';
+import { AGENT_TOOLS, inspectAgentDiscovery } from './agent-discovery';
+import { DEFAULT_MEGAMONO_CONFIG } from './config';
+import {
+  renderWorkspaceInitSurvey,
+  surveyWorkspaceInit,
+} from './workspace-init-plan';
+
+const SPEC = resolve(
+  __dirname,
+  '../../../../docs/specs/megamono/20-agent-instructions.md',
+);
+
+let sandbox: string;
+let root: string;
+
+beforeEach(() => {
+  sandbox = mkdtempSync(join(tmpdir(), 'megamono-agent-discovery-'));
+  root = join(sandbox, 'workspace');
+  mkdirSync(root);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(sandbox, { recursive: true, force: true });
+});
+
+function write(path: string, content: string): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), content);
+}
+
+function skill(directory: string, name: string, body = 'Do the work.'): string {
+  const path = `${directory}/SKILL.md`;
+  write(path, `---\nname: ${name}\ndescription: A skill.\n---\n\n${body}\n`);
+  return path;
+}
+
+/** Junctions need no special rights on Windows and are plain links elsewhere. */
+function linkDirectory(target: string, path: string): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  symlinkSync(
+    process.platform === 'win32'
+      ? resolve(dirname(join(root, path)), target)
+      : target,
+    join(root, path),
+    'junction',
+  );
+}
+
+function manageSkill(name: string, state: 'managed' | 'ejected'): void {
+  const hash = `sha256:${'0'.repeat(64)}`;
+  write(
+    '.megamono/artifacts.json',
+    JSON.stringify({
+      schemaVersion: 1,
+      artifacts: [
+        {
+          id: `skill.${name}`,
+          module: 'skills',
+          mode: 'managed',
+          target: `.agents/skills/${name}`,
+          files: ['SKILL.md'],
+          sourceVersion: '1.0.0',
+          templateHash: hash,
+          installedHash: hash,
+          state,
+          ejectable: true,
+        },
+      ],
+    }),
+  );
+}
+
+const paths = (findings: ReturnType<typeof inspectAgentDiscovery>) =>
+  findings.map(({ files }) => files.map(({ path }) => path));
+
+/**
+ * One row per tool surface. `documentation` is quoted from the page on the
+ * date given. When a tool changes its directories, update the quote: the row
+ * then fails until the discovery table in the spec and AGENT_TOOLS agree.
+ */
+const DOCUMENTED: readonly {
+  readonly tool: string;
+  readonly sources: readonly {
+    readonly page: string;
+    readonly checked: string;
+    readonly documentation: string;
+  }[];
+  /** In the tool's documentation, but not in the spec's table yet. */
+  readonly missingFromSpec?: readonly string[];
+}[] = [
+  {
+    tool: 'Codex',
+    sources: [
+      {
+        page: 'https://learn.chatgpt.com/docs/build-skills',
+        checked: '2026-12-22',
+        documentation:
+          'For repositories, Codex scans `.agents/skills` in every directory from your current working directory up to the repository root.',
+      },
+    ],
+  },
+  {
+    tool: 'Claude Code',
+    sources: [
+      {
+        page: 'https://code.claude.com/docs/en/skills',
+        checked: '2026-12-22',
+        documentation:
+          'Claude Code loads project skills from `.claude/skills/` in the directory where you start it and in every parent directory up to the repository root',
+      },
+    ],
+  },
+  {
+    tool: 'Grok Build',
+    sources: [
+      {
+        page: 'https://docs.grok.com/build/agents-window/skills',
+        checked: '2026-12-22',
+        documentation:
+          'A `.cursor/skills/` (or `.agents/skills/`) folder anywhere inside your repository is picked up. For compatibility, Grok Build also loads skills from Claude and Codex directories: `.claude/skills/`, `.codex/skills/`, `~/.claude/skills/`, and `~/.codex/skills/`.',
+      },
+      {
+        page: 'https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md',
+        checked: '2026-12-22',
+        documentation:
+          '`./.grok/skills/` Local (CWD). `./.claude/skills/` Local / Repo. `./.cursor/skills/` Local / Repo: Project Cursor skills (when cursor compat skills are enabled). Grok also scans `.agents/skills/` at each tier and walks every directory between your working directory and the repo root.',
+      },
+    ],
+    missingFromSpec: ['.codex/skills'],
+  },
+  {
+    tool: 'OpenCode',
+    sources: [
+      {
+        page: 'https://opencode.ai/docs/skills/',
+        checked: '2026-12-22',
+        documentation:
+          'Project: `.opencode/skills`. Project compatibility: `.claude/skills`, `.agents/skills`. For project sources, OpenCode searches from the current directory to the filesystem root and includes matching directories at every level.',
+      },
+    ],
+  },
+  {
+    tool: 'Gemini CLI',
+    sources: [
+      {
+        page: 'https://geminicli.com/docs/cli/skills/',
+        checked: '2026-12-22',
+        documentation:
+          'Workspace skills: Located in `.gemini/skills/` or the `.agents/skills/` alias.',
+      },
+    ],
+  },
+  {
+    tool: 'GitHub Copilot',
+    sources: [
+      {
+        page: 'https://docs.github.com/en/copilot/concepts/agents/about-agent-skills',
+        checked: '2026-12-22',
+        documentation:
+          'Project skills, stored in your repository (`.github/skills`, `.claude/skills`, or `.agents/skills`)',
+      },
+    ],
+  },
+];
+
+/** Project directories only: `~/.claude/skills` isn't one. */
+function directoriesIn(text: string): string[] {
+  return [
+    ...new Set(
+      [...text.matchAll(/(?<!~\/)(\.[a-z]+\/skills)\b/g)].map(
+        ([, path]) => path,
+      ),
+    ),
+  ].sort();
+}
+
+function specRows(): Map<string, string> {
+  const section = readFileSync(SPEC, 'utf8')
+    .split('### Discovery table')[1]
+    .split('\n### ')[0];
+  return new Map(
+    section
+      .split('\n')
+      .filter((line) => line.startsWith('|'))
+      .slice(2)
+      .map((line) => line.split('|').map((cell) => cell.trim()))
+      .map(([, tool, directories]) => [
+        tool.replace(/\s*\(.*\)$/, ''),
+        directories,
+      ]),
+  );
+}
+
+describe('agent tool discovery table', () => {
+  it('has the same tools in the spec, the code and the fixtures', () => {
+    const tools = AGENT_TOOLS.map(({ name }) => name);
+    expect([...specRows().keys()]).toEqual(tools);
+    expect(DOCUMENTED.map(({ tool }) => tool)).toEqual(tools);
+  });
+
+  describe.each(DOCUMENTED)('$tool', ({ tool, sources, missingFromSpec }) => {
+    const directories = () =>
+      AGENT_TOOLS.find(({ name }) => name === tool)?.skillDirectories ?? [];
+
+    it('matches the spec and the documented directories', () => {
+      const inCode = directories()
+        .map(({ path }) => path)
+        .sort();
+      expect(directoriesIn(specRows().get(tool) ?? '')).toEqual(inCode);
+      expect(
+        directoriesIn(
+          sources.map(({ documentation }) => documentation).join(' '),
+        ),
+      ).toEqual([...inCode, ...(missingFromSpec ?? [])].sort());
+    });
+
+    it('finds a clash in each of its directories', () => {
+      for (const { path, nested } of directories()) {
+        for (const base of nested ? ['', 'apps/web/'] : ['']) {
+          rmSync(root, { recursive: true });
+          mkdirSync(root);
+          const first = skill(`${base}${path}/review`, 'review');
+          const second = skill(`${base}${path}/group/other`, 'review');
+          expect(paths(inspectAgentDiscovery(root))).toEqual([
+            [first, second].sort(),
+          ]);
+        }
+      }
+    });
+  });
+});
+
+describe('duplicate skills', () => {
+  it('says nothing about one skill reached through a linked directory', () => {
+    skill('.agents/skills/review', 'review');
+    linkDirectory('../.agents/skills', '.claude/skills');
+    linkDirectory('../../.agents/skills/review', '.cursor/skills/review');
+
+    expect(inspectAgentDiscovery(root)).toEqual([]);
+  });
+
+  it('says nothing about a linked SKILL.md', () => {
+    skill('.agents/skills/review', 'review');
+    mkdirSync(join(root, '.cursor/skills/review'), { recursive: true });
+    symlinkSync(
+      '../../../.agents/skills/review/SKILL.md',
+      join(root, '.cursor/skills/review/SKILL.md'),
+      'file',
+    );
+
+    expect(inspectAgentDiscovery(root)).toEqual([]);
+  });
+
+  it('follows links that Git checked out as plain files', () => {
+    manageSkill('plan-sync', 'managed');
+    skill('.agents/skills/plan-sync', 'plan-sync');
+    write(
+      '.cursor/skills/plan-sync/SKILL.md',
+      '../../../.agents/skills/plan-sync/SKILL.md',
+    );
+    write('.claude/skills', '../.agents/skills');
+    write('.opencode/skills/plan-sync', '../../.agents/skills/plan-sync');
+
+    expect(inspectAgentDiscovery(root)).toEqual([]);
+  });
+
+  it('warns about an identical copy and names both files', () => {
+    const original = skill('.agents/skills/review', 'review');
+    const copy = skill('.cursor/skills/review', 'review');
+
+    const findings = inspectAgentDiscovery(root);
+
+    expect(findings).toEqual([
+      {
+        severity: 'warning',
+        code: 'skill-duplicate-copy',
+        path: copy,
+        files: [{ path: original }, { path: copy }],
+        message: expect.stringContaining(`${original}, ${copy}`),
+      },
+    ]);
+  });
+
+  it('warns, even for a managed skill, while the copy is identical', () => {
+    manageSkill('plan-sync', 'managed');
+    skill('.agents/skills/plan-sync', 'plan-sync');
+    skill('.cursor/skills/plan-sync', 'plan-sync');
+
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      {
+        severity: 'warning',
+        code: 'skill-duplicate-copy',
+        files: [{ writtenBy: 'Megamono' }, {}],
+      },
+    ]);
+  });
+
+  it('fails when a different file has the name of a managed skill', () => {
+    manageSkill('plan-sync', 'managed');
+    const managed = skill('.agents/skills/plan-sync', 'plan-sync');
+    const other = skill('.cursor/skills/plan-sync', 'plan-sync', 'Other.');
+
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      {
+        severity: 'error',
+        code: 'skill-duplicate-name',
+        path: other,
+        files: [{ path: managed, writtenBy: 'Megamono' }, { path: other }],
+        message: expect.stringContaining(
+          `${managed} (written by Megamono), ${other}. They differ in SKILL.md`,
+        ),
+      },
+    ]);
+  });
+
+  it('reads ownership recorded beside a skill by earlier releases', () => {
+    skill('.agents/skills/plan-sync', 'plan-sync');
+    write('.agents/skills/plan-sync/.megamono-skill.json', '{}');
+    skill('.cursor/skills/plan-sync', 'plan-sync');
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      { severity: 'warning', code: 'skill-duplicate-copy' },
+    ]);
+
+    skill('.cursor/skills/plan-sync', 'plan-sync', 'Other.');
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      { severity: 'error', code: 'skill-duplicate-name' },
+    ]);
+  });
+
+  it('only warns once the team has ejected the skill', () => {
+    manageSkill('plan-sync', 'ejected');
+    skill('.agents/skills/plan-sync', 'plan-sync');
+    skill('.cursor/skills/plan-sync', 'plan-sync', 'Other.');
+
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      { severity: 'warning', code: 'skill-duplicate-name' },
+    ]);
+  });
+
+  it('names Nx as the writer of its own skills, and nobody for others', () => {
+    skill('.agents/skills/nx-generate', 'nx-generate');
+    skill('.opencode/skills/nx-generate', 'nx-generate', 'Older text.');
+    skill('.agents/skills/nx-ours', 'nx-ours');
+    skill('.opencode/skills/nx-ours', 'nx-ours', 'Older text.');
+
+    const [nx, ours] = inspectAgentDiscovery(root);
+
+    expect(nx.files.map(({ writtenBy }) => writtenBy)).toEqual([
+      'nx configure-ai-agents',
+      'nx configure-ai-agents',
+    ]);
+    expect(nx.message).toContain('(all written by nx configure-ai-agents)');
+    expect(ours.files.some((file) => 'writtenBy' in file)).toBe(false);
+  });
+
+  it('compares supporting files too, but not line endings', () => {
+    skill('.agents/skills/review', 'review');
+    write('.agents/skills/review/references/list.md', 'one\ntwo\n');
+    skill('.gemini/skills/review', 'review');
+    write('.gemini/skills/review/references/list.md', 'one\r\ntwo\r\n');
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      { code: 'skill-duplicate-copy' },
+    ]);
+
+    write('.gemini/skills/review/references/list.md', 'one\nthree\n');
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      {
+        code: 'skill-duplicate-name',
+        message: expect.stringContaining('They differ in references/list.md'),
+      },
+    ]);
+  });
+
+  it('tells Claude Code users to link instead of deleting', () => {
+    skill('.agents/skills/review', 'review');
+    skill('.claude/skills/review', 'review');
+
+    expect(inspectAgentDiscovery(root)[0].message).toContain(
+      'replace a copy there with a link instead of deleting it',
+    );
+  });
+
+  it('ignores broken links, link loops and links out of the workspace', () => {
+    skill('.agents/skills/review', 'review');
+    linkDirectory('../../nowhere', '.cursor/skills/review');
+    linkDirectory('..', '.agents/skills/loop/again');
+    linkDirectory('self', '.agents/skills/self');
+    const outside = join(sandbox, 'home/skills/review');
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'SKILL.md'), '---\nname: review\n---\nHome.\n');
+    linkDirectory('../../home/skills', '.opencode/skills');
+
+    expect(inspectAgentDiscovery(root)).toEqual([]);
+  });
+
+  it('ignores a link loop inside a duplicated skill', () => {
+    skill('.agents/skills/review', 'review');
+    skill('.cursor/skills/review', 'review');
+    linkDirectory('.', '.cursor/skills/review/loop');
+
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      { code: 'skill-duplicate-copy' },
+    ]);
+  });
+
+  it('treats paths that differ only in case as one file when the disk does', () => {
+    skill('.agents/skills/review', 'review');
+    const caseInsensitive = existsSync(join(root, '.AGENTS/SKILLS'));
+    linkDirectory('../.AGENTS/Skills', '.claude/skills');
+
+    // On a case-sensitive disk the link is broken, so there's one skill too.
+    expect(inspectAgentDiscovery(root)).toEqual([]);
+
+    if (!caseInsensitive) return;
+    skill('.Cursor/Skills/review', 'review');
+    expect(paths(inspectAgentDiscovery(root))).toEqual([
+      ['.Cursor/Skills/review/SKILL.md', '.agents/skills/review/SKILL.md'],
+    ]);
+  });
+
+  it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)(
+    'carries on past a directory it cannot read',
+    () => {
+      skill('.agents/skills/review', 'review');
+      skill('.cursor/skills/review', 'review');
+      mkdirSync(join(root, '.github/skills'), { recursive: true });
+      chmodSync(join(root, '.github/skills'), 0o000);
+      try {
+        expect(inspectAgentDiscovery(root)).toHaveLength(1);
+      } finally {
+        chmodSync(join(root, '.github/skills'), 0o755);
+      }
+    },
+  );
+
+  it('falls back to the directory name when front matter has none', () => {
+    write('.agents/skills/review/SKILL.md', 'No front matter.\n');
+    write('.cursor/skills/review/SKILL.md', '---\nname: [\n---\nBroken.\n');
+
+    expect(paths(inspectAgentDiscovery(root))).toEqual([
+      ['.agents/skills/review/SKILL.md', '.cursor/skills/review/SKILL.md'],
+    ]);
+  });
+
+  it('compares a project with its parents, not with sibling projects', () => {
+    skill('apps/web/.cursor/skills/deploy', 'deploy', 'Web.');
+    skill('apps/api/.cursor/skills/deploy', 'deploy', 'API.');
+    expect(inspectAgentDiscovery(root)).toEqual([]);
+
+    skill('.agents/skills/deploy', 'deploy', 'Everything.');
+    expect(paths(inspectAgentDiscovery(root))).toEqual([
+      [
+        '.agents/skills/deploy/SKILL.md',
+        'apps/api/.cursor/skills/deploy/SKILL.md',
+        'apps/web/.cursor/skills/deploy/SKILL.md',
+      ],
+    ]);
+  });
+
+  it('leaves out other checkouts, dependencies and ignored folders', () => {
+    skill('.agents/skills/review', 'review');
+    for (const folder of ['checkout', 'node_modules/pkg', 'scratch'])
+      skill(`${folder}/.agents/skills/review`, 'review', 'Other.');
+    write('checkout/.git', 'gitdir: elsewhere\n');
+    write('.gitignore', 'scratch/\n');
+
+    expect(inspectAgentDiscovery(root)).toEqual([]);
+  });
+});
+
+describe('Gemini CLI context', () => {
+  const settings = (value: unknown) =>
+    write('.gemini/settings.json', JSON.stringify(value));
+
+  it('says nothing without a settings file', () => {
+    expect(inspectAgentDiscovery(root)).toEqual([]);
+  });
+
+  it.each([
+    ['a name', { context: { fileName: 'AGENTS.md' } }],
+    ['a list', { context: { fileName: ['GEMINI.md', 'AGENTS.md'] } }],
+  ])('accepts AGENTS.md as %s', (_, value) => {
+    settings(value);
+    expect(inspectAgentDiscovery(root)).toEqual([]);
+  });
+
+  it('accepts comments, which Gemini CLI allows', () => {
+    write(
+      '.gemini/settings.json',
+      '{\n  // Shared\n  "context": { "fileName": "AGENTS.md" }\n}\n',
+    );
+    expect(inspectAgentDiscovery(root)).toEqual([]);
+  });
+
+  it.each([
+    ['no context setting', {}, '["AGENTS.md","GEMINI.md"]'],
+    [
+      'another file name',
+      { context: { fileName: 'TEAM.md' } },
+      '["AGENTS.md","TEAM.md"]',
+    ],
+  ])('warns about %s and gives the setting', (_, value, names) => {
+    settings(value);
+    expect(inspectAgentDiscovery(root)).toEqual([
+      {
+        severity: 'warning',
+        code: 'agents-gemini-context',
+        path: '.gemini/settings.json',
+        files: [{ path: '.gemini/settings.json' }],
+        message: expect.stringContaining(`"context": { "fileName": ${names} }`),
+      },
+    ]);
+  });
+
+  // google-gemini/gemini-cli packages/cli/src/config/settings.ts maps the old
+  // key up to v0.23.0. It's gone in v0.24.0, and v0.74.1 reads context.fileName
+  // only.
+  it('warns about the old key that Nx writes', () => {
+    settings({ contextFileName: 'AGENTS.md' });
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      {
+        severity: 'warning',
+        code: 'agents-gemini-context',
+        files: [{ writtenBy: 'nx configure-ai-agents' }],
+        message: expect.stringContaining('ignored since 0.24.0'),
+      },
+    ]);
+  });
+
+  it('says so when the settings cannot be read', () => {
+    write('.gemini/settings.json', '{ "context": ');
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      {
+        severity: 'warning',
+        message: expect.stringContaining("isn't valid JSON"),
+      },
+    ]);
+  });
+});
+
+describe('where the findings appear', () => {
+  const snapshot = () =>
+    (readdirSync(root, { recursive: true }) as string[])
+      .filter((path) => !path.startsWith('.nx')) // Nx's own cache
+      .sort();
+
+  beforeEach(() => {
+    write('package.json', '{ "name": "fixture" }');
+    write('nx.json', '{}');
+    write(
+      '.megamono/artifacts.json',
+      '{ "schemaVersion": 1, "artifacts": [] }',
+    );
+    write(
+      'megamono.json',
+      JSON.stringify({
+        ...DEFAULT_MEGAMONO_CONFIG,
+        adoption: { ...DEFAULT_MEGAMONO_CONFIG.adoption, modules: [] },
+      }),
+    );
+    skill('.agents/skills/review', 'review');
+    cpSync(
+      join(root, '.agents/skills/review'),
+      join(root, '.cursor/skills/review'),
+      { recursive: true },
+    );
+    write('.gemini/settings.json', '{}');
+  });
+
+  it('reports the same findings in the survey and changes nothing', () => {
+    const before = snapshot();
+    const survey = surveyWorkspaceInit(new FsTree(root, false));
+
+    expect(survey.agents.findings).toEqual(inspectAgentDiscovery(root));
+    expect(survey.agents.findings.map(({ code }) => code)).toEqual([
+      'skill-duplicate-copy',
+      'agents-gemini-context',
+    ]);
+    expect(renderWorkspaceInitSurvey(survey)).toContain(
+      '- WARNING skill-duplicate-copy .cursor/skills/review/SKILL.md: ',
+    );
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('reports them in megamono:check, which still passes on warnings', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    const context = {
+      root,
+      projectGraph: { nodes: {}, dependencies: {} },
+    } as unknown as ExecutorContext;
+
+    expect(await check({ json: true }, context)).toEqual({ success: true });
+    const report = JSON.parse(info.mock.calls[0][0] as string);
+    expect(report.diagnostics).toEqual(
+      expect.arrayContaining(inspectAgentDiscovery(root)),
+    );
+
+    write('.agents/skills/review/.megamono-skill.json', '{}');
+    skill('.cursor/skills/review', 'review', 'Other.');
+    info.mockClear();
+    expect(await check({ json: true }, context)).toEqual({ success: false });
+    expect(JSON.parse(info.mock.calls[0][0] as string).errors).toMatchObject([
+      { code: 'skill-duplicate-name' },
+    ]);
+  });
+});

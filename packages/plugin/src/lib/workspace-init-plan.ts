@@ -1,5 +1,10 @@
 import { getProjects, type ProjectConfiguration, type Tree } from '@nx/devkit';
 import { dirname } from 'node:path';
+import {
+  inspectAgentDiscovery,
+  type AgentDiscoveryFinding,
+} from './agent-discovery';
+import { formatDiagnostic } from './diagnostics';
 import { designHandoffFiles } from './docs-design';
 import { extensionEvidence } from './extension-evidence';
 import ignore = require('ignore');
@@ -149,6 +154,7 @@ export interface WorkspaceInitSurvey {
   readonly agents: {
     readonly files: readonly string[];
     readonly skillRoots: readonly string[];
+    readonly findings: readonly AgentDiscoveryFinding[];
   };
   readonly existing: {
     readonly ci: readonly string[];
@@ -1150,6 +1156,7 @@ export function surveyWorkspaceInit(
     skillRoots: ['.agents/skills', '.claude/skills'].filter((path) =>
       files.some((file) => file.startsWith(`${path}/`)),
     ),
+    findings: inspectAgentDiscovery(tree.root),
   };
   const existing = {
     ci: workflows.filter((path) => !/health/i.test(path)),
@@ -2211,6 +2218,10 @@ ${values(survey.documentation.unclassified)}
 ## Agent surfaces
 
 ${values([...survey.agents.files, ...survey.agents.skillRoots])}
+
+### Agent findings
+
+${values(survey.agents.findings.map(formatDiagnostic))}
 
 ## Existing governance
 
