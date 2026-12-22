@@ -2,7 +2,7 @@
   "name": "@megamono/nx-cloudflare",
   "version": "0.1.0-next.2",
   "license": "MIT",
-  "description": "Nx plugin for Cloudflare Workers: generate applications, discover Wrangler projects and binding dependencies, and run development and deployment targets.",
+  "description": "Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. This plugin lets Nx run and deploy your Cloudflare Workers with Wrangler, and creates new ones.",
   "keywords": [
     "megamono",
     "nx",

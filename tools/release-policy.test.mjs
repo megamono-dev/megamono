@@ -108,3 +108,69 @@ test('rejects empty package documentation even when the file exists', (t) => {
     /@megamono\/nx-render: README.md must not be empty/,
   );
 });
+
+const canonicalDescription =
+  'Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision.';
+const sharedKeywords = ['megamono', 'nx', 'nx-plugin', 'monorepo'];
+
+/** Read packages/ itself, so a package missing from every release list is still checked. */
+function listingProblems(root) {
+  const problems = [];
+  for (const directory of readdirSync(join(root, 'packages'))) {
+    const {
+      name,
+      private: unpublished,
+      description = '',
+      keywords = [],
+    } = JSON.parse(
+      readFileSync(join(root, 'packages', directory, 'package.json'), 'utf8'),
+    );
+    if (unpublished) continue;
+    if (!description.startsWith(canonicalDescription)) {
+      problems.push(`${name}: description must open with the canonical one`);
+    } else if (
+      !/^ \S.*\.$/.test(description.slice(canonicalDescription.length))
+    ) {
+      problems.push(`${name}: description must also say what the package does`);
+    }
+    for (const keyword of sharedKeywords) {
+      if (!keywords.includes(keyword)) {
+        problems.push(`${name}: keywords must include ${keyword}`);
+      }
+    }
+    if (!keywords.some((keyword) => !sharedKeywords.includes(keyword))) {
+      problems.push(`${name}: keywords must include the package's own words`);
+    }
+  }
+  return problems;
+}
+
+test('every published package has the canonical description and shared keywords', () => {
+  assert.deepEqual(listingProblems(workspace), []);
+});
+
+test('reports a new package without the canonical description or shared keywords', (t) => {
+  const root = fixture(t);
+  const add = (directory, manifest) => {
+    mkdirSync(join(root, 'packages', directory));
+    writeFileSync(
+      join(root, 'packages', directory, 'package.json'),
+      JSON.stringify({ name: `@megamono/${directory}`, ...manifest }),
+    );
+  };
+  add('nx-bare', {});
+  add('nx-copied', {
+    description: canonicalDescription,
+    keywords: sharedKeywords,
+  });
+  add('internal', { private: true });
+  assert.deepEqual(listingProblems(root), [
+    '@megamono/nx-bare: description must open with the canonical one',
+    ...sharedKeywords.map(
+      (keyword) => `@megamono/nx-bare: keywords must include ${keyword}`,
+    ),
+    "@megamono/nx-bare: keywords must include the package's own words",
+    '@megamono/nx-copied: description must also say what the package does',
+    "@megamono/nx-copied: keywords must include the package's own words",
+  ]);
+});
