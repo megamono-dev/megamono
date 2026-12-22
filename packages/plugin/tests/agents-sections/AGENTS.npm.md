@@ -81,7 +81,7 @@ Work on a branch and commit first. Add `--dry-run` to see the plan without writi
 | An app | `npm exec -- nx g @megamono/plugin:app --type=<type> --name=<name> --scope=<scope> --yes` | type: web, site, api, worker, mobile, desktop, apple, android, extension |
 | A library | `npm exec -- nx g @megamono/plugin:library --name=<name> --scope=<scope> --type=<type> --yes` | type: util, ui, data, feature |
 | A database | `npm exec -- nx g @megamono/plugin:database --name=<name> --adapter=<adapter> --scope=<scope> --yes` | adapter: prisma, drizzle |
-| A document | `npm exec -- nx g @megamono/plugin:docs-<kind> --project=<project> --title=<title>` | kind: spec, decision, plan, research, audit; audit also needs `--target` and `--spec` |
+| A document | `npm exec -- nx g @megamono/plugin:docs-<kind> --project=<project> --title=<title>` | kind: spec, decision, plan, research, audit; audit also needs `--target=<target>` and `--spec=<spec-id>` |
 
 ### Skills
 
