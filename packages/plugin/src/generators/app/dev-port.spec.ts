@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  apiDevPortSource,
   configureApiDevPort,
   configureWorkerDevPort,
   workerDevServerSource,
@@ -49,54 +48,25 @@ const cases = [
 ] as const;
 
 describe('API development port', () => {
-  it.each(cases)(
-    'prefers PORT=%s, then megamono.json (%j)',
-    (port, config, expected) => {
-      write('apps/app/scripts/dev-port.cjs', apiDevPortSource(45000, 'app'));
-      if (config) write('megamono.json', JSON.stringify(config));
-      expect(
-        node(
-          [
-            '--require',
-            join(root, 'apps/app/scripts/dev-port.cjs'),
-            '--print',
-            'process.env.PORT',
-          ],
-          port,
-        ),
-      ).toBe(expected);
-    },
-  );
-
-  it('preloads the port and keeps existing serve options', () => {
+  it('serves through serve-node and keeps existing options', () => {
     const tree = createTreeWithEmptyWorkspace();
+    const serve = {
+      continuous: true,
+      options: { buildTarget: 'acme-api:build', watch: false },
+      configurations: {
+        production: { buildTarget: 'acme-api:build:production' },
+      },
+    };
     addProjectConfiguration(tree, 'acme-api', {
       root: 'apps/api',
-      targets: {
-        serve: {
-          executor: '@nx/js:node',
-          options: {
-            buildTarget: 'acme-api:build',
-            runtimeArgs: ['--trace-warnings'],
-          },
-        },
-      },
+      targets: { serve: { executor: '@nx/js:node', ...serve } },
     });
-    configureApiDevPort(tree, 'acme-api', 'apps/api', 45000, 'api');
+    configureApiDevPort(tree, 'acme-api', 'api');
     expect(readProjectConfiguration(tree, 'acme-api').targets?.serve).toEqual({
-      executor: '@nx/js:node',
-      options: {
-        buildTarget: 'acme-api:build',
-        runtimeArgs: [
-          '--trace-warnings',
-          '--require',
-          './apps/api/scripts/dev-port.cjs',
-        ],
-      },
+      ...serve,
+      executor: '@megamono/plugin:serve-node',
+      options: { ...serve.options, portName: 'api' },
     });
-    expect(tree.read('apps/api/scripts/dev-port.cjs', 'utf8')).toBe(
-      apiDevPortSource(45000, 'api'),
-    );
   });
 
   it('leaves a serve target with another executor alone', () => {
@@ -105,11 +75,10 @@ describe('API development port', () => {
       root: 'apps/api',
       targets: { serve: { command: 'node main.js' } },
     });
-    configureApiDevPort(tree, 'acme-api', 'apps/api', 45000, 'api');
+    configureApiDevPort(tree, 'acme-api', 'api');
     expect(readProjectConfiguration(tree, 'acme-api').targets?.serve).toEqual({
       command: 'node main.js',
     });
-    expect(tree.exists('apps/api/scripts/dev-port.cjs')).toBe(false);
   });
 });
 

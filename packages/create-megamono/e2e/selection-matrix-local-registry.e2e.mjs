@@ -81,7 +81,13 @@ const matrixCases = [
   },
   {
     id: 'dev-ports',
-    apps: ['site', 'api', 'worker:events'],
+    apps: ['site', 'api'],
+    packageManager: 'pnpm',
+    serve: true,
+  },
+  {
+    id: 'dev-ports-worker',
+    apps: ['worker:events'],
     packageManager: 'pnpm',
     serve: true,
   },
@@ -360,6 +366,14 @@ async function verifyDevelopmentPorts(testCase, scope, destination, base) {
           `${projectName}-e2e Playwright uses ${baseURL}.\n`,
         );
       }
+    }
+    if (type !== 'worker') {
+      const lint = nxInvocation(packageManager, [
+        'run',
+        `${projectName}-e2e:lint`,
+        '--output-style=static',
+      ]);
+      await run(lint.command, lint.args, { cwd: destination, env });
     }
     if (type === 'api') {
       const e2e = nxInvocation(packageManager, [

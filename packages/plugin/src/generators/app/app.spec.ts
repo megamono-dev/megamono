@@ -886,8 +886,12 @@ describe('app generator', () => {
       'pnpm exec nx run fixture-web:serve --port=${port}',
     );
     expect(tree.read('apps/web-e2e/playwright.config.mts', 'utf8')).toContain(
-      "process.env['PORT'] || String(ports['web'] ?? 45451)",
+      "process.env['PORT'] || String(configuredPort() ?? 45451)",
     );
+    // The generated platform boundary rejects Node built-ins in web projects.
+    expect(
+      tree.read('apps/web-e2e/playwright.config.mts', 'utf8'),
+    ).not.toContain("from 'node:");
     expect(
       readProjectConfiguration(tree, 'fixture-web').targets?.serve,
     ).toMatchObject({
@@ -1057,20 +1061,16 @@ describe('app generator', () => {
       'process.env.PORT || 45449',
     );
     expect(
-      readProjectConfiguration(tree, 'fixture-api').targets?.serve.options
-        .runtimeArgs,
-    ).toEqual(['--require', './apps/api/scripts/dev-port.cjs']);
-    expect(tree.read('apps/api/scripts/dev-port.cjs', 'utf8')).toContain(
-      "configuredPort() ?? '45449'",
+      readProjectConfiguration(tree, 'fixture-api').targets?.serve,
+    ).toMatchObject({
+      executor: '@megamono/plugin:serve-node',
+      options: { buildTarget: 'fixture-api:build', portName: 'api' },
+    });
+    expect(
+      tree.read('apps/api-e2e/src/support/global-setup.ts', 'utf8'),
+    ).toMatch(
+      /process\.env\.PORT \|\|= String\(ports\?\.\['api'\] \?\? 45449\);[\s\S]*waitForPortOpen\(port/,
     );
-    const setup =
-      tree.read('apps/api-e2e/src/support/global-setup.ts', 'utf8') ?? '';
-    expect(
-      setup.indexOf("require('../../../api/scripts/dev-port.cjs')"),
-    ).toBeGreaterThan(-1);
-    expect(
-      setup.indexOf("require('../../../api/scripts/dev-port.cjs')"),
-    ).toBeLessThan(setup.indexOf('process.env.PORT'));
   });
 
   it.each([

@@ -910,16 +910,17 @@ module.exports = {
         }
       }
       const setup = `${e2eRoot}/src/support/global-setup.ts`;
-      const devPort = `${options.directory}/scripts/dev-port.cjs`;
-      if (tree.exists(setup) && tree.exists(devPort))
+      if (tree.exists(setup))
         // Teardown and the test workers inherit the PORT this sets.
         tree.write(
           setup,
-          (tree.read(setup, 'utf8') ?? '').replace(
+          `import { readJsonFile, workspaceRoot } from '@nx/devkit';\n${(
+            tree.read(setup, 'utf8') ?? ''
+          ).replace(
             /module\.exports = async function\s*\(\) \{\n/,
             (start) =>
-              `${start}  // Resolve the port as the development server does.\n  require('${posix.relative(posix.dirname(setup), devPort)}');\n\n`,
-          ),
+              `${start}  // Resolve the port as the development server does: PORT, then megamono.json.\n  const { ports } = readJsonFile(\`\${workspaceRoot}/megamono.json\`);\n  process.env.PORT ||= String(ports?.['${options.name}'] ?? ${options.port});\n\n`,
+          )}`,
         );
     }
     return;
@@ -930,17 +931,19 @@ module.exports = {
   tree.write(
     `${e2eRoot}/playwright.config.mts`,
     `import { defineConfig, devices } from '@playwright/test';
-import { workspaceRoot } from '@nx/devkit';
+import { readJsonFile, workspaceRoot } from '@nx/devkit';
 import { nxE2EPreset } from '@nx/playwright/preset';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 // Resolve the port as the development server does: PORT, then megamono.json.
-const megamono = join(workspaceRoot, 'megamono.json');
-const ports: Record<string, number> = existsSync(megamono)
-  ? (JSON.parse(readFileSync(megamono, 'utf8')).ports ?? {})
-  : {};
-const port = process.env['PORT'] || String(ports['${options.name}'] ?? ${port});
+function configuredPort(): number | undefined {
+  try {
+    return readJsonFile(\`\${workspaceRoot}/megamono.json\`).ports?.['${options.name}'];
+  } catch {
+    // Nx also loads this file while a new workspace has no megamono.json yet.
+    return undefined;
+  }
+}
+const port = process.env['PORT'] || String(configuredPort() ?? ${port});
 const baseURL = process.env['BASE_URL'] || \`http://localhost:\${port}\`;
 
 export default defineConfig({
@@ -1457,14 +1460,7 @@ async function createApiApp(
       ),
     );
   }
-  if (options.port)
-    configureApiDevPort(
-      tree,
-      options.projectName,
-      options.directory,
-      options.port,
-      options.name,
-    );
+  configureApiDevPort(tree, options.projectName, options.name);
   configureE2ePackage(tree, options);
   return callbacks;
 }

@@ -28,43 +28,23 @@ function configuredPort() {
 }`;
 }
 
-/** Preloaded by the API's serve target, so deployed code never reads megamono.json. */
-export function apiDevPortSource(defaultPort: number, portKey: string): string {
-  return `// Loaded before the API by its serve target and e2e tests. Deployments only see PORT.
-const { resolve } = require('node:path');
-${configuredPortSource(portKey)}
-process.env.PORT ||= configuredPort() ?? '${defaultPort}';
-`;
-}
-
-/** Give the API's serve target and its e2e project the megamono.json port. */
+/** Serve the API on its megamono.json port; deployed code only sees PORT. */
 export function configureApiDevPort(
   tree: Tree,
   projectName: string,
-  directory: string,
-  port: number,
-  portKey: string,
+  portName: string,
 ): void {
   const project = getProjects(tree).get(projectName);
   const serve = project?.targets?.serve;
   if (!project || serve?.executor !== '@nx/js:node') return;
-  const script = `${directory}/scripts/dev-port.cjs`;
-  tree.write(script, apiDevPortSource(port, portKey));
   updateProjectConfiguration(tree, projectName, {
     ...project,
     targets: {
       ...project.targets,
       serve: {
         ...serve,
-        options: {
-          ...serve.options,
-          // The executor's own port option is the debugger port.
-          runtimeArgs: [
-            ...(serve.options?.runtimeArgs ?? []),
-            '--require',
-            `./${script}`,
-          ],
-        },
+        executor: '@megamono/plugin:serve-node',
+        options: { ...serve.options, portName },
       },
     },
   });

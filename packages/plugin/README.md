@@ -417,8 +417,9 @@ Nx 17 retains its legacy generator path.
 recorded. Site, web, API and Worker `serve` targets (and `dev`, where the app
 has one) read `ports.<name>` at startup, and a `PORT` environment variable wins
 over it. The generated Playwright config and API e2e setup resolve the port in
-the same order. The API reads it through `scripts/dev-port.cjs`, which only its
-`serve` target and e2e tests load: a deployed API uses `PORT`. The Worker runs
+the same order. The API's `serve` target uses `@megamono/plugin:serve-node`, which
+sets `PORT` and runs `@nx/js:node` with the target's other options; a deployed API
+never reads `megamono.json`. The Worker runs
 Wrangler through `scripts/dev-server.cjs`; pass a Wrangler environment as
 `nx dev <project> --env=staging` to keep the port, because the inferred
 per-environment configurations call `wrangler dev` directly. Applications
