@@ -55,6 +55,7 @@ import {
   WorkspaceInitError,
   createWorkspaceInitPlan,
   parseRenderServiceProjects,
+  type RenderServiceProjects,
   parseWorkspaceInitModules,
   renderWorkspaceInitCompletion,
   renderWorkspaceInitPlan,
@@ -1595,6 +1596,76 @@ function projectGraphFromTree(
   };
 }
 
+/** The plugins that take a `scope` option for the projects they infer. */
+const SCOPED_PLUGINS = new Set([
+  '@megamono/nx-apple',
+  '@megamono/nx-cargo',
+  '@megamono/nx-cloudflare',
+  '@megamono/nx-extension',
+  '@megamono/nx-laravel',
+  '@megamono/nx-nativephp',
+  '@megamono/nx-render',
+]);
+
+interface PluginRegistration {
+  readonly plugin?: unknown;
+  readonly options?: Readonly<Record<string, unknown>>;
+}
+
+function pluginRegistration(entry: unknown): PluginRegistration {
+  if (typeof entry === 'string') return { plugin: entry };
+  return entry && typeof entry === 'object' ? entry : {};
+}
+
+function readNxPlugins(tree: Tree): readonly unknown[] {
+  const { plugins } = readJson<{ plugins?: unknown }>(tree, 'nx.json');
+  return Array.isArray(plugins) ? plugins : [];
+}
+
+/** Add the reviewed service map to a Render plugin that's already registered. */
+function withRenderMapping(
+  plugins: readonly unknown[],
+  serviceProjects: RenderServiceProjects,
+): readonly unknown[] {
+  if (Object.keys(serviceProjects).length === 0) return plugins;
+  return plugins.map((entry) => {
+    const registration = pluginRegistration(entry);
+    return registration.plugin === '@megamono/nx-render'
+      ? {
+          ...registration,
+          options: { ...registration.options, serviceProjects },
+        }
+      : entry;
+  });
+}
+
+/**
+ * An existing registration keeps its scope, so say when the requested one
+ * wasn't used. Nx fills in `shared` when the flag is left out.
+ */
+function reportUnappliedScope(
+  plugins: readonly unknown[],
+  scope = 'shared',
+): void {
+  if (scope === 'shared') return;
+  for (const entry of plugins) {
+    const registration = pluginRegistration(entry);
+    if (
+      typeof registration.plugin !== 'string' ||
+      !SCOPED_PLUGINS.has(registration.plugin) ||
+      registration.options?.scope === scope
+    )
+      continue;
+    const replacement = {
+      ...registration,
+      options: { ...registration.options, scope },
+    };
+    logger.warn(
+      `--defaultScope=${scope} wasn't applied to ${registration.plugin}, because nx.json already registers it. To use this scope, replace its entry in "plugins" in nx.json with:\n${JSON.stringify(replacement, null, 2)}`,
+    );
+  }
+}
+
 export async function workspaceInitGenerator(
   tree: Tree,
   options: WorkspaceInitGeneratorSchema,
@@ -1804,6 +1875,18 @@ export async function workspaceInitGenerator(
         null,
         2,
       ),
+    );
+  const renderServiceProjects = options.renderServiceProjects
+    ? parseRenderServiceProjects(
+        tree,
+        options.renderServiceProjects,
+        workspaceSurvey.inventory,
+      )
+    : {};
+  if (requestedModules.includes('inference'))
+    reportUnappliedScope(
+      withRenderMapping(readNxPlugins(tree), renderServiceProjects),
+      options.defaultScope,
     );
   if (options.dryRun || process.env.NX_DRY_RUN === 'true') {
     return () => undefined;
@@ -2244,35 +2327,16 @@ export async function workspaceInitGenerator(
           : {}),
       }
     : {};
-  const renderServiceProjects = options.renderServiceProjects
-    ? parseRenderServiceProjects(
-        tree,
-        options.renderServiceProjects,
-        workspaceSurvey.inventory,
-      )
-    : {};
   if (modules.has('inference') && Object.keys(inference).length > 0) {
     updateJson(tree, 'nx.json', (value) => {
       const plugins: unknown[] = Array.isArray(value.plugins)
         ? value.plugins
         : [];
       const hasRenderMapping = Object.keys(renderServiceProjects).length > 0;
-      const configuredPlugins = plugins.map((plugin) => {
-        const registration =
-          typeof plugin === 'string'
-            ? { plugin }
-            : (plugin as { plugin?: unknown; options?: object } | null);
-        return registration?.plugin === '@megamono/nx-render' &&
-          hasRenderMapping
-          ? {
-              ...registration,
-              options: {
-                ...registration.options,
-                serviceProjects: renderServiceProjects,
-              },
-            }
-          : plugin;
-      });
+      const configuredPlugins = withRenderMapping(
+        plugins,
+        renderServiceProjects,
+      );
       const pluginNames = new Set(
         configuredPlugins.flatMap((plugin) =>
           typeof plugin === 'string'

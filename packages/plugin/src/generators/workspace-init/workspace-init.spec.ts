@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import {
   addProjectConfiguration,
   formatFiles,
+  logger,
   readJson,
   readProjectConfiguration,
   updateProjectConfiguration,
@@ -2543,6 +2544,121 @@ export default [
         },
       },
     ]);
+  });
+
+  describe('--defaultScope with plugins that are already registered', () => {
+    const run = async (
+      plugins: readonly unknown[],
+      overrides: Partial<WorkspaceInitGeneratorSchema> = {},
+    ) => {
+      tree.write('crates/tool/Cargo.toml', '[package]\nname = "tool"\n');
+      tree.write(
+        'nx.json',
+        JSON.stringify({ ...readJson(tree, 'nx.json'), plugins }),
+      );
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      try {
+        await workspaceInitGenerator(tree, {
+          only: 'inference',
+          defaultScope: 'acme',
+          yes: true,
+          ...overrides,
+        });
+        return warn.mock.calls
+          .map(([message]) => String(message))
+          .filter((message) => message.includes('--defaultScope'));
+      } finally {
+        warn.mockRestore();
+      }
+    };
+    const message = (plugin: string, entry: unknown) =>
+      `--defaultScope=acme wasn't applied to ${plugin}, because nx.json already registers it. To use this scope, replace its entry in "plugins" in nx.json with:\n${JSON.stringify(entry, null, 2)}`;
+
+    it.each([
+      'apple',
+      'cargo',
+      'cloudflare',
+      'extension',
+      'laravel',
+      'nativephp',
+      'render',
+    ])('shows the entry to write for a plain nx-%s entry', async (name) => {
+      const plugin = `@megamono/nx-${name}`;
+      expect(await run([plugin, '@megamono/nx-cargo'])).toContain(
+        message(plugin, { plugin, options: { scope: 'acme' } }),
+      );
+    });
+
+    it.each([false, true])(
+      'leaves nx.json unchanged (dry run: %s)',
+      async (dryRun) => {
+        const plugins = [
+          '@nx/js/typescript',
+          '@megamono/nx-cargo',
+          {
+            plugin: '@megamono/nx-apple',
+            exclude: ['examples/**'],
+            options: { scope: 'mobile', testTargetName: 'check' },
+          },
+        ];
+        const messages = await run(plugins, { dryRun });
+        expect(messages).toEqual([
+          message('@megamono/nx-cargo', {
+            plugin: '@megamono/nx-cargo',
+            options: { scope: 'acme' },
+          }),
+          message('@megamono/nx-apple', {
+            plugin: '@megamono/nx-apple',
+            exclude: ['examples/**'],
+            options: { scope: 'acme', testTargetName: 'check' },
+          }),
+        ]);
+        expect(readJson(tree, 'nx.json').plugins).toEqual(plugins);
+      },
+    );
+
+    it('includes a Render service map from the same run', async () => {
+      addProjectConfiguration(tree, 'api', {
+        root: 'apps/api',
+        projectType: 'application',
+      });
+      tree.write(
+        'render.yaml',
+        'services:\n  - type: web\n    name: acme-api\n',
+      );
+      const serviceProjects = {
+        'acme-api': { project: 'api', root: 'apps/api' },
+      };
+      expect(
+        await run(
+          [
+            '@megamono/nx-render',
+            { plugin: '@megamono/nx-cargo', options: { scope: 'acme' } },
+          ],
+          { renderServiceProjects: JSON.stringify(serviceProjects) },
+        ),
+      ).toEqual([
+        message('@megamono/nx-render', {
+          plugin: '@megamono/nx-render',
+          options: { serviceProjects, scope: 'acme' },
+        }),
+      ]);
+    });
+
+    it.each([
+      ['no flag', ['@megamono/nx-cargo'], { defaultScope: undefined }],
+      // Nx passes the schema default when the flag is left out.
+      ['the default scope', ['@megamono/nx-cargo'], { defaultScope: 'shared' }],
+      [
+        'a matching scope',
+        [{ plugin: '@megamono/nx-cargo', options: { scope: 'acme' } }],
+        {},
+      ],
+      ['a plugin this run registers', [], {}],
+      ['a run without inference', ['@megamono/nx-cargo'], { only: 'agents' }],
+    ] as const)('says nothing for %s', async (_, plugins, overrides) => {
+      expect(await run(plugins, overrides)).toEqual([]);
+    });
   });
 
   it('registers a reviewed root-level Render service mapping', async () => {
