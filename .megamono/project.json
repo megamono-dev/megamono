@@ -23,7 +23,7 @@
         "{workspaceRoot}/.gemini/settings.json",
         "{workspaceRoot}/.gemini/skills/**/*",
         "{workspaceRoot}/.github/skills/**/*",
-        "{workspaceRoot}/.grok/skills/**/*"
+        "{workspaceRoot}/**/.grok/skills/**/*"
       ]
     },
     "import": {

@@ -4,8 +4,10 @@ export type DiagnosticSeverity = 'error' | 'warning';
 
 export interface DiagnosticFile {
   readonly path: string;
-  /** The tool that wrote the file, when it's known. */
+  /** The tool that wrote the file, from a record it left. */
   readonly writtenBy?: string;
+  /** The tool that usually writes this file, when nothing proves it did. */
+  readonly probablyWrittenBy?: string;
 }
 
 export interface Diagnostic {

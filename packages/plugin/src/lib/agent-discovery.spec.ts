@@ -27,6 +27,9 @@ const SPEC = resolve(
   '../../../../docs/specs/megamono/20-agent-instructions.md',
 );
 
+/** Windows ignores these permissions, and so does root. */
+const canLock = process.platform !== 'win32' && process.getuid?.() !== 0;
+
 let sandbox: string;
 let root: string;
 
@@ -104,6 +107,8 @@ const DOCUMENTED: readonly {
     readonly checked: string;
     readonly documentation: string;
   }[];
+  /** Documented as read in parent folders too, which the spec's row leaves out. */
+  readonly nestedButNotInSpec?: readonly string[];
 }[] = [
   {
     tool: 'Codex',
@@ -115,6 +120,7 @@ const DOCUMENTED: readonly {
           'For repositories, Codex scans `.agents/skills` in every directory from your current working directory up to the repository root.',
       },
     ],
+    nestedButNotInSpec: ['.agents/skills'],
   },
   {
     tool: 'Claude Code',
@@ -126,6 +132,7 @@ const DOCUMENTED: readonly {
           'Claude Code loads project skills from `.claude/skills/` in the directory where you start it and in every parent directory up to the repository root',
       },
     ],
+    nestedButNotInSpec: ['.claude/skills'],
   },
   {
     tool: 'Grok Build',
@@ -140,7 +147,7 @@ const DOCUMENTED: readonly {
         page: 'https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md',
         checked: '2026-12-22',
         documentation:
-          '`./.grok/skills/` Local (CWD). `./.claude/skills/` Local / Repo. `./.cursor/skills/` Local / Repo: Project Cursor skills (when cursor compat skills are enabled). Grok also scans `.agents/skills/` at each tier and walks every directory between your working directory and the repo root.',
+          '`./.grok/skills/` Local (CWD); `./.claude/skills/` Local / Repo; `./.cursor/skills/` Local / Repo: Project Cursor skills (when cursor compat skills are enabled); Grok also scans `.agents/skills/` at each tier and walks every directory between your working directory and the repo root.',
       },
     ],
   },
@@ -151,7 +158,7 @@ const DOCUMENTED: readonly {
         page: 'https://opencode.ai/docs/skills/',
         checked: '2026-12-22',
         documentation:
-          'Project: `.opencode/skills`. Project compatibility: `.claude/skills`, `.agents/skills`. For project sources, OpenCode searches from the current directory to the filesystem root and includes matching directories at every level.',
+          'Project: `.opencode/skills`; Project compatibility: `.claude/skills`, `.agents/skills`; For project sources, OpenCode searches from the current directory to the filesystem root and includes matching directories at every level.',
       },
     ],
   },
@@ -175,19 +182,33 @@ const DOCUMENTED: readonly {
         documentation:
           'Project skills, stored in your repository (`.github/skills`, `.claude/skills`, or `.agents/skills`)',
       },
+      {
+        page: 'https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference',
+        checked: '2026-12-22',
+        documentation:
+          'Parent `.github/skills/`: Inherited; Monorepo parent directory support.',
+      },
     ],
+    nestedButNotInSpec: ['.github/skills'],
   },
 ];
 
-/** Project directories only: `~/.claude/skills` isn't one. */
-function directoriesIn(text: string): string[] {
-  return [
-    ...new Set(
-      [...text.matchAll(/(?<!~\/)(\.[a-z]+\/skills)\b/g)].map(
-        ([, path]) => path,
-      ),
-    ),
-  ].sort();
+const ANY_DEPTH =
+  /at any depth|anywhere inside|up to the (?:repository )?root|every directory between|at every level|parent directory support/;
+
+/**
+ * Project directories in a sentence or table cell, and whether it says they're
+ * read below the root. That applies to the directories named before the phrase.
+ * `~/.claude/skills` isn't a project directory.
+ */
+function directoriesIn(text: string): Record<string, boolean> {
+  const found: Record<string, boolean> = {};
+  for (const sentence of text.split(/\.\s/)) {
+    const depth = sentence.search(ANY_DEPTH);
+    for (const match of sentence.matchAll(/(?<!~\/)(\.[a-z]+\/skills)\b/g))
+      found[match[1]] ||= match.index < depth;
+  }
+  return found;
 }
 
 function specRows(): Map<string, string> {
@@ -214,34 +235,62 @@ describe('agent tool discovery table', () => {
     expect(DOCUMENTED.map(({ tool }) => tool)).toEqual(tools);
   });
 
-  describe.each(DOCUMENTED)('$tool', ({ tool, sources }) => {
-    const directories = () =>
-      AGENT_TOOLS.find(({ name }) => name === tool)?.skillDirectories ?? [];
+  describe.each(DOCUMENTED)(
+    '$tool',
+    ({ tool, sources, nestedButNotInSpec }) => {
+      const directories = () =>
+        AGENT_TOOLS.find(({ name }) => name === tool)?.skillDirectories ?? [];
 
-    it('matches the spec and the documented directories', () => {
-      const inCode = directories()
-        .map(({ path }) => path)
-        .sort();
-      expect(directoriesIn(specRows().get(tool) ?? '')).toEqual(inCode);
-      expect(
-        directoriesIn(
-          sources.map(({ documentation }) => documentation).join(' '),
-        ),
-      ).toEqual(inCode);
-    });
+      it('matches the spec and the documented directories, and their depth', () => {
+        const inCode = Object.fromEntries(
+          directories().map(({ path, nested }) => [path, nested]),
+        );
+        expect(directoriesIn(specRows().get(tool) ?? '')).toEqual(inCode);
+        expect(
+          directoriesIn(
+            sources.map(({ documentation }) => documentation).join('. '),
+          ),
+        ).toEqual({
+          ...inCode,
+          ...Object.fromEntries(
+            (nestedButNotInSpec ?? []).map((path) => [path, true]),
+          ),
+        });
+      });
 
-    it('finds a clash in each of its directories', () => {
-      for (const { path, nested } of directories()) {
-        for (const base of nested ? ['', 'apps/web/'] : ['']) {
-          rmSync(root, { recursive: true });
-          mkdirSync(root);
-          const first = skill(`${base}${path}/review`, 'review');
-          const second = skill(`${base}${path}/group/other`, 'review');
-          expect(paths(inspectAgentDiscovery(root))).toEqual([
-            [first, second].sort(),
-          ]);
+      it('finds a clash in each of its directories', () => {
+        for (const { path, nested } of directories()) {
+          for (const base of nested ? ['', 'apps/web/'] : ['']) {
+            rmSync(root, { recursive: true });
+            mkdirSync(root);
+            const first = skill(`${base}${path}/review`, 'review');
+            const second = skill(`${base}${path}/group/other`, 'review');
+            expect(paths(inspectAgentDiscovery(root))).toEqual([
+              [first, second].sort(),
+            ]);
+          }
         }
-      }
+      });
+    },
+  );
+});
+
+describe('reading the discovery table', () => {
+  it('sees a depth that is dropped from a row', () => {
+    const row = specRows().get('Grok Build') ?? '';
+    expect(directoriesIn(row)['.cursor/skills']).toBe(true);
+    expect(
+      directoriesIn(
+        row
+          .replace(', at any depth', '')
+          .replace(', from the working directory up to the root', ''),
+      ),
+    ).toEqual({
+      '.agents/skills': false,
+      '.claude/skills': false,
+      '.codex/skills': false,
+      '.cursor/skills': false,
+      '.grok/skills': false,
     });
   });
 });
@@ -353,20 +402,148 @@ describe('duplicate skills', () => {
     ]);
   });
 
-  it('names Nx as the writer of its own skills, and nobody for others', () => {
-    skill('.agents/skills/nx-generate', 'nx-generate');
-    skill('.opencode/skills/nx-generate', 'nx-generate', 'Older text.');
+  it('only calls Nx the probable writer, because a name proves nothing', () => {
+    skill('.agents/skills/monitor-ci', 'monitor-ci', 'Our own steps.');
+    skill('.opencode/skills/monitor-ci', 'monitor-ci');
     skill('.agents/skills/nx-ours', 'nx-ours');
     skill('.opencode/skills/nx-ours', 'nx-ours', 'Older text.');
 
     const [nx, ours] = inspectAgentDiscovery(root);
 
-    expect(nx.files.map(({ writtenBy }) => writtenBy)).toEqual([
-      'nx configure-ai-agents',
-      'nx configure-ai-agents',
+    expect(nx.files).toEqual([
+      {
+        path: '.agents/skills/monitor-ci/SKILL.md',
+        probablyWrittenBy: 'nx configure-ai-agents',
+      },
+      {
+        path: '.opencode/skills/monitor-ci/SKILL.md',
+        probablyWrittenBy: 'nx configure-ai-agents',
+      },
     ]);
-    expect(nx.message).toContain('(all written by nx configure-ai-agents)');
-    expect(ours.files.some((file) => 'writtenBy' in file)).toBe(false);
+    expect(nx.message).toContain(
+      '(all probably written by nx configure-ai-agents)',
+    );
+    expect(ours.message).not.toContain('written by');
+  });
+
+  it('never suggests dropping a skill that differs from another', () => {
+    manageSkill('plan-sync', 'managed');
+    for (const [index, name] of [
+      'plan-sync',
+      'plan-sync',
+      'review',
+      'review',
+      'review',
+      'monitor-ci',
+      'monitor-ci',
+    ].entries())
+      skill(
+        `${['.agents', '.claude', '.cursor'][index % 3]}/skills/${name}`,
+        name,
+        `Version ${index}.`,
+      );
+    skill('.gemini/skills/plan-sync', 'plan-sync', 'Our plan.');
+    skill('.agents/skills/partial', 'partial');
+    skill('.claude/skills/partial', 'partial');
+    linkDirectory('nowhere', '.claude/skills/partial/notes');
+
+    const findings = inspectAgentDiscovery(root);
+
+    expect(findings.map(({ files }) => files.length)).toEqual([2, 2, 3, 3]);
+    for (const { code, message } of findings) {
+      expect(code).toBe('skill-duplicate-name');
+      expect(message).not.toMatch(
+        /\b(?:delete|remove|replace|discard|drop|link|in place of)\b/i,
+      );
+    }
+  });
+
+  it('suggests renaming one, or ejecting the one Megamono manages', () => {
+    write('pnpm-lock.yaml', '');
+    manageSkill('plan-sync', 'managed');
+    skill('.agents/skills/plan-sync', 'plan-sync');
+    skill('.cursor/skills/plan-sync', 'plan-sync', 'Ours.');
+    skill('.agents/skills/review', 'review');
+    skill('.cursor/skills/review', 'review', 'Ours.');
+
+    const [managed, own] = inspectAgentDiscovery(root);
+
+    expect(managed.message).toContain(
+      'Rename the other, in the folder name and in SKILL.md, or run `pnpm exec nx g @megamono/plugin:skill-eject --name=plan-sync`',
+    );
+    expect(own.message).toContain('If you need both, rename one');
+  });
+
+  it('says which identical copy to keep, and why', () => {
+    manageSkill('plan-sync', 'managed');
+    skill('.agents/skills/plan-sync', 'plan-sync');
+    skill('.cursor/skills/plan-sync', 'plan-sync');
+    skill('.agents/skills/review', 'review');
+    skill('.cursor/skills/review', 'review');
+    skill('.cursor/skills/solo', 'solo');
+    skill('.opencode/skills/solo', 'solo');
+
+    const [ours, shared, unshared] = inspectAgentDiscovery(root);
+
+    expect(ours.message).toContain(
+      'Keep .agents/skills/plan-sync/SKILL.md, because Megamono keeps it up to date, and remove the other.',
+    );
+    expect(shared.message).toContain(
+      'Keep .agents/skills/review/SKILL.md, because every agent tool Megamono checks except Claude Code reads .agents/skills, and remove the other.',
+    );
+    expect(unshared.message).toContain('Move one to .agents/skills, because');
+  });
+
+  it('never calls something it could not read identical', () => {
+    for (const directory of ['.agents', '.cursor']) {
+      skill(`${directory}/skills/review`, 'review');
+      linkDirectory('nowhere', `${directory}/skills/review/notes`);
+    }
+
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      {
+        severity: 'warning',
+        code: 'skill-duplicate-name',
+        message: expect.stringContaining(
+          "Megamono couldn't read .agents/skills/review/notes, .cursor/skills/review/notes, so it can't tell whether they match.",
+        ),
+      },
+    ]);
+  });
+
+  it.runIf(canLock).each([
+    ['a supporting file', 'references/list.md'],
+    ['a folder', 'references'],
+    ['SKILL.md', 'SKILL.md'],
+  ])('reports %s it has no permission to read', (_, locked) => {
+    manageSkill('review', 'managed');
+    for (const directory of ['.agents', '.cursor']) {
+      skill(`${directory}/skills/review`, 'review');
+      write(
+        `${directory}/skills/review/references/list.md`,
+        `${directory}'s list\n`,
+      );
+    }
+    const targets = ['.agents', '.cursor'].map((directory) =>
+      join(root, directory, 'skills/review', locked),
+    );
+    if (locked === 'SKILL.md')
+      for (const directory of ['.agents', '.cursor'])
+        write(`${directory}/skills/review/references/list.md`, 'Same.\n');
+    for (const target of targets) chmodSync(target, 0o000);
+    try {
+      expect(inspectAgentDiscovery(root)).toMatchObject([
+        {
+          severity: 'warning',
+          code: 'skill-duplicate-name',
+          message: expect.stringContaining(
+            `Megamono couldn't read .agents/skills/review/${locked}`,
+          ),
+        },
+      ]);
+    } finally {
+      for (const target of targets) chmodSync(target, 0o755);
+    }
   });
 
   it('compares supporting files too, but not line endings', () => {
@@ -387,12 +564,12 @@ describe('duplicate skills', () => {
     ]);
   });
 
-  it('tells Claude Code users to link instead of deleting', () => {
+  it('keeps the skill in reach of Claude Code when copies are identical', () => {
     skill('.agents/skills/review', 'review');
     skill('.claude/skills/review', 'review');
 
     expect(inspectAgentDiscovery(root)[0].message).toContain(
-      'replace a copy there with a link instead of deleting it',
+      'Claude Code reads only .claude/skills, so put a link to the one you keep in place of .claude/skills/review/SKILL.md.',
     );
   });
 
@@ -409,11 +586,15 @@ describe('duplicate skills', () => {
     expect(inspectAgentDiscovery(root)).toEqual([]);
   });
 
-  it('ignores a link loop inside a duplicated skill', () => {
+  it('survives a link loop inside a duplicated skill', () => {
     skill('.agents/skills/review', 'review');
     skill('.cursor/skills/review', 'review');
     linkDirectory('.', '.cursor/skills/review/loop');
+    expect(inspectAgentDiscovery(root)).toMatchObject([
+      { code: 'skill-duplicate-name' },
+    ]);
 
+    linkDirectory('.', '.agents/skills/review/loop');
     expect(inspectAgentDiscovery(root)).toMatchObject([
       { code: 'skill-duplicate-copy' },
     ]);
@@ -434,20 +615,17 @@ describe('duplicate skills', () => {
     ]);
   });
 
-  it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)(
-    'carries on past a directory it cannot read',
-    () => {
-      skill('.agents/skills/review', 'review');
-      skill('.cursor/skills/review', 'review');
-      mkdirSync(join(root, '.github/skills'), { recursive: true });
-      chmodSync(join(root, '.github/skills'), 0o000);
-      try {
-        expect(inspectAgentDiscovery(root)).toHaveLength(1);
-      } finally {
-        chmodSync(join(root, '.github/skills'), 0o755);
-      }
-    },
-  );
+  it.runIf(canLock)('carries on past a directory it cannot read', () => {
+    skill('.agents/skills/review', 'review');
+    skill('.cursor/skills/review', 'review');
+    mkdirSync(join(root, '.github/skills'), { recursive: true });
+    chmodSync(join(root, '.github/skills'), 0o000);
+    try {
+      expect(inspectAgentDiscovery(root)).toHaveLength(1);
+    } finally {
+      chmodSync(join(root, '.github/skills'), 0o755);
+    }
+  });
 
   it('falls back to the directory name when front matter has none', () => {
     write('.agents/skills/review/SKILL.md', 'No front matter.\n');
@@ -457,6 +635,15 @@ describe('duplicate skills', () => {
       ['.agents/skills/review/SKILL.md', '.cursor/skills/review/SKILL.md'],
     ]);
   });
+
+  it.each(['.grok/skills', '.cursor/skills'])(
+    'checks %s inside a project, as its tool does',
+    (directory) => {
+      const shared = skill('.agents/skills/deploy', 'deploy');
+      const nested = skill(`apps/web/${directory}/deploy`, 'deploy', 'Web.');
+      expect(paths(inspectAgentDiscovery(root))).toEqual([[shared, nested]]);
+    },
+  );
 
   it('compares a project with its parents, not with sibling projects', () => {
     skill('apps/web/.cursor/skills/deploy', 'deploy', 'Web.');
@@ -537,7 +724,7 @@ describe('Gemini CLI context', () => {
       {
         severity: 'warning',
         code: 'agents-gemini-context',
-        files: [{ writtenBy: 'nx configure-ai-agents' }],
+        files: [{ probablyWrittenBy: 'nx configure-ai-agents' }],
         message: expect.stringContaining('ignored since 0.24.0'),
       },
     ]);

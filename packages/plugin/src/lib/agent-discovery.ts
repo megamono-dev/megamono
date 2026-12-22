@@ -6,6 +6,7 @@ import matter = require('gray-matter');
 import ignore = require('ignore');
 import type { Diagnostic, DiagnosticFile } from './diagnostics';
 import { readArtifactRegistryFromDisk } from './managed-artifacts';
+import { lockfileManagers, packageManagerAdapter } from './package-manager';
 
 export interface AgentSkillDirectory {
   readonly path: string;
@@ -38,9 +39,9 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     skillDirectories: [
       atAnyDepth('.agents/skills'),
       atAnyDepth('.cursor/skills'),
-      atRoot('.claude/skills'),
+      atAnyDepth('.claude/skills'),
       atRoot('.codex/skills'),
-      atRoot('.grok/skills'),
+      atAnyDepth('.grok/skills'),
     ],
   },
   {
@@ -66,6 +67,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
 ];
 
 const SHARED_SKILLS = '.agents/skills';
+const CLAUDE_SKILLS = '.claude/skills';
 const GEMINI_SETTINGS = '.gemini/settings.json';
 const NX_AGENT_SETUP = 'nx configure-ai-agents';
 
@@ -136,7 +138,7 @@ function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-/** Missing files, broken links, link loops and unreadable files all give undefined. */
+/** Missing files, broken links, link loops and refused reads give undefined. */
 function attempt<T>(read: () => T): T | undefined {
   try {
     return read();
@@ -178,19 +180,23 @@ class Workspace {
     );
   }
 
+  /** Undefined when the directory can't be read, which isn't the same as empty. */
+  readEntries(path: string) {
+    return attempt(() =>
+      readdirSync(this.absolute(path), { withFileTypes: true }),
+    )?.sort((left, right) => compare(left.name, right.name));
+  }
+
   entries(path: string) {
-    return (
-      attempt(() =>
-        readdirSync(this.absolute(path), { withFileTypes: true }),
-      )?.sort((left, right) => compare(left.name, right.name)) ?? []
-    );
+    return this.readEntries(path) ?? [];
   }
 
   /**
    * Follows links to a file. Git on Windows can check a link out as a plain
-   * file that holds the target path, so that form is followed too.
+   * file that holds the target path, so that form is followed too. A file that
+   * exists but can't be read has a path and no content.
    */
-  file(path: string): { path: string; content: Buffer } | undefined {
+  file(path: string): { path: string; content?: Buffer } | undefined {
     const seen = new Set<string>();
     let next: string | undefined = path;
     while (next !== undefined) {
@@ -198,7 +204,7 @@ class Workspace {
       if (real === undefined || seen.has(real)) return undefined;
       seen.add(real);
       const content = attempt(() => readFileSync(this.absolute(real)));
-      if (!content) return undefined;
+      if (!content) return { path: real };
       const target = this.linkTarget(real, content);
       if (target === undefined) return { path: real, content };
       next = target;
@@ -252,7 +258,7 @@ function projectFolders(workspace: Workspace): string[] {
     )
       ? workspace.file(joinPath(folder, '.gitignore'))
       : undefined;
-    const rules = source
+    const rules = source?.content
       ? [
           ...inherited,
           { folder, matcher: ignore().add(source.content.toString('utf8')) },
@@ -281,7 +287,8 @@ function projectFolders(workspace: Workspace): string[] {
   return folders;
 }
 
-function skillName(directoryName: string, content: Buffer): string {
+function skillName(directoryName: string, content?: Buffer): string {
+  if (!content) return directoryName;
   // Options turn off gray-matter's cache, which hides a repeated parse error.
   const name = attempt(() => matter(content.toString('utf8'), {}).data.name);
   return typeof name === 'string' && name.trim() ? name.trim() : directoryName;
@@ -306,7 +313,7 @@ function findSkills(workspace: Workspace): InstalledSkill[] {
         const entries = workspace.entries(path);
         if (depth > 0 && entries.some(({ name }) => name === 'SKILL.md')) {
           const file = workspace.file(`${path}/SKILL.md`);
-          if (!file) return;
+          if (!file || workspace.isDirectory(file.path)) return;
           const known = skills.get(file.path);
           if (known) known.foundIn.push({ base, directory });
           else
@@ -335,19 +342,33 @@ function findSkills(workspace: Workspace): InstalledSkill[] {
   );
 }
 
-/** Hashes each file in a skill. Line endings don't count as a difference. */
+/** Stands for something in a skill that couldn't be read. */
+const UNKNOWN = Symbol('unknown');
+type SkillContent = ReadonlyMap<string, string | typeof UNKNOWN>;
+
+/**
+ * Hashes each file in a skill. Line endings don't count as a difference. A
+ * directory that can't be read is listed with a trailing slash.
+ */
 function skillContent(
   workspace: Workspace,
   skill: InstalledSkill,
-): ReadonlyMap<string, string> {
-  const files = new Map<string, string>();
-  const seen = new Set<string>();
+): SkillContent {
+  const files = new Map<string, string | typeof UNKNOWN>();
+  const seen = new Map<string, string>();
   const root = dirname(skill.path);
   const visit = (directory: string) => {
-    const real = workspace.realPath(directory);
-    if (real === undefined || seen.has(real)) return;
-    seen.add(real);
-    for (const { name } of workspace.entries(directory)) {
+    const inside = directory.slice(root.length + 1);
+    const real = workspace.realPath(directory) ?? directory;
+    const first = seen.get(real);
+    if (first !== undefined) {
+      files.set(inside, `the same directory as "${first}"`);
+      return;
+    }
+    seen.set(real, inside);
+    const entries = workspace.readEntries(directory);
+    if (!entries) files.set(`${inside}/`, UNKNOWN);
+    for (const { name } of entries ?? []) {
       if (NOT_CONTENT.has(name)) continue;
       const path = `${directory}/${name}`;
       if (workspace.isDirectory(path)) {
@@ -365,7 +386,7 @@ function skillContent(
                   : content.toString('utf8').replace(/\r\n/g, '\n'),
               )
               .digest('hex')
-          : 'unreadable',
+          : UNKNOWN,
       );
     }
   };
@@ -373,14 +394,36 @@ function skillContent(
   return files;
 }
 
-function differingFiles(
-  contents: readonly ReadonlyMap<string, string>[],
-): string[] {
-  return [...new Set(contents.flatMap((files) => [...files.keys()]))]
-    .filter(
-      (path) => new Set(contents.map((files) => files.get(path))).size > 1,
-    )
-    .sort(compare);
+/** What is known to differ, and what couldn't be read. Neither means identical. */
+function compareSkills(
+  workspace: Workspace,
+  skills: readonly InstalledSkill[],
+): { readonly different: string[]; readonly unreadable: string[] } {
+  const contents = skills.map((skill) => skillContent(workspace, skill));
+  const lookUp = (files: SkillContent, path: string) => {
+    const inUnreadableDirectory = [...files.keys()].some(
+      (key) => key.endsWith('/') && path.startsWith(key),
+    );
+    return inUnreadableDirectory ? UNKNOWN : (files.get(path) ?? 'missing');
+  };
+  return {
+    different: [...new Set(contents.flatMap((files) => [...files.keys()]))]
+      .filter((path) => !path.endsWith('/'))
+      .filter(
+        (path) =>
+          new Set(
+            contents
+              .map((files) => lookUp(files, path))
+              .filter((value) => value !== UNKNOWN),
+          ).size > 1,
+      )
+      .sort(compare),
+    unreadable: contents.flatMap((files, index) =>
+      [...files]
+        .filter(([, value]) => value === UNKNOWN)
+        .map(([path]) => `${dirname(skills[index].path)}/${path}`),
+    ),
+  };
 }
 
 /** Real paths of the skill files Megamono manages and the team hasn't ejected. */
@@ -408,6 +451,10 @@ function managedSkillPaths(workspace: Workspace, root: string): Set<string> {
   return managed;
 }
 
+function contains(outer: string, inner: string): boolean {
+  return outer === '' || inner === outer || inner.startsWith(`${outer}/`);
+}
+
 /**
  * Groups same-named skills that an agent can see together. Tools read from the
  * working directory up to the root, so a skill in one project and a skill in a
@@ -416,8 +463,6 @@ function managedSkillPaths(workspace: Workspace, root: string): Set<string> {
 function groupVisibleTogether(
   skills: readonly InstalledSkill[],
 ): InstalledSkill[][] {
-  const contains = (outer: string, inner: string) =>
-    outer === '' || inner === outer || inner.startsWith(`${outer}/`);
   const meet = (left: InstalledSkill, right: InstalledSkill) =>
     left.foundIn.some(({ base: a }) =>
       right.foundIn.some(({ base: b }) => contains(a, b) || contains(b, a)),
@@ -438,16 +483,64 @@ function groupVisibleTogether(
   return groups;
 }
 
+function describeWriter(file: DiagnosticFile): string | undefined {
+  if (file.writtenBy) return `written by ${file.writtenBy}`;
+  if (file.probablyWrittenBy)
+    return `probably written by ${file.probablyWrittenBy}`;
+  return undefined;
+}
+
 function listFiles(files: readonly DiagnosticFile[]): string {
-  const writers = new Set(files.map(({ writtenBy }) => writtenBy));
+  const writers = new Set(files.map(describeWriter));
   const [writer] = writers;
   if (writers.size === 1 && writer)
-    return `${files.map(({ path }) => path).join(', ')} (all written by ${writer})`;
+    return `${files.map(({ path }) => path).join(', ')} (all ${writer})`;
   return files
-    .map(({ path, writtenBy }) =>
-      writtenBy ? `${path} (written by ${writtenBy})` : path,
-    )
+    .map((file) => {
+      const by = describeWriter(file);
+      return by ? `${file.path} (${by})` : file.path;
+    })
     .join(', ');
+}
+
+function listSome(paths: readonly string[]): string {
+  return `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
+}
+
+/** Which of several identical copies to keep, and why. */
+function adviseOnCopies(
+  group: readonly InstalledSkill[],
+  managed: ReadonlySet<string>,
+): string {
+  // Every group has one folder that contains the rest: see groupVisibleTogether.
+  const [top] = group
+    .flatMap(({ foundIn }) => foundIn.map(({ base }) => base))
+    .sort((left, right) => left.length - right.length);
+  const isAt = (skill: InstalledSkill, directory: string) =>
+    skill.foundIn.some(
+      (found) => found.base === top && found.directory === directory,
+    );
+  const ours = group.find(({ path }) => managed.has(path));
+  const shared = group.filter((skill) => isAt(skill, SHARED_SKILLS));
+  const kept =
+    ours ??
+    shared.find(({ name, path }) => dirname(path).endsWith(`/${name}`)) ??
+    shared[0];
+  const reach = `every agent tool Megamono checks except Claude Code reads ${SHARED_SKILLS}`;
+  const advice = ours
+    ? `Keep ${ours.path}, because Megamono keeps it up to date, and remove the ${group.length > 2 ? 'others' : 'other'}.`
+    : kept
+      ? `Keep ${kept.path}, because ${reach}, and remove the ${group.length > 2 ? 'others' : 'other'}.`
+      : `Move one to ${joinPath(top, SHARED_SKILLS)}, because ${reach}, and remove the ${group.length > 2 ? 'others' : 'other'}.`;
+  // Claude Code would lose the skill, so its copy needs a link in its place.
+  const claude = group.filter(
+    (skill) =>
+      skill !== kept &&
+      skill.foundIn.some(({ directory }) => directory === CLAUDE_SKILLS),
+  );
+  return claude.length === 0 || (kept && isAt(kept, CLAUDE_SKILLS))
+    ? advice
+    : `${advice} Claude Code reads only ${CLAUDE_SKILLS}, so put a link to the one you keep in place of ${claude.map(({ path }) => path).join(', ')}.`;
 }
 
 /** Skills with one name and more than one file, across every tool's directories. */
@@ -466,52 +559,55 @@ export function findDuplicateSkills(
   const managed = managedSkillPaths(workspace, workspaceRoot);
   return groups
     .sort(([left], [right]) => compare(left.name, right.name))
-    .map((group) => {
+    .map((group): AgentDiscoveryFinding => {
       const { name } = group[0];
-      const files = group.map((skill): DiagnosticFile => {
-        const writtenBy = managed.has(skill.path)
-          ? 'Megamono'
-          : NX_SKILLS.has(name) &&
-              skill.foundIn.some(({ directory }) =>
-                NX_SKILL_DIRECTORIES.has(directory),
-              )
-            ? NX_AGENT_SETUP
-            : undefined;
-        return { path: skill.path, ...(writtenBy ? { writtenBy } : {}) };
+      const files = group.map(({ path, foundIn }): DiagnosticFile => {
+        if (managed.has(path)) return { path, writtenBy: 'Megamono' };
+        // Nx leaves no record in its skills, so the name is only a hint.
+        return NX_SKILLS.has(name) &&
+          foundIn.some(({ directory }) => NX_SKILL_DIRECTORIES.has(directory))
+          ? { path, probablyWrittenBy: NX_AGENT_SETUP }
+          : { path };
       });
       const listed = listFiles(files);
-      // Claude Code reads only .claude/skills, so that copy can't simply go.
-      const claude = files.some(({ path }) =>
-        `/${path}`.includes('/.claude/skills/'),
-      )
-        ? ' Claude Code reads only .claude/skills, so replace a copy there with a link instead of deleting it.'
-        : '';
-      const different = differingFiles(
-        group.map((skill) => skillContent(workspace, skill)),
-      );
       const path = (
         files.find((file) => !file.path.startsWith(`${SHARED_SKILLS}/`)) ??
         files[1]
       ).path;
-      if (different.length === 0)
+      const { different, unreadable } = compareSkills(workspace, group);
+      if (different.length === 0 && unreadable.length === 0)
         return {
           severity: 'warning',
           code: 'skill-duplicate-copy',
           path,
           files,
-          message: `Skill "${name}" has ${files.length} identical copies: ${listed}. A change to one won't reach the others. Keep one, in ${SHARED_SKILLS} if you can, and delete the rest.${claude}`,
+          message: `Skill "${name}" has ${files.length} identical copies: ${listed}. A change to one won't reach the ${files.length > 2 ? 'others' : 'other'}. ${adviseOnCopies(group, managed)}`,
         };
+      if (different.length === 0)
+        return {
+          severity: 'warning',
+          code: 'skill-duplicate-name',
+          path,
+          files,
+          message: `Skill "${name}" is in ${files.length} places: ${listed}. Megamono couldn't read ${listSome(unreadable)}, so it can't tell whether they match. Fix that, then run the check again.`,
+        };
+      // Any of these may be somebody's own work, so never suggest dropping one.
       const involvesManaged = group.some((skill) => managed.has(skill.path));
+      const { nx } = packageManagerAdapter(
+        lockfileManagers((file) => workspace.realPath(file) !== undefined)[0] ??
+          'npm',
+      );
+      const advice = involvesManaged
+        ? `Megamono manages one of them. Rename the ${files.length > 2 ? 'others' : 'other'}, in the folder name and in SKILL.md, or run \`${nx} g @megamono/plugin:skill-eject --name=${name}\` to take over Megamono's.`
+        : files.length > 2
+          ? 'Rename the ones you want to keep separate, in the folder name and in SKILL.md.'
+          : 'If you need both, rename one, in the folder name and in SKILL.md.';
       return {
         severity: involvesManaged ? 'error' : 'warning',
         code: 'skill-duplicate-name',
         path,
         files,
-        message: `Skill "${name}" has ${files.length} copies that don't all match: ${listed}. They differ in ${different.slice(0, 3).join(', ')}${different.length > 3 ? ` and ${different.length - 3} more` : ''}, so agents may follow different instructions. ${
-          involvesManaged
-            ? `Rename or delete the copies Megamono didn't write.${claude}`
-            : `Keep the copy you want, in ${SHARED_SKILLS} if you can, then rename or delete the others.${claude}`
-        }`,
+        message: `Skill "${name}" has ${files.length} versions that don't all match: ${listed}. They differ in ${listSome(different)}, so agents may follow different instructions. ${unreadable.length ? `Megamono couldn't read ${listSome(unreadable)}. ` : ''}${advice}`,
       };
     });
 }
@@ -536,19 +632,29 @@ export function findGeminiContext(
   if (!source) return [];
   const finding = (
     message: string,
-    writtenBy?: string,
+    probablyWrittenBy?: string,
   ): AgentDiscoveryFinding[] => [
     {
       severity: 'warning',
       code: 'agents-gemini-context',
       path: GEMINI_SETTINGS,
-      files: [{ path: GEMINI_SETTINGS, ...(writtenBy ? { writtenBy } : {}) }],
+      files: [
+        {
+          path: GEMINI_SETTINGS,
+          ...(probablyWrittenBy ? { probablyWrittenBy } : {}),
+        },
+      ],
       message,
     },
   ];
+  const { content } = source;
+  if (!content)
+    return finding(
+      `This file couldn't be read, so Megamono can't tell whether Gemini CLI reads AGENTS.md. Fix that, then run the check again.`,
+    );
   const parsed = attempt(() => ({
     settings: record(
-      parseJson(source.content.toString('utf8').replace(/^\uFEFF/, '') || '{}'),
+      parseJson(content.toString('utf8').replace(/^\uFEFF/, '') || '{}'),
     ),
   }));
   if (!parsed)
