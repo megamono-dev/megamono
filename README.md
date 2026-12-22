@@ -65,8 +65,8 @@ scaffolds stay on Nx 23.2.1 until a newer release includes the patched dependenc
 
 Version-qualified overrides move the reviewed Jest, test-exclude, and Rollup
 CommonJS consumers to glob 14.0.9, and twelve reviewed consumers to minimatch
-11.0.15. svgo and css-select use css-what 8.1.0, and Nx and Verdaccio use semver
-7.8.6. Eight compiled files in Nx, Verdaccio, fork checker, and the CommonJS
+11.0.15. svgo uses css-select 7.0.0, which brings domutils 4.1.2, and css-what
+8.1.0. Nx and Verdaccio use semver 7.8.6. Eight compiled files in Nx, Verdaccio, fork checker, and the CommonJS
 plugin receive guarded compatibility patches for the removed matching APIs and
 glob's named ESM export. `tools/minimatch-consumers.provenance.json` records exact
 owner versions, tarball integrities, manifests, and original/patched file hashes.
