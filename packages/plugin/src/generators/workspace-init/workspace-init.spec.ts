@@ -21,6 +21,7 @@ import {
   readProjectConfiguration,
   updateProjectConfiguration,
   type Tree,
+  updateJson,
 } from '@nx/devkit';
 import compatibility from '../../../compatibility.json';
 import { readPluginVersion } from '../../lib/managed-skills';
@@ -1219,6 +1220,83 @@ export default [
     });
   });
 
+  // setup-node takes the runner's cached Node when it matches, and that one can
+  // be a version megamono:check rejects.
+  it.each([
+    ['no pin', {}, undefined, '26', true],
+    ['an engines range', {}, '>=22', '>=22', true],
+    ['a major in .nvmrc', { '.nvmrc': '24\n' }, undefined, '24', true],
+    ['an alias in .nvmrc', { '.nvmrc': 'lts/*\n' }, undefined, 'lts/*', true],
+    [
+      'a range in .node-version',
+      { '.node-version': '^24.0.0\n' },
+      undefined,
+      '^24.0.0',
+      true,
+    ],
+    ['an exact .nvmrc', { '.nvmrc': '24.24.0\n' }, '>=22', '24.24.0', false],
+    [
+      'an exact .nvmrc with a v',
+      { '.nvmrc': 'v24.24.0\n' },
+      undefined,
+      'v24.24.0',
+      false,
+    ],
+    [
+      'an exact .node-version',
+      { '.node-version': '24.24.0\n' },
+      undefined,
+      '24.24.0',
+      false,
+    ],
+    ['an exact engines.node', {}, '24.24.0', '24.24.0', false],
+  ] as const)(
+    'asks every generated workflow for the newest matching Node with %s',
+    async (_, files, engine, version, latest) => {
+      for (const [path, content] of Object.entries(files))
+        tree.write(path, content);
+      updateJson(tree, 'package.json', (manifest) => ({
+        ...manifest,
+        ...(engine ? { engines: { node: engine } } : {}),
+        devDependencies: { ...manifest.devDependencies, nx: '23.3.1' },
+      }));
+      addProjectConfiguration(tree, 'core', {
+        root: 'packages/core',
+        projectType: 'library',
+        tags: ['publishable:true'],
+      });
+      tree.write(
+        'packages/core/package.json',
+        JSON.stringify({ name: '@acme/core', version: '0.0.0' }),
+      );
+      await workspaceInitGenerator(tree, {
+        only: 'ci,health,release',
+        packageManager: 'npm',
+        yes: true,
+      });
+      const setups = tree
+        .children('.github/workflows')
+        .flatMap((name) =>
+          Object.values(
+            parseYaml(tree.read(`.github/workflows/${name}`, 'utf8') ?? '')
+              .jobs as Record<
+              string,
+              { steps?: { uses?: string; with?: Record<string, unknown> }[] }
+            >,
+          ).flatMap((job) =>
+            (job.steps ?? [])
+              .filter(({ uses }) => uses?.startsWith('actions/setup-node@'))
+              .map((step) => ({ name, with: step.with })),
+          ),
+        );
+      expect(new Set(setups.map(({ name }) => name)).size).toBe(3);
+      for (const { with: inputs } of setups) {
+        expect(inputs?.['node-version']).toBe(version);
+        expect(inputs?.['check-latest']).toBe(latest ? true : undefined);
+      }
+    },
+  );
+
   it('adapts target metadata and CI toolchains for a legacy Nx workspace', async () => {
     tree.write(
       'package.json',
@@ -1760,11 +1838,11 @@ export default [
       yes: true,
       bootstrap: true,
       toolchainPin: 'both',
-      toolchainNode: '22.23.1',
+      toolchainNode: '22.24.0',
     });
 
-    expect(tree.read('.nvmrc', 'utf8')).toBe('22.23.1\n');
-    expect(tree.read('.node-version', 'utf8')).toBe('22.23.1\n');
+    expect(tree.read('.nvmrc', 'utf8')).toBe('22.24.0\n');
+    expect(tree.read('.node-version', 'utf8')).toBe('22.24.0\n');
   });
 
   it('emits only the configured platform jobs and toolchains', async () => {

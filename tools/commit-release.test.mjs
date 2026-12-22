@@ -35,7 +35,7 @@ async function fixture(t, initialVersion = version) {
     name: 'create-megamono',
     version: initialVersion,
   });
-  for (const name of ['plugin', 'create-megamono'])
+  for (const name of ['plugin', 'create-megamono', 'cli'])
     await json(`packages/${name}/compatibility.json`, {
       scaffoldPackages: { '@megamono/plugin': initialVersion },
     });
@@ -108,7 +108,7 @@ test('allowed manifest and lockfile changes are committed with the release', asy
     name: 'create-megamono',
     version,
   });
-  for (const name of ['plugin', 'create-megamono'])
+  for (const name of ['plugin', 'create-megamono', 'cli'])
     await f.json(`packages/${name}/compatibility.json`, {
       scaffoldPackages: { '@megamono/plugin': version },
     });
@@ -127,6 +127,7 @@ test('allowed manifest and lockfile changes are committed with the release', asy
       .split('\n'),
     [
       'package.json',
+      'packages/cli/compatibility.json',
       'packages/create-megamono/compatibility.json',
       'packages/create-megamono/package.json',
       'packages/plugin/compatibility.json',

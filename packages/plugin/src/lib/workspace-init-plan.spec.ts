@@ -9,6 +9,7 @@ import {
   renderWorkspaceInitSurvey,
   surveyWorkspaceInit,
 } from './workspace-init-plan';
+import { RUNTIME_POLICY } from './workspace-runtime';
 
 describe('workspace init survey and plan', () => {
   it.each(['docs', 'handbook'])(
@@ -609,7 +610,7 @@ custom_field: preserve-me
     const plan = createWorkspaceInitPlan(tree, {
       only: 'agents',
       toolchainPin: 'both',
-      toolchainNode: '22.23.1',
+      toolchainNode: '24.24.0',
     });
     expect(plan.operations).toEqual(
       expect.arrayContaining([
@@ -622,10 +623,10 @@ custom_field: preserve-me
       createWorkspaceInitPlan(tree, {
         only: 'agents',
         toolchainPin: 'nvmrc',
-        toolchainNode: '22.23.1',
+        toolchainNode: '24.24.0',
       }).conflicts,
     ).toEqual([
-      '.nvmrc already pins repository-owned Node 20.19.0; requested 22.23.1.',
+      '.nvmrc already pins repository-owned Node 20.19.0; requested 24.24.0.',
     ]);
   });
 
@@ -633,7 +634,7 @@ custom_field: preserve-me
     const plan = createWorkspaceInitPlan(createTreeWithEmptyWorkspace(), {
       only: 'agents',
       toolchainPin: 'both',
-      toolchainNode: '26.13.1',
+      toolchainNode: RUNTIME_POLICY.node.recommended,
     });
     expect(plan.operations).toEqual(
       expect.arrayContaining([
@@ -644,7 +645,7 @@ custom_field: preserve-me
     expect(plan.conflicts).toEqual([]);
   });
 
-  it.each(['25.0.0', '27.0.0', '26.0.0-rc.1', '^26.13.1'])(
+  it.each(['24.22.0', '25.0.0', '20.20.2', '26.0.0-rc.1', '^26.15.1'])(
     'rejects an unsupported or inexact Node pin %s without writes',
     (toolchainNode) => {
       const tree = createTreeWithEmptyWorkspace();

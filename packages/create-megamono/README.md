@@ -19,8 +19,8 @@ For an existing Nx workspace, use
 
 ## Create your first workspace
 
-Use Node 24 or 26 and run `create-megamono` with npm. Generated
-workspaces default to the tested Node 24 pin in `.nvmrc`:
+Use Node 22 or newer and run `create-megamono` with npm. Generated workspaces
+pin the recommended Node 26 version in `.nvmrc`:
 
 ```sh
 npx create-megamono my-workspace
@@ -32,7 +32,7 @@ or Playstack.
 
 Creation installs the exact Nx baseline with matching Nx plugins and verifies
 the installed versions before generating applications. The workspace records
-its Node runtime in `.nvmrc` and `engines.node`; run `nvm use` after entering
+its Node version in `.nvmrc` and the oldest it accepts in `engines.node`; run `nvm use` after entering
 the repository when using nvm. Source export conditions use the workspace's
 scope rather than Nx's `@org/source` placeholder.
 

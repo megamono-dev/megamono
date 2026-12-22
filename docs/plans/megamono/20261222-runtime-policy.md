@@ -22,7 +22,7 @@ Megamono runs on any Node from its minimum up, warns about vulnerable and end-of
 
 Each step is one ticket and one pull request. When a ticket lands, run the `plan-sync` skill and tick only that ticket's step.
 
-- [ ] **MM-080 · Runtime policy.** The `runtimePolicy` data in place of the capped ranges, one shared check, `engines` with a minimum and no maximum, `.nvmrc` set to the recommended version, and the compatibility lane.
+- [x] **MM-080 · Runtime policy.** The `runtimePolicy` data in place of the capped ranges, one shared check, `engines` with a minimum and no maximum, `.nvmrc` set to the recommended version, and the compatibility lane.
 - [ ] **MM-081 · Runtime data refresh.** The scheduled workflow that opens a data-only pull request, and `megamono:check --refresh-runtime-data`. After MM-080. Spec section: "Keeping it current".
 
 ## Verification

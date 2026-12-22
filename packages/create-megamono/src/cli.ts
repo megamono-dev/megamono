@@ -3,7 +3,6 @@
 import { parseArgs } from 'node:util';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { input as textInput, select, checkbox } from '@inquirer/prompts';
 import { stdin, stdout } from 'node:process';
 import {
   APP_IDS,
@@ -13,6 +12,7 @@ import {
   SERVICE_IDS,
   SERVICE_RUNNERS,
   WEB_STYLING_OPTIONS,
+  assertCreationRuntime,
   createMegamono,
   renderPlan,
   type CreationPlan,
@@ -93,6 +93,10 @@ export interface InteractivePrompt {
   close(): void;
 }
 
+// Loaded on first use: it doesn't load at all on Node 18, where the runtime
+// check has to explain what's wrong.
+const prompts = () => import('@inquirer/prompts');
+
 export function createInteractivePrompt(): InteractivePrompt {
   const prompt = async <T>(ask: () => Promise<T>): Promise<T> => {
     try {
@@ -111,8 +115,8 @@ export function createInteractivePrompt(): InteractivePrompt {
       const sections = message.split('\n\n');
       const label = sections.pop() ?? message;
       if (sections.length) stdout.write(`${sections.join('\n\n')}\n\n`);
-      return prompt(() =>
-        textInput({
+      return prompt(async () =>
+        (await prompts()).input({
           message: label,
           default: initial,
           validate,
@@ -120,8 +124,8 @@ export function createInteractivePrompt(): InteractivePrompt {
       );
     },
     select: async (message, choices, initial, labels) => {
-      return prompt(() =>
-        select({
+      return prompt(async () =>
+        (await prompts()).select({
           message,
           pageSize: 10,
           choices: choices.map((value) => ({
@@ -133,8 +137,8 @@ export function createInteractivePrompt(): InteractivePrompt {
       );
     },
     multiselect: async (message, choices) => {
-      return prompt(() =>
-        checkbox({
+      return prompt(async () =>
+        (await prompts()).checkbox({
           message: `${message} (optional)`,
           choices: choices.map((value) => ({ value })),
         }),
@@ -463,6 +467,7 @@ export async function resolveInteractive(
 }
 
 function writePlanResult(plan: CreationPlan): void {
+  for (const note of plan.runtimeNotes ?? []) process.stderr.write(`${note}\n`);
   stdout.write(`${renderPlan(plan)}\n`);
   if (plan.springbarResult) {
     stdout.write(`${plan.springbarResult.message}\n`);
@@ -523,6 +528,9 @@ export async function main(
       );
       return 0;
     }
+    // Before any question, so nobody answers them all and then can't continue.
+    for (const { message } of assertCreationRuntime({ node: process.version }))
+      process.stderr.write(`${message}\n`);
     if (parsed.positionals.length === 0 && !stdin.isTTY) {
       throw new CreateMegamonoError('Expected a workspace name.', 2);
     }

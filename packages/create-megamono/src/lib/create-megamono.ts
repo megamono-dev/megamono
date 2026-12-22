@@ -11,7 +11,14 @@ import {
 } from 'node:fs/promises';
 import { constants, readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import {
+  minimumNodeRange,
+  runtimePolicyIssue,
+  type RuntimeFinding,
+  type RuntimePolicy,
+  type RuntimeState,
+} from '@megamono/cli/runtime-policy';
 import {
   configureSpringbarWithMcp,
   createSpringbarIntent,
@@ -166,6 +173,10 @@ export interface CreationPlan {
   options: NormalizedCreateOptions;
   steps: PlanStep[];
   springbarResult?: SpringbarSetupResult;
+  /** The npm or Bun version running this creation. */
+  activePackageManager?: string;
+  /** What's worth knowing about that version. */
+  runtimeNotes?: readonly string[];
   /** Step IDs already completed by an earlier, failed run (set by --resume). */
   resumedSteps?: readonly string[];
 }
@@ -202,8 +213,8 @@ export class CreateMegamonoError extends Error {
 }
 
 interface CompatibilityRegistry {
-  toolchains: { node: string; nx: string };
-  runtimePins: { node: string };
+  runtimePolicy: RuntimePolicy;
+  toolchains: { nx: string };
   packageManagers: Record<PackageManager, string>;
   pnpmAllowBuilds: string[];
   databaseAdapters: Record<string, { pnpmAllowBuilds?: string[] }>;
@@ -1138,10 +1149,38 @@ async function preflightYalcPackages(
   );
 }
 
+export type VersionProbe = (
+  manager: PackageManager,
+) => Promise<string | undefined>;
+
+export const probeVersion: VersionProbe = (manager) =>
+  new Promise((resolvePromise) => {
+    execFile(
+      manager,
+      ['--version'],
+      { encoding: 'utf8', timeout: 10_000 },
+      (error, output) => resolvePromise(error ? undefined : output.trim()),
+    );
+  });
+
+/** What the policy says about creating a workspace here. Throws when it can't. */
+export function assertCreationRuntime(
+  state: Pick<RuntimeState, 'node' | 'packageManager'>,
+): RuntimeFinding[] {
+  const findings = runtimePolicyIssue(
+    { ...state, creating: true },
+    compatibility.runtimePolicy,
+  );
+  const failure = findings.find(({ severity }) => severity === 'error');
+  if (failure) throw new CreateMegamonoError(failure.message, 3);
+  return findings;
+}
+
 export async function preflightPlan(
   plan: CreationPlan,
   yalcStoreResolver: YalcStoreResolver = resolveYalcStore,
 ): Promise<void> {
+  assertCreationRuntime({ node: process.version });
   const { destination, stagingDirectory } = plan.options;
   if (plan.resumedSteps === undefined && (await pathExists(stagingDirectory))) {
     const resumable = await pathExists(
@@ -1350,7 +1389,7 @@ async function configureWorkspaceIdentity(plan: CreationPlan): Promise<void> {
           manifest.name = condition;
           manifest.engines = {
             ...manifest.engines,
-            node: compatibility.toolchains.node,
+            node: minimumNodeRange(compatibility.runtimePolicy),
           };
         }
         if (manifest.exports !== undefined)
@@ -1372,9 +1411,25 @@ async function configureWorkspaceIdentity(plan: CreationPlan): Promise<void> {
   await walk(root);
   await writeFile(
     resolve(root, '.nvmrc'),
-    `${compatibility.runtimePins.node}\n`,
+    `${compatibility.runtimePolicy.node.recommended}\n`,
     'utf8',
   );
+}
+
+/**
+ * The tested version, unless npm or Bun is running with a newer major: they
+ * don't switch to the recorded version the way pnpm and Corepack do, so the
+ * new workspace has to match what created it.
+ */
+function recordedPackageManagerVersion(plan: CreationPlan): string {
+  const manager = plan.options.packageManager;
+  const tested = compatibility.packageManagers[manager];
+  const active = plan.activePackageManager;
+  return active &&
+    /^\d+\.\d+\.\d+$/.test(active) &&
+    Number.parseInt(active, 10) > Number.parseInt(tested, 10)
+    ? active
+    : tested;
 }
 
 async function configurePackageManager(plan: CreationPlan): Promise<void> {
@@ -1394,7 +1449,7 @@ async function configurePackageManager(plan: CreationPlan): Promise<void> {
             compatibility.scaffoldPackages[name] ?? nxVersion;
     }
   }
-  packageJson.packageManager = `${plan.options.packageManager}@${compatibility.packageManagers[plan.options.packageManager]}`;
+  packageJson.packageManager = `${plan.options.packageManager}@${recordedPackageManagerVersion(plan)}`;
   await writeFile(
     packagePath,
     `${JSON.stringify(packageJson, null, 2)}\n`,
@@ -1863,10 +1918,22 @@ export async function createMegamono(
   runner: CommandRunner = runCommand,
   springbarConfigurator: SpringbarConfigurator = configureSpringbarWithMcp,
   yalcStoreResolver: YalcStoreResolver = resolveYalcStore,
+  versionProbe: VersionProbe = probeVersion,
 ): Promise<CreationPlan> {
   const plan = input.resume
     ? await loadResumePlan(input)
     : createPlan(normalizeCreateOptions(input));
+  const manager = plan.options.packageManager;
+  // pnpm and Corepack switch to the version the workspace records.
+  if (!plan.options.dryRun && (manager === 'npm' || manager === 'bun')) {
+    const version = await versionProbe(manager);
+    if (version) {
+      plan.runtimeNotes = assertCreationRuntime({
+        packageManager: { name: manager, version },
+      }).map(({ message }) => message);
+      plan.activePackageManager = version;
+    }
+  }
   await executePlan(plan, runner, springbarConfigurator, yalcStoreResolver);
   return plan;
 }

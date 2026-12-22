@@ -55,6 +55,11 @@
       "default": false,
       "description": "Run inside create-megamono's trusted new-workspace transaction without existing-repository Git checks."
     },
+    "ci": {
+      "type": "boolean",
+      "default": false,
+      "description": "Stop when the running Node is vulnerable or past its end of life, instead of warning."
+    },
     "platforms": {
       "type": "string",
       "description": "Comma-separated platform vocabulary determined by a calling scaffolder."

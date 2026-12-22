@@ -137,10 +137,11 @@ export async function extensionApplicationGenerator(
   )
     throw new Error('manifestVersion must be 2 or 3.');
   if (
-    !satisfies(process.versions.node, '>=22.12 <23 || >=24 <25 || >=26 <27')
+    // What WXT, Vite and Vitest declare together. Vitest skips 23.
+    !satisfies(process.versions.node, '^22.12.0 || >=24.0.0')
   ) {
     throw new Error(
-      `The WXT ${WXT_VERSION}/Vite/Vitest scaffold requires Node 22.12+ (22.x), 24.x, or 26.x; the active runtime is Node ${process.versions.node}. Existing WXT projects can still be inferred without upgrading the workspace.`,
+      `The WXT ${WXT_VERSION}/Vite/Vitest scaffold requires Node 22.12 or later in 22.x, or 24 and up; the active runtime is Node ${process.versions.node}. Existing WXT projects can still be inferred without upgrading the workspace.`,
     );
   }
   const name = slug(raw.name, 'Extension name');

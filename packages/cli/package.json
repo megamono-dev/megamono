@@ -34,6 +34,12 @@
       "import": "./dist/lib/springbar.js",
       "default": "./dist/lib/springbar.js"
     },
+    "./runtime-policy": {
+      "@megamono/source": "./src/lib/runtime-policy.ts",
+      "types": "./dist/lib/runtime-policy.d.ts",
+      "import": "./dist/lib/runtime-policy.js",
+      "default": "./dist/lib/runtime-policy.js"
+    },
     "./package.json": "./package.json",
     "./build-info.json": "./dist/build-info.json",
     ".": {
@@ -47,6 +53,7 @@
     "dist",
     "src",
     "!**/*.tsbuildinfo",
+    "compatibility.json",
     "README.md"
   ],
   "nx": {
@@ -153,11 +160,11 @@
     }
   },
   "engines": {
-    "node": ">=18.18 <25 || >=26 <27",
-    "pnpm": ">=8 <12",
-    "npm": ">=9 <12",
-    "yarn": ">=1.22 <5",
-    "bun": ">=1.1 <2"
+    "node": ">=22",
+    "pnpm": ">=8",
+    "npm": ">=9",
+    "yarn": ">=1.22",
+    "bun": ">=1.1"
   },
   "repository": {
     "type": "git",

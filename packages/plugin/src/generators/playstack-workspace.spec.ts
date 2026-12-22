@@ -35,7 +35,7 @@ describe('Playstack workspace compatibility', () => {
     );
 
     expect(() => assertPlaystackWorkspaceCompatibility(tree)).toThrow(
-      'Playstack packages require Node >=20',
+      'Playstack packages need Node >=22',
     );
   });
 
@@ -44,7 +44,7 @@ describe('Playstack workspace compatibility', () => {
     tree.write(
       'package.json',
       JSON.stringify({
-        engines: { node: '>=20 <25' },
+        engines: { node: '>=22 <25' },
         devDependencies: { eslint: '^8.57.0' },
       }),
     );
@@ -55,7 +55,7 @@ describe('Playstack workspace compatibility', () => {
     tree.write(
       'package.json',
       JSON.stringify({
-        engines: { node: '>=20 <25' },
+        engines: { node: '>=22 <25' },
         devDependencies: { eslint: '^9.39.0' },
       }),
     );

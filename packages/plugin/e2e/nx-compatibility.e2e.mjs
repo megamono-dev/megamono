@@ -45,7 +45,7 @@ const packageRoots = {
     : {}),
 };
 
-function run(command, args, cwd = fixtureRoot) {
+function run(command, args, cwd = fixtureRoot, environment = {}) {
   return execFileSync(command, args, {
     cwd,
     encoding: 'utf8',
@@ -59,6 +59,7 @@ function run(command, args, cwd = fixtureRoot) {
       ...(fixtureToolPath
         ? { PATH: `${fixtureToolPath}:${process.env.PATH ?? ''}` }
         : {}),
+      ...environment,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -90,7 +91,8 @@ try {
         ['pack', packageRoot, '--pack-destination', fixtureRoot, '--json'],
         workspaceRoot,
       );
-      const packageFilename = JSON.parse(packed)[0]?.filename;
+      // A list up to npm 11, and an object keyed by package name from npm 12.
+      const packageFilename = Object.values(JSON.parse(packed))[0]?.filename;
       assert(packageFilename, `npm pack did not report the ${name} archive.`);
       return [name, `file:./${basename(packageFilename)}`];
     }),
@@ -269,7 +271,29 @@ try {
     '#!/usr/bin/env node\nthrow new Error("Native Xcode execution is outside the Nx graph compatibility fixture.");\n',
   );
   chmodSync(fakeXcodePath, 0o755);
-  run('npm', ['exec', 'nx', '--', 'run', 'megamono:check']);
+  const check = ['exec', 'nx', '--', 'run', 'megamono:check'];
+  const { runtimePolicy } = JSON.parse(
+    readFileSync(
+      join(workspaceRoot, 'packages/plugin/compatibility.json'),
+      'utf8',
+    ),
+  );
+  const line = runtimePolicy.node.lines[process.versions.node.split('.', 1)[0]];
+  if (line && line.eol < new Date().toISOString().slice(0, 10)) {
+    // Adoption worked above. CI flags the runtime until the repository moves.
+    let failure;
+    try {
+      run('npm', check);
+    } catch (error) {
+      failure = `${error.stdout}${error.stderr}`;
+    }
+    assert(
+      failure?.includes('node-end-of-life') &&
+        failure.includes('node-pin-insecure'),
+      `megamono:check did not flag end-of-life Node ${process.versions.node} in CI.\n${failure ?? 'It passed.'}`,
+    );
+    run('npm', check, fixtureRoot, { CI: '' });
+  } else run('npm', check);
 
   if (supportsInferencePlugins) {
     mkdirSync(
@@ -528,7 +552,10 @@ process.stdout.write(JSON.stringify({
     'utf8',
   );
   assert(
-    workflow.includes(`node-version: ${process.versions.node}`),
+    // The generator quotes a prerelease.
+    workflow
+      .replaceAll(/["']/g, '')
+      .includes(`node-version: ${process.versions.node}`),
     'Generated CI did not retain the fixture Node version.',
   );
   console.log(

@@ -28,7 +28,7 @@
     "ci": {
       "type": "boolean",
       "default": false,
-      "description": "Reject development-only package addresses and verify registry routing plus the frozen lockfile."
+      "description": "Reject development-only package addresses and an insecure Node, and verify registry routing plus the frozen lockfile."
     },
     "profile": {
       "type": "string",

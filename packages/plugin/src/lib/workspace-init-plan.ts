@@ -11,11 +11,9 @@ import ignore = require('ignore');
 import matter = require('gray-matter');
 import { readArtifactRegistry } from './managed-artifacts';
 import { MANAGED_SKILL_NAMES } from './managed-skills';
-import {
-  ADOPTION_NODE_RANGE,
-  nxWorkspaceCapabilities,
-} from './workspace-compatibility';
-import { satisfies } from 'semver';
+import { nxWorkspaceCapabilities } from './workspace-compatibility';
+import { nodePinRefusal } from './runtime-policy';
+import { RUNTIME_POLICY } from './workspace-runtime';
 import { readDocsAdoptionMap } from './docs-adoption';
 import { parsePackageRegistries } from './package-sources';
 import {
@@ -220,6 +218,8 @@ export interface WorkspaceInitHostReadiness {
   readonly selectedPackageManager: PackageManager | null;
   readonly ready: boolean;
   readonly issues: readonly string[];
+  /** Runtime warnings and information. They don't affect `ready`. */
+  readonly notes?: readonly string[];
   readonly activation: readonly string[];
 }
 
@@ -1439,13 +1439,14 @@ export function createWorkspaceInitPlan(
         `toolchainNode is required when toolchainPin=${toolchainPin}.`,
       );
     } else {
-      const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(options.toolchainNode);
-      if (!match || !satisfies(options.toolchainNode, ADOPTION_NODE_RANGE)) {
+      const refusal = /^\d+\.\d+\.\d+$/.test(options.toolchainNode)
+        ? nodePinRefusal(options.toolchainNode, RUNTIME_POLICY)
+        : `Give an exact version, such as ${RUNTIME_POLICY.node.recommended}.`;
+      if (refusal)
         throw new WorkspaceInitError(
           'options',
-          `toolchainNode ${options.toolchainNode} is unsupported; expected an exact version in ${ADOPTION_NODE_RANGE}.`,
+          `toolchainNode ${options.toolchainNode} can't be pinned. ${refusal}`,
         );
-      }
       const pinPaths = [
         ...(toolchainPin === 'nvmrc' || toolchainPin === 'both'
           ? ['.nvmrc']
@@ -2108,6 +2109,10 @@ ${
 ### Readiness issues
 
 ${values(survey.host.issues)}
+
+### Runtime notes
+
+${values(survey.host.notes ?? [])}
 
 ### Activation guidance
 

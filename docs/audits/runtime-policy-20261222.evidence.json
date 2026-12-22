@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-22T18:08:47Z",
+  "repository": "megamono-dev/megamono",
+  "describes": "runtimePolicy in packages/plugin/compatibility.json",
+  "node": {
+    "sources": [
+      {
+        "url": "https://nodejs.org/dist/index.json",
+        "sha256": "5f2fe1dc6931b3d82823244cc6cbb0c1745adc53d852f14fa44e9a0a01a13eaa",
+        "readAt": "2026-12-22T18:08:47Z",
+        "gives": "every release, its date and its security flag"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/nodejs/Release/main/schedule.json",
+        "sha256": "50fe35a4df02398f741fdffbc666aceca323fcdb7f46d05af93145bf610d0049",
+        "readAt": "2026-12-22T18:08:47Z",
+        "gives": "end-of-life dates"
+      },
+      {
+        "url": "https://endoflife.date/api/nodejs.json",
+        "sha256": "b581bbae0ce9515607c5dc01c3491beee6275d671a0c81d47f0507c1b74cd41a",
+        "readAt": "2026-12-22T18:08:47Z",
+        "gives": "a second reading of the end-of-life dates"
+      },
+      {
+        "url": "https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability",
+        "readAt": "2026-12-22",
+        "gives": "the 26.15.1 fix, CVE-2026-143945"
+      }
+    ],
+    "endOfLifeOnReadDate": {
+      "18": "2025-04-30",
+      "19": "2023-06-01",
+      "20": "2026-04-30",
+      "21": "2024-06-01",
+      "23": "2025-06-01",
+      "25": "2026-06-01"
+    },
+    "supportedOnReadDate": {
+      "22": {
+        "eol": "2027-04-30",
+        "minimumSecure": "22.24.0",
+        "because": "December 9, 2026 security release"
+      },
+      "24": {
+        "eol": "2028-04-30",
+        "minimumSecure": "24.24.0",
+        "because": "December 9, 2026 security release"
+      },
+      "26": {
+        "eol": "2029-04-30",
+        "minimumSecure": "26.15.1",
+        "because": "CVE-2026-143945, critical, affects 26.15.0 and earlier in 26.x"
+      }
+    },
+    "notes": [
+      "The release index gives security: false for 26.15.1. The advisory and the 26.15.1 release notes are the evidence for it, so the index alone isn't enough.",
+      "The recommended version is the newest 26.x on the read date."
+    ]
+  },
+  "packageManagers": {
+    "sources": [
+      {
+        "url": "https://registry.npmjs.org/npm",
+        "sha256": "dce53cc4946f875e263333098fa2fc779c59e4b16c69c5a6d9693a0d6e0164f4",
+        "readAt": "2026-12-22T18:08:47Z"
+      },
+      {
+        "url": "https://registry.npmjs.org/pnpm",
+        "sha256": "87d532d352f54b9b51f924a64ad52a24e1f34fe43a494e3ce8badd17eb61b0c1",
+        "readAt": "2026-12-22T18:08:47Z"
+      },
+      {
+        "url": "https://registry.npmjs.org/yarn",
+        "sha256": "db3ea356faf275108ca8bcd83f367b46adc176ede79c9803eecf8224f2a96c2a",
+        "readAt": "2026-12-22T18:08:47Z"
+      },
+      {
+        "url": "https://registry.npmjs.org/@yarnpkg/cli-dist",
+        "sha256": "e621f9e5b383143fa6d4fc9db72027a36b354d2a178173bf1b91e9cdb34b6b67",
+        "readAt": "2026-12-22T18:08:47Z"
+      },
+      {
+        "url": "https://registry.npmjs.org/bun",
+        "sha256": "5f5be21df68c3acf5a8a712aee40c402ab438bc01abc1075a735ce5bc3c4513f",
+        "readAt": "2026-12-22T18:08:47Z"
+      }
+    ],
+    "newestOnReadDate": {
+      "npm": "12.2.3",
+      "pnpm": "12.30.1",
+      "yarn": "4.19.0",
+      "yarnClassic": "1.22.22",
+      "bun": "1.5.0"
+    },
+    "testedThrough": { "npm": 11, "pnpm": 11, "yarn": 4, "bun": 1 },
+    "notes": [
+      "npm 12 and pnpm 12 are out and aren't in a blocking lane yet, so testedThrough stays at 11 and both give an information line."
+    ]
+  }
+}

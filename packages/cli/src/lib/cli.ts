@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { localPackageManifest } from './local-package.js';
 import { resolveDefaultBranch } from './git-default-branch.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import {
   DEFAULT_ARTIFACT_MANIFEST,
   verifyArtifactAlignment,
@@ -21,7 +21,14 @@ import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, parse, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { satisfies, subset, validRange } from 'semver';
+import { subset, validRange } from 'semver';
+import {
+  minimumNodeIssue,
+  packageManagerActivation,
+  packageManagerMatches,
+  runtimePolicyIssue,
+} from './runtime-policy.js';
+import { RUNTIME_POLICY } from './runtime-data.js';
 import { surveyOutput } from './survey-output.js';
 import { webSurfaceEvidence } from './web-surface.js';
 import {
@@ -54,9 +61,6 @@ import {
 } from './hosted-auth.js';
 
 export type { PackageManager } from './package-manager.js';
-const ADOPTION_NODE_RANGE: string = JSON.parse(
-  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
-).engines.node;
 export type LocalPackageSource = 'registry' | 'yalc';
 
 export interface CommandResult {
@@ -396,7 +400,10 @@ Examples:
   megamono init --playstack-packages=auth --playstack-web=apps/storefront --playstack-api=apps/gateway
   megamono init --playstack --local-packages=yalc
   megamono init --springbar --springbar-candidates=api,site --dry-run
+  megamono init --only=health --ci --yes
 
+--ci stops when the running Node is vulnerable or past its end of life. Without
+it, init warns.
 The workspace must contain local Nx. A read-only survey uses the local plugin
 when present, or stages a matching plugin in a disposable directory from the
 selected registry/Yalc source. Mutation still requires a local plugin.
@@ -622,31 +629,6 @@ async function detectPackageManager(root: string): Promise<PackageManager> {
   return selected;
 }
 
-interface VersionNumber {
-  readonly major: number;
-  readonly minor: number;
-  readonly patch: number;
-}
-
-function versionNumber(value: string | undefined): VersionNumber | undefined {
-  const match = value?.match(/(?:^|[^0-9])(\d+)\.(\d+)(?:\.(\d+))?/);
-  return match
-    ? {
-        major: Number(match[1]),
-        minor: Number(match[2]),
-        patch: Number(match[3] ?? 0),
-      }
-    : undefined;
-}
-
-function compareVersion(left: VersionNumber, right: VersionNumber): number {
-  return (
-    left.major - right.major ||
-    left.minor - right.minor ||
-    left.patch - right.patch
-  );
-}
-
 async function collectActiveToolchainState(
   manager: PackageManager,
 ): Promise<ActiveToolchainState> {
@@ -667,34 +649,25 @@ async function collectActiveToolchainState(
 async function assertActiveToolchainPreflight(
   io: MegamonoCliIo,
   workspace: Workspace,
+  // The plugin's init and check report the same warnings themselves.
+  options: { readonly ci?: boolean; readonly pluginReports?: boolean } = {},
 ): Promise<void> {
   const state = io.activeToolchainState
     ? await io.activeToolchainState()
     : await collectActiveToolchainState(workspace.packageManager);
-  if (!satisfies(state.node, ADOPTION_NODE_RANGE)) {
-    throw new CliError(
-      `Active Node.js ${state.node || 'unknown'} is unsupported for adoption; expected ${ADOPTION_NODE_RANGE}. Switch runtimes before Megamono invokes the workspace package manager. After adoption, --toolchainPin can record the selected runtime.`,
-      3,
-    );
-  }
   const active = state[workspace.packageManager];
-  const managerVersion = versionNumber(active);
-  const adapter = packageManagerAdapter(workspace.packageManager);
-  const [minimumMajor, minimumMinor] = adapter.minimumVersion;
-  if (
-    !managerVersion ||
-    compareVersion(managerVersion, {
-      major: minimumMajor,
-      minor: minimumMinor,
-      patch: 0,
-    }) < 0 ||
-    managerVersion.major >= adapter.maximumMajorExclusive
-  ) {
-    throw new CliError(
-      `Active ${workspace.packageManager} ${active ?? 'unknown'} cannot execute this adoption; expected >=${minimumMajor}.${minimumMinor} <${adapter.maximumMajorExclusive}. The repository remains eligible—activate its selected package manager, then retry.`,
-      3,
-    );
-  }
+  const findings = runtimePolicyIssue(
+    {
+      node: state.node,
+      packageManager: { name: workspace.packageManager, version: active },
+      ci: options.ci,
+    },
+    RUNTIME_POLICY,
+  );
+  const failure = findings.find(({ severity }) => severity === 'error');
+  if (failure) throw new CliError(failure.message, 3);
+  if (!options.pluginReports)
+    for (const { message } of findings) io.stderr(message);
   const manifest = JSON.parse(
     await readFile(join(workspace.root, 'package.json'), 'utf8'),
   ) as { packageManager?: unknown };
@@ -703,16 +676,16 @@ async function assertActiveToolchainPreflight(
       ? manifest.packageManager
       : undefined;
   const [declaredName, declaredValue] = declared?.split('@') ?? [];
-  const declaredVersion = versionNumber(declaredValue);
   if (
     declaredName === workspace.packageManager &&
-    declaredVersion &&
-    declaredVersion.major !== managerVersion.major
+    active &&
+    declaredValue &&
+    !packageManagerMatches(active, declaredValue)
   ) {
-    const activation =
-      workspace.packageManager === 'pnpm'
-        ? ` If Corepack is unavailable (including stock Node 26), install it with npm install --global corepack. Run: corepack enable && corepack prepare ${declared} --activate.`
-        : '';
+    const corepack = ['pnpm', 'yarn'].includes(workspace.packageManager)
+      ? ' If Corepack is unavailable (including stock Node 26), install it with npm install --global corepack.'
+      : '';
+    const activation = `${corepack} Run: ${packageManagerActivation(workspace.packageManager, declaredValue)}`;
     throw new CliError(
       `Active ${workspace.packageManager} ${active} does not match the workspace-declared ${declared} major.${activation}`,
       3,
@@ -2227,29 +2200,22 @@ async function pluginScaffoldVersions(
 }
 
 async function pluginPlaystackCompatibility(root: string): Promise<{
-  readonly node: string;
   readonly eslint: string;
 }> {
   const manifest = localPackageManifest(root, '@megamono/plugin');
   const compatibility = JSON.parse(
     await readFile(join(dirname(manifest), 'compatibility.json'), 'utf8'),
   ) as {
-    playstackIntegration?: { node?: unknown; eslint?: unknown };
+    playstackIntegration?: { eslint?: unknown };
   };
-  const node = compatibility.playstackIntegration?.node;
   const eslint = compatibility.playstackIntegration?.eslint;
-  if (typeof node !== 'string' || typeof eslint !== 'string') {
+  if (typeof eslint !== 'string') {
     throw new CliError(
       'The local @megamono/plugin does not declare Playstack compatibility.',
       3,
     );
   }
-  return { node, eslint };
-}
-
-function versionMajor(value: string | undefined): number | undefined {
-  const match = value?.match(/(?:^|[^0-9])(\d+)(?:\.\d+)?/);
-  return match ? Number(match[1]) : undefined;
+  return { eslint };
 }
 
 async function assertPlaystackCompatibility(
@@ -2264,24 +2230,12 @@ async function assertPlaystackCompatibility(
     dependencies?: Record<string, unknown>;
     devDependencies?: Record<string, unknown>;
   };
-  const declaredNode = manifest.engines?.node;
-  if (typeof declaredNode === 'string') {
-    const lowerBound = declaredNode.match(/>=\s*(\d+)/)?.[1];
-    const declaredMajor = lowerBound
-      ? Number(lowerBound)
-      : versionMajor(declaredNode);
-    if (declaredMajor === undefined || declaredMajor < 20) {
-      throw new CliError(
-        `Playstack packages require Node ${compatibility.node}, but package.json engines.node is ${declaredNode}. Narrow the workspace engine before enabling Playstack.`,
-        3,
-      );
-    }
-  } else if (Number(process.versions.node.split('.')[0]) < 20) {
-    throw new CliError(
-      `Playstack packages require Node ${compatibility.node}; the current runtime is ${process.version}.`,
-      3,
-    );
-  }
+  const nodeIssue = minimumNodeIssue(
+    manifest.engines?.node,
+    process.version,
+    RUNTIME_POLICY,
+  );
+  if (nodeIssue) throw new CliError(`Playstack packages need ${nodeIssue}`, 3);
   if (packages.includes('@playstack/lint')) {
     const declaredEslint =
       manifest.devDependencies?.eslint ?? manifest.dependencies?.eslint;
@@ -2906,7 +2860,12 @@ async function runInit(
     root,
     packageManager: await detectPackageManager(root),
   };
-  await assertActiveToolchainPreflight(io, workspace);
+  await assertActiveToolchainPreflight(io, workspace, {
+    ci: parsedOptions.generatorArgs.some((argument) =>
+      /^--ci(?:=true)?$/.test(argument),
+    ),
+    pluginReports: true,
+  });
   if (!localPackageAvailable(root, 'nx')) {
     throw new CliError('The workspace-local nx package is not installed.', 3);
   }
@@ -3081,7 +3040,11 @@ async function runWorkspaceTarget(
 ): Promise<MegamonoCliResult> {
   const root = await findWorkspaceRoot(io.cwd);
   const packageManager = await detectPackageManager(root);
-  await assertActiveToolchainPreflight(io, { root, packageManager });
+  await assertActiveToolchainPreflight(
+    io,
+    { root, packageManager },
+    { pluginReports: true },
+  );
   if (!localPackageAvailable(root, 'nx'))
     throw new CliError('The workspace-local nx package is not installed.', 3);
   if (!localPackageAvailable(root, '@megamono/plugin'))
