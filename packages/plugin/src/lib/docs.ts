@@ -11,6 +11,15 @@ import {
   type MegamonoConfig,
 } from './config';
 import type { Diagnostic } from './diagnostics';
+import {
+  documentProjects,
+  isProjectDocumentType,
+  misplacedDocumentMessage,
+  PROJECT_DOCUMENT_DIRECTORIES,
+  RESERVED_DOCUMENT_NAMES,
+  resolveDocsLayout,
+  undeclaredProjectMessage,
+} from './docs-layout';
 import { refreshDerivedArtifactHashes } from './managed-artifacts';
 
 const DOCUMENT_DIRECTORIES = new Set([
@@ -21,7 +30,7 @@ const DOCUMENT_DIRECTORIES = new Set([
   'research',
   'reports',
 ]);
-const EXCLUDED_NAMES = new Set(['README.md', 'OVERVIEW.md', 'INDEX.md']);
+export const DOCS_PROJECT_LOCATION = 'docs-project-location';
 const externalReferencePattern = /^[a-z][a-z0-9-]*:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const slugPattern = '[a-z0-9]+(?:-[a-z0-9]+)*';
 const projectPattern = `(?:${slugPattern}|@${slugPattern}/${slugPattern})`;
@@ -173,7 +182,7 @@ async function walkMarkdown(directory: string): Promise<string[]> {
     if (
       entry.isFile() &&
       entry.name.endsWith('.md') &&
-      !EXCLUDED_NAMES.has(entry.name)
+      !RESERVED_DOCUMENT_NAMES.has(entry.name)
     ) {
       paths.push(path);
     }
@@ -528,6 +537,33 @@ function validateTypeSpecificFields(
   }
 }
 
+/** The `docs-project-location` rule, for specs and plans in either layout. */
+function documentLocationDiagnostics(
+  documents: readonly RepositoryDocument[],
+  config: MegamonoConfig,
+  docsRoot: string,
+): readonly Diagnostic[] {
+  const layout = resolveDocsLayout(config);
+  const projects = documentProjects(documents);
+  return documents.flatMap((document) =>
+    [
+      misplacedDocumentMessage(document, layout, docsRoot, projects),
+      undeclaredProjectMessage(document.data),
+    ].flatMap((message) =>
+      message
+        ? [
+            {
+              severity: 'error' as const,
+              code: DOCS_PROJECT_LOCATION,
+              message,
+              path: document.relativePath,
+            },
+          ]
+        : [],
+    ),
+  );
+}
+
 export async function validateRepositoryDocs(
   workspaceRoot: string,
   config: MegamonoConfig,
@@ -636,6 +672,10 @@ export async function validateRepositoryDocs(
     validateTypeSpecificFields(document, diagnostics);
     documents.push(document);
   }
+
+  diagnostics.push(
+    ...documentLocationDiagnostics(documents, config, normalizePath(docsRoot)),
+  );
 
   const documentsById = new Map<string, RepositoryDocument>();
   const externalSystems = new Set(
@@ -857,6 +897,7 @@ export async function generateDocsIndexes(
 }
 
 export function getDocumentDirectory(type: RepositoryDocumentType): string {
+  if (isProjectDocumentType(type)) return PROJECT_DOCUMENT_DIRECTORIES[type];
   return type === 'research' ? 'research' : `${type}s`;
 }
 

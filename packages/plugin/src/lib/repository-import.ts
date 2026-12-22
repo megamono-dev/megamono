@@ -16,6 +16,14 @@ import {
   validateRepositoryDocs,
   type RepositoryDocumentType,
 } from './docs';
+import {
+  documentProject,
+  isProjectDocumentType,
+  PROJECT_DOCUMENT_DIRECTORIES,
+  projectDocumentName,
+  projectDocumentPath,
+  resolveDocsLayout,
+} from './docs-layout';
 import { isPackageManager, type PackageManager } from './package-manager';
 import {
   planMonorepoImport,
@@ -749,23 +757,46 @@ function safeDocumentName(path: string): string {
   return `${stem || 'source-document'}.md`;
 }
 
-function documentationDestination(
-  docsRoot: string,
+export function documentationDestination(
+  config: MegamonoConfig,
   name: string,
   source: string,
-  type?: RepositoryDocumentType,
+  document?: ImportedDocumentData,
   archived = false,
 ): string {
+  const docsRoot = config.docs.root;
+  const layout = resolveDocsLayout(config);
   const relativePath = documentationRelativePath(source);
-  if (!type) {
+  if (!document) {
     const directory = posix.dirname(relativePath);
-    return posix.join(
+    return projectDocumentPath({
+      layout,
+      type: 'spec',
+      project: name,
+      name: posix.join(
+        directory === '.' ? '' : directory,
+        safeDocumentName(relativePath),
+      ),
       docsRoot,
-      'specs',
-      name,
-      directory === '.' ? '' : directory,
-      safeDocumentName(relativePath),
-    );
+    });
+  }
+  const { type } = document;
+  if (isProjectDocumentType(type)) {
+    // The ID keeps its project, so the path does too.
+    const project = documentProject(document) ?? name;
+    const segments = relativePath.split('/');
+    const index = segments.indexOf(PROJECT_DOCUMENT_DIRECTORIES[type]);
+    return projectDocumentPath({
+      layout,
+      type,
+      project,
+      name:
+        index >= 0 && index < segments.length - 1
+          ? projectDocumentName(segments.slice(index).join('/'), project)
+          : safeDocumentName(relativePath),
+      archived,
+      docsRoot,
+    });
   }
   const documentDirectory = getDocumentDirectory(type);
   const segments = relativePath.split('/');
@@ -775,12 +806,10 @@ function documentationDestination(
       ? segments.slice(directoryIndex + 1)
       : [safeDocumentName(relativePath)];
   if (tail.length === 0) tail.push(safeDocumentName(relativePath));
-  const projectPrefix = ['spec', 'plan'].includes(type) ? [name] : [];
   return posix.join(
     docsRoot,
     ...(archived ? ['archives'] : []),
     documentDirectory,
-    ...projectPrefix,
     ...tail,
   );
 }
@@ -951,10 +980,10 @@ async function repositoryRoutes(
         date: preserved.date,
       };
       destination = documentationDestination(
-        config.docs.root,
+        config,
         name,
         source,
-        preserved.type,
+        preserved,
         archived,
       );
       for (const topic of preserved.topics) {
@@ -996,7 +1025,7 @@ async function repositoryRoutes(
         status: 'accepted',
         date: snapshot.commitDate,
       };
-      destination = documentationDestination(config.docs.root, name, source);
+      destination = documentationDestination(config, name, source);
     }
     routes.push({
       source,

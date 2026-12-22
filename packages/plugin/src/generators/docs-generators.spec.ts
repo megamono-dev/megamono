@@ -21,7 +21,17 @@ describe('documentation generators', () => {
       only: 'docs,agents,ci,lint,skills,health,inference',
       yes: true,
     });
+    // A repository that never chose a layout has no setting, and is nested.
+    setLayout(undefined);
   });
+
+  function setLayout(layout: 'nested' | 'flat' | undefined): void {
+    const config = readJson(tree, 'megamono.json');
+    writeJson(tree, 'megamono.json', {
+      ...config,
+      docs: { ...config.docs, layout },
+    });
+  }
 
   function expectValid(path: string): void {
     const source = tree.read(path, 'utf8');
@@ -216,12 +226,53 @@ describe('documentation generators', () => {
     const source = tree.read(path, 'utf8') ?? '';
     const parsed = matter(source).data;
 
-    expect(parsed.projects).toEqual(['web', 'api']);
+    expect(parsed.projects).toEqual(['platform', 'web', 'api']);
     expect(parsed.architecture).toEqual({
       allowed_dependencies: [{ from: 'web', to: 'api' }],
       forbidden_dependencies: [{ from: 'api', to: 'web' }],
     });
     expectValid(path);
+  });
+
+  it('writes the same paths for nested as for no setting', async () => {
+    setLayout('nested');
+    await docsSpecGenerator(tree, { project: 'web', title: 'Contract' });
+    await docsPlanGenerator(tree, {
+      project: 'web',
+      title: 'Ship',
+      date: '2026-08-23',
+    });
+    expectValid('docs/specs/web/00-contract.md');
+    expectValid('docs/plans/web/20260823-ship.md');
+  });
+
+  it('writes flat paths and numbers each project on its own', async () => {
+    setLayout('flat');
+    const spec = (project: string, title: string) =>
+      docsSpecGenerator(tree, { project, title, date: '2026-08-23' });
+    await spec('web', 'Contract');
+    await spec('web-2', 'Contract');
+    await spec('web', 'Routing');
+    await spec('@acme/web', 'Contract');
+    for (const [path, id] of [
+      ['docs/specs/web-00-contract.md', 'spec-web-0000'],
+      ['docs/specs/web-2-00-contract.md', 'spec-web-2-0000'],
+      ['docs/specs/web-01-routing.md', 'spec-web-0001'],
+      ['docs/specs/acme-web-00-contract.md', 'spec-acme-web-0000'],
+    ]) {
+      expectValid(path);
+      expect(matter(tree.read(path, 'utf8') ?? '').data.id).toBe(id);
+    }
+    const changes = tree.listChanges();
+    await spec('web', 'Contract');
+    expect(tree.listChanges()).toEqual(changes);
+
+    await docsPlanGenerator(tree, {
+      project: 'web',
+      title: 'Ship',
+      date: '2026-08-23',
+    });
+    expectValid('docs/plans/web-20260823-ship.md');
   });
 
   it('rejects contradictory architecture dependency options', async () => {

@@ -5,6 +5,7 @@ import {
   megamonoConfigSchema,
   readMegamonoConfig,
 } from '../lib/config';
+import { resolveDocsLayout, type DocsLayout } from '../lib/docs-layout';
 import { generateDocsIndexes, validateRepositoryDocs } from '../lib/docs';
 
 export interface CommonRecordOptions {
@@ -117,6 +118,7 @@ export function validateCommonOptions(
   readonly isoDate: string;
   readonly compactDate: string;
   readonly docsRoot: string;
+  readonly layout: DocsLayout;
 } {
   const config = readDocsGeneratorConfig(tree);
   const project = normalizeSlug(options.project, 'project');
@@ -183,6 +185,7 @@ export function validateCommonOptions(
     isoDate: iso,
     compactDate: compact,
     docsRoot: config.docs.root,
+    layout: resolveDocsLayout(config),
   };
 }
 

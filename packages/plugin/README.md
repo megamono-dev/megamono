@@ -1258,6 +1258,40 @@ explicitly selecting `node` or `jsdom` may import Node built-ins (for example,
 Web Crypto polyfills). Production files and unqualified/browser tests do not
 receive that allowance. Cross-project imports still follow the application platform.
 
+### Choose nested or flat docs
+
+`docs.layout` in `megamono.json` says where specs and plans live. Leave it out and
+docs are nested.
+
+| Layout   | Specs                               | Plans                                   |
+| -------- | ----------------------------------- | --------------------------------------- |
+| `nested` | `docs/specs/<project>/NN-<slug>.md` | `docs/plans/<project>/<date>-<slug>.md` |
+| `flat`   | `docs/specs/<project>-NN-<slug>.md` | `docs/plans/<project>-<date>-<slug>.md` |
+
+A new repository with one product scope starts flat, and one with two or more
+starts nested. `megamono-docs:validate` and `megamono:check` report a spec or plan
+in the wrong place as `docs-project-location`.
+
+To switch, look at the plan first, then apply it:
+
+```sh
+npm exec nx -- run megamono-docs:relayout --to=flat
+npm exec nx -- run megamono-docs:relayout --to=flat --yes
+```
+
+The first command changes nothing. The second moves each file with `git mv`,
+updates the Markdown links that point at it, sets `docs.layout`, regenerates the
+indexes and stages the result. It needs a clean Git tree and never replaces a
+file. Links in code blocks stay as they are, and the plan lists any old path it
+finds outside a link. To go back, run it with `--to=nested`.
+
+If the target is missing, add it to `docs/project.json`, or run `workspace-init`
+again:
+
+```json
+"relayout": { "executor": "@megamono/plugin:docs-relayout", "cache": false }
+```
+
 ### Create repository records
 
 ```sh

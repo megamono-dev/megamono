@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import { PACKAGE_MANAGERS } from './package-manager';
 import { WEB_STYLING_OPTIONS } from './web-styling';
+import { DOCS_LAYOUTS } from './docs-layout';
 import {
   boundaryAllowanceSchema,
   warningBaselineSchema,
@@ -364,6 +365,9 @@ export const megamonoConfigSchema = z
             message: 'Docs root must be a safe workspace-relative path.',
           })
           .default('docs'),
+        // Left out, it means nested. Defaulting it here would write it into
+        // repositories that never chose one.
+        layout: z.enum(DOCS_LAYOUTS).optional(),
         reportRetentionDays: z.number().int().min(1).max(3650).default(84),
         loader: z
           .string()

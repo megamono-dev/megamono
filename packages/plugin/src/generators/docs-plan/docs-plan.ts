@@ -1,4 +1,5 @@
 import type { GeneratorCallback, Tree } from '@nx/devkit';
+import { projectDocumentPath } from '../../lib/docs-layout';
 import {
   docsIndexCallback,
   normalizeSlug,
@@ -19,7 +20,13 @@ export async function docsPlanGenerator(
   const id = `plan-${common.project}-${common.compactDate}-${slug}`;
   await writeRecord(tree, {
     id,
-    path: `${common.docsRoot}/plans/${common.project}/${common.compactDate}-${slug}.md`,
+    path: projectDocumentPath({
+      layout: common.layout,
+      type: 'plan',
+      project: common.project,
+      name: `${common.compactDate}-${slug}.md`,
+      docsRoot: common.docsRoot,
+    }),
     title: common.title,
     data: {
       id,

@@ -737,7 +737,8 @@ try {
   );
   assert(
     await exists(
-      resolve(fixtureRoot, 'docs/specs/import-probe/guides/overview.md'),
+      // A converted repository starts with one scope, so its docs are flat.
+      resolve(fixtureRoot, 'docs/specs/import-probe-guides-overview.md'),
     ),
     'Packed import did not migrate plain source documentation.',
   );

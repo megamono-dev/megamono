@@ -1,4 +1,5 @@
 import { minVersion, valid } from 'semver';
+import { newWorkspaceDocsLayout } from '../../lib/docs-layout-init';
 import { designHandoffFiles } from '../../lib/docs-design';
 import {
   appendEslintFlatConfig,
@@ -1584,6 +1585,7 @@ function docsProjectConfiguration(
         executor: '@megamono/plugin:docs-prune-reports',
         cache: false,
       },
+      relayout: { executor: '@megamono/plugin:docs-relayout', cache: false },
       ...(includeHealth ? { health: healthTarget } : {}),
     },
   };
@@ -2466,6 +2468,7 @@ export async function workspaceInitGenerator(
       module: docsContract.module,
       output: docsContract.output,
       loaderMode: docsContract.loaderMode,
+      ...newWorkspaceDocsLayout(tree, existingConfig, docsRoot),
     },
     adoption: {
       ...(existingConfig?.adoption ?? DEFAULT_MEGAMONO_CONFIG.adoption),

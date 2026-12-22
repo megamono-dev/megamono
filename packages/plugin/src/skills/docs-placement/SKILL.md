@@ -11,4 +11,6 @@ Classify the artifact by purpose and lifecycle: durable intent belongs in specs,
 
 Recommend the canonical generator and required metadata. Preserve the direction rule: repository docs may reference public content, while published content must not depend on internal repository documents. Do not create a new taxonomy bucket without an accepted contract.
 
+For a spec or plan, read `docs.layout` in `megamono.json` before you name a path, and state the pattern the repository uses. Don't infer it from the files that are there. Both patterns are in [references/layouts.md](references/layouts.md). If the setting is missing, the layout is `nested`.
+
 For routing examples, read [references/triggers.md](references/triggers.md).

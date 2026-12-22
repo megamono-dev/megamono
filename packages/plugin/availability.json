@@ -205,6 +205,12 @@
       "schema": "./dist/executors/docs-prune-reports/schema.json",
       "description": "Preview or delete expired repository report records"
     },
+    "docs-relayout": {
+      "status": "available",
+      "implementation": "./dist/executors/docs-relayout/docs-relayout",
+      "schema": "./dist/executors/docs-relayout/schema.json",
+      "description": "Preview or apply a move between nested and flat docs"
+    },
     "health": {
       "status": "available",
       "implementation": "./dist/executors/health/health",

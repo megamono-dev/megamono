@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "version": 2,
+  "title": "Switch between nested and flat docs",
+  "description": "Preview or apply a move of every spec and plan to the nested or flat layout, with the links that point at them.",
+  "type": "object",
+  "properties": {
+    "to": {
+      "type": "string",
+      "enum": ["nested", "flat"],
+      "description": "The layout to switch to: nested gives each project a folder, flat puts the project in the filename."
+    },
+    "yes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Apply the plan. Without it, the plan is printed and nothing changes."
+    },
+    "config": {
+      "type": "string",
+      "default": "megamono.json",
+      "description": "Workspace-relative Megamono configuration path."
+    }
+  },
+  "required": ["to"],
+  "additionalProperties": false
+}

@@ -15,6 +15,8 @@ import matter = require('gray-matter');
 import { inferAppTypeTags, workspaceFiles } from './app-type';
 import { readMegamonoConfig } from './config';
 import { repositoryDocumentSchema } from './docs';
+import { documentProject } from './docs-layout';
+import { rewriteDocumentLinks } from './docs-links';
 import {
   ImportDecisionError,
   ImportPreflightError,
@@ -607,6 +609,32 @@ function serializeImportedDocument(
   return `---\n${frontMatter}\n---\n\n${content.trim()}\n`;
 }
 
+/** Keeps an imported document's relative links pointing at the same files. */
+export async function rebaseImportedLinks(
+  body: string,
+  route: RepositoryImportAnalysis['repositoryRoutes'][number],
+  analysis: RepositoryImportAnalysis,
+): Promise<string> {
+  const destinations = new Map(
+    analysis.repositoryRoutes.map(({ source, destination }) => [
+      posix.join(analysis.destination, source),
+      destination,
+    ]),
+  );
+  try {
+    const { content } = await rewriteDocumentLinks({
+      source: body,
+      from: posix.join(analysis.destination, route.source),
+      to: route.destination,
+      relocate: (path) => destinations.get(path) ?? path,
+    });
+    return content;
+  } catch {
+    // The rewriter checks its own result. When it can't, keep the text as it is.
+    return body;
+  }
+}
+
 async function migrateRepositoryRoutes(
   workspaceRoot: string,
   analysis: RepositoryImportAnalysis,
@@ -640,7 +668,13 @@ async function migrateRepositoryRoutes(
       body = parsed.content;
       data = {
         ...result.data,
-        projects: [analysis.name],
+        // The project in a spec's or plan's ID stays in its projects list.
+        projects: [
+          ...new Set([
+            analysis.name,
+            ...[documentProject(result.data) ?? []].flat(),
+          ]),
+        ],
       };
     } else {
       try {
@@ -662,6 +696,7 @@ async function migrateRepositoryRoutes(
         external_references: [],
       };
     }
+    body = await rebaseImportedLinks(body, route, analysis);
     await writeFile(destination, serializeImportedDocument(data, body), 'utf8');
     await rm(source);
   }
