@@ -762,6 +762,28 @@ describe('@megamono/cli', () => {
     expect(harness.invocations).toHaveLength(1);
   });
 
+  it('says what to run when npm is another major than the repository uses', async () => {
+    const root = await workspace('npm');
+    const manifestPath = join(root, 'package.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    await json(manifestPath, { ...manifest, packageManager: 'npm@11.21.1' });
+    const harness = io(root);
+    const result = await runMegamonoCli(
+      ['generate', 'docs-spec', '--title=Example'],
+      {
+        ...harness.value,
+        activeToolchainState: async () => ({
+          node: 'v26.15.1',
+          npm: '10.9.9',
+        }),
+      },
+    );
+    expect(result.exitCode).toBe(3);
+    expect(harness.stderr.join('\n')).toContain(
+      'Active npm 10.9.9 does not match the workspace-declared npm@11.21.1 major. Run: npm install --global npm@11.21.1',
+    );
+  });
+
   it('runs on a newer Node and package manager, with a line for each', async () => {
     const root = await workspace('pnpm');
     const harness = io(root);

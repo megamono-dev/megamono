@@ -18,6 +18,7 @@ import {
 } from './package-manager';
 import {
   cappedRangeFix,
+  packageManagerActivation,
   packageManagerMatches,
   runtimePolicyIssue,
   type RuntimeFinding,
@@ -421,6 +422,10 @@ export function assessWorkspaceInitHostReadiness(
       if (declaration && ['pnpm', 'yarn'].includes(selectedPackageManager)) {
         activation.push(
           `If Corepack is unavailable (including stock Node 26), install it with \`npm install --global corepack\`. Run \`corepack enable\`, then \`corepack prepare ${declaration} --activate\`.`,
+        );
+      } else if (declaredVersion) {
+        activation.push(
+          `Run \`${packageManagerActivation(selectedPackageManager, declaredVersion)}\`.`,
         );
       } else {
         activation.push(

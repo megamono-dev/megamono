@@ -292,6 +292,9 @@ describe('workspace init preflight', () => {
       expect(() => assertWorkspaceInitPreflight(tree, host)).toThrow(
         'npm@11.5.2',
       );
+      expect(assessWorkspaceInitHostReadiness(tree, host).activation).toEqual([
+        'Run `npm install --global npm@11.5.2`.',
+      ]);
       expect(() =>
         assertWorkspaceInitPreflight(tree, host, { bootstrap: true }),
       ).not.toThrow();

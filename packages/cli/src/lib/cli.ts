@@ -24,6 +24,7 @@ import { promisify } from 'node:util';
 import { subset, validRange } from 'semver';
 import {
   minimumNodeIssue,
+  packageManagerActivation,
   packageManagerMatches,
   runtimePolicyIssue,
 } from './runtime-policy.js';
@@ -681,10 +682,10 @@ async function assertActiveToolchainPreflight(
     declaredValue &&
     !packageManagerMatches(active, declaredValue)
   ) {
-    const activation =
-      workspace.packageManager === 'pnpm'
-        ? ` If Corepack is unavailable (including stock Node 26), install it with npm install --global corepack. Run: corepack enable && corepack prepare ${declared} --activate.`
-        : '';
+    const corepack = ['pnpm', 'yarn'].includes(workspace.packageManager)
+      ? ' If Corepack is unavailable (including stock Node 26), install it with npm install --global corepack.'
+      : '';
+    const activation = `${corepack} Run: ${packageManagerActivation(workspace.packageManager, declaredValue)}`;
     throw new CliError(
       `Active ${workspace.packageManager} ${active} does not match the workspace-declared ${declared} major.${activation}`,
       3,
