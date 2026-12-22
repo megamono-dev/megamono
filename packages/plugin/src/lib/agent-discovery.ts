@@ -38,8 +38,9 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     skillDirectories: [
       atAnyDepth('.agents/skills'),
       atAnyDepth('.cursor/skills'),
-      atRoot('.grok/skills'),
       atRoot('.claude/skills'),
+      atRoot('.codex/skills'),
+      atRoot('.grok/skills'),
     ],
   },
   {

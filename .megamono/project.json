@@ -19,6 +19,7 @@
         "{workspaceRoot}/**/.claude/skills/**/*",
         "{workspaceRoot}/**/.cursor/skills/**/*",
         "{workspaceRoot}/**/.opencode/skills/**/*",
+        "{workspaceRoot}/.codex/skills/**/*",
         "{workspaceRoot}/.gemini/settings.json",
         "{workspaceRoot}/.gemini/skills/**/*",
         "{workspaceRoot}/.github/skills/**/*",

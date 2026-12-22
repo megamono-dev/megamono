@@ -104,8 +104,6 @@ const DOCUMENTED: readonly {
     readonly checked: string;
     readonly documentation: string;
   }[];
-  /** In the tool's documentation, but not in the spec's table yet. */
-  readonly missingFromSpec?: readonly string[];
 }[] = [
   {
     tool: 'Codex',
@@ -145,7 +143,6 @@ const DOCUMENTED: readonly {
           '`./.grok/skills/` Local (CWD). `./.claude/skills/` Local / Repo. `./.cursor/skills/` Local / Repo: Project Cursor skills (when cursor compat skills are enabled). Grok also scans `.agents/skills/` at each tier and walks every directory between your working directory and the repo root.',
       },
     ],
-    missingFromSpec: ['.codex/skills'],
   },
   {
     tool: 'OpenCode',
@@ -217,7 +214,7 @@ describe('agent tool discovery table', () => {
     expect(DOCUMENTED.map(({ tool }) => tool)).toEqual(tools);
   });
 
-  describe.each(DOCUMENTED)('$tool', ({ tool, sources, missingFromSpec }) => {
+  describe.each(DOCUMENTED)('$tool', ({ tool, sources }) => {
     const directories = () =>
       AGENT_TOOLS.find(({ name }) => name === tool)?.skillDirectories ?? [];
 
@@ -230,7 +227,7 @@ describe('agent tool discovery table', () => {
         directoriesIn(
           sources.map(({ documentation }) => documentation).join(' '),
         ),
-      ).toEqual([...inCode, ...(missingFromSpec ?? [])].sort());
+      ).toEqual(inCode);
     });
 
     it('finds a clash in each of its directories', () => {
