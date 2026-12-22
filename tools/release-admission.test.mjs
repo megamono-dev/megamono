@@ -180,6 +180,27 @@ test('the blocking workflow covers the published Node 26 compatibility anchors',
   );
 });
 
+test('every workflow that runs megamono:check asks for the newest Node patch', () => {
+  // In CI the check rejects a vulnerable Node, and a runner can cache one.
+  const jobs = {
+    'ci.yml': ['plan', 'linux'],
+    'release.yml': ['release'],
+    'release-qualification.yml': ['qualify'],
+    'nx-compatibility.yml': ['stable', 'portfolio', 'node26', 'future'],
+  };
+  for (const [file, names] of Object.entries(jobs)) {
+    const workflow = parse(
+      readFileSync(new URL(`.github/workflows/${file}`, root), 'utf8'),
+    );
+    for (const name of names) {
+      const setup = workflow.jobs[name].steps.findLast((step) =>
+        step.uses?.startsWith('actions/setup-node@'),
+      );
+      assert.equal(setup.with['check-latest'], true, `${file} ${name}`);
+    }
+  }
+});
+
 test('the newest Node lane reports and never blocks', () => {
   const { newest } = parse(
     readFileSync(

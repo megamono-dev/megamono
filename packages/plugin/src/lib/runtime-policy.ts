@@ -19,6 +19,13 @@ export interface RuntimeDenyRule {
   readonly severity?: 'error' | 'warning';
 }
 
+export interface NodeLine {
+  readonly eol: string;
+  readonly minimumSecure: string;
+  /** The LTS codename, in lower case. Missing until the line is LTS. */
+  readonly codename?: string;
+}
+
 export interface NodeRuntimePolicy {
   /** The day the values were read. Every finding states it. */
   readonly dataAsOf: string;
@@ -28,9 +35,7 @@ export interface NodeRuntimePolicy {
   readonly testedThrough: number;
   /** The version new workspaces pin. */
   readonly recommended: string;
-  readonly lines: Readonly<
-    Record<string, { readonly eol: string; readonly minimumSecure: string }>
-  >;
+  readonly lines: Readonly<Record<string, NodeLine>>;
   readonly deny: readonly RuntimeDenyRule[];
 }
 
@@ -85,6 +90,7 @@ export type RuntimeFindingCode =
   | 'node-newer-than-tested'
   | 'node-pin-insecure'
   | 'node-pin-missing'
+  | 'node-pin-unknown'
   | 'node-range-outdated'
   | 'package-manager-unknown'
   | 'package-manager-denied'
@@ -125,16 +131,54 @@ function denied(
   );
 }
 
+/** Stands for the newest release, which can't be looked up offline. */
+const NEWEST = '999999';
+
+/** The major an LTS alias follows: `lts/iron`, `lts/*`, `lts/-1` or `lts`. */
+function ltsMajor(
+  alias: string,
+  policy: NodeRuntimePolicy,
+): string | undefined {
+  const name = /^lts(?:[/-](.+))?$/i.exec(alias);
+  if (!name) return undefined;
+  const lines = Object.entries(policy.lines)
+    .filter(([, line]) => line.codename)
+    .sort(([left], [right]) => Number(right) - Number(left));
+  const wanted = name[1]?.toLowerCase() ?? '*';
+  const back = wanted === '*' ? 0 : /^-(\d+)$/.exec(wanted)?.[1];
+  return back === undefined
+    ? lines.find(([, line]) => line.codename === wanted)?.[0]
+    : lines[Number(back)]?.[0];
+}
+
 /**
- * A pin such as `24` or `24.22` follows the newest matching release, so the
- * missing parts count as the newest possible. Aliases such as `lts/*` can't be
- * resolved offline and return undefined.
+ * The newest version a pin can mean. `24` and `24.22` follow the newest
+ * matching release, so their missing parts count as the newest possible, and
+ * so do aliases and ranges. Returns undefined for a value it can't read.
  */
-function pinnedVersion(value: string): string | undefined {
-  const match = /^[=v]*(\d+)(?:\.(\d+|x))?(?:\.(\d+|x))?$/i.exec(value.trim());
-  if (!match) return parse(value.trim())?.version;
+function pinnedVersion(
+  pin: string,
+  policy: NodeRuntimePolicy,
+): string | undefined {
+  const value = pin.trim();
+  if (/^(?:node|latest|current|stable)$/i.test(value)) return `${NEWEST}.0.0`;
+  const lts = ltsMajor(value, policy);
+  if (lts) return `${lts}.${NEWEST}.${NEWEST}`;
+  const match = /^[=v]*(\d+)(?:\.(\d+|x))?(?:\.(\d+|x))?$/i.exec(value);
+  if (!match) {
+    const exact = parse(value)?.version;
+    const lowest = !exact && validRange(value) ? minVersion(value) : null;
+    if (!lowest) return exact;
+    return [
+      ...[NEWEST, ...Object.keys(policy.lines).reverse()].map(
+        (line) => `${line}.${NEWEST}.${NEWEST}`,
+      ),
+      `${lowest.major}.${lowest.minor}.${NEWEST}`,
+      lowest.version,
+    ].find((version) => satisfies(version, value));
+  }
   const part = (text: string | undefined) =>
-    text === undefined || /x/i.test(text) ? '999999' : text;
+    text === undefined || /x/i.test(text) ? NEWEST : text;
   return `${Number(match[1])}.${part(match[2])}.${part(match[3])}`;
 }
 
@@ -266,8 +310,18 @@ export function runtimePolicyIssue(
   if (state.declarations) {
     const { pins, range } = state.declarations;
     for (const pin of pins) {
-      const version = pinnedVersion(pin.value);
-      const problem = version && nodeProblem(version, node, today);
+      const version = pinnedVersion(pin.value, node);
+      if (!version) {
+        findings.push({
+          code: 'node-pin-unknown',
+          severity: 'warning',
+          path: pin.path,
+          message: `${pin.path} pins Node to "${pin.value}", which Megamono can't read, so it can't tell whether it's safe. Use a version such as ${node.recommended}. ${dataNote}`,
+          safeVersion: node.recommended,
+        });
+        continue;
+      }
+      const problem = nodeProblem(version, node, today);
       if (!problem) continue;
       findings.push({
         code: 'node-pin-insecure',
@@ -357,7 +411,7 @@ export function nodePinFix(
   policy: RuntimePolicy,
   today = currentDay(),
 ): NodePinFix | undefined {
-  const version = pinnedVersion(value);
+  const version = pinnedVersion(value, policy.node);
   const problem = version && nodeProblem(version, policy.node, today);
   if (!problem) return undefined;
   return {
@@ -415,6 +469,18 @@ export function packageManagerMatches(
   const running = parse(active);
   const wanted = validRange(declared) ? minVersion(declared) : null;
   return !running || !wanted || running.major === wanted.major;
+}
+
+/** The command that switches to the package manager a repository declares. */
+export function packageManagerActivation(
+  name: string,
+  declared: string,
+): string {
+  const wanted = `${name}@${declared.split('+', 1)[0]}`;
+  const argument = /^[\w@.-]+$/.test(wanted) ? wanted : `"${wanted}"`;
+  return name === 'npm' || name === 'bun'
+    ? `npm install --global ${argument}`
+    : `corepack enable && corepack prepare ${argument} --activate`;
 }
 
 /** Reads the Node versions a repository declares. `read` returns undefined for a missing file. */

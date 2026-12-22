@@ -8,15 +8,35 @@
       "testedThrough": 26,
       "recommended": "26.15.1",
       "lines": {
-        "18": { "eol": "2025-04-30", "minimumSecure": "18.20.6" },
+        "18": {
+          "eol": "2025-04-30",
+          "minimumSecure": "18.20.6",
+          "codename": "hydrogen"
+        },
         "19": { "eol": "2023-06-01", "minimumSecure": "19.6.1" },
-        "20": { "eol": "2026-04-30", "minimumSecure": "20.20.2" },
+        "20": {
+          "eol": "2026-04-30",
+          "minimumSecure": "20.20.2",
+          "codename": "iron"
+        },
         "21": { "eol": "2024-06-01", "minimumSecure": "21.7.3" },
-        "22": { "eol": "2027-04-30", "minimumSecure": "22.24.0" },
+        "22": {
+          "eol": "2027-04-30",
+          "minimumSecure": "22.24.0",
+          "codename": "jod"
+        },
         "23": { "eol": "2025-06-01", "minimumSecure": "23.11.1" },
-        "24": { "eol": "2028-04-30", "minimumSecure": "24.24.0" },
+        "24": {
+          "eol": "2028-04-30",
+          "minimumSecure": "24.24.0",
+          "codename": "krypton"
+        },
         "25": { "eol": "2026-06-01", "minimumSecure": "25.8.2" },
-        "26": { "eol": "2029-04-30", "minimumSecure": "26.15.1" }
+        "26": {
+          "eol": "2029-04-30",
+          "minimumSecure": "26.15.1",
+          "codename": "lithium"
+        }
       },
       "deny": [
         {

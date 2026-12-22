@@ -6,6 +6,7 @@ import {
   minimumNodeRange,
   nodePinFix,
   nodePinRefusal,
+  packageManagerActivation,
   packageManagerMatches,
   readNodeDeclarations,
   runtimePolicyIssue,
@@ -23,9 +24,17 @@ const policy: RuntimePolicy = {
     testedThrough: 26,
     recommended: '26.14.0',
     lines: {
-      '20': { eol: '2026-04-30', minimumSecure: '20.20.2' },
-      '22': { eol: '2027-04-30', minimumSecure: '22.23.4' },
-      '24': { eol: '2028-04-30', minimumSecure: '24.22.1' },
+      '20': {
+        eol: '2026-04-30',
+        minimumSecure: '20.20.2',
+        codename: 'iron',
+      },
+      '22': { eol: '2027-04-30', minimumSecure: '22.23.4', codename: 'jod' },
+      '24': {
+        eol: '2028-04-30',
+        minimumSecure: '24.22.1',
+        codename: 'krypton',
+      },
       '25': { eol: '2026-06-01', minimumSecure: '25.8.2' },
       '26': { eol: '2029-04-30', minimumSecure: '26.12.1' },
     },
@@ -182,10 +191,26 @@ describe('declared Node', () => {
     ['24.21', true],
     ['18.17.0', true],
     ['24.23.0', true],
-    // A major follows its newest patch, and an alias can't be read offline.
+    ['lts/iron', true],
+    ['LTS/Iron', true],
+    ['lts-iron', true],
+    ['lts/-2', true],
+    ['^20.10.0', true],
+    ['>=18 <21', true],
+    ['^16.0.0', true],
+    ['~24.21.0', true],
+    // A major, a range and an alias follow their newest release.
     ['24', false],
     ['24.x', false],
+    ['>=22', false],
+    ['^24.0.0', false],
+    ['~24.22.0', false],
     ['lts/*', false],
+    ['lts', false],
+    ['lts/-1', false],
+    ['lts/krypton', false],
+    ['node', false],
+    ['latest', false],
     ['24.22.1', false],
     ['27.0.0', false],
   ])('judges the pin %s', (value, insecure) => {
@@ -194,6 +219,24 @@ describe('declared Node', () => {
       insecure ? ['error node-pin-insecure'] : [],
     );
   });
+
+  it.each(['lts/gallium', 'lts/-9', 'system', '24.oops', 'file:./node'])(
+    "says so when it can't read the pin %s",
+    (value) => {
+      const declarations = { pins: [{ path: '.nvmrc', value }] };
+      expect(check({ declarations })).toEqual([
+        expect.objectContaining({
+          code: 'node-pin-unknown',
+          severity: 'warning',
+          path: '.nvmrc',
+          message: `.nvmrc pins Node to "${value}", which Megamono can't read, so it can't tell whether it's safe. Use a version such as 26.14.0. Runtime data from 2026-12-04.`,
+        }),
+      ]);
+      expect(summary({ declarations, ci: true })).toEqual([
+        'warning node-pin-unknown',
+      ]);
+    },
+  );
 
   it('names the file and the replacement', () => {
     expect(
@@ -305,7 +348,24 @@ describe('writing and fixing versions', () => {
       to: '26.14.0',
       sameLine: false,
     });
+    expect(nodePinFix('lts/iron', policy, today)).toEqual({
+      from: 'lts/iron',
+      to: '26.14.0',
+      sameLine: false,
+    });
     expect(nodePinFix('24.22.1', policy, today)).toBeUndefined();
+  });
+
+  it.each([
+    ['npm', '11.21.1', 'npm install --global npm@11.21.1'],
+    ['npm', '>=11', 'npm install --global "npm@>=11"'],
+    [
+      'pnpm',
+      '11.28.9+sha512.abc',
+      'corepack enable && corepack prepare pnpm@11.28.9 --activate',
+    ],
+  ])('says how to switch to %s %s', (name, declared, command) => {
+    expect(packageManagerActivation(name, declared)).toBe(command);
   });
 
   it.each([
@@ -365,6 +425,30 @@ describe('the data this version ships', () => {
       expect(major(minimumSecure)).toBe(Number(line));
     }
     expect(node.lines[node.testedThrough]).toBeDefined();
+  });
+
+  it('names every LTS line, so lts/iron can be judged', () => {
+    const codenames = Object.values(node.lines).flatMap(
+      ({ codename }) => codename ?? [],
+    );
+    expect(codenames).toEqual([
+      'hydrogen',
+      'iron',
+      'jod',
+      'krypton',
+      'lithium',
+    ]);
+    const pin = (value: string) =>
+      runtimePolicyIssue(
+        {
+          today: day,
+          ci: true,
+          declarations: { pins: [{ path: '.nvmrc', value }] },
+        },
+        RUNTIME_POLICY,
+      ).map(({ code }) => code);
+    expect(pin('lts/iron')).toEqual(['node-pin-insecure']);
+    expect(pin('lts/*')).toEqual([]);
   });
 
   it('treats 26.15.1 as a security release', () => {

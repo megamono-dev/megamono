@@ -1,4 +1,4 @@
-import { minVersion } from 'semver';
+import { minVersion, valid } from 'semver';
 import { designHandoffFiles } from '../../lib/docs-design';
 import {
   appendEslintFlatConfig,
@@ -1052,6 +1052,11 @@ function renderPackageManagerSetup(
   const nodeVersion = /^\d+\.\d+\.\d+$/.test(toolchain.node)
     ? toolchain.node
     : `'${toolchain.node.replaceAll("'", "''")}'`;
+  // setup-node takes the runner's cached Node when it matches, and that one can
+  // be older than the security fix megamono:check asks for in CI.
+  const checkLatest = valid(toolchain.node)
+    ? ''
+    : '\n          check-latest: true';
   const yarnSetup =
     packageManager === 'yarn'
       ? '\n      - run: corepack --version || npm install --global corepack\n      - run: corepack enable'
@@ -1066,7 +1071,7 @@ function renderPackageManagerSetup(
         : `\n          cache: ${packageManager}`;
   return `${pnpmSetup}${bunSetup}      - uses: actions/setup-node@v5
         with:
-          node-version: ${nodeVersion}${cache}${yarnSetup}`;
+          node-version: ${nodeVersion}${checkLatest}${cache}${yarnSetup}`;
 }
 
 function renderCiWorkflow(
