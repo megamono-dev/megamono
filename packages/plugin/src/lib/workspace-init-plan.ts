@@ -1942,7 +1942,14 @@ export function createWorkspaceInitPlan(
         `${healthTarget} is occupied without Megamono ownership metadata.`,
       );
     }
-    if (!modules.includes('docs')) {
+    const adopted = (
+      readJsonObject(tree, 'megamono.json').adoption as
+        { modules?: unknown } | undefined
+    )?.modules;
+    if (
+      !modules.includes('docs') &&
+      !(Array.isArray(adopted) && adopted.includes('docs'))
+    ) {
       for (const capability of ['spec-drift', 'stale-plans']) {
         reductions.push({
           module: 'health',
@@ -2311,7 +2318,12 @@ ${plan.suggestedCommitBatches
 `;
 }
 
-export function renderWorkspaceInitCompletion(plan: WorkspaceInitPlan): string {
+export function renderWorkspaceInitCompletion(
+  plan: WorkspaceInitPlan,
+  healthTarget = plan.modules.includes('docs')
+    ? 'megamono-docs:health'
+    : 'megamono:health',
+): string {
   const skippedModules = WORKSPACE_INIT_MODULES.filter(
     (module) => !plan.modules.includes(module),
   );
@@ -2333,13 +2345,7 @@ export function renderWorkspaceInitCompletion(plan: WorkspaceInitPlan): string {
     ...(plan.modules.includes('docs')
       ? [`${nx} run megamono-docs:validate`]
       : []),
-    ...(plan.modules.includes('health')
-      ? [
-          plan.modules.includes('docs')
-            ? `${nx} run megamono-docs:health`
-            : `${nx} run megamono:health`,
-        ]
-      : []),
+    ...(plan.modules.includes('health') ? [`${nx} run ${healthTarget}`] : []),
   ];
   const lines = (values: readonly string[]) =>
     values.length > 0

@@ -2220,6 +2220,114 @@ export default [
     expect(source.match(/# megamono ignore entries start/g)).toHaveLength(1);
   });
 
+  describe('adding one module to an adopted workspace', () => {
+    const everyModule =
+      'docs,agents,ci,release,lint,skills,health,inference' as const;
+    const managedFiles = [
+      '.gitignore',
+      '.prettierignore',
+      '.github/workflows/megamono-ci.yml',
+      '.github/workflows/megamono-health.yml',
+      '.megamono/project.json',
+      'docs/project.json',
+      'megamono.json',
+      'nx.json',
+    ];
+    const snapshot = () =>
+      Object.fromEntries(
+        managedFiles.map((path) => [path, tree.read(path, 'utf8')]),
+      );
+
+    beforeEach(async () => {
+      addProjectConfiguration(tree, 'kit', {
+        root: 'packages/kit',
+        projectType: 'library',
+        tags: ['platform:node', 'scope:acme', 'type:util'],
+      });
+      tree.write(
+        'packages/kit/package.json',
+        JSON.stringify({ name: '@acme/kit', version: '0.0.1' }),
+      );
+      tree.write('crates/tool/Cargo.toml', '[package]\nname = "tool"\n');
+      tree.write('apps/mac/Package.swift', '// swift-tools-version: 6.2\n');
+      await workspaceInitGenerator(tree, {
+        only: everyModule,
+        defaultScope: 'acme',
+        yes: true,
+      });
+    });
+
+    it.each(everyModule.split(','))(
+      'keeps what the other modules wrote when adding %s',
+      async (module) => {
+        const before = snapshot();
+        for (const entry of [
+          '.content-collections/',
+          '.megamono/health.json',
+          '.yalc/',
+          'yalc.lock',
+        ])
+          expect(before['.gitignore']).toContain(`${entry}\n`);
+        expect(before['.github/workflows/megamono-ci.yml']).toContain(
+          'dtolnay/rust-toolchain@stable',
+        );
+        expect(before['.github/workflows/megamono-ci.yml']).toContain(
+          'runs-on: macos-latest',
+        );
+
+        for (let run = 0; run < 2; run += 1) {
+          await workspaceInitGenerator(tree, {
+            only: module,
+            defaultScope: 'acme',
+            yes: true,
+          });
+          expect(snapshot()).toEqual(before);
+        }
+      },
+    );
+
+    it('restores entries an earlier run dropped from an unmodified section', async () => {
+      const complete = tree.read('.gitignore', 'utf8') ?? '';
+      const dropped = complete
+        .replace('.content-collections/\n', '')
+        .replace('.megamono/health.json\n', '');
+      tree.write('.gitignore', dropped);
+      const start = '# megamono ignore entries start';
+      const section = dropped.slice(
+        dropped.indexOf(start) + start.length,
+        dropped.indexOf('# megamono ignore entries end'),
+      );
+      const registry = readJson(tree, '.megamono/artifacts.json');
+      registry.artifacts.find(
+        ({ id }: { id: string }) => id === 'core.gitignore',
+      ).installedHash = hashArtifactBytes(section);
+      tree.write('.megamono/artifacts.json', JSON.stringify(registry));
+
+      await workspaceInitGenerator(tree, { only: 'inference', yes: true });
+
+      expect(tree.read('.gitignore', 'utf8')).toBe(complete);
+    });
+
+    it('leaves an ignore section the repository edited alone', async () => {
+      const edited = (tree.read('.gitignore', 'utf8') ?? '')
+        .replace('.megamono/health.json\n', '')
+        .replace('.nx/apple/\n', '.nx/apple/\nlocal-cache/\n');
+      tree.write('.gitignore', edited);
+
+      await workspaceInitGenerator(tree, { only: 'inference', yes: true });
+
+      expect(tree.read('.gitignore', 'utf8')).toBe(edited);
+    });
+
+    it('drops a recorded inferred platform once its manifests are gone', async () => {
+      tree.delete('apps/mac/Package.swift');
+      await workspaceInitGenerator(tree, { only: 'ci', yes: true });
+      const { platforms } = readJson(tree, 'megamono.json');
+      expect(platforms).toContain('rust');
+      expect(platforms).not.toContain('apple');
+    });
+  });
+
   it('formats Git-free bootstrap sources without modifying Yalc bytes or lockfiles', async () => {
     tree.write('.prettierignore', 'repository-cache/\n');
     await workspaceInitGenerator(tree, { only: 'ci', yes: true });
@@ -2351,6 +2459,90 @@ export default [
       'worker',
     ]);
     expect(JSON.stringify(readJson(tree, 'nx.json'))).not.toContain('go.mod');
+  });
+
+  it('gives every inference plugin it registers the default scope', async () => {
+    tree.write('apps/apple/Package.swift', '// swift-tools-version: 6.2\n');
+    tree.write('crates/tool/Cargo.toml', '[package]\nname = "tool"\n');
+    tree.write('apps/worker/wrangler.jsonc', '{"name":"worker"}\n');
+    tree.write('apps/clipper/wxt.config.ts', 'export default {};\n');
+    tree.write('render.yaml', 'services: []\n');
+
+    await workspaceInitGenerator(tree, {
+      only: 'inference',
+      defaultScope: 'acme',
+      yes: true,
+    });
+
+    const { plugins } = readJson(tree, 'nx.json');
+    expect(plugins).toHaveLength(5);
+    expect(plugins).toEqual(
+      expect.arrayContaining(
+        ['apple', 'cargo', 'cloudflare', 'extension', 'render'].map((name) => ({
+          plugin: `@megamono/nx-${name}`,
+          options: { scope: 'acme' },
+        })),
+      ),
+    );
+
+    await workspaceInitGenerator(tree, {
+      only: 'inference',
+      defaultScope: 'acme',
+      yes: true,
+    });
+    expect(readJson(tree, 'nx.json').plugins).toEqual(plugins);
+  });
+
+  it('keeps the options of a plugin that is already registered', async () => {
+    addProjectConfiguration(tree, 'api', {
+      root: 'apps/api',
+      projectType: 'application',
+      targets: { build: { executor: 'nx:noop' } },
+    });
+    tree.write('crates/tool/Cargo.toml', '[package]\nname = "tool"\n');
+    tree.write(
+      'render.yaml',
+      'services:\n  - type: web\n    name: acme-api\n    buildCommand: nx build api\n',
+    );
+    const nx = readJson(tree, 'nx.json');
+    const cargo = {
+      plugin: '@megamono/nx-cargo',
+      options: { scope: 'tools' },
+    };
+    tree.write(
+      'nx.json',
+      JSON.stringify({
+        ...nx,
+        plugins: [
+          cargo,
+          {
+            plugin: '@megamono/nx-render',
+            exclude: ['examples/**'],
+            options: { scope: 'web', buildTargetName: false },
+          },
+        ],
+      }),
+    );
+
+    await workspaceInitGenerator(tree, {
+      only: 'inference',
+      defaultScope: 'acme',
+      yes: true,
+      renderServiceProjects: '{"acme-api":{"project":"api","root":"apps/api"}}',
+    });
+
+    expect(readJson(tree, 'nx.json').plugins).toEqual([
+      cargo,
+      {
+        plugin: '@megamono/nx-render',
+        exclude: ['examples/**'],
+        options: {
+          scope: 'web',
+          buildTargetName: false,
+          serviceProjects: { 'acme-api': { project: 'api', root: 'apps/api' } },
+        },
+      },
+    ]);
   });
 
   it('registers a reviewed root-level Render service mapping', async () => {
