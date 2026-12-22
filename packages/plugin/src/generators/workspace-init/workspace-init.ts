@@ -97,7 +97,7 @@ import {
   applyAgentsSections,
   renderAgentsSections,
 } from '../../lib/agents/sections';
-import { refreshAgentsSections } from '../../lib/agents/refresh';
+import { refreshAgentsSectionsAfterSetup } from '../../lib/agents/refresh';
 import { AGENTS_PATH } from '../../lib/agents/types';
 import { projectsForAgents, workspaceFilesInTree } from '../../lib/agents/tree';
 
@@ -3188,7 +3188,7 @@ export async function workspaceInitGenerator(
       ? [linkSkillsCallback(tree.root, pluginVersion, planConfirmed)]
       : []),
     ...(agents && agents.written.size > 0
-      ? [async () => void (await refreshAgentsSections(tree.root))]
+      ? [() => refreshAgentsSectionsAfterSetup(tree.root)]
       : []),
   );
 }

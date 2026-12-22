@@ -20,6 +20,8 @@ import { workspaceEjectGenerator } from '../workspace-eject/workspace-eject';
 import { workspaceInitGenerator } from './workspace-init';
 
 const EVERY_MODULE = 'docs,agents,ci,release,lint,skills,health,inference';
+// Outside src, because the build copies Markdown from there into the package.
+const SNAPSHOTS = '../../../tests/agents-sections';
 const OLD_AFFECTED_CI =
   '\n## Affected CI\n\nCI checks out full history and runs `nrwl/nx-set-shas@v5` before `nx affected`. Preserve that base/head convention when changing workflows so pull requests, merge queues, and default-branch runs compute the correct project set.\n';
 
@@ -164,7 +166,7 @@ describe('the AGENTS.md sections workspace-init writes', () => {
       const tree = await initAcme(packageManager);
       const first = agents(tree);
       await expect(first).toMatchFileSnapshot(
-        `__snapshots__/AGENTS.${packageManager}.md`,
+        `${SNAPSHOTS}/AGENTS.${packageManager}.md`,
       );
       assertCommandsExist(tree);
       const { agentNx } = packageManagerAdapter(packageManager);
@@ -183,11 +185,41 @@ describe('the AGENTS.md sections workspace-init writes', () => {
     expect(source).not.toMatch(/\d{4}-\d{2}-\d{2}|\/Users\/|\/home\/|"17"/);
   });
 
+  it.each([41, 200])(
+    'shows %i projects by scope, in under 8 KB',
+    async (count) => {
+      const tree = createTreeWithEmptyWorkspace();
+      const types = ['feature', 'ui', 'data', 'util'];
+      for (let index = 0; index < count; index += 1)
+        addProjectConfiguration(tree, `library-${index}`, {
+          root: `libs/library-${index}`,
+          projectType: 'library',
+          tags: [
+            `type:${types[index % types.length]}`,
+            `scope:product-${index % 9}`,
+          ],
+          targets: { lint: { executor: 'nx:noop' } },
+        });
+      await init(tree, EVERY_MODULE);
+
+      const source = agents(tree);
+      const map = source.slice(
+        source.indexOf('<!-- megamono map start -->'),
+        source.indexOf('<!-- megamono map end -->') +
+          '<!-- megamono map end -->'.length,
+      );
+      expect(Buffer.byteLength(map)).toBeLessThan(8192);
+      expect(map).toContain('| Scope | Projects | By type |');
+      expect(map).toContain('--projects="tag:scope:<scope>"');
+      expect(map).not.toContain('library-');
+    },
+  );
+
   it('omits the docs and lint parts for an agents,skills-only adoption', async () => {
     const tree = acme();
     await init(tree, 'agents,skills');
     await expect(agents(tree)).toMatchFileSnapshot(
-      '__snapshots__/AGENTS.agents-skills.md',
+      `${SNAPSHOTS}/AGENTS.agents-skills.md`,
     );
     assertCommandsExist(tree);
     expect(agents(tree)).not.toMatch(
