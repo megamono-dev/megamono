@@ -11,7 +11,7 @@ export const RULES_BUDGET_BYTES = 2048;
 
 /**
  * One rule. To add one, append it to its part below and test it by ID in
- * `rules.spec.ts`. Name a command only once it works in a generated workspace.
+ * `render.spec.ts`. Name a command only once it works in a generated workspace.
  */
 export interface RuleLine {
   readonly id: string;

@@ -9,7 +9,6 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import compatibility from '../../../compatibility.json';
-import generators from '../../../generators.json';
 import { hashArtifactBytes } from '../../lib/managed-artifacts';
 import {
   PACKAGE_MANAGERS,
@@ -22,6 +21,9 @@ import { workspaceInitGenerator } from './workspace-init';
 const EVERY_MODULE = 'docs,agents,ci,release,lint,skills,health,inference';
 // Outside src, because the build copies Markdown from there into the package.
 const SNAPSHOTS = '../../../tests/agents-sections';
+const { generators } = JSON.parse(
+  readFileSync(join(__dirname, '../../../generators.json'), 'utf8'),
+) as { generators: Record<string, unknown> };
 const OLD_AFFECTED_CI =
   '\n## Affected CI\n\nCI checks out full history and runs `nrwl/nx-set-shas@v5` before `nx affected`. Preserve that base/head convention when changing workflows so pull requests, merge queues, and default-branch runs compute the correct project set.\n';
 
@@ -146,7 +148,7 @@ function assertCommandsExist(tree: Tree): void {
       for (const generator of name.includes('<kind>')
         ? kinds.map((kind) => name.replace('<kind>', kind))
         : [name]) {
-        expect(Object.keys(generators.generators)).toContain(generator);
+        expect(Object.keys(generators)).toContain(generator);
         const { properties } = JSON.parse(
           readFileSync(join(__dirname, '..', generator, 'schema.json'), 'utf8'),
         );
