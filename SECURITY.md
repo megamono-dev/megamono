@@ -2,12 +2,21 @@
 
 This policy covers the code in this repository and the Megamono packages
 published from it: `create-megamono` and everything under `@megamono/` on npm.
+Packages marked deprecated on npm aren't covered.
 
 ## Versions that get fixes
 
-Security fixes go into a new release. Only the newest release of each package
-gets them, so older versions stay as they are. If you can, check that the
-problem is still there in the newest release before you report it.
+Fixes go into a new version. Versions already on npm don't change.
+
+- **Stable releases:** the fix goes to npm's `latest` tag, the version you get
+  from a plain install.
+- **Early builds:** the fix goes into the next build under npm's `next` tag.
+
+Until a package has a stable release, only its early builds get fixes, even if a
+plain install gives you an older build.
+
+If you can, check that the problem is still there in the newest version under the
+tag you use before you report it.
 
 ## Report a vulnerability
 
@@ -29,11 +38,13 @@ Leave out real tokens, passwords and private code.
 
 ## What to expect
 
+This is what normally happens after you send a report:
+
 - Questions and updates stay in the private report.
-- If the problem is confirmed, the fix ships in a new release, and a public
-  security advisory says which versions are affected and what to update to.
+- If the problem is confirmed, the fix ships in a new version. A public security
+  advisory then says which versions are affected and what to update to.
 - The advisory can credit you. Say in the report if you'd rather it didn't.
-- If it isn't a vulnerability in Megamono, the report is closed with the reason.
+- If it isn't a vulnerability in Megamono, the report is closed with a reason.
 
 There's no guaranteed response time and no bug bounty.
 
