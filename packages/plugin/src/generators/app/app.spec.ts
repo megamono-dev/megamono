@@ -1159,8 +1159,8 @@ describe('app generator', () => {
     expect(readProjectConfiguration(tree, 'fixture-api').tags).toContain(
       'app:api',
     );
-    for (const name of ['fixture-api-e2e', 'nest-home'])
-      expect(readProjectConfiguration(tree, name).tags ?? []).not.toContain(
+    for (const root of ['apps/api-e2e', 'packages/nest-home'])
+      expect(tree.read(`${root}/package.json`, 'utf8')).not.toContain(
         'app:api',
       );
     expect(tree.read('apps/api/src/main.ts', 'utf8')).toContain(

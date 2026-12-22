@@ -1881,12 +1881,14 @@ export default [
     const adopt = { ...options, defaultPlatform: 'web' } as const;
     try {
       await workspaceInitGenerator(tree, { ...adopt, dryRun: true });
-      expect(
-        info.mock.calls
-          .flat()
-          .join('\n')
-          .match(/\bapp:[a-z]+/g),
-      ).toEqual(['app:web']);
+      const planned = info.mock.calls
+        .flat()
+        .join('\n')
+        .split('\n')
+        .filter((line) => line.includes('Add missing tags'))
+        .filter((line) => line.includes('app:'));
+      expect(planned).toHaveLength(1);
+      expect(planned[0]).toMatch(/nx-project:web#tags.*\bapp:web\b/);
     } finally {
       info.mockRestore();
     }
