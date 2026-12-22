@@ -81,6 +81,20 @@ describe('the NativePHP package rename', () => {
     expect(findRenamedNativePhpPackage(tree)?.nxPlugin).toBe(true);
   });
 
+  it.each([
+    ['peerDependencies', true],
+    ['dependencies', false],
+    ['devDependencies', false],
+    ['optionalDependencies', false],
+  ])('explains the removed peer dependency for %s: %s', (field, explained) => {
+    const note = `If consumers need the peer dependency, declare ${NEW} in peerDependencies with the range you support.`;
+    const finding = findRenamedNativePhpPackage(
+      fixture({ [field]: { [OLD]: '0.1.0-next.1' } }),
+    );
+    expect(finding).not.toBeNull();
+    expect(finding?.message.includes(note)).toBe(explained);
+  });
+
   it('does not repeat steps that are already done', () => {
     const tree = fixture({ devDependencies: { [OLD]: '*', [NEW]: '*' } }, [
       OLD,
