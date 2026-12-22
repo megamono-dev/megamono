@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  activeException,
   auditArgs,
   auditEnvironment,
   evaluateAudit,
@@ -9,9 +9,21 @@ import {
   validateExceptionScope,
 } from './security-audit.mjs';
 
-const exception = JSON.parse(
-  readFileSync(new URL('./security-audit-exception.json', import.meta.url)),
-);
+// The retired deepmerge exception still exercises the acceptance boundaries.
+const exception = {
+  advisory: 'GHSA-gcqx-w48m-w2h4',
+  package: 'deepmerge',
+  version: '4.3.1',
+  severity: 'low',
+  consumers: {
+    '@rollup/plugin-node-resolve': '15.3.1',
+    'fork-ts-checker-webpack-plugin': '9.1.0',
+    'jest-config': '30.5.2',
+  },
+  reviewedAt: '2026-11-13T00:00:00.000Z',
+  expiresAt: '2026-12-13T00:00:00.000Z',
+  decision: 'docs/audits/deepmerge-release-admission-20261113.md',
+};
 const reviewedNow = new Date('2026-11-13T18:00:00.000Z');
 const advisory = () => ({
   module_name: 'deepmerge',
@@ -262,11 +274,40 @@ test('the runner audits every dependency class, retains raw output and propagate
       log: (text) => output.push(text),
       error: (text) => output.push(text),
       now: reviewedNow,
+      exception,
     });
     assert.equal(output[0], report.stdout);
     assert.equal(result, expected);
     if (expected === 0) {
       assert(output.some((line) => /ACCEPTED UNTIL/.test(line)));
     }
+  }
+});
+
+test('no exception is active, so every low-or-higher advisory blocks admission', () => {
+  assert.equal(activeException, null);
+  assert.deepEqual(evaluateAudit(audit(), activeException), {
+    accepted: [],
+    blocking: [advisory()],
+  });
+  assert.throws(() =>
+    evaluateAudit({ ...audit(), status: 0 }, activeException),
+  );
+  for (const [report, expected] of [
+    [audit([]), 0],
+    [audit(), 1],
+  ]) {
+    const output = [];
+    const result = runSecurityAudit({
+      run: () => report,
+      log: (text) => output.push(text),
+      error: (text) => output.push(text),
+      now: reviewedNow,
+    });
+    assert.equal(result, expected);
+    assert.equal(
+      output.some((line) => /ACCEPTED UNTIL/.test(line)),
+      false,
+    );
   }
 });
