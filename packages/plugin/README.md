@@ -1100,6 +1100,8 @@ npm exec nx -- run megamono:check
 npm exec nx -- run megamono:check --ci
 npm exec nx -- run megamono:check --profile=migration
 npm exec nx -- run megamono:check --profile=release
+npm exec nx -- run megamono:agents
+npm exec nx -- run megamono:agents --check
 npm exec nx -- run megamono-docs:validate
 npm exec nx -- run megamono-docs:index
 npm exec nx -- run megamono-docs:index --check
@@ -1178,6 +1180,71 @@ Package-source profiles keep local evaluation separate from publication policy.
 `megamono.json`, and `release` rejects every local reference. CI and release
 also require the selected manager's lockfile. `--ci` remains an alias for the
 `ci` profile, and `CI=true` selects it when no profile is passed.
+
+### Keep AGENTS.md current
+
+With the `agents` module, Megamono writes two sections in `AGENTS.md`: the rules
+for working in the repository, and a map of its projects, generators and
+commands. Everything outside those sections is yours.
+
+Megamono's generators update the map in the same change, and `--dry-run` shows
+how. That includes the generators in the platform packages, such as
+`@megamono/nx-cloudflare`. A dry run can't show the packages and targets that
+Nx's own generators and plugins add, or the skills that Playstack installs. If
+the generator fails, the map stays as it was. If `AGENTS.md` is read-only, the
+generator finishes without the map and says so.
+
+After another tool or a hand edit changes the projects, update both sections:
+
+```sh
+npm exec nx -- run megamono:agents
+npm exec nx -- run megamono:agents --check
+```
+
+`--check` writes nothing, and fails if a section is out of date. So does
+`megamono:check`: it warns on your machine and fails with `--ci` or `CI=true`.
+
+| Finding                        | Meaning                                               |
+| ------------------------------ | ----------------------------------------------------- |
+| `agents-map-stale`             | The projects or settings changed after the map did    |
+| `agents-instructions-outdated` | The rules are from an older version or other settings |
+
+Health reports the same two in `spec-drift`, and `tidy` fixes them.
+
+- If someone edited a section, it stays as it is. The command says so, and
+  `--check` fails until you undo the edit or run
+  `workspace-eject --artifact=agents.map` to make the section yours. For the
+  rules, that's `--artifact=agents.instructions`.
+- An ejected section is never changed or reported.
+- Megamono doesn't write a deleted `AGENTS.md` again. Restore it from Git, or run
+  `workspace-init --only=agents --yes`.
+- Accepting a spec can change the Specs column. Index the docs first, then run
+  `megamono:agents`.
+
+`workspace-init` adds the `megamono:agents` target. In a workspace from before
+it, run `workspace-init --only=agents --yes`. If you've edited
+`.megamono/project.json`, Megamono leaves the file alone, so add the target
+yourself:
+
+```json
+{
+  "targets": {
+    "agents": {
+      "executor": "@megamono/plugin:agents-sync",
+      "cache": false,
+      "parallelism": false
+    }
+  }
+}
+```
+
+#### Add a generator that changes projects
+
+Wrap it in `updatesAgentsMap` from `packages/plugin/src/lib/agents/generator.ts`,
+and pass the projects in its plan to `planAgentsMap` before the dry run returns.
+A platform package uses its own `src/lib/agents-map.ts`, which does nothing in a
+workspace without `@megamono/plugin`. A test fails for a generator that isn't
+wrapped, unless `generator.spec.ts` lists it with a reason.
 
 ### Fix what check and health find
 
@@ -1258,7 +1325,8 @@ leaves the file alone, so add the target yourself:
 3. If neither check nor health reports the problem, add a `find` function that
    returns the findings.
 4. If the fix writes a file that's generated from something other fixes change,
-   add a `follow` function that writes it again.
+   add a `follow` function that writes it again. Return the findings that are
+   left when it can't write the file.
 5. Add one line to the list in `fixes/index.ts`.
 6. Add a `describe('<fix-id>')` block with a fixture to `tidy.spec.ts`. A test
    fails if a fix has none.

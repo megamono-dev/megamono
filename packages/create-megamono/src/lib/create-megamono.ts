@@ -961,6 +961,15 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
   }
 
   steps.push({ kind: 'configure', id: 'configure-workspace-identity' });
+  // The map in AGENTS.md was written before the database was there.
+  steps.push(
+    commandStep(
+      'update-agents-map',
+      options.packageManager,
+      nxArgs(options.packageManager, ['run', 'megamono:agents']),
+      'staging',
+    ),
+  );
 
   if (options.verify !== 'none') {
     steps.push(
@@ -1042,7 +1051,8 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
   }
   if (options.packageManager === 'pnpm')
     steps.push({ kind: 'configure', id: 'prune-build-approvals' });
-  if (!options.install) {
+  // Springbar's own step does this last, because the map needs Nx once more.
+  if (!options.install && options.serviceRunner !== 'springbar') {
     steps.push({ kind: 'configure', id: 'dehydrate-workspace' });
   }
   steps.push({ kind: 'commit', id: 'commit-workspace' });
@@ -1274,7 +1284,7 @@ function renderPlanStep(
     return `${index + 1}. [staging] remove bootstrap node_modules for an install-free destination`;
   }
   if (step.kind === 'springbar') {
-    return `${index + 1}. [destination] Springbar MCP inspect_candidates -> setup_workspace`;
+    return `${index + 1}. [destination] Springbar MCP inspect_candidates -> setup_workspace, then update AGENTS.md${plan.options.install ? '' : ' and remove bootstrap node_modules for an install-free destination'}`;
   }
   return `${index + 1}. [${step.cwd}] ${renderCommand(step)}`;
 }
@@ -1884,6 +1894,10 @@ export async function executePlan(
             `Springbar handoff was not applied: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
+        if (plan.springbarResult.configured)
+          await updateCommittedAgentsMap(plan, runner);
+        if (!plan.options.install)
+          await removeInstalledDependencies(plan.options.destination);
       } else {
         await runner({
           command: step.command,
@@ -1907,6 +1921,21 @@ export async function executePlan(
       1,
     );
   }
+}
+
+/**
+ * The map names springbar.toml, which only exists now. The workspace is done,
+ * so a failure here doesn't undo it: megamono:check says what to run.
+ */
+async function updateCommittedAgentsMap(
+  { options }: CreationPlan,
+  runner: CommandRunner,
+): Promise<void> {
+  await runner({
+    command: options.packageManager,
+    args: nxArgs(options.packageManager, ['run', 'megamono:agents']),
+    cwd: options.destination,
+  }).catch(() => undefined);
 }
 
 export async function readRecovery(path: string): Promise<string> {

@@ -1,3 +1,4 @@
+import { updatesAgentsMap } from '../../lib/agents/generator';
 import { resolvedProjects } from '../../lib/resolved-projects';
 import {
   formatFiles,
@@ -551,7 +552,7 @@ function existingRequirementReferences(
   );
 }
 
-export async function playstackIntegrateGenerator(
+async function integratePlaystack(
   tree: Tree,
   options: PlaystackIntegrateGeneratorSchema,
 ): Promise<GeneratorCallback> {
@@ -1360,5 +1361,7 @@ export async function playstackIntegrateGenerator(
   }
   return () => undefined;
 }
+
+export const playstackIntegrateGenerator = updatesAgentsMap(integratePlaystack);
 
 export default playstackIntegrateGenerator;

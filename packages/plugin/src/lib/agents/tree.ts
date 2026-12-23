@@ -26,7 +26,7 @@ export async function projectsForAgents(
     return await resolvedProjects(tree);
   } catch {
     logger.warn(
-      "Nx couldn't resolve the project graph, so the repository map in AGENTS.md may leave out projects and targets that plugins infer. Fix the graph, then run workspace-init --only=agents again.",
+      "Nx couldn't resolve the project graph, so the repository map in AGENTS.md may leave out projects and targets that plugins infer. Fix the graph, then run the megamono:agents target.",
     );
     return getProjects(tree);
   }

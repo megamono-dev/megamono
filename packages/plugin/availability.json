@@ -276,6 +276,12 @@
       "implementation": "./dist/executors/tidy/tidy",
       "schema": "./dist/executors/tidy/schema.json",
       "description": "Plan the fixes for what check and health find, and apply the safe ones"
+    },
+    "agents-sync": {
+      "status": "available",
+      "implementation": "./dist/executors/agents-sync/agents-sync",
+      "schema": "./dist/executors/agents-sync/schema.json",
+      "description": "Write Megamono's own sections of AGENTS.md again, or check that they're up to date"
     }
   }
 }

@@ -7,6 +7,7 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { stringify } from 'yaml';
+import { updatesAgentsMap } from '../../lib/agents-map';
 import { invokesNxBuild, prismaDeployment } from './prisma';
 
 export interface RenderAdoptGeneratorSchema {
@@ -116,7 +117,7 @@ function inventoryServices(value: Record<string, unknown>): ProposedService[] {
   });
 }
 
-export async function renderAdoptGenerator(
+async function adoptRender(
   tree: Tree,
   options: RenderAdoptGeneratorSchema,
 ): Promise<GeneratorCallback> {
@@ -270,5 +271,7 @@ export async function renderAdoptGenerator(
   await formatFiles(tree);
   return () => undefined;
 }
+
+export const renderAdoptGenerator = updatesAgentsMap(adoptRender);
 
 export default renderAdoptGenerator;

@@ -7,7 +7,8 @@ import { findDuplicateSkills } from './agent-discovery';
 import type { Diagnostic } from './diagnostics';
 import {
   ejectManagedArtifact,
-  hashArtifactFileSet,
+  hashManagedFileSet,
+  keepLineEndings,
   readArtifactRegistry,
   readArtifactRegistryFromDisk,
   upsertArtifactEntry,
@@ -180,7 +181,7 @@ function listDiskFiles(directory: string): string[] {
 export function hashManagedSkillFiles(
   files: Readonly<Record<string, string>>,
 ): string {
-  return hashArtifactFileSet(files);
+  return hashManagedFileSet(files);
 }
 
 function hashLegacyManagedSkillFiles(
@@ -190,11 +191,12 @@ function hashLegacyManagedSkillFiles(
   for (const [path, content] of Object.entries(files).sort(([left], [right]) =>
     left.localeCompare(right),
   )) {
+    const text = content.replaceAll('\r\n', '\n');
     hash.update(path);
     hash.update('\0');
-    hash.update(String(Buffer.byteLength(content)));
+    hash.update(String(Buffer.byteLength(text)));
     hash.update('\0');
-    hash.update(content);
+    hash.update(text);
     hash.update('\0');
   }
   return `sha256:${hash.digest('hex')}`;
@@ -405,9 +407,17 @@ function isExpectedSkillArtifact(
   );
 }
 
-function installTemplate(tree: Tree, template: ManagedSkillTemplate): void {
+function installTemplate(
+  tree: Tree,
+  template: ManagedSkillTemplate,
+  installed: Readonly<Record<string, string>> = {},
+): void {
+  const before = Object.values(installed).join('');
   for (const [path, content] of Object.entries(template.files)) {
-    tree.write(`${skillDirectory(template.name)}/${path}`, content);
+    tree.write(
+      `${skillDirectory(template.name)}/${path}`,
+      keepLineEndings(installed[path] ?? before, content),
+    );
   }
 }
 
@@ -451,7 +461,12 @@ export function applyManagedSkillTemplates(
         artifact.files?.join('\0') !==
           Object.keys(template.files).sort(comparePaths).join('\0')
       ) {
-        return { template, state: 'updated' as const, artifact };
+        return {
+          template,
+          state: 'updated' as const,
+          artifact,
+          installedFiles,
+        };
       }
       return { template, state: 'current' as const };
     }
@@ -483,7 +498,11 @@ export function applyManagedSkillTemplates(
       }
     }
     if (action.state === 'installed' || action.state === 'updated') {
-      installTemplate(tree, action.template);
+      installTemplate(
+        tree,
+        action.template,
+        action.state === 'updated' ? action.installedFiles : undefined,
+      );
       registry = upsertArtifactEntry(
         registry,
         skillArtifact(action.template, pluginVersion),

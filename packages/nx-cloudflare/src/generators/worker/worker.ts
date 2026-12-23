@@ -9,6 +9,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { satisfies, subset, validRange } from 'semver';
+import { planAgentsMap, updatesAgentsMap } from '../../lib/agents-map';
 import { appTypeTag, withAppTypeTag } from '../../lib/app-type';
 import {
   CLOUDFLARE_COMPATIBILITY_DATE,
@@ -278,7 +279,7 @@ function missingDependencies(tree: Tree): Record<string, string> {
   return missing;
 }
 
-export async function workerGenerator(
+async function generateWorker(
   tree: Tree,
   schema: WorkerGeneratorSchema,
 ): Promise<GeneratorCallback | void> {
@@ -329,6 +330,13 @@ export async function workerGenerator(
         'Generate Worker configuration types after dependency installation and tree flush.',
     });
   printCloudflareGeneratorPlan({ generator: 'worker', operations });
+  if (changed)
+    await planAgentsMap(tree, {
+      name: options.projectName,
+      root: options.directory,
+      projectType: 'application',
+      tags: [...options.tags],
+    });
   if (options.dryRun || !changed) return;
 
   for (const [path, content] of Object.entries(files)) {
@@ -371,5 +379,7 @@ export async function workerGenerator(
   tasks.push(typegenTask(tree.root, `${options.directory}/wrangler.jsonc`));
   return createPostFlushCallback(tree.root, tasks);
 }
+
+export const workerGenerator = updatesAgentsMap(generateWorker);
 
 export default workerGenerator;

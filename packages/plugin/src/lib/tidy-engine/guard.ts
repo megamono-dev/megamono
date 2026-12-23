@@ -1,12 +1,10 @@
 import { isUtf8 } from 'node:buffer';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { Tree } from '@nx/devkit';
 import {
-  extractManagedSection,
-  hashArtifactBytes,
-  hashArtifactFileSet,
-  hashManagedSection,
+  artifactFilesOnDisk,
+  installedArtifactHash,
   readArtifactRegistry,
   readArtifactRegistryFromDisk,
   type ManagedArtifactEntry,
@@ -26,40 +24,6 @@ function covers(artifact: ManagedArtifactEntry, path: string): boolean {
     : artifact.target === path;
 }
 
-/** The artifact's hash in a tree, or undefined when part of it is missing. */
-function artifactHash(
-  read: (path: string) => Buffer | null,
-  artifact: ManagedArtifactEntry,
-): string | undefined {
-  if (artifact.files) {
-    const files: Record<string, Buffer> = {};
-    for (const file of artifact.files) {
-      const content = read(`${artifact.target}/${file}`);
-      if (!content) return undefined;
-      files[file] = content;
-    }
-    return hashArtifactFileSet(files);
-  }
-  const content = read(artifact.target);
-  if (!content) return undefined;
-  if (artifact.mode !== 'managed-section') return hashArtifactBytes(content);
-  const section = extractManagedSection(
-    content.toString('utf8'),
-    artifact.startDelimiter ?? '',
-    artifact.endDelimiter ?? '',
-  );
-  return section === undefined ? undefined : hashManagedSection(section);
-}
-
-function readFrom(root: string) {
-  return (path: string): Buffer | null => {
-    const file = join(root, path);
-    return existsSync(file) && lstatSync(file).isFile()
-      ? readFileSync(file)
-      : null;
-  };
-}
-
 /** Who owns a file, judged from the workspace as it is on disk. */
 export function fileOwnership(root: string, path: string): TidyOwnership {
   const artifacts = readArtifactRegistryFromDisk(root).artifacts.filter(
@@ -71,7 +35,8 @@ export function fileOwnership(root: string, path: string): TidyOwnership {
   if (owned.every(({ mode }) => mode === 'derived')) return 'derived';
   return owned.every(
     (artifact) =>
-      artifactHash(readFrom(root), artifact) === artifact.installedHash,
+      installedArtifactHash(artifact, artifactFilesOnDisk(root)) ===
+      artifact.installedHash,
   )
     ? 'managed'
     : 'edited';
@@ -209,9 +174,13 @@ export function assertUntouched(
   );
   for (const before of readArtifactRegistryFromDisk(context.root).artifacts) {
     if (before.mode === 'seeded' || before.mode === 'derived') continue;
-    const onDisk = artifactHash(readFrom(context.root), before);
+    const onDisk = installedArtifactHash(
+      before,
+      artifactFilesOnDisk(context.root),
+    );
     const entry = after.get(before.id);
-    const staged = entry && artifactHash((path) => tree.read(path), entry);
+    const staged =
+      entry && installedArtifactHash(entry, (path) => tree.read(path));
     const pristine =
       before.state !== 'ejected' && onDisk === before.installedHash;
     if (pristine ? staged !== entry?.installedHash : staged !== onDisk)

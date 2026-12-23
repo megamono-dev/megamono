@@ -11,6 +11,7 @@ import {
   type Tree,
 } from '@nx/devkit';
 import type { ExtensionApplicationSchema } from './schema';
+import { updatesAgentsMap } from '../../lib/agents-map';
 import { appTypeTag, withAppTypeTag } from '../../lib/app-type';
 import { wxtCommand, wxtTargets } from '../../lib/wxt-targets';
 import { join } from 'node:path';
@@ -114,7 +115,7 @@ function configuredProject(
   };
 }
 
-export async function extensionApplicationGenerator(
+async function generateExtension(
   tree: Tree,
   raw: ExtensionApplicationSchema,
 ): Promise<GeneratorCallback> {
@@ -293,5 +294,8 @@ export async function extensionApplicationGenerator(
         verifyExtensionToolchain(join(tree.root, directory));
       };
 }
+
+export const extensionApplicationGenerator =
+  updatesAgentsMap(generateExtension);
 
 export default extensionApplicationGenerator;

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { FsTree } from 'nx/src/generators/tree';
-import { usesCrlf } from '../managed-artifacts';
+import { keepLineEndings } from '../managed-artifacts';
 import { packageManagerAdapter } from '../package-manager';
 import { guideFor } from './decisions';
 import { TIDY_FIXES } from './fixes';
@@ -128,15 +128,20 @@ function checkpoint(tree: FsTree, context: TidyContext): () => void {
 }
 
 /** The fixes write LF. A file that had CRLF gets it back, and so does its move. */
-function keepLineEndings(tree: FsTree, moves: readonly TidyMove[] = []): void {
+function restoreLineEndings(
+  tree: FsTree,
+  moves: readonly TidyMove[] = [],
+): void {
   for (const { path, content } of stagedFiles(tree)) {
     const source = moves.find(({ to }) => to === path)?.from ?? path;
     const file = join(tree.root, source);
     if (!content || !statSync(file, { throwIfNoEntry: false })?.isFile())
       continue;
     const before = readFileSync(file);
-    if (!isUtf8(before) || !usesCrlf(before.toString('utf8'))) continue;
-    tree.write(path, content.toString('utf8').replace(/\r?\n/g, '\r\n'));
+    if (!isUtf8(before)) continue;
+    const text = content.toString('utf8');
+    const kept = keepLineEndings(before.toString('utf8'), text);
+    if (kept !== text) tree.write(path, kept);
   }
 }
 
@@ -325,7 +330,7 @@ export async function planTidy(
         const before = snapshot(tree);
         const undo = checkpoint(tree, context);
         await proposal.apply(tree);
-        keepLineEndings(tree, proposal.moves);
+        restoreLineEndings(tree, proposal.moves);
         const changes = difference(tree, before, snapshot(tree));
         const reason = reasonToAsk(proposal, changes, context);
         if (reason) {
@@ -350,7 +355,7 @@ export async function planTidy(
       if (fixed.length > 0 && fix.after) {
         const before = snapshot(tree);
         await fix.after(context);
-        keepLineEndings(tree);
+        restoreLineEndings(tree);
         const changes = difference(tree, before, snapshot(tree));
         const reason = reasonToAsk({}, changes, context);
         if (reason) {
@@ -414,15 +419,15 @@ export async function planTidy(
       if (!fix.follow || (left && !selected(fix.group))) continue;
       const before = snapshot(tree);
       const undo = checkpoint(tree, context);
-      await fix.follow(context);
-      keepLineEndings(tree);
+      const followed = await fix.follow(context);
+      restoreLineEndings(tree);
       const changes = difference(tree, before, snapshot(tree));
       const reason = reasonToAsk({}, changes, context);
       if (reason) {
         undo();
         const known = new Set(items.map(({ code }) => code));
         if (selected(fix.group))
-          for (const finding of (await fix.find?.(context)) ?? [])
+          for (const finding of followed ?? [])
             if (!known.has(finding.code)) ask(fix, finding, reason);
       } else assertAllowed(fix.id, {}, changes, context);
     }

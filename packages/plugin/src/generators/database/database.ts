@@ -17,6 +17,7 @@ import { prompt } from 'enquirer';
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { parse as parseYaml } from 'yaml';
+import { planAgentsMap, updatesAgentsMap } from '../../lib/agents/generator';
 import {
   DATABASE_ADAPTERS,
   isSafeWorkspaceRelativePath,
@@ -1306,6 +1307,15 @@ function writeDrizzle(tree: Tree, options: NormalizedDatabaseOptions): void {
   });
 }
 
+/** The database's entry in megamono.json. */
+function configuredDatabase(options: NormalizedDatabaseOptions) {
+  return {
+    adapter: options.adapter,
+    project: options.project,
+    schema: options.schema,
+  };
+}
+
 function writeConfigurations(
   tree: Tree,
   options: NormalizedDatabaseOptions,
@@ -1315,11 +1325,7 @@ function writeConfigurations(
       ...value,
       databases: {
         ...((value.databases as Record<string, unknown> | undefined) ?? {}),
-        [options.name]: {
-          adapter: options.adapter,
-          project: options.project,
-          schema: options.schema,
-        },
+        [options.name]: configuredDatabase(options),
       },
     }));
   }
@@ -1431,7 +1437,7 @@ function preflightBuildApprovals(
   }
 }
 
-export async function databaseGenerator(
+async function generateDatabase(
   tree: Tree,
   rawOptions: DatabaseGeneratorSchema,
 ): Promise<GeneratorCallback> {
@@ -1462,6 +1468,18 @@ export async function databaseGenerator(
   // Adoption without an install retains the repository-owned dependency policy.
   if (state === 'create' || state === 'relocate')
     preflightBuildApprovals(tree, options);
+  if (state !== 'noop')
+    await planAgentsMap(tree, {
+      projects: [
+        {
+          ...(state === 'create'
+            ? projectConfiguration(options)
+            : adoptedProjectConfiguration(options)),
+          name: options.project,
+        },
+      ],
+      settings: { databases: { [options.name]: configuredDatabase(options) } },
+    });
   if (state === 'noop' || options.dryRun) return () => undefined;
   if (!(await confirm(rawOptions))) return () => undefined;
 
@@ -1510,5 +1528,7 @@ export async function databaseGenerator(
   await formatFiles(tree);
   return () => installPackagesTask(tree, true);
 }
+
+export const databaseGenerator = updatesAgentsMap(generateDatabase);
 
 export default databaseGenerator;

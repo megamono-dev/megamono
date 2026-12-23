@@ -1,6 +1,6 @@
 import {
   extractManagedSection,
-  hashManagedSection,
+  hashManagedText,
   usesCrlf,
   type ManagedArtifactEntry,
 } from '../managed-artifacts';
@@ -156,7 +156,7 @@ function writeSections(
     if (entry && original !== null) {
       if (
         installed === undefined ||
-        hashManagedSection(installed) !== entry.installedHash
+        hashManagedText(installed) !== entry.installedHash
       ) {
         warnings.push(
           `Megamono artifact ${id} is modified; left its ${AGENTS_PATH} section unchanged. Run workspace-eject --artifact=${id} to make it repository-owned.`,

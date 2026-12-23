@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "MegamonoAgentsSyncExecutor",
+  "version": 2,
+  "title": "Update Megamono's sections of AGENTS.md",
+  "description": "Write the rules and the repository map in AGENTS.md again, unless someone edited or ejected them.",
+  "type": "object",
+  "properties": {
+    "check": {
+      "type": "boolean",
+      "default": false,
+      "description": "Write nothing. Fail when a section is out of date, was edited by hand or is missing."
+    }
+  },
+  "additionalProperties": false
+}

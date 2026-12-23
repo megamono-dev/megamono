@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { collectCheckFindings } from '../../executors/check/check';
+import { AGENTS_FINDINGS } from '../agents/freshness';
 import type { Diagnostic } from '../diagnostics';
 import { DOCS_PROJECT_LOCATION, validateRepositoryDocs } from '../docs';
 import { docsLayoutDecisions } from '../docs-relayout';
@@ -163,8 +164,8 @@ function layoutFindings(survey: TidySurvey): readonly TidyFinding[] {
 }
 
 /**
- * Check and health overlap: both report undeclared dependencies, and both report
- * edited or missing managed files. Each problem is listed once.
+ * Check and health overlap: both report undeclared dependencies, edited or missing
+ * managed files, and an AGENTS.md that is out of date. Each problem is listed once.
  */
 export function surveyFindings(survey: TidySurvey): readonly TidyFinding[] {
   const health = (survey.health?.findings ?? []).map((finding) =>
@@ -192,13 +193,18 @@ export function surveyFindings(survey: TidySurvey): readonly TidyFinding[] {
       .filter(({ code }) => code.startsWith('managed-artifact-'))
       .map(({ code, path }) => `${code.split('-').at(-1)}:${path}`),
   );
+  const agents = new Set<string>(
+    Object.values(AGENTS_FINDINGS).map(({ code }) => code),
+  );
   return [
     ...checked,
     ...layout,
+    // The check always reports a stale AGENTS.md too, with the same codes.
     ...health.filter(
       ({ code, path, evidence }) =>
-        !/^managed-(?:artifact|skill)-(?:modified|missing)$/.test(code) ||
-        !reported.has(`${code.split('-').at(-1)}:${path ?? evidence?.[0]}`),
+        !agents.has(code) &&
+        (!/^managed-(?:artifact|skill)-(?:modified|missing)$/.test(code) ||
+          !reported.has(`${code.split('-').at(-1)}:${path ?? evidence?.[0]}`)),
     ),
   ];
 }

@@ -16,6 +16,7 @@ import {
   type ApplePlatform,
   type AppleSdkPlatform,
 } from '../../lib/platforms';
+import { updatesAgentsMap } from '../../lib/agents-map';
 import { appTypeTag, withAppTypeTag } from '../../lib/app-type';
 import type { AppleApplicationGeneratorSchema } from './schema';
 
@@ -495,7 +496,7 @@ function ignoreDerivedData(tree: Tree): void {
   );
 }
 
-export async function appleApplicationGenerator(
+async function generateAppleApplication(
   tree: Tree,
   schema: AppleApplicationGeneratorSchema,
 ): Promise<void> {
@@ -555,4 +556,8 @@ export async function appleApplicationGenerator(
   ignoreDerivedData(tree);
   if (!options.skipFormat) await formatFiles(tree);
 }
+export const appleApplicationGenerator = updatesAgentsMap(
+  generateAppleApplication,
+);
+
 export default appleApplicationGenerator;

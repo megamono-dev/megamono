@@ -44,7 +44,9 @@ import {
 import {
   extractManagedSection,
   hashArtifactBytes,
-  hashManagedSection,
+  hashManagedText,
+  installedArtifactHash,
+  keepLineEndings,
   usesCrlf,
   readArtifactRegistry,
   upsertArtifactEntry,
@@ -102,6 +104,7 @@ import {
   applyAgentsSections,
   renderAgentsSections,
 } from '../../lib/agents/sections';
+import { previewAgentsMap } from '../../lib/agents/generator';
 import { refreshAgentsSectionsAfterSetup } from '../../lib/agents/refresh';
 import { AGENTS_PATH } from '../../lib/agents/types';
 import { projectsForAgents, workspaceFilesInTree } from '../../lib/agents/tree';
@@ -112,7 +115,7 @@ const compatibility = JSON.parse(
   packageManagers: Record<PackageManager, string>;
 };
 
-/** Both write to the workspace, so neither is cached or runs beside others. */
+/** These write to the workspace, so none is cached or runs beside others. */
 function writingTarget(tree: Tree, executor: string) {
   return {
     executor,
@@ -126,6 +129,8 @@ function writingTarget(tree: Tree, executor: string) {
 const importTarget = (tree: Tree) =>
   writingTarget(tree, '@megamono/plugin:import');
 const tidyTarget = (tree: Tree) => writingTarget(tree, '@megamono/plugin:tidy');
+const agentsTarget = (tree: Tree) =>
+  writingTarget(tree, '@megamono/plugin:agents-sync');
 
 const packagePolicyInputs = [
   ...(['npm', 'pnpm', 'yarn', 'bun'] as const).flatMap((manager) =>
@@ -349,9 +354,11 @@ function managedArtifactCanUpdate(
   const current = artifactEntry(tree, id);
   if (!current) return !tree.exists(target);
   if (current.state === 'ejected' || current.mode !== 'managed') return false;
-  const source = tree.read(target);
-  if (source === null) return allowMissing;
-  return hashArtifactBytes(source) === current.installedHash;
+  if (!tree.exists(target)) return allowMissing;
+  return (
+    installedArtifactHash({ ...current, target }, (path) => tree.read(path)) ===
+    current.installedHash
+  );
 }
 
 function applyManagedFileTemplate(
@@ -370,7 +377,9 @@ function applyManagedFileTemplate(
     }
     return false;
   }
-  if (tree.read(target, 'utf8') !== template) tree.write(target, template);
+  const source = tree.read(target, 'utf8');
+  const updated = keepLineEndings(source, template);
+  if (source !== updated) tree.write(target, updated);
   return true;
 }
 
@@ -405,7 +414,7 @@ function applyManagedSectionTemplate(
   }
   if (
     section === undefined ||
-    hashManagedSection(section) !== current.installedHash
+    hashManagedText(section) !== current.installedHash
   ) {
     logger.warn(
       `Megamono artifact ${id} is modified; left its ${target} section unchanged. Run workspace-eject to make it repository-owned.`,
@@ -439,15 +448,14 @@ function registerFileArtifact(
         )
       : source;
   if (ownedContent === undefined) return;
-  const hash =
-    registration.mode === 'managed-section'
-      ? hashManagedSection
-      : hashArtifactBytes;
-  const installedHash = hash(ownedContent);
-  const templateHash = hash(registration.templateContent ?? ownedContent);
+  const installedHash = hashManagedText(ownedContent);
+  const templateHash = hashManagedText(
+    registration.templateContent ?? ownedContent,
+  );
   if (
     current &&
     current.installedHash !== installedHash &&
+    current.installedHash !== hashArtifactBytes(ownedContent) &&
     !registration.allowManagedUpdate
   ) {
     logger.warn(
@@ -513,13 +521,17 @@ function ensureImportTarget(tree: Tree): boolean {
   return true;
 }
 
-/** Adds the target, unless the repository has its own with that name. */
-function ensureTidyTarget(tree: Tree): void {
+/** Adds each target, unless the repository has its own with that name. */
+function ensureTidyAndAgentsTargets(tree: Tree): void {
   const project = getProjects(tree).get('megamono');
-  if (!project || project.targets?.tidy) return;
+  if (!project || (project.targets?.tidy && project.targets.agents)) return;
   updateProjectConfiguration(tree, 'megamono', {
     ...project,
-    targets: { ...project.targets, tidy: tidyTarget(tree) },
+    targets: {
+      ...project.targets,
+      tidy: project.targets?.tidy ?? tidyTarget(tree),
+      agents: project.targets?.agents ?? agentsTarget(tree),
+    },
   });
 }
 
@@ -1709,9 +1721,18 @@ function reportUnappliedScope(
   }
 }
 
-export async function workspaceInitGenerator(
+export function workspaceInitGenerator(
   tree: Tree,
   options: WorkspaceInitGeneratorSchema,
+): Promise<GeneratorCallback> {
+  return initializeWorkspace(tree, options);
+}
+
+/** With `preview`, the tree is a copy that shows what a dry run would change. */
+export async function initializeWorkspace(
+  tree: Tree,
+  options: WorkspaceInitGeneratorSchema,
+  preview = false,
 ): Promise<GeneratorCallback> {
   const outputFormat = options.format ?? 'markdown';
   const hostState =
@@ -1760,6 +1781,7 @@ export async function workspaceInitGenerator(
   }
   if (
     tree.root !== '/virtual' &&
+    !preview &&
     !options.dryRun &&
     process.env.NX_DRY_RUN !== 'true'
   ) {
@@ -1936,7 +1958,21 @@ export async function workspaceInitGenerator(
       withRenderMapping(readNxPlugins(tree), renderServiceProjects),
       options.defaultScope,
     );
-  if (options.dryRun || process.env.NX_DRY_RUN === 'true') {
+  if (!preview && (options.dryRun || process.env.NX_DRY_RUN === 'true')) {
+    await previewAgentsMap(tree, (copy) =>
+      initializeWorkspace(
+        copy,
+        {
+          ...options,
+          only: requestedModules.join(','),
+          profile: undefined,
+          defaultPlatform,
+          dryRun: false,
+          yes: true,
+        },
+        true,
+      ),
+    );
     return () => undefined;
   }
   if (!options.yes) {
@@ -2276,6 +2312,7 @@ export async function workspaceInitGenerator(
           ],
         },
         tidy: tidyTarget(tree),
+        agents: agentsTarget(tree),
         import: importTarget(tree),
         'verify-runtime': verifyRuntimeTarget,
         'verify-dependencies': verifyDependenciesTarget,
@@ -2285,7 +2322,7 @@ export async function workspaceInitGenerator(
     });
   } else if (coreProjectCanUpdate) {
     ensureCheckInputs(tree);
-    ensureTidyTarget(tree);
+    ensureTidyAndAgentsTargets(tree);
     ensureImportTarget(tree);
     ensureVerifyRuntimeTarget(tree);
     ensureVerifyDependenciesTarget(tree);

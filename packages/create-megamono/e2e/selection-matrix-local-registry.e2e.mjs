@@ -458,6 +458,17 @@ async function verifyCase(root, testCase, environment, createCliPath) {
     });
   }
 
+  // A new workspace starts with a current map, the database included.
+  const agentsCheck = nxInvocation(packageManager, [
+    'run',
+    'megamono:agents',
+    '--check',
+    '--output-style=static',
+  ]);
+  await run(agentsCheck.command, agentsCheck.args, {
+    cwd: destination,
+    env: caseEnvironment,
+  });
   const megamono = JSON.parse(
     await readFile(resolve(destination, 'megamono.json'), 'utf8'),
   );
@@ -761,6 +772,17 @@ async function verifyCase(root, testCase, environment, createCliPath) {
   const agents = await readFile(resolve(destination, 'AGENTS.md'), 'utf8');
   const claude = await readFile(resolve(destination, 'CLAUDE.md'), 'utf8');
   assert(agents.trim().length > 0, `${testCase.id}: AGENTS.md is empty.`);
+  for (const project of [
+    ...testCase.apps.map((app) => appInstance(app).name),
+    ...(testCase.packages ?? []),
+    ...(testCase.database
+      ? [`${testCase.database.adapter}-${testCase.database.name}`]
+      : []),
+  ])
+    assert(
+      agents.includes(`| ${scope}-${project} |`),
+      `${testCase.id}: the map in AGENTS.md doesn't list ${scope}-${project}.`,
+    );
   assert(
     claude.trim() === '@AGENTS.md',
     `${testCase.id}: CLAUDE.md is not the canonical pointer.`,

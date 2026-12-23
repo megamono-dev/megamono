@@ -1,3 +1,8 @@
+import {
+  planAgentsMap,
+  updatesAgentsMap,
+  type PlannedProject,
+} from '../../lib/agents/generator';
 import { preserveWorkspaceYaml } from '../../lib/preserve-workspace-yaml';
 import { wireGeneratedReactLint } from '../../lib/generated-react-lint';
 import { wireExpoValidation } from '../../lib/expo-validation';
@@ -963,12 +968,32 @@ export default defineConfig({
   );
 }
 
+/** The shared Chakra theme, which the first app that needs it adds. */
+const themeLibrary = ({ scope }: NormalizedAppOptions) => ({
+  name: `${scope}-theme`,
+  root: 'packages/theme',
+  tags: ['platform:web', `scope:${scope}`, 'type:ui'],
+});
+
+/** The library that a new API's first route lives in. */
+function apiFeature({ name, scope }: NormalizedAppOptions) {
+  const featureName = name === 'api' ? 'nest-home' : `nest-${name}-home`;
+  return {
+    name: `${scope}-${featureName}`,
+    root: `packages/${featureName}`,
+    tags: ['platform:node', `scope:${scope}`, 'type:feature'],
+  };
+}
+
 async function ensureTheme(
   tree: Tree,
   options: NormalizedAppOptions,
 ): Promise<GeneratorCallback | void> {
-  const themeRoot = 'packages/theme';
-  const themeProject = `${options.scope}-theme`;
+  const {
+    name: themeProject,
+    root: themeRoot,
+    tags: themeTags,
+  } = themeLibrary(options);
   const existing = getProjects(tree).get(themeProject);
   if (existing) return;
   if (tree.exists(themeRoot)) {
@@ -989,7 +1014,7 @@ async function ensureTheme(
     unitTestRunner: 'none',
     strict: true,
     minimal: true,
-    tags: `platform:web,scope:${options.scope},type:ui`,
+    tags: themeTags.join(','),
     skipFormat: true,
     addPlugin: infer,
   });
@@ -1384,16 +1409,18 @@ async function createApiApp(
       skipFormat: true,
     }),
   );
-  const featureName =
-    options.name === 'api' ? 'nest-home' : `nest-${options.name}-home`;
-  const featureRoot = `packages/${featureName}`;
-  const featureProject = `${options.scope}-${featureName}`;
+  const {
+    name: featureProject,
+    root: featureRoot,
+    tags: featureTags,
+  } = apiFeature(options);
+  const featureName = posix.basename(featureRoot);
   callbacks.push(
     await (libraryGenerator as ComposedGenerator)(tree, {
       name: featureProject,
       directory: featureRoot,
       importPath: `@${options.scope}/${featureName}`,
-      tags: `platform:node,scope:${options.scope},type:feature`,
+      tags: featureTags.join(','),
       linter: 'eslint',
       unitTestRunner: 'jest',
       skipFormat: true,
@@ -1409,7 +1436,7 @@ async function createApiApp(
     nx: {
       ...((value.nx as Record<string, unknown> | undefined) ?? {}),
       projectType: 'library',
-      tags: ['platform:node', `scope:${options.scope}`, 'type:feature'],
+      tags: featureTags,
     },
   });
   if (tree.exists(`${featureRoot}/package.json`))
@@ -2316,7 +2343,57 @@ async function confirm(options: AppGeneratorSchema): Promise<boolean> {
   return answer.confirmed;
 }
 
-export async function appGenerator(
+/** Every project that the app comes with, for a plan that changes nothing. */
+function plannedProjects(
+  tree: Tree,
+  options: NormalizedAppOptions,
+): readonly PlannedProject[] {
+  const theme = themeLibrary(options);
+  const usesTheme =
+    (options.type === 'web' || options.type === 'site') &&
+    options.styling === 'chakra';
+  const targets = (names: readonly string[]) =>
+    Object.fromEntries(names.map((name) => [name, {}]));
+  return [
+    {
+      name: options.projectName,
+      root: options.directory,
+      projectType: 'application',
+      tags: [...options.tags],
+      targets: targets([
+        ...(usesTheme ? ['build'] : []),
+        ...(APP_TARGETS[options.type] ?? []),
+      ]),
+    },
+    ...(usesTheme && !getProjects(tree).has(theme.name)
+      ? [{ ...theme, projectType: 'library' as const }]
+      : []),
+    ...(options.type === 'api'
+      ? [
+          {
+            ...apiFeature(options),
+            projectType: 'library' as const,
+            targets: targets(['test']),
+          },
+        ]
+      : []),
+  ];
+}
+
+/**
+ * The targets that the map can list under Verify and that a new app has in its
+ * own configuration. Nx plugins infer others once the app is there.
+ */
+const APP_TARGETS: Partial<
+  Record<NormalizedAppOptions['type'], readonly string[]>
+> = {
+  api: ['build'],
+  mobile: ['lint', 'test', 'build'],
+  android: ['lint', 'test', 'build'],
+  extension: ['typecheck', 'test', 'build'],
+};
+
+async function generateApp(
   tree: Tree,
   rawOptions: AppGeneratorSchema,
 ): Promise<GeneratorCallback> {
@@ -2329,6 +2406,13 @@ export async function appGenerator(
   }
   const state = assertProjectPreflight(tree, options);
   logger.info(renderPlan(options));
+  if (state === 'create')
+    await planAgentsMap(tree, {
+      projects: plannedProjects(tree, options),
+      ...(options.port
+        ? { settings: { ports: { [options.name]: options.port } } }
+        : {}),
+    });
   if (state === 'noop' || options.dryRun) return () => undefined;
   if (!(await confirm(rawOptions))) return () => undefined;
 
@@ -2400,5 +2484,7 @@ export async function appGenerator(
     ),
   );
 }
+
+export const appGenerator = updatesAgentsMap(generateApp);
 
 export default appGenerator;

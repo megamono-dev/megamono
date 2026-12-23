@@ -108,6 +108,43 @@ describe('managed skills', () => {
     );
   });
 
+  it('reads and updates a skill that has CRLF line endings', () => {
+    const tree = createTreeWithEmptyWorkspace();
+    const original = loadManagedSkillTemplates()[0];
+    const path = `.agents/skills/${original.name}/SKILL.md`;
+    applyManagedSkillTemplates(tree, [original], '1.0.0');
+    for (const file of Object.keys(original.files)) {
+      const target = `.agents/skills/${original.name}/${file}`;
+      tree.write(
+        target,
+        (tree.read(target, 'utf8') ?? '').replaceAll('\n', '\r\n'),
+      );
+    }
+    const [current] = applyManagedSkillTemplates(tree, [original], '1.0.0');
+    expect(current.state).toBe('current');
+
+    const files = {
+      ...original.files,
+      'SKILL.md': `${original.files['SKILL.md']}\nManaged update.\n`,
+    };
+    const changed = {
+      ...original,
+      files,
+      templateHash: hashManagedSkillFiles(files),
+    };
+    const [updated] = applyManagedSkillTemplates(tree, [changed], '1.1.0');
+    expect(updated.state).toBe('updated');
+    expect(tree.read(path, 'utf8')).toBe(
+      files['SKILL.md'].replaceAll('\n', '\r\n'),
+    );
+    const [again] = applyManagedSkillTemplates(tree, [changed], '1.1.0');
+    expect(again.state).toBe('current');
+
+    tree.write(path, `${tree.read(path, 'utf8')}Mine.\r\n`);
+    const [edited] = applyManagedSkillTemplates(tree, [original], '1.2.0');
+    expect(edited.state).toBe('modified');
+  });
+
   it('ejects through the artifact registry and never reclaims the skill', () => {
     const tree = createTreeWithEmptyWorkspace();
     const template = loadManagedSkillTemplates()[1];
