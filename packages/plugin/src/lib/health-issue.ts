@@ -1,4 +1,4 @@
-import type { RepositoryHealthReport } from './health';
+import type { HealthTidySummary, RepositoryHealthReport } from './health';
 
 export const HEALTH_ISSUE_TITLE = 'Megamono repository health';
 export const HEALTH_ISSUE_LABEL = 'megamono:health';
@@ -55,8 +55,30 @@ function errorStatus(error: unknown): number | undefined {
     : undefined;
 }
 
+function tidyLines(tidy: HealthTidySummary): readonly string[] {
+  return [
+    `\`${tidy.command}\` fixes ${tidy.safe} of ${tidy.findings}.`,
+    '',
+    ...(tidy.needsYou.length > 0
+      ? [
+          '## Needs you',
+          '',
+          ...tidy.needsYou.map(
+            ({ summary, next, skill, command }) =>
+              `- ${summary}: ${next}${skill ? ` Skill: \`${skill}\`.` : ''}${command ? ` \`${command}\`` : ''}`,
+          ),
+          '',
+        ]
+      : []),
+  ];
+}
+
 export function renderHealthIssueBody(report: RepositoryHealthReport): string {
-  const body = ['# Megamono repository health', ''];
+  const body = [
+    '# Megamono repository health',
+    '',
+    ...(report.tidy ? tidyLines(report.tidy) : []),
+  ];
   for (const check of [
     ...new Set(report.findings.map(({ check }) => check)),
   ].sort()) {
@@ -69,7 +91,9 @@ export function renderHealthIssueBody(report: RepositoryHealthReport): string {
       body.push('  - Confidence: ' + finding.confidence);
       for (const evidence of finding.evidence)
         body.push('  - Evidence: ' + evidence);
-      if (finding.recommendation)
+      if (finding.fixable)
+        body.push('  - Fixed by tidy: `' + finding.fixable + '`');
+      else if (finding.recommendation)
         body.push('  - Recommendation: ' + finding.recommendation);
     }
     body.push('');

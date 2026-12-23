@@ -61,6 +61,20 @@ describe('rewriteDocumentLinks', () => {
       '[![i](web/images/i.png)](api-00-contract.md)',
     ],
     ['[a](../api/)', '[a](api/)'],
+    ['<a href=../api/00-contract.md>x</a>', '<a href=api-00-contract.md>x</a>'],
+    [
+      '<p>\n<a class="x" href=../api/00-contract.md#x title=y>x</a>\n</p>',
+      '<p>\n<a class="x" href=api-00-contract.md#x title=y>x</a>\n</p>',
+    ],
+    ['[a](../api/00-contract&period;md)', '[a](api-00-contract&period;md)'],
+    [
+      '<a href="../api/00&#45;contract.md#x&amp;y">x</a>',
+      '<a href="api-00&#45;contract.md#x&amp;y">x</a>',
+    ],
+    [
+      '<a href="../api/00&#x2d;contract.md&#35;x">x</a>',
+      '<a href="api-00&#x2d;contract.md&#35;x">x</a>',
+    ],
   ])('keeps %s pointing at the same place', async (before, after) => {
     expect(await roundTrip(before, 'docs/specs/web/00-contract.md')).toBe(
       after,
@@ -79,6 +93,12 @@ describe('rewriteDocumentLinks', () => {
     '[a](#scope)',
     '[a]({{ site.url }}/x.md)',
     'docs/specs/api/00-contract.md',
+    '[a](&#109;ailto&colon;docs@example.com)',
+    '[a](https&#58;//example.com/00-contract.md)',
+    '<a title="set href=../api/00-contract.md">x</a>',
+    '<p>\nset href=../api/00-contract.md\n</p>',
+    '\\<a href=../api/00-contract.md>',
+    '`<a href=../api/00-contract.md>`',
   ])('leaves %j as it is', async (source) => {
     const result = await rewrite(source, 'docs/specs/web/00-contract.md');
     expect(result).toEqual({ content: source, changes: [] });
@@ -126,6 +146,17 @@ Text
     expect(content).toBe(
       source.replaceAll('specs/web/00-contract.md', 'specs/web-00-contract.md'),
     );
+  });
+
+  it('leaves an expression in MDX alone', async () => {
+    const source = 'See <a href={page}>x</a>.\n\n<a href={page}>x</a>\n';
+    const { content } = await rewriteDocumentLinks({
+      source,
+      from: 'docs/guide/en/index.mdx',
+      to: 'docs/guide/index.mdx',
+      relocate: (path) => path,
+    });
+    expect(content).toBe(source);
   });
 
   it('keeps links that leave the repository', async () => {

@@ -68,7 +68,8 @@ adoption changes. Pin CLI and plugin versions together when evaluating a release
 | Survey the workspace                              | `megamono adopt`                                         |
 | Preview an application                            | `megamono add app web --dry-run`                         |
 | Preview a shared library                          | `megamono add library shared --dry-run`                  |
-| Run structural and package-source checks          | `megamono health --profile=ci`                           |
+| Run structural, package-source and health checks  | `megamono health --profile=ci`                           |
+| Preview fixes for what health finds               | `megamono tidy`                                          |
 | Inspect runtime dependencies in an existing build | `megamono verify runtime api --outputPath=dist/apps/api` |
 | Compare installed package artifacts               | `megamono diagnostics packages --json`                   |
 | Generate a sharing-safe local feedback report     | `megamono feedback --json`                               |
@@ -176,12 +177,38 @@ resources and keeps their semantics package-owned. Mature migrations can select
 The dry run reports existing application references and suggested commit
 boundaries before `--yes` may write ejectable source.
 
-These commands delegate to `megamono:check`, `verify-runtime`,
+`megamono health` runs `megamono:check`, then the workspace's health target
+(`megamono-docs:health` with docs adopted, otherwise `megamono:health`) with the
+same profile. Both run even when the first fails, and the exit code is the worse
+of the two. The verify commands delegate to `verify-runtime`,
 `verify-dependencies`, and `verify-container` respectively. Container
 verification remains static unless `--smoke` is explicitly passed.
 
-`megamono help adopt`, `megamono help health`, and `megamono help verify`
-print the options for that command rather than repeating root help.
+`megamono tidy` plans a fix for everything those two report, and changes nothing
+until you pass `--yes`:
+
+```sh
+megamono tidy
+megamono tidy --yes --only=docs,tags
+```
+
+`--yes` applies only the safe fixes, then runs the checks again. It refuses when
+you have uncommitted changes, unless you pass `--allow-dirty`. The fixes then end
+up in the same diff as your own work, so undoing them takes more care. Either way,
+tidy leaves alone and lists any file that Git couldn't restore as it is now, such
+as one you've edited. With `--json`,
+the plan is the only thing on stdout, in the shape of
+`@megamono/plugin/schemas/tidy-plan.schema.json`.
+
+| Exit code | Meaning                                                                               |
+| --------- | ------------------------------------------------------------------------------------- |
+| 0         | The plan is complete, or every safe fix was applied                                   |
+| 1         | A check, a fix, or the second run of the checks failed                                |
+| 2         | An option isn't valid                                                                 |
+| 3         | Tidy didn't start or apply anything, such as on uncommitted changes or during a merge |
+
+`megamono help adopt`, `megamono help health`, `megamono help tidy`, and
+`megamono help verify` print the options for that command rather than repeating root help.
 `megamono --version --json` additionally reports the package version, source
 revision, dirty state, and content-derived build ID. The same identity is
 available from `create-megamono --version --json`.

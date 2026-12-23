@@ -161,6 +161,12 @@ describe('the rules section', () => {
     expect(rules).toContain('`docs-*` generators.');
   });
 
+  it('asks for a tidy preview after structural work', () => {
+    expect(lineText('tidy')).toBe(
+      'After structural work, run `megamono tidy`. Add `--yes` only if its plan is what you expect.',
+    );
+  });
+
   it('keeps the Affected CI paragraph as it was', () => {
     expect(renderRules(context())).toContain(
       '### Affected CI\n\nCI checks out full history and runs `nrwl/nx-set-shas@v5` before `nx affected`. Preserve that base/head convention when changing workflows so pull requests, merge queues, and default-branch runs compute the correct project set.\n',

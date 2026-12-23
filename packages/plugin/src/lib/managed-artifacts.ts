@@ -573,6 +573,27 @@ export function withDerivedArtifactHashes(
     : registry;
 }
 
+/** The same refresh for a tree, once a generator has staged the new contents. */
+export function refreshDerivedArtifactHashesInTree(
+  tree: Tree,
+  artifactIds: readonly string[],
+): void {
+  const registry = readArtifactRegistry(tree);
+  let changed = false;
+  const artifacts = registry.artifacts.map((artifact) => {
+    if (!artifactIds.includes(artifact.id) || artifact.state !== 'derived')
+      return artifact;
+    const content = tree.read(artifact.target);
+    if (!content) return artifact;
+    const hash = hashArtifactBytes(content);
+    if (artifact.templateHash === hash && artifact.installedHash === hash)
+      return artifact;
+    changed = true;
+    return { ...artifact, templateHash: hash, installedHash: hash };
+  });
+  if (changed) writeArtifactRegistry(tree, { schemaVersion: 1, artifacts });
+}
+
 export function upsertArtifactEntry(
   registry: ManagedArtifactRegistry,
   artifact: ManagedArtifactEntry,

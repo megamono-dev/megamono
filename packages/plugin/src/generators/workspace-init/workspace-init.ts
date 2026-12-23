@@ -112,15 +112,20 @@ const compatibility = JSON.parse(
   packageManagers: Record<PackageManager, string>;
 };
 
-function importTarget(tree: Tree) {
+/** Both write to the workspace, so neither is cached or runs beside others. */
+function writingTarget(tree: Tree, executor: string) {
   return {
-    executor: '@megamono/plugin:import',
+    executor,
     cache: false,
     ...(nxWorkspaceCapabilities(tree).targetParallelism
       ? { parallelism: false }
       : {}),
   };
 }
+
+const importTarget = (tree: Tree) =>
+  writingTarget(tree, '@megamono/plugin:import');
+const tidyTarget = (tree: Tree) => writingTarget(tree, '@megamono/plugin:tidy');
 
 const packagePolicyInputs = [
   ...(['npm', 'pnpm', 'yarn', 'bun'] as const).flatMap((manager) =>
@@ -506,6 +511,16 @@ function ensureImportTarget(tree: Tree): boolean {
     targets: { ...project.targets, import: expected },
   });
   return true;
+}
+
+/** Adds the target, unless the repository has its own with that name. */
+function ensureTidyTarget(tree: Tree): void {
+  const project = getProjects(tree).get('megamono');
+  if (!project || project.targets?.tidy) return;
+  updateProjectConfiguration(tree, 'megamono', {
+    ...project,
+    targets: { ...project.targets, tidy: tidyTarget(tree) },
+  });
 }
 
 function ensureVerifyRuntimeTarget(tree: Tree): boolean {
@@ -2260,6 +2275,7 @@ export async function workspaceInitGenerator(
             '{workspaceRoot}/.agents/skills/**/*',
           ],
         },
+        tidy: tidyTarget(tree),
         import: importTarget(tree),
         'verify-runtime': verifyRuntimeTarget,
         'verify-dependencies': verifyDependenciesTarget,
@@ -2269,6 +2285,7 @@ export async function workspaceInitGenerator(
     });
   } else if (coreProjectCanUpdate) {
     ensureCheckInputs(tree);
+    ensureTidyTarget(tree);
     ensureImportTarget(tree);
     ensureVerifyRuntimeTarget(tree);
     ensureVerifyDependenciesTarget(tree);

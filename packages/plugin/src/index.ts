@@ -399,3 +399,14 @@ export {
   type WorkspaceDependencyInspection,
   type SingletonInspection,
 } from './lib/workspace-dependency-health';
+export { tidyGenerator } from './generators/tidy/tidy';
+export type { TidyGeneratorSchema } from './generators/tidy/schema';
+export type {
+  TidyChange,
+  TidyDecisionItem,
+  TidyItem,
+  TidyReport,
+  TidySafeItem,
+  TidyStatus,
+  TidySummary,
+} from './lib/tidy-engine/types';

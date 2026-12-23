@@ -32,6 +32,11 @@
       "description": "Workspace-relative JSON report path.",
       "default": ".megamono/health.json"
     },
+    "profile": {
+      "type": "string",
+      "enum": ["development", "migration", "ci", "release"],
+      "description": "The profile megamono:check uses, for the fixes that tidy plans."
+    },
     "failOnFindings": {
       "type": "boolean",
       "description": "Return an unsuccessful Nx result when findings exist.",

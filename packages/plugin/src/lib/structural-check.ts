@@ -60,8 +60,20 @@ function projectDiagnostic(
   code: string,
   project: string,
   message: string,
+  subject?: string,
 ): Diagnostic {
-  return { severity: 'error', code, path: project, message };
+  return {
+    severity: 'error',
+    code,
+    path: project,
+    message,
+    ...(subject ? { subject } : {}),
+  };
+}
+
+/** The tag family a project has none of. Too many of one is another problem. */
+function missing(family: string, found: number): string | undefined {
+  return found === 0 ? family : undefined;
 }
 
 function validateTagCardinality(
@@ -84,6 +96,7 @@ function validateTagCardinality(
           'require-tags',
           name,
           `Expected exactly one type tag; found ${types.length}.`,
+          missing('type', types.length),
         ),
       );
     }
@@ -93,6 +106,7 @@ function validateTagCardinality(
           'require-tags',
           name,
           `Expected exactly one scope tag; found ${scopes.length}.`,
+          missing('scope', scopes.length),
         ),
       );
     } else if (!scopeTagPattern.test(scopes[0])) {
@@ -110,6 +124,7 @@ function validateTagCardinality(
           'require-tags',
           name,
           `Applications require exactly one platform tag; found ${platforms.length}.`,
+          missing('platform', platforms.length),
         ),
       );
     }
@@ -128,6 +143,7 @@ function validateTagCardinality(
           'require-tags',
           name,
           `Applications require exactly one visibility tag; found ${visibility.length}.`,
+          missing('visibility', visibility.length),
         ),
       );
     }

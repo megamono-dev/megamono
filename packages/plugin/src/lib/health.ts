@@ -24,6 +24,7 @@ import {
 } from './identity-baseline';
 import type { RepositoryDocument } from './docs';
 import { inspectManagedSkills } from './managed-skills';
+import type { TidyDecisionItem, TidySummary } from './tidy-engine/types';
 import {
   inspectManagedArtifacts,
   readArtifactRegistryFromDisk,
@@ -55,6 +56,14 @@ export interface HealthSuppressionResult {
   readonly decision: string;
   readonly expires_at?: string;
   readonly matched: boolean;
+}
+
+export interface HealthTidySummary extends TidySummary {
+  readonly command: string;
+  readonly needsYou: readonly Pick<
+    TidyDecisionItem,
+    'code' | 'summary' | 'next' | 'skill' | 'command'
+  >[];
 }
 
 export interface RepositoryHealthReport {
@@ -91,7 +100,11 @@ export interface RepositoryHealthReport {
   readonly findings: readonly (HealthFinding & {
     readonly severity: 'warning';
     readonly category: 'adoption-debt' | HealthCheck;
+    /** The `megamono tidy` fix that resolves this safely, when there is one. */
+    readonly fixable?: string;
   })[];
+  /** What `megamono tidy` plans, for everything check and health report. */
+  readonly tidy?: HealthTidySummary;
   readonly intentional: readonly HealthSuppressionResult[];
   readonly summary: {
     readonly findings: number;

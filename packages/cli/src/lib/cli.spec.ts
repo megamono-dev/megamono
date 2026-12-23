@@ -562,6 +562,7 @@ describe('@megamono/cli', () => {
     ['feedback', 'Usage: megamono feedback'],
     ['adopt', 'Usage: megamono adopt'],
     ['health', 'Usage: megamono health'],
+    ['tidy', 'Usage: megamono tidy'],
     ['verify', 'Usage: megamono verify runtime'],
   ])('renders command-specific help for %s', async (topic, usage) => {
     const root = await workspace('npm');
@@ -1705,6 +1706,196 @@ describe('@megamono/cli', () => {
     expect(repaired.invocations[0].args).not.toContain(
       '--artifact-manifest=reviewed.json',
     );
+  });
+
+  describe('health', () => {
+    async function withHealthTarget(profile = true) {
+      const root = await workspace('pnpm');
+      await json(join(root, 'megamono.json'), { docs: { root: 'handbook' } });
+      await json(join(root, 'handbook/project.json'), {
+        name: 'megamono-docs',
+        targets: { health: {} },
+      });
+      if (profile)
+        await json(
+          join(
+            root,
+            'node_modules/@megamono/plugin/dist/executors/health/schema.json',
+          ),
+          { properties: { profile: {} } },
+        );
+      return root;
+    }
+    const targets = (harness: ReturnType<typeof io>) =>
+      harness.invocations.map(({ args }) => args.slice(1).join(' '));
+
+    it('runs check, then the health target, with one profile', async () => {
+      const harness = io(await withHealthTarget());
+      const result = await runMegamonoCli(
+        ['health', '--profile=migration', '--verbose'],
+        harness.value,
+      );
+      expect(result).toEqual({ exitCode: 0 });
+      expect(targets(harness)).toEqual([
+        'run megamono:check --profile=migration --verbose',
+        'run megamono-docs:health --profile=migration',
+      ]);
+    });
+
+    it("leaves out a profile that an older plugin's health doesn't take", async () => {
+      const harness = io(await withHealthTarget(false));
+      await runMegamonoCli(['health', '--profile=ci'], harness.value);
+      expect(targets(harness)[1]).toBe('run megamono-docs:health');
+    });
+
+    it.each([
+      [1, 0, 1],
+      [0, 2, 2],
+      [1, 2, 2],
+    ])(
+      'runs both when check exits %i and health exits %i',
+      async (check, health, exitCode) => {
+        const harness = io(await withHealthTarget(), ({ args }) => ({
+          exitCode: args.includes('megamono:check') ? check : health,
+        }));
+        expect(await runMegamonoCli(['health'], harness.value)).toEqual({
+          exitCode,
+        });
+        expect(harness.invocations).toHaveLength(2);
+      },
+    );
+
+    it('says so when the workspace has no health target', async () => {
+      const harness = io(await workspace('pnpm'));
+      expect(await runMegamonoCli(['health'], harness.value)).toEqual({
+        exitCode: 0,
+      });
+      expect(harness.stderr.join('')).toContain('Only megamono:check ran');
+    });
+  });
+
+  describe('tidy', () => {
+    async function withTidy() {
+      const root = await workspace('pnpm');
+      await json(
+        join(root, 'node_modules/@megamono/plugin/availability.json'),
+        {
+          generators: { tidy: { status: 'available' } },
+        },
+      );
+      return root;
+    }
+    function reporting(root: string, report: object, exitCode = 0) {
+      const harness = io(root);
+      const runCommand = vi.fn(
+        async (
+          _command: string,
+          _args: readonly string[],
+          options: { readonly env?: Readonly<Record<string, string>> },
+        ) => {
+          await writeFile(
+            options.env?.['MEGAMONO_TIDY_OUTPUT_FILE'] ?? '',
+            JSON.stringify(report),
+          );
+          return { exitCode, stdout: 'NX  Generating', stderr: '' };
+        },
+      );
+      return {
+        ...harness,
+        runCommand,
+        value: { ...harness.value, runCommand },
+      };
+    }
+
+    it('prints only the plan on stdout with --json', async () => {
+      const report = { schemaVersion: 1, status: 'planned', items: [] };
+      const harness = reporting(await withTidy(), report);
+      const result = await runMegamonoCli(
+        ['tidy', '--json', '--only', 'docs,tags', '--profile=ci'],
+        harness.value,
+      );
+      expect(result).toEqual({ exitCode: 0 });
+      expect(harness.stdout.map((text) => JSON.parse(text))).toEqual([report]);
+      expect(harness.stderr.join('')).toContain('NX  Generating');
+      expect(harness.runCommand.mock.calls[0][1].slice(1)).toEqual([
+        'generate',
+        '@megamono/plugin:tidy',
+        '--json',
+        '--only=docs,tags',
+        '--profile=ci',
+      ]);
+    });
+
+    it.each([
+      ['applied', undefined, 0],
+      ['refused', 'uncommitted-changes', 3],
+      ['failed', 'invalid-options', 2],
+      ['failed', 'unresolved-findings', 1],
+    ])('exits for %s (%s) with %i %i', async (status, code, exitCode) => {
+      const harness = reporting(
+        await withTidy(),
+        { status, ...(code ? { error: { code, message: 'x' } } : {}) },
+        exitCode && 1,
+      );
+      expect(await runMegamonoCli(['tidy', '--yes'], harness.value)).toEqual({
+        exitCode,
+      });
+    });
+
+    it('fails when Nx stops before there is a plan', async () => {
+      const harness = io(await withTidy(), () => ({ exitCode: 1 }));
+      expect(await runMegamonoCli(['tidy'], harness.value)).toEqual({
+        exitCode: 1,
+      });
+    });
+
+    it.each([
+      [
+        ['--profile=nope'],
+        '--profile takes development, migration, ci, release',
+      ],
+      [['--profile'], '--profile requires a value'],
+      [['--force'], "megamono tidy doesn't take --force"],
+    ])(
+      'prints the problem with %j as JSON too, and exits 2',
+      async (args, text) => {
+        const plain = io(await withTidy());
+        expect(
+          (await runMegamonoCli(['tidy', ...args], plain.value)).exitCode,
+        ).toBe(2);
+        expect(plain.stdout.join('')).toBe('');
+        expect(plain.stderr.join('')).toContain(text);
+        const json = io(await withTidy());
+        expect(
+          (await runMegamonoCli(['tidy', '--json', ...args], json.value))
+            .exitCode,
+        ).toBe(2);
+        expect(JSON.parse(json.stdout.join(''))).toMatchObject({
+          schemaVersion: 1,
+          type: 'megamono.tidy',
+          status: 'failed',
+          error: {
+            code: 'invalid-options',
+            message: expect.stringContaining(text),
+          },
+        });
+      },
+    );
+
+    it('rejects an option it does not have, and an older plugin', async () => {
+      const harness = io(await withTidy());
+      expect(
+        (await runMegamonoCli(['tidy', '--force'], harness.value)).exitCode,
+      ).toBe(2);
+      const old = io(await workspace('pnpm'));
+      await json(
+        join(old.value.cwd, 'node_modules/@megamono/plugin/availability.json'),
+        { generators: {} },
+      );
+      expect((await runMegamonoCli(['tidy'], old.value)).exitCode).toBe(3);
+      expect(old.stderr.join('')).toContain("doesn't have tidy yet");
+      expect([...harness.invocations, ...old.invocations]).toEqual([]);
+    });
   });
 
   it('runs composable health and portability targets through local Nx', async () => {

@@ -148,6 +148,11 @@ export const RULE_PARTS: readonly RulePart[] = [
         id: 'verify',
         text: () => 'Run the commands under Verify in the map, in order.',
       },
+      {
+        id: 'tidy',
+        text: () =>
+          'After structural work, run `megamono tidy`. Add `--yes` only if its plan is what you expect.',
+      },
     ],
   },
   {

@@ -263,7 +263,8 @@ Commands:
   auth login|status|logout
                        Manage optional hosted-service authentication
   account list|use     List or switch personal and organization accounts
-  health               Run workspace checks with a package-source profile
+  health               Run megamono:check, then the five health checks
+  tidy                 Show how to fix what health finds; --yes applies safe fixes
   verify <kind>        Verify runtime, dependency, or container portability
   diagnostics packages Compare installed, Yalc, source-build and PATH CLI artifacts
   feedback             Create or submit a redacted artifact report
@@ -426,8 +427,40 @@ workspace-init options are supported.`;
 
 const HEALTH_HELP = `Usage: megamono health [--profile=development|migration|ci|release]
 
-Runs the initialized workspace's structural check target. CI=true selects the
-ci package-source profile when an explicit profile is absent.`;
+Runs megamono:check, then the workspace's health target: dependency alignment,
+spec drift, stale plans, orphaned libraries, and integration template drift.
+Both run even when the first one fails, and the exit code is the worse of the
+two. Health findings are advice, so they don't fail the command on their own.
+CI=true selects the ci package-source profile when an explicit profile is absent.
+
+To fix what they find, run megamono tidy.`;
+
+const TIDY_HELP = `Usage: megamono tidy [options]
+
+Shows a plan for everything that megamono health finds: what tidy can fix
+safely, and what needs you to decide. It changes nothing without --yes.
+
+Options:
+  --yes                Apply the safe fixes, then run the checks again
+  --only=<groups>      Limit it to agents, docs, managed, reports, or tags
+  --allow-dirty        Apply the fixes even with uncommitted changes. They end up
+                       in the same diff as your own work, so undoing them takes
+                       more care. Files with changes of their own are left alone
+  --dry-run            With --yes, list the file changes without writing them
+  --profile=development|migration|ci|release
+                       Use this profile. migration leaves every tag to you
+  --json               Print only the plan, as JSON
+
+Exit codes:
+  0  The plan is complete, or every safe fix was applied
+  1  A check, a fix, or the second run of the checks failed
+  2  An option isn't valid
+  3  Tidy didn't start or didn't apply anything, for example because of
+     uncommitted changes
+
+Examples:
+  megamono tidy
+  megamono tidy --yes --only=docs,tags`;
 
 const VERIFY_HELP = `Usage: megamono verify runtime <project> [options]
        megamono verify artifacts [--artifact-manifest=<file>] [--json]
@@ -455,6 +488,7 @@ function helpForTopic(topic: string | undefined): string {
     add: ADD_HELP,
     database: DATABASE_HELP,
     health: HEALTH_HELP,
+    tidy: TIDY_HELP,
     verify: VERIFY_HELP,
     diagnostics: ARTIFACT_HELP,
     feedback: FEEDBACK_HELP,
@@ -3033,11 +3067,8 @@ async function runAdopt(
   return runInit(generatorArgs, io);
 }
 
-async function runWorkspaceTarget(
-  io: MegamonoCliIo,
-  target: string,
-  args: readonly string[],
-): Promise<MegamonoCliResult> {
+/** The workspace, once Nx and the plugin are known to be ready to run in it. */
+async function readyWorkspace(io: MegamonoCliIo): Promise<Workspace> {
   const root = await findWorkspaceRoot(io.cwd);
   const packageManager = await detectPackageManager(root);
   await assertActiveToolchainPreflight(
@@ -3052,6 +3083,15 @@ async function runWorkspaceTarget(
       `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(packageManager, 'registry')}.`,
       3,
     );
+  return { root, packageManager };
+}
+
+async function runWorkspaceTarget(
+  io: MegamonoCliIo,
+  target: string,
+  args: readonly string[],
+): Promise<MegamonoCliResult> {
+  const { root } = await readyWorkspace(io);
   const [command, commandArgs] = localNxCommandInvocation(root, [
     'run',
     target,
@@ -3078,13 +3118,208 @@ function suggestFeedback(
   );
 }
 
+async function readOptionalJson(path: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(path, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** `megamono-docs:health` when docs are adopted, otherwise `megamono:health`. */
+async function healthTarget(root: string): Promise<string | undefined> {
+  const config = (await readOptionalJson(join(root, 'megamono.json'))) as
+    { readonly docs?: { readonly root?: unknown } } | undefined;
+  const docsRoot =
+    typeof config?.docs?.root === 'string' ? config.docs.root : 'docs';
+  for (const directory of ['.megamono', docsRoot]) {
+    const project = (await readOptionalJson(
+      join(root, directory, 'project.json'),
+    )) as { readonly name?: unknown; readonly targets?: object } | undefined;
+    if (
+      typeof project?.name === 'string' &&
+      project.targets &&
+      'health' in project.targets
+    )
+      return `${project.name}:health`;
+  }
+  return undefined;
+}
+
+/** An older plugin's health target rejects `--profile`. */
+async function healthTakesProfile(root: string): Promise<boolean> {
+  const schema = (await readOptionalJson(
+    join(
+      dirname(localPackageManifest(root, '@megamono/plugin')),
+      'dist/executors/health/schema.json',
+    ),
+  )) as { readonly properties?: object } | undefined;
+  return Boolean(schema?.properties && 'profile' in schema.properties);
+}
+
+function selectedProfile(args: readonly string[]): string | undefined {
+  for (let index = 0; index < args.length; index += 1) {
+    const selected = optionValue(args, index, '--profile');
+    if (selected) return selected.value;
+  }
+  return args.some((argument) => ['--ci', '--ci=true'].includes(argument))
+    ? 'ci'
+    : undefined;
+}
+
 async function runHealth(
   args: readonly string[],
   io: MegamonoCliIo,
 ): Promise<MegamonoCliResult> {
   if (args.some((argument) => !argument.startsWith('-')))
     throw new CliError(HEALTH_HELP, 2);
-  return runWorkspaceTarget(io, 'megamono:check', args);
+  const check = await runWorkspaceTarget(io, 'megamono:check', args);
+  const { root } = await readyWorkspace(io);
+  const target = await healthTarget(root);
+  if (!target) {
+    io.stderr(
+      'Only megamono:check ran: this workspace has no health target. To add one, run megamono add health.',
+    );
+    return check;
+  }
+  const profile = selectedProfile(args);
+  const [command, commandArgs] = localNxCommandInvocation(root, [
+    'run',
+    target,
+    ...(profile && (await healthTakesProfile(root))
+      ? [`--profile=${profile}`]
+      : []),
+  ]);
+  // --json promises the check's report alone on stdout. Health's own report is
+  // in .megamono/health.json.
+  const json = args.some((argument) =>
+    ['--json', '--json=true'].includes(argument),
+  );
+  const health = await io.runCommand(command, commandArgs, {
+    cwd: root,
+    ...(json ? { capture: true } : {}),
+  });
+  if (json) {
+    if (health.stdout) io.stderr(health.stdout);
+    if (health.stderr) io.stderr(health.stderr);
+  }
+  suggestFeedback(io, command, commandArgs, health);
+  return { exitCode: Math.max(check.exitCode, health.exitCode) };
+}
+
+/** The parts of the plan that decide the exit code. The plugin owns the rest. */
+interface TidyOutcome {
+  readonly status: 'planned' | 'applied' | 'refused' | 'failed';
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+const TIDY_PROFILES = ['development', 'migration', 'ci', 'release'];
+const TIDY_FLAGS = new Set(['--yes', '--json', '--allow-dirty', '--dry-run']);
+
+function tidyArguments(args: readonly string[]): readonly string[] {
+  const forwarded: string[] = [];
+  for (let index = 0; index < args.length;) {
+    const argument = args[index];
+    const selected =
+      optionValue(args, index, '--only') ??
+      optionValue(args, index, '--profile');
+    if (selected) {
+      const [name] = argument.split('=');
+      if (name === '--profile' && !TIDY_PROFILES.includes(selected.value))
+        throw new CliError(
+          `--profile takes ${TIDY_PROFILES.join(', ')}, not ${selected.value || 'an empty value'}.`,
+          2,
+        );
+      forwarded.push(`${name}=${selected.value}`);
+      index += selected.consumed;
+      continue;
+    }
+    if (!TIDY_FLAGS.has(argument))
+      throw new CliError(
+        `megamono tidy doesn't take ${argument}.\n\n${TIDY_HELP}`,
+        2,
+      );
+    forwarded.push(argument);
+    index += 1;
+  }
+  return forwarded;
+}
+
+/** The report for an option the plugin never sees, in the plugin's shape. */
+function invalidTidyOptions(message: string): string {
+  return JSON.stringify(
+    {
+      schemaVersion: 1,
+      type: 'megamono.tidy',
+      status: 'failed',
+      profile: null,
+      only: null,
+      summary: { findings: 0, safe: 0, decisions: 0 },
+      items: [],
+      changes: [],
+      error: { code: 'invalid-options', message },
+    },
+    null,
+    2,
+  );
+}
+
+function tidyExitCode({ status, error }: TidyOutcome): number {
+  if (status === 'refused') return 3;
+  if (status === 'failed') return error?.code === 'invalid-options' ? 2 : 1;
+  return 0;
+}
+
+async function runTidy(
+  args: readonly string[],
+  io: MegamonoCliIo,
+): Promise<MegamonoCliResult> {
+  let options: readonly string[];
+  try {
+    options = tidyArguments(args);
+  } catch (error) {
+    // The first line is the problem, and the help after it is for people.
+    if (args.includes('--json'))
+      io.stdout(invalidTidyOptions((error as CliError).message.split('\n')[0]));
+    throw error;
+  }
+  const { root, packageManager } = await readyWorkspace(io);
+  if ((await localGeneratorAvailability(root, 'tidy'))?.status !== 'available')
+    throw new CliError(
+      `The installed @megamono/plugin doesn't have tidy yet. To update it, run: ${pluginInstallInstruction(packageManager, 'registry')}.`,
+      3,
+    );
+  const json = options.includes('--json');
+  const directory = await mkdtemp(join(tmpdir(), 'megamono-tidy-output-'));
+  const outputFile = join(directory, 'report.json');
+  try {
+    const [command, commandArgs] = localNxCommandInvocation(root, [
+      'generate',
+      '@megamono/plugin:tidy',
+      ...options,
+    ]);
+    const result = await io.runCommand(command, commandArgs, {
+      cwd: root,
+      env: { MEGAMONO_TIDY_OUTPUT_FILE: outputFile },
+      ...(json ? { capture: true } : {}),
+    });
+    if (json) {
+      if (result.stdout) io.stderr(result.stdout);
+      if (result.stderr) io.stderr(result.stderr);
+    }
+    const report = (await readOptionalJson(outputFile)) as
+      TidyOutcome | undefined;
+    if (!report) {
+      suggestFeedback(io, command, commandArgs, result);
+      return { exitCode: result.exitCode || 1 };
+    }
+    if (json) io.stdout(JSON.stringify(report, null, 2));
+    const exitCode = tidyExitCode(report);
+    // Nx can fail after the plan is ready, for example while it writes files.
+    return { exitCode: exitCode || result.exitCode };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 function alignmentOptions(args: readonly string[]) {
@@ -3525,6 +3760,13 @@ export async function runMegamonoCli(
         return { exitCode: 0 };
       }
       return await runHealth(args.slice(1), io);
+    }
+    if (args[0] === 'tidy') {
+      if (args.includes('--help') || args.includes('-h')) {
+        io.stdout(TIDY_HELP);
+        return { exitCode: 0 };
+      }
+      return await runTidy(args.slice(1), io);
     }
     if (args[0] === 'verify') {
       if (args[1] === '--help' || args[1] === '-h') {

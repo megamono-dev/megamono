@@ -1,143 +1,184 @@
-import { logger, type PromiseExecutor } from '@nx/devkit';
-import { readMegamonoConfig } from '../../lib/config';
+import { logger, type ExecutorContext, type PromiseExecutor } from '@nx/devkit';
+import { readMegamonoConfig, type MegamonoConfig } from '../../lib/config';
 import {
   adoptedStructuralRules,
   checkAdoptionRatchets,
 } from '../../lib/adoption-ratchets';
-import { evaluateIdentityBaseline } from '../../lib/identity-baseline';
+import {
+  evaluateIdentityBaseline,
+  type IdentityBaselineResult,
+} from '../../lib/identity-baseline';
 import {
   formatDiagnostic,
   hasErrors,
   type Diagnostic,
 } from '../../lib/diagnostics';
 import { validateRepositoryDocs } from '../../lib/docs';
-import { analyzeWorkspaceStructure } from '../../lib/structural-check';
+import {
+  analyzeWorkspaceStructure,
+  type StructuralAnalysis,
+} from '../../lib/structural-check';
 import { checkProjectPreflights } from '../../lib/project-preflight';
 import { inspectWorkspaceDependencies } from '../../lib/workspace-dependency-health';
 import { findGeminiContext } from '../../lib/agent-discovery';
 import { validateInstalledSkills } from '../../lib/managed-skills';
 import { validateManagedArtifactRegistry } from '../../lib/managed-artifacts';
 import { validatePackageSources } from '../../lib/package-sources';
+import type { RuntimeFinding } from '../../lib/runtime-policy';
 import { workspaceRuntimeFindings } from '../../lib/workspace-runtime';
 import type { CheckExecutorSchema } from './schema';
+
+export interface CheckFindings {
+  readonly config: MegamonoConfig;
+  /** What the check reports, after the reviewed baseline and allowances. */
+  readonly diagnostics: readonly Diagnostic[];
+  readonly rawDiagnostics: readonly Diagnostic[];
+  /** Worth telling people, but not a problem. */
+  readonly information: readonly RuntimeFinding[];
+  readonly structure: StructuralAnalysis;
+  readonly baseline: IdentityBaselineResult;
+}
+
+/** Everything `megamono:check` finds. `megamono tidy` plans from the same list. */
+export async function collectCheckFindings(
+  options: CheckExecutorSchema,
+  context: Pick<ExecutorContext, 'root' | 'projectGraph'>,
+): Promise<CheckFindings> {
+  const config = await readMegamonoConfig(
+    context.root,
+    options.config ?? 'megamono.json',
+  );
+  const diagnostics: Diagnostic[] = [];
+  const rawDiagnostics: Diagnostic[] = [];
+  const add = (findings: readonly Diagnostic[]) => {
+    diagnostics.push(...findings);
+    rawDiagnostics.push(...findings);
+  };
+  const acceptedDecisions = new Set<string>();
+  const adoptedModules = new Set(config.adoption.modules);
+  const packageSourceProfile =
+    options.profile ??
+    (options.ci || process.env.CI === 'true' ? 'ci' : undefined);
+  if (options.ci && options.profile && options.profile !== 'ci') {
+    throw new Error('--ci cannot be combined with a non-ci --profile.');
+  }
+  if (!options.skipDocs && adoptedModules.has('docs')) {
+    const docs = await validateRepositoryDocs(
+      context.root,
+      config,
+      options.docsRoot,
+    );
+    add(docs.diagnostics);
+    for (const document of docs.documents) {
+      if (
+        document.data.type === 'decision' &&
+        document.data.status === 'accepted'
+      ) {
+        acceptedDecisions.add(document.data.id);
+      }
+    }
+  }
+  const structure = await analyzeWorkspaceStructure(
+    context.root,
+    context.projectGraph,
+    config,
+    acceptedDecisions,
+    adoptedStructuralRules(config),
+  );
+  diagnostics.push(...structure.diagnostics);
+  rawDiagnostics.push(...structure.rawDiagnostics);
+  add(await checkProjectPreflights(context.projectGraph));
+  // Advisory: reported as warnings outside structural rule budgets, so
+  // adopters see undeclared workspace imports and split UI singletons
+  // without a new failing rule.
+  add(
+    inspectWorkspaceDependencies(
+      context.root,
+      context.projectGraph,
+    ).findings.map((finding) => ({
+      severity: 'warning' as const,
+      code: 'workspace-dependencies',
+      ...(finding.evidence[0]?.endsWith('package.json')
+        ? { path: finding.evidence[0] }
+        : {}),
+      message:
+        `${finding.summary}${finding.state === 'multiple-installed-singletons' ? ` (${finding.evidence.join('; ')})` : ''} ${finding.recommendation ?? ''}`.trim(),
+    })),
+  );
+  add(validateInstalledSkills(context.root));
+  add(findGeminiContext(context.root));
+  add(validateManagedArtifactRegistry(context.root));
+  const excludedNames = [
+    ...new Set(
+      (typeof options.excludeProjects === 'string'
+        ? [options.excludeProjects]
+        : (options.excludeProjects ?? [])
+      )
+        .flatMap((value) => value.split(','))
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (excludedNames.length && !packageSourceProfile)
+    throw new Error(
+      '--excludeProjects scopes package-source validation; select --profile (or --ci) as well.',
+    );
+  const unknown = excludedNames.filter(
+    (name) => !context.projectGraph?.nodes[name],
+  );
+  if (unknown.length)
+    throw new Error(
+      `--excludeProjects names unknown projects: ${unknown.join(', ')}.`,
+    );
+  if (packageSourceProfile)
+    add(
+      await validatePackageSources(context.root, config, {
+        profile: packageSourceProfile,
+        excludedProjects: excludedNames.map((name) => ({
+          name,
+          root: context.projectGraph.nodes[name].data.root,
+        })),
+      }),
+    );
+  const runtime = workspaceRuntimeFindings(context.root, {
+    ci: packageSourceProfile === 'ci' || packageSourceProfile === 'release',
+  });
+  const information = runtime.filter(
+    ({ severity }) => severity === 'information',
+  );
+  add(
+    runtime.flatMap(({ code, message, path, severity }) =>
+      severity === 'information'
+        ? []
+        : [{ code, message, severity, ...(path ? { path } : {}) }],
+    ),
+  );
+  const baseline = evaluateIdentityBaseline(structure.diagnostics, config);
+  diagnostics.push(...baseline.errors);
+  diagnostics.push(...checkAdoptionRatchets(diagnostics, config));
+  return {
+    config,
+    diagnostics,
+    rawDiagnostics,
+    information,
+    structure,
+    baseline,
+  };
+}
 
 const runExecutor: PromiseExecutor<CheckExecutorSchema> = async (
   options,
   context,
 ) => {
   try {
-    const config = await readMegamonoConfig(
-      context.root,
-      options.config ?? 'megamono.json',
-    );
-    const diagnostics: Diagnostic[] = [];
-    const rawDiagnostics: Diagnostic[] = [];
-    const add = (findings: readonly Diagnostic[]) => {
-      diagnostics.push(...findings);
-      rawDiagnostics.push(...findings);
-    };
-    const acceptedDecisions = new Set<string>();
-    const adoptedModules = new Set(config.adoption.modules);
-    const packageSourceProfile =
-      options.profile ??
-      (options.ci || process.env.CI === 'true' ? 'ci' : undefined);
-    if (options.ci && options.profile && options.profile !== 'ci') {
-      throw new Error('--ci cannot be combined with a non-ci --profile.');
-    }
-    if (!options.skipDocs && adoptedModules.has('docs')) {
-      const docs = await validateRepositoryDocs(
-        context.root,
-        config,
-        options.docsRoot,
-      );
-      add(docs.diagnostics);
-      for (const document of docs.documents) {
-        if (
-          document.data.type === 'decision' &&
-          document.data.status === 'accepted'
-        ) {
-          acceptedDecisions.add(document.data.id);
-        }
-      }
-    }
-    const structure = await analyzeWorkspaceStructure(
-      context.root,
-      context.projectGraph,
+    const {
       config,
-      acceptedDecisions,
-      adoptedStructuralRules(config),
-    );
-    diagnostics.push(...structure.diagnostics);
-    rawDiagnostics.push(...structure.rawDiagnostics);
-    add(await checkProjectPreflights(context.projectGraph));
-    // Advisory: reported as warnings outside structural rule budgets, so
-    // adopters see undeclared workspace imports and split UI singletons
-    // without a new failing rule.
-    add(
-      inspectWorkspaceDependencies(
-        context.root,
-        context.projectGraph,
-      ).findings.map((finding) => ({
-        severity: 'warning' as const,
-        code: 'workspace-dependencies',
-        ...(finding.evidence[0]?.endsWith('package.json')
-          ? { path: finding.evidence[0] }
-          : {}),
-        message:
-          `${finding.summary}${finding.state === 'multiple-installed-singletons' ? ` (${finding.evidence.join('; ')})` : ''} ${finding.recommendation ?? ''}`.trim(),
-      })),
-    );
-    add(validateInstalledSkills(context.root));
-    add(findGeminiContext(context.root));
-    add(validateManagedArtifactRegistry(context.root));
-    const excludedNames = [
-      ...new Set(
-        (typeof options.excludeProjects === 'string'
-          ? [options.excludeProjects]
-          : (options.excludeProjects ?? [])
-        )
-          .flatMap((value) => value.split(','))
-          .map((value) => value.trim())
-          .filter(Boolean),
-      ),
-    ];
-    if (excludedNames.length && !packageSourceProfile)
-      throw new Error(
-        '--excludeProjects scopes package-source validation; select --profile (or --ci) as well.',
-      );
-    const unknown = excludedNames.filter(
-      (name) => !context.projectGraph?.nodes[name],
-    );
-    if (unknown.length)
-      throw new Error(
-        `--excludeProjects names unknown projects: ${unknown.join(', ')}.`,
-      );
-    if (packageSourceProfile)
-      add(
-        await validatePackageSources(context.root, config, {
-          profile: packageSourceProfile,
-          excludedProjects: excludedNames.map((name) => ({
-            name,
-            root: context.projectGraph.nodes[name].data.root,
-          })),
-        }),
-      );
-    const runtime = workspaceRuntimeFindings(context.root, {
-      ci: packageSourceProfile === 'ci' || packageSourceProfile === 'release',
-    });
-    const information = runtime.filter(
-      ({ severity }) => severity === 'information',
-    );
-    add(
-      runtime.flatMap(({ code, message, path, severity }) =>
-        severity === 'information'
-          ? []
-          : [{ code, message, severity, ...(path ? { path } : {}) }],
-      ),
-    );
-    const baseline = evaluateIdentityBaseline(structure.diagnostics, config);
-    diagnostics.push(...baseline.errors);
-    diagnostics.push(...checkAdoptionRatchets(diagnostics, config));
+      diagnostics,
+      rawDiagnostics,
+      information,
+      structure,
+      baseline,
+    } = await collectCheckFindings(options, context);
     const success = !hasErrors(diagnostics);
     if (options.json) {
       logger.info(

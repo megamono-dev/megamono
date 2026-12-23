@@ -14,6 +14,7 @@ import {
   runRepositoryHealth,
   serializeHealthReport,
 } from '../../lib/health';
+import { withTidyPlan } from '../../lib/tidy-engine/health';
 import type { HealthExecutorSchema } from './schema';
 
 const runExecutor: PromiseExecutor<HealthExecutorSchema> = async (
@@ -49,14 +50,31 @@ const runExecutor: PromiseExecutor<HealthExecutorSchema> = async (
         'Repository health requires a valid docs corpus. Run megamono-docs:validate first.',
       );
     }
-    const report = await runRepositoryHealth({
+    const now = options.now ? new Date(options.now) : new Date();
+    const health = await runRepositoryHealth({
       workspaceRoot: context.root,
       graph: context.projectGraph,
       config,
       documents: docs.documents,
       checks: options.checks,
-      ...(options.now ? { now: new Date(options.now) } : {}),
+      now,
     });
+    // The counts describe a whole run, so a selection of checks has none.
+    const report = options.checks
+      ? health
+      : await withTidyPlan(health, {
+          root: context.root,
+          graph: context.projectGraph,
+          now,
+          ...(options.config ? { config: options.config } : {}),
+          ...(options.docsRoot ? { docsRoot: options.docsRoot } : {}),
+          ...(options.profile ? { profile: options.profile } : {}),
+        }).catch((error: Error) => {
+          logger.warn(
+            `Health finished, but tidy couldn't plan any fixes. ${error.message}`,
+          );
+          return health;
+        });
     const passed = !(options.failOnFindings && report.findings.length > 0);
     const serialized = serializeHealthReport({
       ...report,
