@@ -21,6 +21,7 @@ import {
   planAgentsMap,
   updatesAgentsMap,
   writeAgentsMap,
+  type PlannedProject,
 } from '../../lib/agents/generator';
 import { megamonoConfigSchema } from '../../lib/config';
 import {
@@ -181,6 +182,22 @@ function useTypeScriptImportExtensions(tree: Tree, root: string): void {
   if (updated !== source) tree.write(index, updated);
 }
 
+/** The function a new library exports, which its first test calls. */
+export function starterExport(tree: Tree, root: string): string | undefined {
+  const source = tree.read(`${root}/src/index.ts`, 'utf8') ?? '';
+  const exported = /export \* from ['"](.+)['"]/.exec(source)?.[1];
+  const implementation =
+    exported &&
+    tree.read(
+      `${root}/src/${exported.replace(/^\.\//, '').replace(/\.[jt]s$/, '')}.ts`,
+      'utf8',
+    );
+  return (
+    (implementation && /export function (\w+)\(/.exec(implementation)?.[1]) ||
+    undefined
+  );
+}
+
 const lockfiles = [
   'pnpm-lock.yaml',
   'package-lock.json',
@@ -251,21 +268,37 @@ async function generateLibraries(
     : runTasksInSerial(() => installPackagesTask(tree, true));
 }
 
-async function generateLibrary(
+/** The workspace's own name, as scopes and npm scopes spell it. */
+export function workspaceScope({ name }: { readonly name?: string }): string {
+  return (
+    /^@([^/]+)\/source$/.exec(name ?? '')?.[1] ??
+    name?.replace(/^@/, '').replace(/\//g, '-') ??
+    'workspace'
+  );
+}
+
+/** Everything about a library that's settled before it's generated. */
+export interface LibraryPlan {
+  readonly name: string;
+  readonly root: string;
+  readonly importPath: string;
+  readonly platform: string;
+  readonly type: string;
+  readonly testRunner: string;
+  readonly tags: readonly string[];
+  readonly options: LibraryGeneratorSchema;
+}
+
+/** Check a library's options and work out its names. Changes nothing. */
+export function planLibrary(
   tree: Tree,
   options: LibraryGeneratorSchema,
-  beforeMutation: () => Promise<void>,
-  batched = false,
-): Promise<GeneratorCallback> {
+): LibraryPlan {
   if (!tree.exists('megamono.json'))
     throw new Error('Run megamono init before adding libraries.');
   megamonoConfigSchema.parse(readJson(tree, 'megamono.json'));
-  const manifest = readJson<Manifest>(tree, 'package.json');
   const scope =
-    options.scope ??
-    /^@([^/]+)\/source$/.exec(manifest.name ?? '')?.[1] ??
-    manifest.name?.replace(/^@/, '').replace(/\//g, '-') ??
-    'workspace';
+    options.scope ?? workspaceScope(readJson<Manifest>(tree, 'package.json'));
   const packageScope = options.packageScope?.replace(/^@/, '') ?? scope;
   if (
     !slug.test(options.name ?? '') ||
@@ -298,46 +331,85 @@ async function generateLibrary(
     throw new Error(
       'Registry access requires a publishable library and must be restricted or public.',
     );
-  const root = `${options.publishable ? 'packages' : 'libs'}/${options.name}`;
-  const name = `${scope}-${options.name}`;
-  const importPath = `@${packageScope}/${options.name}`;
+  return {
+    name: `${scope}-${options.name}`,
+    root: `${options.publishable ? 'packages' : 'libs'}/${options.name}`,
+    importPath: `@${packageScope}/${options.name}`,
+    platform,
+    type,
+    testRunner,
+    tags: [
+      `scope:${scope}`,
+      `type:${type}`,
+      ...(platform === 'neutral' ? [] : [`platform:${platform}`]),
+    ],
+    options,
+  };
+}
+
+/** What already has the library's folder or one of its names. */
+export function libraryConflict(
+  tree: Tree,
+  { name, root, importPath }: LibraryPlan,
+): string | undefined {
+  if (tree.children(root).length) return `the folder ${root}`;
   const projects = getProjects(tree);
-  if (
-    tree.children(root).length ||
-    projects.has(name) ||
-    [...projects.values()].some(
-      (project) =>
-        project.root === root ||
-        (tree.exists(`${project.root}/package.json`) &&
-          readJson(tree, `${project.root}/package.json`).name === importPath),
-    )
-  ) {
+  if (projects.has(name)) return `the project ${name}`;
+  const owner = [...projects].find(
+    ([, project]) =>
+      project.root === root ||
+      (tree.exists(`${project.root}/package.json`) &&
+        readJson(tree, `${project.root}/package.json`).name === importPath),
+  );
+  return owner && `the package ${importPath}, in ${owner[1].root}`;
+}
+
+export function plannedLibraryProject({
+  name,
+  root,
+  tags,
+  testRunner,
+}: LibraryPlan): PlannedProject {
+  return {
+    name,
+    root,
+    projectType: 'library',
+    tags: [...tags],
+    targets: testRunner === 'none' ? {} : { test: {} },
+  };
+}
+
+async function generateLibrary(
+  tree: Tree,
+  options: LibraryGeneratorSchema,
+  beforeMutation: () => Promise<void>,
+  batched = false,
+): Promise<GeneratorCallback> {
+  const plan = planLibrary(tree, options);
+  const { name, root, importPath, tags, testRunner } = plan;
+  if (libraryConflict(tree, plan))
     throw new Error(
       `Library ${name} or ${root} already exists; relocation and publication changes require a separate reviewed migration.`,
     );
-  }
-  const tags = [
-    `scope:${scope}`,
-    `type:${type}`,
-    ...(platform === 'neutral' ? [] : [`platform:${platform}`]),
-  ];
   logger.info(
     `# Megamono library plan\n\n- Project: ${name}\n- Root: ${root}\n- Package: ${importPath}\n- Tags: ${tags.join(', ')}\n- Tests: ${testRunner}${testRunner === 'vitest' ? ` (${compatibility.scaffoldPackages.vitest}, Node 20.19+/22.12+/24+)` : ''}\n- Publication: ${options.publishable ? (options.access ?? 'restricted') : 'private workspace library'}\n- Install: ${options.skipInstall ? 'deferred to the caller' : batched ? 'once, after every listed library' : 'after generation'}\n\nExisting release workflows are retained. Review release enrollment separately.\n`,
   );
-  await planAgentsMap(tree, {
-    projects: [
-      {
-        name,
-        root,
-        projectType: 'library',
-        tags,
-        targets: testRunner === 'none' ? {} : { test: {} },
-      },
-    ],
-  });
+  await planAgentsMap(tree, { projects: [plannedLibraryProject(plan)] });
   if (options.dryRun || options.planOnly || !options.yes)
     return () => undefined;
   await beforeMutation();
+  return createLibrary(tree, plan, batched);
+}
+
+/** Write a planned library into the tree. A batch installs once, at the end. */
+export async function createLibrary(
+  tree: Tree,
+  plan: LibraryPlan,
+  batched = false,
+): Promise<GeneratorCallback> {
+  const { name, root, importPath, platform, type, testRunner, options } = plan;
+  const tags = [...plan.tags];
+  const manifest = readJson<Manifest>(tree, 'package.json');
   let generate: (
     tree: Tree,
     options: Record<string, unknown>,
@@ -451,16 +523,7 @@ async function generateLibrary(
       `${root}/vitest.config.ts`,
       `import { defineConfig } from 'vitest/config';\n\nexport default defineConfig({ test: { environment: 'node', include: ['src/**/*.{spec,test}.{ts,tsx}'] } });\n`,
     );
-    const source = tree.read(`${root}/src/index.ts`, 'utf8') ?? '';
-    const exported = /export \* from ['"](.+)['"]/.exec(source)?.[1];
-    const implementation =
-      exported &&
-      tree.read(
-        `${root}/src/${exported.replace(/^\.\//, '').replace(/\.[jt]s$/, '')}.ts`,
-        'utf8',
-      );
-    const helper =
-      implementation && /export function (\w+)\(/.exec(implementation)?.[1];
+    const helper = starterExport(tree, root);
     if (helper)
       tree.write(
         `${root}/src/index.spec.ts`,

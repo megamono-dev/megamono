@@ -3,22 +3,29 @@ import { projectDocumentPath } from '../../lib/docs-layout';
 import {
   docsIndexCallback,
   normalizeSlug,
+  readDocsGeneratorConfig,
   validateCommonOptions,
   writeRecord,
+  type RecordDefinition,
 } from '../docs-record';
 import type { DocsPlanGeneratorSchema } from './schema';
 
-export async function docsPlanGenerator(
+/**
+ * The plan that `docs-plan` writes. `projects` is for a generator that plans
+ * work on more than the project it's filed under.
+ */
+export function planRecord(
   tree: Tree,
   options: DocsPlanGeneratorSchema,
-): Promise<GeneratorCallback> {
+  projects?: readonly string[],
+): RecordDefinition {
   const common = validateCommonOptions(tree, {
     ...options,
     topics: options.topics ?? ['plans'],
   });
   const slug = normalizeSlug(common.title, 'title');
   const id = `plan-${common.project}-${common.compactDate}-${slug}`;
-  await writeRecord(tree, {
+  return {
     id,
     path: projectDocumentPath({
       layout: common.layout,
@@ -33,7 +40,9 @@ export async function docsPlanGenerator(
       type: 'plan',
       status: 'backlog',
       visibility: 'internal',
-      projects: [common.project],
+      projects: projects
+        ? projects.map((project) => normalizeSlug(project, 'project'))
+        : [common.project],
       topics: common.topics,
       summary: common.title,
       date: common.isoDate,
@@ -42,8 +51,15 @@ export async function docsPlanGenerator(
       external_references: common.externalReferences,
     },
     sections: ['Outcome', 'Work', 'Verification'],
-  });
-  return docsIndexCallback(tree, common.docsRoot);
+  };
+}
+
+export async function docsPlanGenerator(
+  tree: Tree,
+  options: DocsPlanGeneratorSchema,
+): Promise<GeneratorCallback> {
+  await writeRecord(tree, planRecord(tree, options));
+  return docsIndexCallback(tree, readDocsGeneratorConfig(tree).docs.root);
 }
 
 export default docsPlanGenerator;

@@ -151,7 +151,8 @@ function globPattern(pattern: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
-function includedByWorkspace(
+/** Whether `packages` globs, from any package manager, cover a folder. */
+export function includedByWorkspace(
   directory: string,
   patterns: readonly string[],
 ): boolean {

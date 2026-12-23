@@ -7,9 +7,11 @@ import {
   docsIndexCallback,
   listMarkdownPaths,
   normalizeSlug,
+  readDocsGeneratorConfig,
   readRecordId,
   validateCommonOptions,
   writeRecord,
+  type RecordDefinition,
 } from '../docs-record';
 import type { DocsSpecGeneratorSchema } from './schema';
 
@@ -73,10 +75,11 @@ function normalizeArchitecture(
   };
 }
 
-export async function docsSpecGenerator(
+/** The spec that `docs-spec` writes, with its number and path. */
+export function specRecord(
   tree: Tree,
   options: DocsSpecGeneratorSchema,
-): Promise<GeneratorCallback> {
+): RecordDefinition {
   const rawTitle = options.title ?? `${options.project} specification`;
   const common = validateCommonOptions(tree, {
     ...options,
@@ -145,7 +148,7 @@ export async function docsSpecGenerator(
   }
   const displayNumber = String(number).padStart(2, '0');
   const idNumber = String(number).padStart(4, '0');
-  await writeRecord(tree, {
+  return {
     id: `spec-${common.project}-${idNumber}`,
     path: existingPath ?? pathFor(`${displayNumber}-${slug}.md`),
     title: `${displayNumber} — ${common.title}`,
@@ -164,8 +167,15 @@ export async function docsSpecGenerator(
       ...(architecture ? { architecture } : {}),
     },
     sections: ['Intent', 'Scope', 'Failure behavior', 'Acceptance criteria'],
-  });
-  return docsIndexCallback(tree, common.docsRoot);
+  };
+}
+
+export async function docsSpecGenerator(
+  tree: Tree,
+  options: DocsSpecGeneratorSchema,
+): Promise<GeneratorCallback> {
+  await writeRecord(tree, specRecord(tree, options));
+  return docsIndexCallback(tree, readDocsGeneratorConfig(tree).docs.root);
 }
 
 export default docsSpecGenerator;

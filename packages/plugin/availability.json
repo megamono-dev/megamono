@@ -31,6 +31,12 @@
       "schema": "./dist/generators/library-entrypoint/schema.json",
       "description": "Add a subpath export to a library and optionally declare it side-effect free"
     },
+    "feature": {
+      "status": "available",
+      "factory": "./dist/generators/feature/feature",
+      "schema": "./dist/generators/feature/schema.json",
+      "description": "Add a feature library with a draft spec and a backlog plan that point to each other"
+    },
     "database": {
       "status": "available",
       "factory": "./dist/generators/database/database",

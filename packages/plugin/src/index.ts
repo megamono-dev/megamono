@@ -6,6 +6,8 @@ export {
 export type { AppGeneratorSchema, AppType } from './generators/app/schema';
 export { libraryGenerator } from './generators/library/library';
 export type { LibraryGeneratorSchema } from './generators/library/schema';
+export { featureGenerator } from './generators/feature/feature';
+export type { FeatureGeneratorSchema } from './generators/feature/schema';
 export { adoptionPolicyGenerator } from './generators/adoption-policy/adoption-policy';
 export type { AdoptionPolicyGeneratorSchema } from './generators/adoption-policy/schema';
 export {

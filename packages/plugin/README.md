@@ -53,6 +53,7 @@ coverage information. A generated health report does not certify a deployment.
 | Need                                           | Capability                                                                | Guide                                                                         |
 | ---------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | Consistent applications and shared code        | Application and TypeScript library generators                             | [Generators](https://megamono.com/docs/generators)                            |
+| A feature that starts with its docs            | A library, a draft spec and a backlog plan, already linked                | [Generators](https://megamono.com/docs/generators)                            |
 | Repository rules that can be adopted gradually | Project tags, structural checks, ESLint rules, reviewed warning baselines | [Governance](https://megamono.com/docs/workflows/governance)                  |
 | Documentation people and agents can navigate   | Specs, plans, decisions, indexes, and lifecycle checks                    | [Repository documentation](https://megamono.com/docs/workflows/documentation) |
 | Database projects and generated clients        | Prisma and Drizzle setup                                                  | [Databases](https://megamono.com/docs/generators/database)                    |
@@ -341,6 +342,59 @@ package free of module side effects only after confirming that no production
 source has a side-effect-only import such as `import './theme.css'`; it does not
 monitor later edits, and bundle-size attribution remains the bundler's job.
 Nothing marks a library side-effect free by default.
+
+### Features with a spec and a plan
+
+`megamono add feature` creates a feature library, a draft spec and a backlog
+plan in one change, and links them. Preview it first:
+
+```sh
+megamono add feature billing --app=acme-api --dry-run
+megamono add feature billing --app=acme-api
+```
+
+`--app` is the Nx project name of the app that will use the feature. The library
+gets that app's scope and platform. For a Nest app in a workspace called `acme`,
+the second command creates:
+
+| What                                          | Where                                                 |
+| --------------------------------------------- | ----------------------------------------------------- |
+| The library `acme-nest-billing`, with a test  | `libs/nest-billing`, imported as `@acme/nest-billing` |
+| A draft spec, which lists the app and library | `docs/specs`, in the place `docs.layout` gives it     |
+| A backlog plan, which references the spec     | `docs/plans`, in the place `docs.layout` gives it     |
+| The library in the map                        | `AGENTS.md`                                           |
+
+- The spec has a "Where the code lives" section with each library's folder and
+  import path. The library's README names the spec and the plan by ID.
+- The plan has a step to build each library, and a last step that names the
+  import to add to the app. The generator never edits the app itself.
+- `--with=ui,data` adds a `ui` library, a `data` library or both, which the
+  feature may import.
+- `--no-docs` creates only the libraries, the same as `megamono add library`.
+- `--title="Billing and refunds"` sets the title of the spec and the plan.
+- For a feature that several apps will use, leave out `--app` and pass both
+  `--scope` and `--platform`. The spec then lists only the libraries.
+- With `--app`, `--scope` and `--platform` replace the app's own, as long as the
+  app may still import the library. `--platform=neutral` is for code that runs
+  anywhere.
+
+Node features are called `nest-<name>` while `conventions.nestFeatureLibraries`
+is on in `megamono.json`, which is what `megamono:check` expects.
+
+The command writes without asking, so it needs a branch of your own with nothing
+uncommitted. If a library, the spec or the plan already exists, it lists what's
+in the way and writes nothing. It does the same if the docs already have an
+error, because it couldn't update their index. Without the docs module, run
+`megamono add docs` first or use `--no-docs`.
+
+To run the generator directly:
+
+```sh
+npm exec -- nx g @megamono/plugin:feature billing --app=acme-api
+```
+
+If the spec is later retired or deleted, `megamono tidy` asks what to do with the
+library. It never changes either one.
 
 ### Application generation
 

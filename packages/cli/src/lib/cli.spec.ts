@@ -1009,6 +1009,57 @@ describe('@megamono/cli', () => {
     expect(missing.invocations).toEqual([]);
   });
 
+  it('adds a feature with its options, and explains it', async () => {
+    const root = await workspace('pnpm');
+    const harness = io(root);
+    expect(
+      (
+        await runMegamonoCli(
+          [
+            'add',
+            'feature',
+            'billing',
+            '--app=acme-api',
+            '--with=ui,data',
+            '--no-docs',
+            '--dry-run',
+          ],
+          harness.value,
+        )
+      ).exitCode,
+    ).toBe(0);
+    expect(harness.invocations.map(({ args }) => args)).toEqual([
+      [
+        expect.stringContaining('/node_modules/nx/bin/cli.js'),
+        'generate',
+        '@megamono/plugin:feature',
+        '--name=billing',
+        '--app=acme-api',
+        '--with=ui,data',
+        '--no-docs',
+        '--dry-run',
+      ],
+    ]);
+    const missing = io(root);
+    expect(
+      (await runMegamonoCli(['add', 'feature', '--app=api'], missing.value))
+        .exitCode,
+    ).toBe(2);
+    expect(missing.invocations).toEqual([]);
+    expect(missing.stderr.join('\n')).toContain(
+      'megamono add feature <name> --app=<project>',
+    );
+    for (const args of [
+      ['add', 'feature', '--help'],
+      ['help', 'feature'],
+    ]) {
+      const help = io(root);
+      expect((await runMegamonoCli(args, help.value)).exitCode).toBe(0);
+      expect(help.stdout.join('\n')).toContain('Usage: megamono add feature');
+      expect(help.invocations).toEqual([]);
+    }
+  });
+
   it('does not install missing application plugins with skipInstall', async () => {
     const root = await workspace('pnpm', ['nx', '@megamono/plugin']);
     const harness = io(root);

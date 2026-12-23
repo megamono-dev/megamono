@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "MegamonoFeature",
+  "title": "Add a feature",
+  "description": "Create a feature library, a draft spec and a backlog plan in one change. The spec lists the library and the app that will use it, the plan points to the spec, and the library's README points to both.",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
+      "x-prompt": "What is the feature called, in kebab case?",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "description": "Feature name, in kebab case, such as billing or customer-portal."
+    },
+    "app": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The Nx project name of the app that will use the feature, such as acme-api. Sets the scope, the platform and the spec's projects. Required, unless scope and platform are given."
+    },
+    "scope": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "description": "Architectural scope tag and project prefix. Defaults to the app's scope."
+    },
+    "platform": {
+      "type": "string",
+      "enum": ["neutral", "web", "node", "mobile", "worker"],
+      "description": "Platform tag. Defaults to the app's platform. Use neutral for code that runs anywhere."
+    },
+    "with": {
+      "type": "string",
+      "pattern": "^(?:ui|data)(?:,(?:ui|data))*$",
+      "description": "Also create a ui library, a data library or both (ui,data) that the feature may import."
+    },
+    "docs": {
+      "type": "boolean",
+      "default": true,
+      "description": "Create the spec and the plan. Use --no-docs to create only the libraries."
+    },
+    "title": {
+      "type": "string",
+      "pattern": ".*\\S.*",
+      "description": "Title of the spec and the plan. Defaults to the name in sentence case."
+    },
+    "skipInstall": {
+      "type": "boolean",
+      "default": false,
+      "description": "Write the new package manifests without installing dependencies."
+    },
+    "dryRun": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show the plan without writing anything."
+    },
+    "yes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Accepted so scripts can pass the same flags to every megamono add command. This one never asks for confirmation."
+    }
+  },
+  "required": ["name"],
+  "additionalProperties": false
+}
