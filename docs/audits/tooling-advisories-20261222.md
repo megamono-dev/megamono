@@ -155,23 +155,55 @@ selector or stylesheet.
 All eight selected versions are at least 18 days old. pnpm's default minimum
 release age is one day, and the repository adds no trust policy or exclusion.
 
-### Who else is affected
+### New workspaces
 
-Nothing published changes here, but some new workspaces still get the affected
-versions. Resolving the current new-workspace pins on December 22 found three:
+The override above protects only this repository. It isn't written into the
+workspaces Megamono creates, and four kinds of new workspace had the affected
+versions. This was checked on December 23 by creating each kind with the packed
+packages, installing it and running its package manager's audit:
 
-- **Mobile apps** get domutils 3.2.2 in production, through react-native-svg
-  15.15.4 and css-select 5.2.2. The latest react-native-svg, 15.16.2, still
-  declares css-select 5. It needs an upstream release.
-- **Browser extensions** get domutils 3.2.2 in development, through WXT 0.21.5,
-  linkedom and htmlparser2 10. WXT and linkedom are at their latest releases, so
-  this also needs an upstream release.
-- **Web apps styled with Panda CSS** get postcss-selector-parser 7.1.1, an exact
-  pin in Panda CSS 1.12.1. Panda CSS 1.12.3 pins the fixed 7.1.8, so moving the
-  Megamono pin would fix it. That's separate work.
+| New workspace      | Package                        | Dependency  | Brought in by                                       | Now       |
+| ------------------ | ------------------------------ | ----------- | --------------------------------------------------- | --------- |
+| Web app, Panda CSS | postcss-selector-parser 7.1.1  | production  | Panda CSS 1.12.1                                    | Fixed     |
+| API                | domutils 3.2.2, css-what 7.0.0 | development | `@nx/webpack` and webpack, through svgo 4.1.0       | Not fixed |
+| Browser extension  | domutils 3.2.2                 | development | WXT 0.21.4, through linkedom and htmlparser2 10.1.0 | Not fixed |
+| Mobile app         | domutils 3.2.2, css-what 6.2.2 | production  | react-native-svg 15.15.4, through css-select 5.2.2  | Not fixed |
 
-The override in this repository doesn't reach any of them. The Nx packages a new
-workspace installs don't bring in svgo, because `@nx/webpack` is an optional peer.
+Packages-only, web (Chakra, Tailwind and StyleX), site, worker, desktop and Apple
+workspaces have neither package at an affected version. An earlier version of
+this audit said that new workspaces don't bring in svgo. API workspaces do: Nx's
+Node generator adds `@nx/webpack`. Mobile workspaces also get svgo 3.3.5, through
+react-native-svg-transformer.
+
+New Panda CSS apps now get 1.12.3, published on November 19. It pins
+postcss-selector-parser 7.1.8, and newer browserslist and postcss versions. That
+clears seven advisories: three for postcss-selector-parser, two for browserslist
+and two for postcss.
+
+The other three have no fix to move to. On December 23, the latest svgo (4.1.0),
+WXT (0.21.5), linkedom (0.18.15) and react-native-svg (15.16.2) still select the
+affected versions. So does the `@nx/webpack` in the latest Nx (24.1.1).
+
+What those three do with the affected code, from reading it:
+
+- **API:** svgo is a build tool there and passes css-select its own adapter. It
+  doesn't call domutils, and none of it ships with the API.
+- **Browser extension:** WXT uses linkedom to read the extension's own HTML files
+  during a build. The affected copy of domutils belongs to htmlparser2, which uses
+  it only for `getFeed()`. linkedom doesn't call that.
+- **Mobile app:** react-native-svg is part of the app, and it includes css-select.
+  It also passes its own adapter, so it doesn't call domutils. `SvgCss` and
+  `SvgCssUri` do parse style sheets with css-what. The starter app doesn't use
+  them. An app that uses them for SVG files it doesn't control can reach the
+  css-what advisories.
+
+domutils 4.1.2 also fixes GHSA-67qx-9g9r-35qr (high), in `getFeed()`. This
+repository's audit run didn't report it, so the table above leaves it out.
+
+This section covers domutils, css-what and postcss-selector-parser. The same
+audits report other advisories, mostly through Nx 23.2.1's own dependencies. The
+browser extension generator also has its own Vite 8.2.2 pin, which the Vite
+upgrade above didn't cover.
 
 ## Result
 
@@ -179,6 +211,7 @@ The audit reports zero advisories across 1,657 dependencies, with no exceptions.
 The first set of upgrades reached zero across 1,658, before the follow-up. The
 [evidence snapshot](tooling-advisories-20261222.evidence.json) records the
 reports, artifacts, and provider responses for both, the second under `followUp`.
+The new workspaces are under `newWorkspaces` in it.
 
 One published advisory remains outside npm's audit data: GHSA-ph72-6qx5-m2gq
 (low) affects glob through 15.0.4 and has no 14.x fix. It concerns the

@@ -523,27 +523,417 @@
       ]
     },
     "newWorkspaces": {
-      "method": "pnpm install --lockfile-only over every npm scaffold pin and the Expo SDK 57 requirements, without the unpublished Megamono packages",
-      "affected": [
-        {
-          "workspace": "mobile app",
-          "path": "react-native-svg@15.15.4 > css-select@5.2.2 > domutils@3.2.2",
-          "dependency": "production",
-          "latestUpstream": "react-native-svg 15.16.2 declares css-select ^5.1.0"
+      "recordedAt": "2026-12-23",
+      "sourceParentRevision": "0262c3fa44bdad80cfac5e44e9e7844188bd234c",
+      "method": "Each kind created by the packed create-megamono with pnpm, installed, and audited with pnpm audit and pnpm audit --prod. Only the Panda CSS pin differs before and after.",
+      "scope": "covered lists domutils, css-what, postcss-selector-parser, css-select and svgo. reported and production count every advisory.",
+      "panda": {
+        "before": {
+          "@pandacss/dev": "1.12.1",
+          "reported": {
+            "info": 0,
+            "low": 2,
+            "moderate": 13,
+            "high": 17,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 2,
+            "moderate": 3,
+            "high": 3,
+            "critical": 0
+          },
+          "covered": [
+            {
+              "package": "postcss-selector-parser@7.1.1",
+              "advisory": "GHSA-67xj-gfww-g738",
+              "severity": "moderate",
+              "dependency": "production"
+            },
+            {
+              "package": "postcss-selector-parser@7.1.1",
+              "advisory": "GHSA-rj75-hqrm-r3gf",
+              "severity": "moderate",
+              "dependency": "production"
+            },
+            {
+              "package": "postcss-selector-parser@7.1.1",
+              "advisory": "GHSA-w9m9-85wc-3x92",
+              "severity": "low",
+              "dependency": "production"
+            }
+          ]
         },
-        {
-          "workspace": "browser extension",
-          "path": "wxt@0.21.5 > linkedom@0.18.15 > htmlparser2@10.1.0 > domutils@3.2.2",
-          "dependency": "development",
-          "latestUpstream": "linkedom 0.18.15 declares htmlparser2 ^10.1.0"
-        },
-        {
-          "workspace": "web app with Panda CSS",
-          "path": "@pandacss/dev@1.12.1 > @pandacss/core@1.12.1 > postcss-selector-parser@7.1.1",
-          "dependency": "development",
-          "latestUpstream": "@pandacss/core 1.12.3 pins postcss-selector-parser 7.1.8"
+        "after": {
+          "@pandacss/dev": "1.12.3",
+          "publishedAt": "2026-11-19T14:13:38.742Z",
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 10,
+            "high": 14,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 1,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": []
         }
-      ]
+      },
+      "unchangedPins": {
+        "packages-pnpm": {
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 10,
+            "high": 14,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": []
+        },
+        "api": {
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 21,
+            "high": 23,
+            "critical": 1
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 5,
+            "high": 11,
+            "critical": 0
+          },
+          "covered": [
+            {
+              "package": "css-what@7.0.0",
+              "advisory": "GHSA-2xp8-p559-r942",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "css-what@7.0.0",
+              "advisory": "GHSA-4x64-245j-54h4",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "css-what@7.0.0",
+              "advisory": "GHSA-9j36-46c5-8qff",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-42h4-gpjh-8xhf",
+              "severity": "high",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-5pwf-qwq7-cwxj",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-67qx-9g9r-35qr",
+              "severity": "high",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-f3vc-4w2g-4762",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-pvqx-4ghw-x6gp",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-qx47-vpjg-465w",
+              "severity": "moderate",
+              "dependency": "development"
+            }
+          ]
+        },
+        "mobile": {
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 19,
+            "high": 18,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 1,
+            "moderate": 9,
+            "high": 3,
+            "critical": 0
+          },
+          "covered": [
+            {
+              "package": "css-what@6.2.2",
+              "advisory": "GHSA-2xp8-p559-r942",
+              "severity": "moderate",
+              "dependency": "production"
+            },
+            {
+              "package": "css-what@6.2.2",
+              "advisory": "GHSA-4x64-245j-54h4",
+              "severity": "moderate",
+              "dependency": "production"
+            },
+            {
+              "package": "css-what@6.2.2",
+              "advisory": "GHSA-9j36-46c5-8qff",
+              "severity": "moderate",
+              "dependency": "production"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-42h4-gpjh-8xhf",
+              "severity": "high",
+              "dependency": "production"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-5pwf-qwq7-cwxj",
+              "severity": "moderate",
+              "dependency": "production"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-67qx-9g9r-35qr",
+              "severity": "high",
+              "dependency": "production"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-f3vc-4w2g-4762",
+              "severity": "moderate",
+              "dependency": "production"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-pvqx-4ghw-x6gp",
+              "severity": "moderate",
+              "dependency": "production"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-qx47-vpjg-465w",
+              "severity": "moderate",
+              "dependency": "production"
+            }
+          ]
+        },
+        "extension": {
+          "reported": {
+            "info": 0,
+            "low": 2,
+            "moderate": 20,
+            "high": 17,
+            "critical": 1
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": [
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-42h4-gpjh-8xhf",
+              "severity": "high",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-5pwf-qwq7-cwxj",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-67qx-9g9r-35qr",
+              "severity": "high",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-f3vc-4w2g-4762",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-pvqx-4ghw-x6gp",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-qx47-vpjg-465w",
+              "severity": "moderate",
+              "dependency": "development"
+            }
+          ]
+        },
+        "web": {
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 10,
+            "high": 14,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": []
+        },
+        "web-tailwind": {
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 10,
+            "high": 14,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": []
+        },
+        "web-stylex": {
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 10,
+            "high": 14,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": []
+        },
+        "site": {
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 10,
+            "high": 14,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": []
+        },
+        "worker": {
+          "reported": {
+            "info": 0,
+            "low": 0,
+            "moderate": 10,
+            "high": 15,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": []
+        },
+        "desktop": {
+          "reported": {
+            "info": 0,
+            "low": 0,
+            "moderate": 10,
+            "high": 14,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": []
+        },
+        "apple": {
+          "reported": {
+            "info": 0,
+            "low": 0,
+            "moderate": 10,
+            "high": 14,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": []
+        }
+      },
+      "paths": {
+        "api": "webpack > minimizer-webpack-plugin@5.16.2 > svgo@4.1.0 > css-select@6.0.0 > domutils@3.2.2",
+        "extension": "wxt@0.21.4 > linkedom@0.18.15 > htmlparser2@10.1.0 > domutils@3.2.2",
+        "mobile": "react-native-svg@15.15.4 > css-select@5.2.2 > domutils@3.2.2",
+        "web-panda before": "@pandacss/dev@1.12.1 > @pandacss/node@1.12.1 > @pandacss/core@1.12.1 > postcss-selector-parser@7.1.1"
+      },
+      "latestUpstream": {
+        "svgo": "4.1.0",
+        "wxt": "0.21.5",
+        "linkedom": "0.18.15",
+        "react-native-svg": "15.16.2",
+        "@nx/webpack": "24.1.1"
+      }
     }
   }
 }
