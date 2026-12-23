@@ -2,6 +2,7 @@ import {
   chmod,
   lstat,
   mkdir,
+  readdir,
   readFile,
   readlink,
   rename,
@@ -27,8 +28,16 @@ export interface FileRecord {
   readonly root: string;
   /** By absolute path, parent folders before what they hold. */
   readonly states: ReadonlyMap<string, PathState>;
-  /** A copy on disk, for when a path can't be put back. */
+  /**
+   * A folder with the old files in `files`, and the new ones in `new`. The file
+   * `writing` names the path being written, which may be cut short.
+   */
   readonly copy: string;
+}
+
+export interface Rename {
+  readonly from: string;
+  readonly to: string;
 }
 
 export interface UnrestoredPath {
@@ -91,16 +100,168 @@ export async function recordFiles(
     states.set(path, await readPathState(path));
   for (const [path, state] of states) {
     if (state.kind !== 'file' && state.kind !== 'link') continue;
-    const saved = join(copy, relative(root, path));
+    const saved = join(copy, 'files', relative(root, path));
     await mkdir(dirname(saved), { recursive: true });
     if (state.kind === 'link') await symlink(state.target, saved);
-    else await writeFile(saved, state.bytes, { mode: state.mode });
+    else {
+      await writeFile(saved, state.bytes, { mode: 0o600 });
+      // Unlike writeFile, chmod isn't limited by the umask.
+      await chmod(saved, state.mode);
+    }
   }
   return { root, states, copy };
 }
 
+interface SavedPath {
+  readonly path: string;
+  readonly kind: PathState['kind'];
+  readonly mode?: number;
+  readonly target?: string;
+}
+
+/** The record without file contents, as JSON. Those are in the copy. */
+export function serializeStates({
+  root,
+  states,
+}: FileRecord): readonly SavedPath[] {
+  return [...states].map(([path, state]) => ({
+    path: relative(root, path),
+    kind: state.kind,
+    ...('mode' in state ? { mode: state.mode } : {}),
+    ...(state.kind === 'link' ? { target: state.target } : {}),
+  }));
+}
+
+/** Reads a record back, with the contents from its copy. */
+export async function loadRecord(
+  root: string,
+  copy: string,
+  saved: readonly SavedPath[],
+): Promise<FileRecord> {
+  const states = new Map<string, PathState>();
+  for (const { path, kind, mode = 0, target = '' } of saved) {
+    const absolute = join(root, path);
+    if (!isInside(root, absolute))
+      throw new Error(`${path} is outside ${root}.`);
+    states.set(
+      absolute,
+      kind === 'file'
+        ? { kind, mode, bytes: await readFile(join(copy, 'files', path)) }
+        : kind === 'folder'
+          ? { kind, mode }
+          : kind === 'link'
+            ? { kind, target }
+            : MISSING,
+    );
+  }
+  return { root, states, copy };
+}
+
+/** Writes a file in place, after noting which one, in case it's cut short. */
+async function writeNoted(
+  { root, copy }: FileRecord,
+  path: string,
+  bytes: Buffer,
+): Promise<void> {
+  await writeFile(join(copy, 'writing'), relative(root, path));
+  await writeFile(path, bytes);
+}
+
+/** Writes new content to a recorded path, and keeps it to compare with later. */
+export async function writeRecorded(
+  record: FileRecord,
+  path: string,
+  content: string,
+): Promise<void> {
+  if (!record.states.has(path)) throw new Error(`${path} wasn't recorded.`);
+  const bytes = Buffer.from(content, 'utf8');
+  const now = await readPathState(path);
+  if (now.kind === 'file' && now.bytes.equals(bytes)) return;
+  const saved = join(record.copy, 'new', relative(record.root, path));
+  await mkdir(dirname(saved), { recursive: true });
+  await writeFile(saved, bytes);
+  await writeNoted(record, path, bytes);
+}
+
+/**
+ * Every path that is neither as it was recorded nor as the run would leave it,
+ * so someone has changed it since. It writes nothing.
+ */
+export async function changedSince(
+  { root, states, copy }: FileRecord,
+  moves: readonly Rename[],
+): Promise<readonly UnrestoredPath[]> {
+  const changed: UnrestoredPath[] = [];
+  const sources = new Map(moves.map(({ from, to }) => [to, from]));
+  const destinations = new Map(moves.map(({ from, to }) => [from, to]));
+  const folders = new Set([...states.keys()].map((path) => dirname(path)));
+  const writing = await readFile(join(copy, 'writing'), 'utf8').catch(() => '');
+  for (const [path, before] of states) {
+    const inCopy = join(copy, 'files', relative(root, path));
+    const differs = (reason: string) => changed.push({ path, reason });
+    let now: PathState;
+    try {
+      now = await readPathState(path);
+    } catch (error) {
+      differs((error as Error).message);
+      continue;
+    }
+    if (sameState(before, now)) continue;
+    if (folders.has(path)) {
+      // The run creates and removes folders, but puts nothing unknown in them.
+      if (now.kind === 'missing') continue;
+      if (now.kind !== 'folder') differs("It isn't a folder any more.");
+      else if (before.kind === 'missing')
+        for (const name of await readdir(path))
+          if (!states.has(join(path, name)))
+            changed.push({
+              path: join(path, name),
+              reason: 'It was added in a folder that goes away. Move it out.',
+            });
+      continue;
+    }
+    if (now.kind === 'missing') {
+      if (!destinations.has(path))
+        differs(`It was deleted. The old version is ${inCopy}.`);
+      continue;
+    }
+    const source = states.get(sources.get(path) ?? path);
+    const versions = [
+      ...(source?.kind === 'file' ? [source.bytes] : []),
+      ...(before.kind === 'file' ? [before.bytes] : []),
+    ];
+    // A file that was renamed back holds the new text until it's written again.
+    for (const written of [path, destinations.get(path) ?? path]) {
+      const next = await readPathState(
+        join(copy, 'new', relative(root, written)),
+      );
+      if (next.kind === 'file') versions.push(next.bytes);
+    }
+    const cutShort = writing === relative(root, path);
+    const known =
+      now.kind === 'file' &&
+      (source?.kind !== 'file' || source.mode === now.mode) &&
+      versions.some(
+        (bytes) =>
+          bytes.equals(now.bytes) ||
+          (cutShort && bytes.subarray(0, now.bytes.length).equals(now.bytes)),
+      );
+    if (!known)
+      differs(
+        before.kind === 'missing'
+          ? "It was changed or added, and wasn't there before the move. Move it somewhere else."
+          : `It was changed. The old version is ${inCopy}.`,
+      );
+  }
+  return changed;
+}
+
 /** Puts one path back. It only removes what wasn't there, or changed kind. */
-async function restorePath(path: string, before: PathState): Promise<void> {
+async function restorePath(
+  record: FileRecord,
+  path: string,
+  before: PathState,
+): Promise<void> {
   const now = await readPathState(path);
   if (sameState(before, now)) return;
   if (now.kind !== 'missing' && now.kind !== before.kind) {
@@ -110,7 +271,7 @@ async function restorePath(path: string, before: PathState): Promise<void> {
   }
   if (before.kind === 'file') {
     if (now.kind !== 'file' || !now.bytes.equals(before.bytes))
-      await writeFile(path, before.bytes);
+      await writeNoted(record, path, before.bytes);
     await chmod(path, before.mode);
   } else if (before.kind === 'folder') {
     if (now.kind !== 'folder') await mkdir(path);
@@ -127,9 +288,10 @@ async function restorePath(path: string, before: PathState): Promise<void> {
  * a file goes back as the same file rather than as a copy.
  */
 export async function restoreFiles(
-  { states }: FileRecord,
-  moves: readonly { readonly from: string; readonly to: string }[] = [],
+  record: FileRecord,
+  moves: readonly Rename[] = [],
 ): Promise<readonly UnrestoredPath[]> {
+  const { states } = record;
   const errors = new Map<string, string>();
   const attempt = async (path: string, action: () => Promise<void>) => {
     try {
@@ -142,7 +304,7 @@ export async function restoreFiles(
   // Folders first, so there is somewhere to put the files.
   for (const [path, state] of entries)
     if (state.kind === 'folder')
-      await attempt(path, () => restorePath(path, state));
+      await attempt(path, () => restorePath(record, path, state));
   for (const { from, to } of moves)
     await attempt(from, async () => {
       if (
@@ -155,11 +317,11 @@ export async function restoreFiles(
     });
   for (const [path, state] of entries)
     if (state.kind === 'file' || state.kind === 'link')
-      await attempt(path, () => restorePath(path, state));
+      await attempt(path, () => restorePath(record, path, state));
   // Last, and from the bottom up, remove what the run created.
   for (const [path, state] of entries.reverse())
     if (state.kind === 'missing')
-      await attempt(path, () => restorePath(path, state));
+      await attempt(path, () => restorePath(record, path, state));
 
   const unrestored: UnrestoredPath[] = [];
   for (const [path, state] of states) {

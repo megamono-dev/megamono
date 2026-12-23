@@ -1290,6 +1290,17 @@ that will stop working. A file Git ignores is updated but not staged.
 
 If a step fails, every file goes back to how it was, including files Git doesn't
 track. If one can't go back, the message names it and says where its copy is.
+Ctrl-C does the same before it exits.
+
+If the process is killed instead, the next `relayout` stops and tells you. Put
+everything back with:
+
+```sh
+npm exec nx -- run megamono-docs:relayout --recover
+```
+
+It checks first. If you changed any of the same files since, it names them and
+changes nothing.
 
 If your repository was set up before this target existed, add it to
 `docs/project.json`:

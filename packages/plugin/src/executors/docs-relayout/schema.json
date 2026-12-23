@@ -8,12 +8,17 @@
     "to": {
       "type": "string",
       "enum": ["nested", "flat"],
-      "description": "The layout to switch to: nested gives each project a folder, flat puts the project in the filename."
+      "description": "The layout to switch to: nested gives each project a folder, flat puts the project in the filename. Needed unless you use --recover."
     },
     "yes": {
       "type": "boolean",
       "default": false,
       "description": "Apply the plan. Without it, the plan is printed and nothing changes."
+    },
+    "recover": {
+      "type": "boolean",
+      "default": false,
+      "description": "Put every file back after a relayout that was interrupted. It stops if you changed the same files since."
     },
     "config": {
       "type": "string",
@@ -21,6 +26,5 @@
       "description": "Workspace-relative Megamono configuration path."
     }
   },
-  "required": ["to"],
   "additionalProperties": false
 }

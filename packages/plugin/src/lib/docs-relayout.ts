@@ -1,31 +1,27 @@
-import { execFile } from 'node:child_process';
 import {
   access,
   constants,
   lstat,
   mkdir,
-  mkdtemp,
   readdir,
   readFile,
   realpath,
-  rm,
   rmdir,
-  writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join, posix, relative, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { basename, dirname, join, posix, relative } from 'node:path';
 import { isMap, parseDocument } from 'yaml';
 import {
   agentsRulesOutlook,
-  refreshAgentsRules,
+  renderAgentsRules,
   type AgentsRulesOutlook,
 } from './agents/refresh';
 import { AGENTS_PATH } from './agents/types';
 import type { MegamonoConfig } from './config';
 import { hasErrors } from './diagnostics';
 import {
+  DOCS_INDEX_ARTIFACTS,
   DOCS_PROJECT_LOCATION,
-  generateDocsIndexes,
+  renderDocsIndexes,
   validateRepositoryDocs,
   type RepositoryDocument,
 } from './docs';
@@ -42,17 +38,30 @@ import {
   type DocsLayout,
 } from './docs-layout';
 import { rewriteDocumentLinks, type LinkChange } from './docs-links';
+import { isInside, readPathState } from './file-record';
 import {
-  isInside,
-  readPathState,
-  recordFiles,
-  restoreFiles,
-  restoreGitIndex,
-  type FileRecord,
-  type PathState,
-} from './file-record';
-
-const execFileAsync = promisify(execFile);
+  ARTIFACT_REGISTRY_PATH,
+  readArtifactRegistryFromDisk,
+  renderArtifactRegistryForDisk,
+  withDerivedArtifactHashes,
+} from './managed-artifacts';
+import { packageManagerAdapter } from './package-manager';
+import {
+  findRepository,
+  git,
+  gitOnFiles,
+  uncommittedChanges,
+  type Repository,
+} from './relayout-git';
+import {
+  discardRun,
+  findPreviousRun,
+  previousRunMessage,
+  startRun,
+  undoRun,
+  watchSignals,
+  type RelayoutRun,
+} from './relayout-journal';
 
 export interface RelayoutMove {
   readonly id: string;
@@ -91,26 +100,6 @@ export interface RelayoutOptions {
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-async function git(
-  workspaceRoot: string,
-  args: readonly string[],
-): Promise<string> {
-  const { stdout } = await execFileAsync('git', [...args], {
-    cwd: workspaceRoot,
-    maxBuffer: 256 * 1024 * 1024,
-  });
-  return stdout;
-}
-
-/** Runs Git on exact file names, which can hold characters it reads as a pattern. */
-function gitOnFiles(
-  workspaceRoot: string,
-  args: readonly string[],
-  files: readonly string[],
-): Promise<string> {
-  return git(workspaceRoot, ['--literal-pathspecs', ...args, '--', ...files]);
 }
 
 async function isFile(path: string): Promise<boolean> {
@@ -571,33 +560,6 @@ function normalDocsRoot(docsRoot: string): string {
   return posix.normalize(docsRoot).replace(/\/$/, '');
 }
 
-interface Repository {
-  /** The workspace, with symlinks resolved like the paths below. */
-  readonly root: string;
-  readonly top: string;
-  readonly gitDirectory: string;
-  readonly index: string;
-}
-
-/** Finds the Git repository around the workspace, or undefined without one. */
-async function findRepository(
-  workspaceRoot: string,
-): Promise<Repository | undefined> {
-  const root = await realpath(workspaceRoot);
-  try {
-    const ask = async (...args: string[]) =>
-      resolve(root, (await git(root, ['rev-parse', ...args])).trimEnd());
-    return {
-      root,
-      top: await realpath(await ask('--show-toplevel')),
-      gitDirectory: await ask('--absolute-git-dir'),
-      index: await ask('--git-path', 'index'),
-    };
-  } catch {
-    return undefined;
-  }
-}
-
 /** Follows symlinks to the file a write would change, which may not exist yet. */
 async function resolveTarget(path: string): Promise<string | undefined> {
   const state = await readPathState(path);
@@ -624,6 +586,8 @@ function gitMessage(error: unknown): string {
 interface RelayoutTargets {
   /** Every absolute path the move can change, create or remove. */
   readonly touched: readonly string[];
+  /** The file behind each name the move writes, once symlinks are followed. */
+  readonly files: ReadonlyMap<string, string>;
   /** Absolute paths to stage, if they exist after the move. */
   readonly staged: readonly string[];
   /** Files that are written, and that Git ignores. Shown to people. */
@@ -661,7 +625,7 @@ async function inspectTargets(
     ...(plan.config ? [plan.config.path] : []),
     `${docsRoot}/INDEX.md`,
     `${docsRoot}/archives/INDEX.md`,
-    '.megamono/artifacts.json',
+    ARTIFACT_REGISTRY_PATH,
     ...(plan.agentsRules === 'updated' ? [AGENTS_PATH] : []),
   ]) {
     const path = await resolveTarget(join(root, name));
@@ -764,7 +728,7 @@ async function inspectTargets(
     if (
       isIgnored(target) &&
       // The registry is only updated, never created.
-      (target.name !== '.megamono/artifacts.json' ||
+      (target.name !== ARTIFACT_REGISTRY_PATH ||
         (await pathExists(target.path)))
     )
       present.push(target.name);
@@ -777,6 +741,7 @@ async function inspectTargets(
         ...generated.map(({ path }) => path),
       ]),
     ],
+    files: new Map(generated.map(({ name, path }) => [name, path])),
     staged: [...new Set([...edited, ...stageable.map(({ path }) => path)])],
     ignored: present,
     problems,
@@ -785,23 +750,6 @@ async function inspectTargets(
 
 export function relayoutIsEmpty(plan: RelayoutPlan): boolean {
   return plan.moves.length === 0 && !plan.config;
-}
-
-/** Uncommitted and untracked files, as Git's short status lists them. */
-export async function uncommittedChanges(
-  workspaceRoot: string,
-): Promise<readonly string[]> {
-  return (
-    await git(workspaceRoot, [
-      'status',
-      '--porcelain',
-      '--untracked-files=all',
-      '--',
-      ':/',
-    ])
-  )
-    .split('\n')
-    .filter(Boolean);
 }
 
 /** Removes the folders a move emptied, up to `specs/` or `plans/`. */
@@ -850,7 +798,9 @@ export async function applyDocsRelayout(
     throw new Error(
       'Nothing has moved. The files move with git mv, so this needs a Git repository.',
     );
-  const { root, top, gitDirectory, index } = repository;
+  const { root, top } = repository;
+  const previous = await findPreviousRun(repository.gitDirectory);
+  if (previous) throw new Error(previousRunMessage(previous));
   const dirty = await uncommittedChanges(root);
   if (dirty.length > 0)
     throw new Error(
@@ -864,128 +814,129 @@ export async function applyDocsRelayout(
     from: join(root, from),
     to: join(root, to),
   }));
-  let copy: string | undefined;
-  let record: FileRecord;
-  let indexBefore: PathState;
-  try {
-    // Inside .git, so it can't be committed or show up as a change.
-    copy = await mkdtemp(join(gitDirectory, 'megamono-relayout-'));
-    record = await recordFiles(top, targets.touched, join(copy, 'files'));
-    indexBefore = await readPathState(index);
-    if (indexBefore.kind === 'file')
-      await writeFile(join(copy, 'git-index'), indexBefore.bytes);
-  } catch (error) {
-    if (copy) await rm(copy, { recursive: true, force: true });
-    throw new Error(
-      `Nothing has moved, because the files couldn't be copied first: ${(error as Error).message}`,
-      { cause: error },
-    );
-  }
-
-  let renames = 0;
+  const { nx } = packageManagerAdapter(config.conventions.packageManager);
+  const signals = watchSignals();
+  let run: RelayoutRun | undefined;
+  let renames: number;
   const step = async (name: string, action: () => unknown) => {
+    signals.throwIfStopped();
     await action();
     await afterStep?.(name);
+    signals.throwIfStopped();
   };
   try {
-    for (const { from, to } of plan.moves)
-      await step(`move ${from}`, async () => {
-        await mkdir(dirname(join(root, to)), { recursive: true });
-        // Without --force, git mv refuses to replace a file.
-        await gitOnFiles(root, ['mv'], [from, to]);
-      });
-    for (const { path, content } of [
-      ...plan.edits,
-      ...(plan.config ? [plan.config] : []),
-    ])
-      await step(`write ${path}`, () =>
-        writeFile(join(root, path), content, 'utf8'),
-      );
-    await step('remove empty folders', () =>
-      removeEmptyFolders(root, plan.moves),
-    );
-    const next: MegamonoConfig = {
-      ...config,
-      docs: { ...config.docs, layout: plan.to },
-    };
-    const validation = await validateRepositoryDocs(root, next);
-    if (hasErrors(validation.diagnostics))
-      throw new Error(
-        validation.diagnostics
-          .filter(({ severity }) => severity === 'error')
-          .map(({ path, message }) => `${path ?? ''}: ${message}`)
-          .join('\n'),
-      );
-    await step('write the indexes', () =>
-      generateDocsIndexes(root, next, validation.documents),
-    );
-    if (plan.agentsRules === 'updated')
-      await step(`write ${AGENTS_PATH}`, () => refreshAgentsRules(root));
-    await step('stage', async () => {
-      const changed = [];
-      for (const path of targets.staged)
-        if (await pathExists(path)) changed.push(relative(top, path));
-      await gitOnFiles(top, ['add'], changed);
+    run = await startRun(repository, {
+      paths: targets.touched,
+      moves,
+      to: plan.to,
+      recover: `${nx} run megamono-docs:relayout --recover`,
     });
-    await step('count renames', async () => {
-      const status = await git(root, [
-        'diff',
-        '--cached',
-        '--find-renames',
-        '-l0',
-        '--diff-filter=R',
-        '--name-only',
-        '-z',
-      ]);
-      renames = status.split('\0').filter(Boolean).length;
+    renames = await applySteps({
+      root,
+      top,
+      config,
+      plan,
+      targets,
+      run,
+      step,
     });
   } catch (error) {
-    throw new Error(
-      await rollBack({
-        reason: (error as Error).message,
-        record,
-        moves,
-        index,
-        indexBefore,
-        copy,
-      }),
-      { cause: error },
-    );
+    if (!run) throw error;
+    throw new Error(await undoRun(repository, run, (error as Error).message), {
+      cause: error,
+    });
+  } finally {
+    signals.stop();
   }
-  await rm(copy, { recursive: true, force: true }).catch(() => undefined);
+  await discardRun(run.record.copy);
   return { renames };
 }
 
-/** Puts everything back, checks it against the record, and says how it went. */
-async function rollBack({
-  reason,
-  record,
-  moves,
-  index,
-  indexBefore,
-  copy,
+async function applySteps({
+  root,
+  top,
+  config,
+  plan,
+  targets,
+  run,
+  step,
 }: {
-  readonly reason: string;
-  readonly record: FileRecord;
-  readonly moves: readonly { readonly from: string; readonly to: string }[];
-  readonly index: string;
-  readonly indexBefore: PathState;
-  readonly copy: string;
-}): Promise<string> {
-  const left = (await restoreFiles(record, moves)).map(
-    ({ path, reason: why }) => {
-      const before = record.states.get(path)?.kind;
-      return `- ${relative(record.root, path)}${before === 'missing' ? " (it wasn't there before)" : ''}: ${why}`;
-    },
+  readonly root: string;
+  readonly top: string;
+  readonly config: MegamonoConfig;
+  readonly plan: RelayoutPlan;
+  readonly targets: RelayoutTargets;
+  readonly run: RelayoutRun;
+  readonly step: (name: string, action: () => unknown) => Promise<void>;
+}): Promise<number> {
+  /** Every write goes through the run, so recovery can tell it from an edit. */
+  const write = (name: string, content: string) =>
+    step(`write ${name}`, () =>
+      run.write(targets.files.get(name) ?? join(root, name), content),
+    );
+  for (const { from, to } of plan.moves)
+    await step(`move ${from}`, async () => {
+      await mkdir(dirname(join(root, to)), { recursive: true });
+      // Without --force, git mv refuses to replace a file.
+      await gitOnFiles(root, ['mv'], [from, to]);
+    });
+  for (const { path, content } of plan.edits) await write(path, content);
+  if (plan.config) await write(plan.config.path, plan.config.content);
+  await step('remove empty folders', () =>
+    removeEmptyFolders(root, plan.moves),
   );
-  const indexProblem = await restoreGitIndex(index, indexBefore);
-  if (indexProblem)
-    left.push(`- Git's index, saved as git-index: ${indexProblem}`);
-  if (left.length === 0) {
-    await rm(copy, { recursive: true, force: true }).catch(() => undefined);
-    return `The move failed, so everything is back as it was: ${reason}`;
+  const next: MegamonoConfig = {
+    ...config,
+    docs: { ...config.docs, layout: plan.to },
+  };
+  const validation = await validateRepositoryDocs(root, next);
+  if (hasErrors(validation.diagnostics))
+    throw new Error(
+      validation.diagnostics
+        .filter(({ severity }) => severity === 'error')
+        .map(({ path, message }) => `${path ?? ''}: ${message}`)
+        .join('\n'),
+    );
+  for (const { path, content } of await renderDocsIndexes(
+    root,
+    next,
+    validation.documents,
+  ))
+    await write(relative(root, path).replaceAll('\\', '/'), content);
+  const before = readArtifactRegistryFromDisk(root);
+  let registry = before;
+  const rules =
+    plan.agentsRules === 'updated' ? renderAgentsRules(root) : undefined;
+  if (rules) {
+    await write(AGENTS_PATH, rules.source);
+    registry = rules.registry;
   }
-  return `The move failed: ${reason}\n\nThese aren't back as they were:\n${left.join('\n')}\n\nA copy from before the move is in ${copy}. Everything else is back.`;
+  registry = withDerivedArtifactHashes(root, registry, DOCS_INDEX_ARTIFACTS);
+  if (registry !== before)
+    await write(
+      ARTIFACT_REGISTRY_PATH,
+      renderArtifactRegistryForDisk(root, registry),
+    );
+  await step('stage', async () => {
+    const changed = [];
+    for (const path of targets.staged)
+      if (await pathExists(path)) changed.push(relative(top, path));
+    await gitOnFiles(top, ['add'], changed);
+  });
+  let renames = 0;
+  await step('count renames', async () => {
+    const status = await git(root, [
+      'diff',
+      '--cached',
+      '--find-renames',
+      '-l0',
+      '--diff-filter=R',
+      '--name-only',
+      '-z',
+    ]);
+    renames = status.split('\0').filter(Boolean).length;
+  });
+  return renames;
 }
 
 export interface DocsLayoutDecision {

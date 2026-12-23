@@ -7,6 +7,12 @@ import {
   type RelayoutPlan,
 } from '../../lib/docs-relayout';
 import { packageManagerAdapter } from '../../lib/package-manager';
+import { findRepository } from '../../lib/relayout-git';
+import {
+  findPreviousRun,
+  previousRunMessage,
+  recoverRun,
+} from '../../lib/relayout-journal';
 import type { DocsRelayoutExecutorSchema } from './schema';
 
 const MENTIONS_SHOWN = 20;
@@ -60,10 +66,29 @@ const runExecutor: PromiseExecutor<DocsRelayoutExecutorSchema> = async (
   context,
 ) => {
   try {
+    // First of all, because a run that stopped halfway leaves files that would
+    // make everything below look wrong, or finished.
+    const repository = await findRepository(context.root);
+    const previous =
+      repository && (await findPreviousRun(repository.gitDirectory));
+    if (options.recover) {
+      logger.info(
+        repository && previous
+          ? await recoverRun(repository, previous)
+          : 'No relayout was interrupted here, so there is nothing to put back.',
+      );
+      return { success: true };
+    }
+    if (previous) throw new Error(previousRunMessage(previous));
+    const { to } = options;
+    if (!to)
+      throw new Error(
+        'Say which layout to use, with --to=nested or --to=flat.',
+      );
     const configPath = options.config ?? 'megamono.json';
     const config = await readMegamonoConfig(context.root, configPath);
     const plan = await planDocsRelayout(context.root, config, {
-      to: options.to,
+      to,
       configPath,
     });
     if (plan.problems.length > 0) {
@@ -74,14 +99,14 @@ const runExecutor: PromiseExecutor<DocsRelayoutExecutorSchema> = async (
       return { success: false };
     }
     if (relayoutIsEmpty(plan)) {
-      logger.info(`Docs are already ${options.to}. There is nothing to move.`);
+      logger.info(`Docs are already ${to}. There is nothing to move.`);
       return { success: true };
     }
     logger.info(renderRelayoutPlan(plan));
     if (!options.yes) {
       const { nx } = packageManagerAdapter(config.conventions.packageManager);
       logger.info(
-        `\nNothing has changed. To apply this plan, commit your work, then run:\n  ${nx} run megamono-docs:relayout --to=${options.to} --yes`,
+        `\nNothing has changed. To apply this plan, commit your work, then run:\n  ${nx} run megamono-docs:relayout --to=${to} --yes`,
       );
       return { success: true };
     }
@@ -94,7 +119,7 @@ const runExecutor: PromiseExecutor<DocsRelayoutExecutorSchema> = async (
         `Git shows ${plan.moves.length - renames} of these as a new file rather than a rename, because the updated links are most of the file.`,
       );
     logger.info(
-      `To undo it later, run the same command with --to=${options.to === 'flat' ? 'nested' : 'flat'}.`,
+      `To undo it later, run the same command with --to=${to === 'flat' ? 'nested' : 'flat'}.`,
     );
     return { success: true };
   } catch (error) {

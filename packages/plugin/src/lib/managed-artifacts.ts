@@ -512,14 +512,22 @@ export function writeArtifactRegistryToDisk(
 ): void {
   writeFileSync(
     resolve(workspaceRoot, ARTIFACT_REGISTRY_PATH),
-    renderArtifactRegistry(
-      registry,
-      workspaceJsonLayout((path) => {
-        const file = resolve(workspaceRoot, path);
-        return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
-      }),
-    ),
+    renderArtifactRegistryForDisk(workspaceRoot, registry),
     'utf8',
+  );
+}
+
+/** The registry's text, in the workspace's own JSON style. */
+export function renderArtifactRegistryForDisk(
+  workspaceRoot: string,
+  registry: ManagedArtifactRegistry,
+): string {
+  return renderArtifactRegistry(
+    registry,
+    workspaceJsonLayout((path) => {
+      const file = resolve(workspaceRoot, path);
+      return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+    }),
   );
 }
 
@@ -527,8 +535,18 @@ export function refreshDerivedArtifactHashes(
   workspaceRoot: string,
   artifactIds: readonly string[],
 ): void {
-  const requested = new Set(artifactIds);
   const registry = readArtifactRegistryFromDisk(workspaceRoot);
+  const next = withDerivedArtifactHashes(workspaceRoot, registry, artifactIds);
+  if (next !== registry) writeArtifactRegistryToDisk(workspaceRoot, next);
+}
+
+/** Hash derived artifacts again from disk. Returns `registry` if none changed. */
+export function withDerivedArtifactHashes(
+  workspaceRoot: string,
+  registry: ManagedArtifactRegistry,
+  artifactIds: readonly string[],
+): ManagedArtifactRegistry {
+  const requested = new Set(artifactIds);
   let changed = false;
   const artifacts = registry.artifacts.map((artifact) => {
     if (
@@ -550,12 +568,9 @@ export function refreshDerivedArtifactHashes(
     changed = true;
     return { ...artifact, templateHash: hash, installedHash: hash };
   });
-  if (changed) {
-    writeArtifactRegistryToDisk(workspaceRoot, {
-      schemaVersion: ARTIFACT_REGISTRY_SCHEMA_VERSION,
-      artifacts,
-    });
-  }
+  return changed
+    ? { schemaVersion: ARTIFACT_REGISTRY_SCHEMA_VERSION, artifacts }
+    : registry;
 }
 
 export function upsertArtifactEntry(

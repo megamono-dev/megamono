@@ -6,6 +6,7 @@ import {
   hashArtifactBytes,
   readArtifactRegistryFromDisk,
   writeArtifactRegistryToDisk,
+  type ManagedArtifactRegistry,
 } from '../managed-artifacts';
 import { isWorkspaceProjectRoot } from '../resolved-projects';
 import { readAgentsContext, workspaceFilesOnDisk } from './context';
@@ -43,23 +44,42 @@ export async function refreshAgentsSections(
       .filter(([, { data }]) => isWorkspaceProjectRoot(data.root))
       .map(([name, { data }]) => [name, data]),
   );
-  return writeRegisteredSections(workspaceRoot, projects);
+  const { registry, original, source } = renderRegisteredSections(
+    workspaceRoot,
+    projects,
+  );
+  if (source === null || source === original) return false;
+  writeFileSync(join(workspaceRoot, AGENTS_PATH), source, 'utf8');
+  writeArtifactRegistryToDisk(workspaceRoot, registry);
+  return true;
 }
 
 /**
  * Render only the rules again, after a setting they print has changed. They
  * don't use the projects, so this needs no graph and leaves the map alone.
+ * Returns undefined when nothing changes, and writes nothing.
  */
-export function refreshAgentsRules(workspaceRoot: string): boolean {
-  return writeRegisteredSections(workspaceRoot, new Map(), RULES_ONLY);
+export function renderAgentsRules(
+  workspaceRoot: string,
+):
+  | { readonly source: string; readonly registry: ManagedArtifactRegistry }
+  | undefined {
+  const { original, source, registry } = renderRegisteredSections(
+    workspaceRoot,
+    new Map(),
+    RULES_ONLY,
+  );
+  return source === null || source === original
+    ? undefined
+    : { source, registry };
 }
 
 export type AgentsRulesOutlook =
   'updated' | 'current' | 'edited' | 'ejected' | 'absent';
 
 /**
- * What `refreshAgentsRules` would do once `config` is the text of
- * megamono.json. It writes nothing.
+ * What `renderAgentsRules` would do once `config` is the text of
+ * megamono.json.
  */
 export function agentsRulesOutlook(
   workspaceRoot: string,
@@ -95,13 +115,7 @@ function renderRegisteredSections(
   const original = files.read(AGENTS_PATH);
   const registry = readArtifactRegistryFromDisk(workspaceRoot);
   if (original === null)
-    return {
-      registry,
-      original,
-      source: original,
-      hashes: new Map<string, string>(),
-      warnings: [],
-    };
+    return { registry, original, source: original, warnings: [] };
   const sections = renderAgentsSections(
     readAgentsContext(files, projects),
   ).filter(
@@ -119,31 +133,20 @@ function renderRegisteredSections(
       .filter(({ id }) => written.has(id))
       .map(({ id, body }) => [id, hashArtifactBytes(body)]),
   );
-  return { registry, original, source, hashes, warnings };
-}
-
-function writeRegisteredSections(
-  workspaceRoot: string,
-  projects: Parameters<typeof readAgentsContext>[1],
-  only?: readonly AgentsSectionId[],
-): boolean {
-  const { registry, original, source, hashes } = renderRegisteredSections(
-    workspaceRoot,
-    projects,
-    only,
-  );
-  if (source === null || source === original) return false;
-  writeFileSync(join(workspaceRoot, AGENTS_PATH), source, 'utf8');
-  writeArtifactRegistryToDisk(workspaceRoot, {
-    ...registry,
-    artifacts: registry.artifacts.map((artifact) => {
-      const hash = hashes.get(artifact.id);
-      return hash
-        ? { ...artifact, templateHash: hash, installedHash: hash }
-        : artifact;
-    }),
-  });
-  return true;
+  return {
+    original,
+    source,
+    warnings,
+    registry: {
+      ...registry,
+      artifacts: registry.artifacts.map((artifact) => {
+        const hash = hashes.get(artifact.id);
+        return hash
+          ? { ...artifact, templateHash: hash, installedHash: hash }
+          : artifact;
+      }),
+    },
+  };
 }
 
 /**

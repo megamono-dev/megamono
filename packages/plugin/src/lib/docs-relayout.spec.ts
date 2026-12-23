@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   appendFileSync,
   chmodSync,
@@ -16,11 +16,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { ExecutorContext } from '@nx/devkit';
+import { logger, type ExecutorContext } from '@nx/devkit';
 import docsRelayoutExecutor, {
   renderRelayoutPlan,
 } from '../executors/docs-relayout/docs-relayout';
-import { refreshAgentsRules } from './agents/refresh';
+import type { DocsRelayoutExecutorSchema } from '../executors/docs-relayout/schema';
+import { renderAgentsRules } from './agents/refresh';
 import { AGENTS_SECTIONS } from './agents/sections';
 import { DEFAULT_MEGAMONO_CONFIG, readMegamonoConfig } from './config';
 import { generateDocsIndexes, validateRepositoryDocs } from './docs';
@@ -155,7 +156,10 @@ describe('docs relayout', { timeout: 60_000 }, () => {
         endDelimiter,
       })),
     });
-    refreshAgentsRules(root);
+    const current = renderAgentsRules(root);
+    if (!current) throw new Error('The rules should have changed.');
+    write('AGENTS.md', current.source);
+    writeArtifactRegistryToDisk(root, current.registry);
     await reindex();
     commit();
   };
@@ -558,6 +562,327 @@ describe('docs relayout', { timeout: 60_000 }, () => {
         original,
       );
       expect(read('docs/specs/api/00-contract.md')).toContain('spec-api-0000');
+    });
+  });
+
+  describe('when a run is interrupted', { timeout: 180_000 }, () => {
+    /** Applies a move in its own process, and does `action` after one step. */
+    const script = join(tmpdir(), `megamono-relayout-run-${process.pid}.cjs`);
+    beforeAll(() =>
+      writeFileSync(
+        script,
+        `
+require(${JSON.stringify(require.resolve('@swc-node/register'))});
+const { applyDocsRelayout, planDocsRelayout } = require(${JSON.stringify(join(__dirname, 'docs-relayout.ts'))});
+const { readMegamonoConfig } = require(${JSON.stringify(join(__dirname, 'config.ts'))});
+const [root, to, at, action] = process.argv.slice(2);
+const pause = (time) => new Promise((resolve) => setTimeout(resolve, time));
+const actions = {
+  kill: async () => process.kill(process.pid, 'SIGKILL'),
+  interrupt: async () => {
+    // Nx passes on a Ctrl-C that the terminal has already sent.
+    process.kill(process.pid, 'SIGINT');
+    process.kill(process.pid, 'SIGTERM');
+    await pause(50);
+  },
+  'interrupt twice': async () => {
+    process.kill(process.pid, 'SIGINT');
+    await pause(1100);
+    process.kill(process.pid, 'SIGINT');
+    await pause(5000);
+  },
+  wait: async () => {
+    console.log('waiting');
+    await new Promise((resolve) => process.stdin.once('data', resolve));
+    process.stdin.destroy();
+  },
+};
+(async () => {
+  const config = await readMegamonoConfig(root);
+  const plan = await planDocsRelayout(root, config, { to });
+  await applyDocsRelayout(root, config, plan, {
+    afterStep: (name) => (name.startsWith(at) ? actions[action]() : undefined),
+  });
+})().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+`,
+      ),
+    );
+    afterAll(() => rmSync(script, { force: true }));
+
+    const start = (at: string, action: string, to: DocsLayout = 'flat') => {
+      const child = spawn(process.execPath, [script, root, to, at, action], {
+        env: { ...process.env, TS_NODE_PROJECT: tsconfig },
+      });
+      let output = '';
+      const waiting = new Promise<void>((resolve) =>
+        child.stdout.on('data', (chunk) => {
+          output += chunk;
+          if (output.includes('waiting')) resolve();
+        }),
+      );
+      child.stderr.on('data', (chunk) => (output += chunk));
+      const ended = new Promise<{
+        code: number | null;
+        signal: string | null;
+        output: string;
+      }>((resolve) =>
+        child.on('close', (code, signal) => resolve({ code, signal, output })),
+      );
+      return { child, waiting, ended };
+    };
+    const tsconfig = join(__dirname, '../../tsconfig.lib.json');
+    const gitDirectory = () => git('rev-parse', '--absolute-git-dir').trim();
+    const copies = () =>
+      readdirSync(gitDirectory()).filter((name) =>
+        name.startsWith('megamono-relayout-'),
+      );
+    /** What a run printed, and whether it succeeded. */
+    const run = async (options: DocsRelayoutExecutorSchema) => {
+      const lines: string[] = [];
+      const spies = (['info', 'warn', 'error'] as const).map((level) =>
+        vi
+          .spyOn(logger, level)
+          .mockImplementation((line?: unknown) => void lines.push(`${line}`)),
+      );
+      try {
+        const { success } = await docsRelayoutExecutor(options, {
+          root,
+        } as ExecutorContext);
+        return { success, output: lines.join('\n') };
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    };
+    const everything = () => ({
+      files: Object.fromEntries(
+        Object.entries(snapshot()).filter(([path]) => path !== '.git'),
+      ),
+      index: git('ls-files', '-s', '-v'),
+      status: git('status', '--porcelain', '--ignored'),
+      copies: copies(),
+    });
+    /** Every relative link and image in every document points to a file. */
+    const brokenLinks = () =>
+      git('ls-files', '-z', '*.md')
+        .split('\0')
+        .filter(Boolean)
+        .flatMap((file) =>
+          [
+            ...read(file)
+              .replace(/```[^]*?```/g, '')
+              .matchAll(/\]\((?:<([^>]+)>|([^)\s]+))\)|^\[[^\]]+\]: (\S+)$/gm),
+          ]
+            .map(([, angled, plain, definition]) =>
+              decodeURI(angled ?? plain ?? definition).replace(/#.*/, ''),
+            )
+            .filter((link) => link && !/^[a-z]+:/.test(link))
+            .filter((link) => !existsSync(join(root, dirname(file), link)))
+            .map((link) => `${file}: ${link}`),
+        );
+
+    let main: string;
+    beforeEach(async () => {
+      await addAgents();
+      // Ignored files can't come back from Git.
+      write('.gitignore', '.megamono/artifacts.json\n');
+      git('rm', '-q', '--cached', '.megamono/artifacts.json');
+      // The umask must not change what comes back.
+      chmodSync(join(root, 'docs/specs/api/00-contract.md'), 0o775);
+      chmodSync(join(root, 'docs/specs/web'), 0o775);
+      commit();
+      main = root;
+    });
+    afterEach(() => {
+      root = main;
+      rmSync(`${main}-linked`, { recursive: true, force: true });
+    });
+    const useLinkedWorktree = () => {
+      const registry = read('.megamono/artifacts.json');
+      git('worktree', 'add', '-q', `${main}-linked`, '-b', 'linked');
+      root = `${main}-linked`;
+      write('.megamono/artifacts.json', registry);
+    };
+
+    it.each(
+      ['a checkout', 'a linked worktree'].flatMap((place) =>
+        [
+          ['early', 'move docs/specs/api'],
+          ['halfway', 'write docs/specs/web-00'],
+          ['late', 'count renames'],
+        ].map(([when, at]) => [when, place, at] as const),
+      ),
+    )('recovers from a run killed %s in %s', async (when, place, at) => {
+      if (place !== 'a checkout') useLinkedWorktree();
+      const before = everything();
+      const killed = await start(at, 'kill').ended;
+      expect(killed.signal).toBe('SIGKILL');
+      const [copy] = copies();
+      const left = everything();
+      expect(left.files).not.toEqual(before.files);
+      if (when === 'halfway') expect(brokenLinks()).not.toEqual([]);
+
+      // Every way in stops first, says why, and changes nothing.
+      for (const options of [
+        { to: 'flat' },
+        { to: 'flat', yes: true },
+        { to: 'nested', yes: true },
+      ] as const) {
+        const { success, output } = await run(options);
+        expect(success).toBe(false);
+        expect(output).toContain('an earlier relayout to flat was interrupted');
+        expect(output).toContain(join(gitDirectory(), copy));
+        expect(output).toContain('megamono-docs:relayout --recover');
+        expect(output).not.toContain('There is nothing to move');
+      }
+      expect(everything()).toEqual(left);
+
+      const recovered = await run({ recover: true });
+      expect(recovered.output).toContain('Everything is back as it was');
+      expect(recovered.success).toBe(true);
+      expect(everything()).toEqual(before);
+      expect(before.copies).toEqual([]);
+
+      expect((await run({ to: 'flat', yes: true })).success).toBe(true);
+      expect(brokenLinks()).toEqual([]);
+      await reindex();
+      commit();
+      expect((await run({ to: 'flat' })).output).toContain('already flat');
+    });
+
+    it('keeps edits made since, and names them', async () => {
+      const before = everything();
+      await start('write docs/specs/web-00', 'kill').ended;
+      const both = read('docs/specs/web-00-contract.md');
+      const old = read('README.md');
+      appendFileSync(join(root, 'docs/specs/web-00-contract.md'), 'Mine\n');
+      // Shorter than either version, but not cut short by the run.
+      write('README.md', '# Repo\n');
+      const left = everything();
+      const refused = await run({ recover: true });
+      expect(refused.success).toBe(false);
+      expect(refused.output).toContain('Nothing has been put back');
+      expect(refused.output).toContain('- docs/specs/web-00-contract.md: ');
+      expect(refused.output).toContain('- README.md: ');
+      expect(refused.output).not.toContain('- docs/INDEX.md');
+      expect(everything()).toEqual(left);
+
+      write('docs/specs/web-00-contract.md', both);
+      write('README.md', old);
+      expect((await run({ recover: true })).success).toBe(true);
+      expect(everything()).toEqual(before);
+    });
+
+    it('keeps work staged and committed since', async () => {
+      const before = snapshot();
+      await start('write docs/specs/web-00', 'kill').ended;
+      write('src/new.ts', 'committed\n');
+      commit();
+      write('src/staged.ts', 'staged\n');
+      git('add', 'src/staged.ts');
+      const recovered = await run({ recover: true });
+      expect(recovered.output).toContain('Git still shows changes');
+      expect(recovered.success).toBe(true);
+      const after = snapshot();
+      expect(after['src/new.ts']).toContain('committed');
+      expect(after['src/staged.ts']).toContain('staged');
+      delete after['src/new.ts'];
+      delete after['src/staged.ts'];
+      expect(after).toEqual(before);
+      expect(git('diff', '--name-only')).toBe('');
+      expect(git('ls-files', 'src').trim().split('\n')).toEqual([
+        'src/a.ts',
+        'src/new.ts',
+        'src/staged.ts',
+      ]);
+      commit();
+      expect((await run({ to: 'flat', yes: true })).success).toBe(true);
+      expect(brokenLinks()).toEqual([]);
+    });
+
+    it('recovers when a write, or an earlier recovery, was cut short', async () => {
+      const before = everything();
+      await start('write docs/specs/web-00', 'kill').ended;
+      const path = 'docs/specs/web-00-contract.md';
+      const [copy] = copies();
+      expect(read(`.git/${copy}/writing`)).toBe(path);
+      write(path, read(path).slice(0, 40));
+      expect((await run({ recover: true })).success).toBe(true);
+      expect(everything()).toEqual(before);
+
+      // A recovery that stopped after one move, while writing README.md.
+      await start('stage', 'kill').ended;
+      const [again] = copies();
+      const old = read(`.git/${again}/files/README.md`);
+      mkdirSync(join(root, 'docs/specs/api'));
+      renameSync(
+        join(root, 'docs/specs/api-00-contract.md'),
+        join(root, 'docs/specs/api/00-contract.md'),
+      );
+      write(`.git/${again}/writing`, 'README.md');
+      write('README.md', old.slice(0, 10));
+      expect((await run({ recover: true })).success).toBe(true);
+      expect(everything()).toEqual(before);
+      expect((await run({ recover: true })).output).toContain(
+        'nothing to put back',
+      );
+    });
+
+    it('leaves a run in another terminal alone', async () => {
+      const other = start('move docs/specs/api', 'wait');
+      await other.waiting;
+      const during = everything();
+      for (const options of [
+        { to: 'flat' },
+        { to: 'flat', yes: true },
+        { recover: true },
+      ] as const) {
+        const { success, output } = await run(options);
+        expect(success).toBe(false);
+        expect(output).toContain(
+          `still running, as process ${other.child.pid}`,
+        );
+        expect(output).not.toContain('--recover');
+      }
+      expect(everything()).toEqual(during);
+      other.child.stdin.end('go\n');
+      expect((await other.ended).code).toBe(0);
+      expect(copies()).toEqual([]);
+      expect(brokenLinks()).toEqual([]);
+    });
+
+    it('can tell a reused process number from the run', async () => {
+      await start('move docs/specs/api', 'kill').ended;
+      const [copy] = copies();
+      const file = `.git/${copy}/running`;
+      const owner = JSON.parse(read(file));
+      write(file, JSON.stringify({ ...owner, pid: process.pid }));
+      expect((await run({ to: 'flat' })).output).toContain('was interrupted');
+      write(file, JSON.stringify({ ...owner, host: 'elsewhere' }));
+      expect((await run({ to: 'flat' })).output).toContain(
+        'may still be running',
+      );
+      rmSync(join(root, file));
+      expect((await run({ recover: true })).success).toBe(true);
+    });
+
+    it('goes back on Ctrl-C, and leaves the copy on a second one', async () => {
+      const before = everything();
+      const stopped = await start('write docs/specs/web-00', 'interrupt').ended;
+      expect(stopped.output).toContain('Every file goes back');
+      expect(stopped.output).toContain('everything is back as it was');
+      expect(stopped.output).toContain('stopped by SIGINT');
+      expect(stopped.code).toBe(1);
+      expect(everything()).toEqual(before);
+
+      const twice = await start('write docs/specs/web-00', 'interrupt twice')
+        .ended;
+      expect(twice.code).toBe(130);
+      expect(copies()).toHaveLength(1);
+      expect((await run({ recover: true })).success).toBe(true);
+      expect(everything()).toEqual(before);
     });
   });
 
