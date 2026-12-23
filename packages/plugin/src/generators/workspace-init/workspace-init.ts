@@ -44,7 +44,9 @@ import {
 import {
   extractManagedSection,
   hashArtifactBytes,
-  hashManagedSection,
+  hashManagedText,
+  installedArtifactHash,
+  keepLineEndings,
   usesCrlf,
   readArtifactRegistry,
   upsertArtifactEntry,
@@ -349,9 +351,11 @@ function managedArtifactCanUpdate(
   const current = artifactEntry(tree, id);
   if (!current) return !tree.exists(target);
   if (current.state === 'ejected' || current.mode !== 'managed') return false;
-  const source = tree.read(target);
-  if (source === null) return allowMissing;
-  return hashArtifactBytes(source) === current.installedHash;
+  if (!tree.exists(target)) return allowMissing;
+  return (
+    installedArtifactHash({ ...current, target }, (path) => tree.read(path)) ===
+    current.installedHash
+  );
 }
 
 function applyManagedFileTemplate(
@@ -370,7 +374,9 @@ function applyManagedFileTemplate(
     }
     return false;
   }
-  if (tree.read(target, 'utf8') !== template) tree.write(target, template);
+  const source = tree.read(target, 'utf8');
+  const updated = keepLineEndings(source, template);
+  if (source !== updated) tree.write(target, updated);
   return true;
 }
 
@@ -405,7 +411,7 @@ function applyManagedSectionTemplate(
   }
   if (
     section === undefined ||
-    hashManagedSection(section) !== current.installedHash
+    hashManagedText(section) !== current.installedHash
   ) {
     logger.warn(
       `Megamono artifact ${id} is modified; left its ${target} section unchanged. Run workspace-eject to make it repository-owned.`,
@@ -439,15 +445,14 @@ function registerFileArtifact(
         )
       : source;
   if (ownedContent === undefined) return;
-  const hash =
-    registration.mode === 'managed-section'
-      ? hashManagedSection
-      : hashArtifactBytes;
-  const installedHash = hash(ownedContent);
-  const templateHash = hash(registration.templateContent ?? ownedContent);
+  const installedHash = hashManagedText(ownedContent);
+  const templateHash = hashManagedText(
+    registration.templateContent ?? ownedContent,
+  );
   if (
     current &&
     current.installedHash !== installedHash &&
+    current.installedHash !== hashArtifactBytes(ownedContent) &&
     !registration.allowManagedUpdate
   ) {
     logger.warn(

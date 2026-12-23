@@ -583,9 +583,8 @@ export function refreshDerivedArtifactHashesInTree(
   const artifacts = registry.artifacts.map((artifact) => {
     if (!artifactIds.includes(artifact.id) || artifact.state !== 'derived')
       return artifact;
-    const content = tree.read(artifact.target);
-    if (!content) return artifact;
-    const hash = hashArtifactBytes(content);
+    const hash = installedArtifactHash(artifact, (path) => tree.read(path));
+    if (!hash) return artifact;
     if (artifact.templateHash === hash && artifact.installedHash === hash)
       return artifact;
     changed = true;
@@ -730,12 +729,78 @@ export function extractManagedSection(
   return content.slice(bodyStart, end);
 }
 
+/** Content with LF line endings. A file with NUL bytes isn't text, so it's kept. */
+function withLf(content: string | Buffer): Buffer {
+  const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content);
+  if (bytes.includes(0) || !bytes.includes('\r\n')) return bytes;
+  return Buffer.from(
+    bytes.toString('latin1').replaceAll('\r\n', '\n'),
+    'latin1',
+  );
+}
+
 /**
- * Hash a section of a shared text file. Git can check the file out with other
- * line endings, which is not an edit.
+ * Hash a managed text file, or a section of one. Git can check the file out
+ * with other line endings, which is not an edit.
  */
-export function hashManagedSection(section: string): string {
-  return hashArtifactBytes(section.replaceAll('\r\n', '\n'));
+export function hashManagedText(content: string | Buffer): string {
+  return hashArtifactBytes(withLf(content));
+}
+
+/** The same for an artifact made of several files. */
+export function hashManagedFileSet(
+  files: Readonly<Record<string, string | Buffer>>,
+): string {
+  return hashArtifactFileSet(
+    Object.fromEntries(
+      Object.entries(files).map(([path, content]) => [path, withLf(content)]),
+    ),
+  );
+}
+
+/**
+ * The hash of what is installed for an artifact, or undefined when part of it
+ * is missing. `read` takes a workspace path.
+ */
+export function installedArtifactHash(
+  artifact: ManagedArtifactEntry,
+  read: (path: string) => Buffer | null,
+): string | undefined {
+  // Older registries could record a CRLF file's own bytes.
+  const either = (asStored: string, asIs: () => string) =>
+    asStored !== artifact.installedHash && asIs() === artifact.installedHash
+      ? artifact.installedHash
+      : asStored;
+  if (artifact.files) {
+    const files: Record<string, Buffer> = {};
+    for (const file of artifact.files) {
+      const content = read(`${artifact.target}/${file}`);
+      if (!content) return undefined;
+      files[file] = content;
+    }
+    return either(hashManagedFileSet(files), () => hashArtifactFileSet(files));
+  }
+  const content = read(artifact.target);
+  if (!content) return undefined;
+  if (artifact.mode !== 'managed-section')
+    return either(hashManagedText(content), () => hashArtifactBytes(content));
+  if (!artifact.startDelimiter || !artifact.endDelimiter) return undefined;
+  const section = extractManagedSection(
+    content.toString('utf8'),
+    artifact.startDelimiter,
+    artifact.endDelimiter,
+  );
+  return section === undefined ? undefined : hashManagedText(section);
+}
+
+/** Reads an artifact's files from disk. A symbolic link isn't a file. */
+export function artifactFilesOnDisk(workspaceRoot: string) {
+  return (path: string): Buffer | null => {
+    const file = resolve(workspaceRoot, path);
+    return existsSync(file) && lstatSync(file).isFile()
+      ? readFileSync(file)
+      : null;
+  };
 }
 
 /** Whether every line of a file ends in CRLF. */
@@ -743,46 +808,28 @@ export function usesCrlf(source: string): boolean {
   return source.includes('\r\n') && !/(?:^|[^\r])\n/.test(source);
 }
 
-function diskFileSet(
-  workspaceRoot: string,
-  artifact: ManagedArtifactEntry,
-): Record<string, Buffer> | undefined {
-  if (!artifact.files) return undefined;
-  const directory = resolve(workspaceRoot, artifact.target);
-  const files: Record<string, Buffer> = {};
-  for (const path of artifact.files) {
-    const absolutePath = resolve(directory, path);
-    if (!existsSync(absolutePath) || !lstatSync(absolutePath).isFile())
-      return undefined;
-    files[path] = readFileSync(absolutePath);
-  }
-  return files;
+/** `source` with the line endings of the text it replaces. */
+export function keepLineEndings(
+  before: string | null | undefined,
+  source: string,
+): string {
+  return before && usesCrlf(before) ? source.replace(/\r?\n/g, '\r\n') : source;
 }
 
 export function computeDiskArtifactHash(
   workspaceRoot: string,
   artifact: ManagedArtifactEntry,
 ): string | undefined {
-  const absolutePath = resolve(workspaceRoot, artifact.target);
-  if (artifact.files) {
-    const files = diskFileSet(workspaceRoot, artifact);
-    return files ? hashArtifactFileSet(files) : undefined;
+  const status = lstatSync(resolve(workspaceRoot, artifact.target), {
+    throwIfNoEntry: false,
+  });
+  if (!artifact.files && status?.isSymbolicLink()) {
+    const target = resolve(workspaceRoot, artifact.target);
+    return existsSync(target)
+      ? hashArtifactSymlinkTarget(readlinkSync(target))
+      : undefined;
   }
-  if (!existsSync(absolutePath)) return undefined;
-  const status = lstatSync(absolutePath);
-  if (status.isSymbolicLink()) {
-    return hashArtifactSymlinkTarget(readlinkSync(absolutePath));
-  }
-  if (!status.isFile()) return undefined;
-  const content = readFileSync(absolutePath);
-  if (artifact.mode !== 'managed-section') return hashArtifactBytes(content);
-  if (!artifact.startDelimiter || !artifact.endDelimiter) return undefined;
-  const section = extractManagedSection(
-    content.toString('utf8'),
-    artifact.startDelimiter,
-    artifact.endDelimiter,
-  );
-  return section === undefined ? undefined : hashManagedSection(section);
+  return installedArtifactHash(artifact, artifactFilesOnDisk(workspaceRoot));
 }
 
 export function inspectManagedArtifacts(
