@@ -1106,6 +1106,64 @@ describe('@megamono/cli', () => {
     });
   });
 
+  it('tells the generator which files its own install changed', async () => {
+    const root = await workspace('npm');
+    const state = { available: true, branch: 'feat/x', defaultBranch: 'main' };
+    const harness = io(root);
+    let installed = false;
+    const value: MegamonoCliIo = {
+      ...harness.value,
+      workspaceMutationState: async () =>
+        installed
+          ? {
+              ...state,
+              clean: false,
+              changed: ['package.json', 'package-lock.json'],
+            }
+          : { ...state, clean: true },
+      runCommand: async (command, args, options) => {
+        installed ||= args.includes('--save-dev');
+        return harness.value.runCommand(command, args, options);
+      },
+    };
+    expect(
+      (await runMegamonoCli(['add', 'app', 'api', '--yes'], value)).exitCode,
+    ).toBe(0);
+    expect(harness.invocations[0]).not.toHaveProperty('env');
+    expect(harness.invocations[1].env).toEqual({
+      MEGAMONO_INSTALL_CHANGES: '["package.json","package-lock.json"]',
+    });
+  });
+
+  it('says how to commit the adoption before adding an application', async () => {
+    const root = await workspace('npm');
+    const harness = io(
+      root,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        available: true,
+        clean: false,
+        changed: ['megamono.json', 'AGENTS.md'],
+        branch: 'feat/adopt',
+        defaultBranch: 'main',
+      },
+    );
+    await runMegamonoCli(
+      ['add', 'app', 'web', '--name=my shop'],
+      harness.value,
+    );
+    expect(harness.invocations).toEqual([]);
+    expect(harness.stderr.at(-1)).toContain(`Run:
+
+  git add -A
+  git commit -m "Adopt Megamono"
+  megamono add app web '--name=my shop'`);
+  });
+
   it('previews missing adapters without installation', async () => {
     const root = await workspace('pnpm');
     const harness = io(root);
@@ -2687,6 +2745,12 @@ describe('@megamono/cli', () => {
     expect(harness.invocations).toEqual([]);
     expect(harness.stderr.join('\n')).toContain(
       'pnpm add --save-dev @megamono/plugin',
+    );
+
+    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: []\n');
+    await runMegamonoCli(['init'], harness.value);
+    expect(harness.stderr.at(-1)).toContain(
+      'pnpm add -w --save-dev @megamono/plugin',
     );
   });
 

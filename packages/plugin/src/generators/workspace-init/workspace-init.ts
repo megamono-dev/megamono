@@ -3,11 +3,19 @@ import { newWorkspaceDocsLayout } from '../../lib/docs-layout-init';
 import { designHandoffFiles } from '../../lib/docs-design';
 import {
   appendEslintFlatConfig,
+  findEslintFlatConfig,
+  hasMegamonoEslintConfig,
   prependEslintFlatConfig,
+  prependEslintImports,
   locateEslintFlatConfig,
+  registersOwnNxPlugin,
   wrapEslintBoundaryAllowances,
   hasBoundaryAllowanceEslintActivation,
 } from '../../lib/eslint-flat-config';
+import {
+  missingNxEslintPackages,
+  NEW_ESLINT_CONFIG,
+} from '../../lib/eslint-setup';
 import {
   addDependenciesToPackageJson,
   addProjectConfiguration,
@@ -224,6 +232,10 @@ const LEGACY_ESLINT_RULES_MARKER = '// megamono eslint rules';
 const ESLINT_IMPORTS_BODY = `
 import megamonoConfig from './megamono.json' with { type: 'json' };
 import megamonoPlugin from '@megamono/plugin/eslint';
+`;
+const ESLINT_REQUIRES_BODY = `
+const megamonoConfig = require('./megamono.json');
+const megamonoPlugin = require('@megamono/plugin/eslint');
 `;
 const ESLINT_RULES_BODY = `
   megamonoPlugin.createConfig(megamonoConfig),
@@ -1250,10 +1262,57 @@ interface EslintWiringResult {
   readonly rules: boolean;
 }
 
-function wireEslintConfig(tree: Tree, policyVersion = 1): EslintWiringResult {
-  const path = 'eslint.config.mjs';
-  let current = tree.read(path, 'utf8') ?? 'export default [\n];\n';
-  if (!tree.exists(path)) tree.write(path, current);
+/** The root config that Megamono wires, or the one it creates. */
+function rootEslintConfig(tree: Tree): string {
+  return (
+    artifactEntry(tree, 'lint.eslint-imports')?.target ??
+    artifactEntry(tree, 'lint.eslint-rules')?.target ??
+    findEslintFlatConfig((path) => tree.exists(path)) ??
+    'eslint.config.mjs'
+  );
+}
+
+const UNREADABLE_ESLINT_CONFIG =
+  "Megamono can't tell where this ESLint config lists its entries.";
+
+/** What to do by hand when a config can't be edited without guessing. */
+function eslintByHand(path: string, source: string, reason: string): string {
+  const cjs = path.endsWith('.cjs') || /\bmodule\.exports\b/.test(source);
+  return `${reason} Megamono didn't change anything. Add these lines to ${path} yourself.
+
+At the top:
+${cjs ? ESLINT_REQUIRES_BODY : ESLINT_IMPORTS_BODY}
+As the first entry of the config it exports, so your own rules still win:
+${ESLINT_RULES_BODY}
+Commit that and run init again. Or run init without the lint module.`;
+}
+
+function wireEslintConfig(
+  tree: Tree,
+  policyVersion: number,
+  bootstrap: boolean,
+): EslintWiringResult {
+  const path = rootEslintConfig(tree);
+  if (!tree.exists(path))
+    tree.write(
+      path,
+      !bootstrap && '@nx/eslint-plugin' in missingNxEslintPackages(tree)
+        ? NEW_ESLINT_CONFIG
+        : 'export default [\n];\n',
+    );
+  let current = tree.read(path, 'utf8') ?? '';
+  const repositoryWired =
+    !artifactEntry(tree, 'lint.eslint-imports') &&
+    !artifactEntry(tree, 'lint.eslint-rules') &&
+    !current.includes(ESLINT_IMPORTS_START) &&
+    !current.includes(LEGACY_ESLINT_IMPORTS_MARKER) &&
+    hasMegamonoEslintConfig(current);
+  if (repositoryWired && policyVersion !== 2)
+    return { imports: false, rules: false };
+  const importsBody =
+    locateEslintFlatConfig(current)?.module === 'cjs'
+      ? ESLINT_REQUIRES_BODY
+      : ESLINT_IMPORTS_BODY;
   let migratedImports = false;
   let migratedRules = false;
   const legacyImports = `${LEGACY_ESLINT_IMPORTS_MARKER}${ESLINT_IMPORTS_BODY}`;
@@ -1282,17 +1341,20 @@ function wireEslintConfig(tree: Tree, policyVersion = 1): EslintWiringResult {
         tree,
         'lint.eslint-imports',
         path,
-        ESLINT_IMPORTS_BODY,
+        importsBody,
         ESLINT_IMPORTS_START,
         ESLINT_IMPORTS_END,
       );
     }
-    if (!registered && source.includes(ESLINT_IMPORTS_BODY.trim())) {
+    if (!registered && source.includes(importsBody.trim())) {
       return false;
     }
     tree.write(
       path,
-      `${ESLINT_IMPORTS_START}${ESLINT_IMPORTS_BODY}${ESLINT_IMPORTS_END}\n\n${source}`,
+      prependEslintImports(
+        source,
+        `${ESLINT_IMPORTS_START}${importsBody}${ESLINT_IMPORTS_END}\n\n`,
+      ),
     );
     return true;
   };
@@ -1343,7 +1405,7 @@ function wireEslintConfig(tree: Tree, policyVersion = 1): EslintWiringResult {
     if (updated === undefined) {
       throw new WorkspaceInitError(
         'conflict',
-        'eslint.config.mjs must export a flat config array before workspace-init can wire Megamono rules.',
+        eslintByHand(path, source, UNREADABLE_ESLINT_CONFIG),
       );
     }
     tree.write(path, updated);
@@ -1437,8 +1499,9 @@ function delimiterCount(source: string, delimiter: string): number {
 }
 
 function preflightEslintConfig(tree: Tree, policyVersion = 1): void {
-  const current = tree.read('eslint.config.mjs', 'utf8');
-  if (!current) return;
+  const path = rootEslintConfig(tree);
+  const current = tree.read(path, 'utf8');
+  if (current === null) return;
   if (
     policyVersion === 2 &&
     (current.includes(ESLINT_RULES_START) ||
@@ -1462,13 +1525,13 @@ function preflightEslintConfig(tree: Tree, policyVersion = 1): void {
     if (starts !== ends || starts > 1) {
       throw new WorkspaceInitError(
         'conflict',
-        `eslint.config.mjs contains malformed ownership delimiters for ${id}.`,
+        `${path} contains malformed ownership delimiters for ${id}.`,
       );
     }
     if (starts === 1 && !artifactEntry(tree, id)) {
       throw new WorkspaceInitError(
         'conflict',
-        `eslint.config.mjs contains unregistered ownership delimiters for ${id}.`,
+        `${path} contains unregistered ownership delimiters for ${id}.`,
       );
     }
   }
@@ -1478,15 +1541,24 @@ function preflightEslintConfig(tree: Tree, policyVersion = 1): void {
   if (legacyImports !== legacyRules) {
     throw new WorkspaceInitError(
       'conflict',
-      'eslint.config.mjs contains a partial legacy Megamono ESLint configuration.',
+      `${path} contains a partial legacy Megamono ESLint configuration.`,
     );
   }
-  const repositoryImports = current.includes(ESLINT_IMPORTS_BODY.trim());
-  const repositoryRules = current.includes(ESLINT_RULES_BODY.trim());
   const hasRegisteredWiring = Boolean(
     artifactEntry(tree, 'lint.eslint-imports') ||
     artifactEntry(tree, 'lint.eslint-rules'),
   );
+  // Whoever wired it by hand owns it, in any file and any shape.
+  if (
+    !legacyImports &&
+    !hasRegisteredWiring &&
+    hasMegamonoEslintConfig(current)
+  )
+    return;
+  const repositoryImports =
+    current.includes(ESLINT_IMPORTS_BODY.trim()) ||
+    current.includes(ESLINT_REQUIRES_BODY.trim());
+  const repositoryRules = current.includes(ESLINT_RULES_BODY.trim());
   if (
     repositoryImports !== repositoryRules &&
     !legacyImports &&
@@ -1494,15 +1566,26 @@ function preflightEslintConfig(tree: Tree, policyVersion = 1): void {
   ) {
     throw new WorkspaceInitError(
       'conflict',
-      'eslint.config.mjs contains partial repository-owned Megamono ESLint wiring.',
+      `${path} contains partial repository-owned Megamono ESLint wiring.`,
     );
   }
-  if (!legacyImports && !repositoryRules && !locateEslintFlatConfig(current)) {
+  if (legacyImports || repositoryRules) return;
+  if (/\.[cm]?ts$/.test(path) || !locateEslintFlatConfig(current))
     throw new WorkspaceInitError(
       'conflict',
-      'eslint.config.mjs must export a flat config array before workspace-init can wire Megamono rules.',
+      eslintByHand(
+        path,
+        current,
+        /\.[cm]?ts$/.test(path)
+          ? `Megamono can't edit an ESLint config written in TypeScript.`
+          : UNREADABLE_ESLINT_CONFIG,
+      ),
     );
-  }
+  if (!hasRegisteredWiring && registersOwnNxPlugin(current))
+    throw new WorkspaceInitError(
+      'conflict',
+      `${path} registers the @nx plugin from a namespace import or FlatCompat, which would clash with Megamono's rules. Megamono didn't change anything. Use \`import nx from '@nx/eslint-plugin'\` and \`plugins: { '@nx': nx }\` instead, commit that and run init again. Or run init without the lint module.`,
+    );
 }
 
 function parseConfiguredPlatforms(source?: string): readonly string[] {
@@ -2075,7 +2158,7 @@ export async function initializeWorkspace(
     docsIndex: !tree.exists(`${docsRoot}/INDEX.md`),
     docsArchiveIndex: !tree.exists(`${docsRoot}/archives/INDEX.md`),
     design: !tree.exists(`${docsRoot}/DESIGN.md`),
-    eslint: lintCanWire && !tree.exists('eslint.config.mjs'),
+    eslint: lintCanWire && !tree.exists(rootEslintConfig(tree)),
     agents: !tree.exists('AGENTS.md'),
     claude: !tree.exists('CLAUDE.md'),
     ci: ciShouldGenerate && !tree.exists(ciTarget),
@@ -2621,9 +2704,16 @@ export async function initializeWorkspace(
   }
   tree.write('megamono.json', `${JSON.stringify(config, null, 2)}\n`);
   await applyDocsAdoptionMap(tree, docsAdoptionEntries);
+  // Before the ESLint config is written: a new one brings its packages.
+  const dependencyAssessments = workspaceInitDependencyAssessments(
+    tree,
+    modules,
+    { bootstrap: options.bootstrap },
+  );
+  const eslintConfigPath = rootEslintConfig(tree);
   const eslintWiring =
     modules.has('lint') && lintCanWire
-      ? wireEslintConfig(tree, config.version)
+      ? wireEslintConfig(tree, config.version, options.bootstrap === true)
       : { imports: false, rules: false };
   if (options.bootstrap && modules.has('lint') && lintCanWire)
     addDeclarationMergingDefaults(tree);
@@ -2834,10 +2924,6 @@ export async function initializeWorkspace(
     tree.write('CLAUDE.md', '@AGENTS.md\n');
   }
   const pluginVersion = readPluginVersion();
-  const dependencyAssessments = workspaceInitDependencyAssessments(
-    tree,
-    modules,
-  );
   const developmentDependencies = {
     ...(modules.has('inference') && 'extension' in inference
       ? {
@@ -2987,7 +3073,7 @@ export async function initializeWorkspace(
           id,
           module: 'lint',
           mode: 'managed-section',
-          target: 'eslint.config.mjs',
+          target: eslintConfigPath,
           ejectable: true,
           startDelimiter,
           endDelimiter,
@@ -3004,7 +3090,7 @@ export async function initializeWorkspace(
           id: 'lint.eslint-config-file',
           module: 'lint',
           mode: 'seeded',
-          target: 'eslint.config.mjs',
+          target: eslintConfigPath,
           ejectable: false,
           claimExisting: true,
         },

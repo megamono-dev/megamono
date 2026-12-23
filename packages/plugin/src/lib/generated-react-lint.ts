@@ -4,7 +4,11 @@ import {
   type GeneratorCallback,
   type Tree,
 } from '@nx/devkit';
-import { locateEslintFlatConfig } from './eslint-flat-config';
+import {
+  findEslintFlatConfig,
+  locateEslintFlatConfig,
+  prependEslintImports,
+} from './eslint-flat-config';
 
 /** Fresh React project wiring only. Existing projects are never migrated. */
 export function wireGeneratedReactLint(
@@ -12,7 +16,10 @@ export function wireGeneratedReactLint(
   root: string,
   qualifiedVersion: string,
 ): GeneratorCallback {
-  const path = `${root}/eslint.config.mjs`;
+  // Nx writes a project's config in the same format as the root one.
+  const path =
+    findEslintFlatConfig((file) => tree.exists(file), root) ??
+    `${root}/eslint.config.mjs`;
   const source = tree.read(path, 'utf8');
   const array = source === null ? undefined : locateEslintFlatConfig(source);
   const legacy = `${root}/.eslintrc.json`;
@@ -40,15 +47,20 @@ export function wireGeneratedReactLint(
       `Cannot add React Hooks lint to ${path}: review the unsupported generated flat-config template.`,
     );
   else {
-    const imports = `import megamonoReactPlugin from '@megamono/plugin/eslint';\nimport reactHooks from 'eslint-plugin-react-hooks';\n`;
+    const imports =
+      array.module === 'cjs'
+        ? `const megamonoReactPlugin = require('@megamono/plugin/eslint');\nconst reactHooks = require('eslint-plugin-react-hooks');\n`
+        : `import megamonoReactPlugin from '@megamono/plugin/eslint';\nimport reactHooks from 'eslint-plugin-react-hooks';\n`;
     tree.write(
       path,
-      imports +
-        source.slice(0, array.opening) +
-        'megamonoReactPlugin.withReactConfig(reactHooks, ' +
-        source.slice(array.opening, array.closing + 1) +
-        ", { files: ['src/**/*.{js,jsx,ts,tsx}'] })" +
-        source.slice(array.closing + 1),
+      prependEslintImports(
+        source.slice(0, array.start) +
+          'megamonoReactPlugin.withReactConfig(reactHooks, ' +
+          source.slice(array.start, array.end) +
+          ", { files: ['src/**/*.{js,jsx,ts,tsx}'] })" +
+          source.slice(array.end),
+        imports,
+      ),
     );
   }
   const manifest = readJson(tree, 'package.json');

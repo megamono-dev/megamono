@@ -208,7 +208,7 @@ function expandCanonicalConstraints(
   ];
 }
 
-function policyWorkspaceRoot(cwd: string): string {
+export function policyWorkspaceRoot(cwd: string): string {
   let current = resolve(cwd);
   while (true) {
     if (

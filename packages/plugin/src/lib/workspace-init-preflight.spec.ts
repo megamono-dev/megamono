@@ -2,6 +2,7 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   assessWorkspaceInitHostReadiness,
   assertWorkspaceMutationGitPreflight,
+  cliInstallChanges,
   assertWorkspaceInitPreflight,
   resolveWorkspaceDefaultBranch,
   type WorkspaceInitHostState,
@@ -189,6 +190,45 @@ describe('workspace init preflight', () => {
         'Database addition',
       ),
     ).toThrow('Database addition must not run on the default branch main.');
+  });
+
+  it('accepts only the manifest and lockfiles that the CLI install changed', () => {
+    const check = (dirtyPaths: string[], passed: string[]) => () =>
+      assertWorkspaceMutationGitPreflight(
+        {
+          ...featureBranch,
+          git: { ...featureBranch.git, clean: false, dirtyPaths },
+        },
+        'Application addition',
+        { allowedChanges: cliInstallChanges(JSON.stringify(passed)) },
+      );
+    const install = ['package.json', 'pnpm-lock.yaml'];
+    expect(check(install, install)).not.toThrow();
+    expect(check(install, [])).toThrow('requires a clean working tree');
+    expect(check([...install, 'src/own.ts'], install)).toThrow('(src/own.ts)');
+    // Another kind of file doesn't pass, even when it's listed.
+    expect(check(['src/own.ts'], ['src/own.ts'])).toThrow('(src/own.ts)');
+    expect(check(['package.json'], ['pnpm-lock.yaml'])).toThrow(
+      '(package.json)',
+    );
+    expect(cliInstallChanges('not json')).toEqual([]);
+    expect(cliInstallChanges('{}')).toEqual([]);
+  });
+
+  it('says how to commit an adoption that is not committed yet', () => {
+    expect(() =>
+      assertWorkspaceMutationGitPreflight(
+        {
+          ...featureBranch,
+          git: {
+            ...featureBranch.git,
+            clean: false,
+            dirtyPaths: ['megamono.json', 'AGENTS.md'],
+          },
+        },
+        'Application addition',
+      ),
+    ).toThrow('git commit -m "Adopt Megamono"');
   });
 
   it('guides activation when supported Node differs from the repository range', () => {

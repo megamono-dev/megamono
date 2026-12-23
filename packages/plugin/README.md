@@ -1342,6 +1342,27 @@ from `content-collections/public-repo-docs`; unrestricted entry points remain
 available to internal applications.
 `workspace-init` reads their configured severities from `megamono.json`.
 
+`createConfig` also sets the severity of `@nx/enforce-module-boundaries`, and
+registers the `@nx` plugin from the repo's own `@nx/eslint-plugin`. If that
+package isn't installed, it leaves the rule out.
+
+`workspace-init` adds `createConfig` as the first entry of the root ESLint
+config, so your own rules still win. It changes nothing else in the file. It can
+edit `eslint.config.js`, `.mjs` and `.cjs` files that export one of these,
+directly or through a `const`:
+
+- an array, with or without spreads
+- `defineConfig(...)` from `eslint/config`
+- `tseslint.config(...)` from `typescript-eslint`
+
+With any other shape, such as a config factory, `.concat()` or a TypeScript
+config, it stops before it writes anything and prints the lines to add. Once
+they're there, run it again. It also stops if the config registers `@nx` from
+`import * as nx` or FlatCompat, because ESLint refuses two copies of a plugin.
+
+A repo on Nx 20 or later without ESLint gets a root config with Nx's own rules,
+and the packages it needs. They're listed in the plan.
+
 `no-bare-jsx-strings` checks inline JSX literals; message-catalog expressions and
 localization calls are application-owned, and passing this rule does not establish
 translation completeness. It neither supplies `t()` nor installs an i18n package.

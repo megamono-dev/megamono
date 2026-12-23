@@ -108,7 +108,8 @@
           "build",
           {
             "projects": [
-              "@megamono/cli"
+              "@megamono/cli",
+              "nx-cloudflare"
             ],
             "target": "build"
           }
@@ -117,7 +118,8 @@
           "commands": [
             "node packages/plugin/e2e/governance.e2e.mjs",
             "node packages/plugin/e2e/tidy.e2e.mjs",
-            "node packages/plugin/e2e/agents.e2e.mjs"
+            "node packages/plugin/e2e/agents.e2e.mjs",
+            "node packages/plugin/e2e/adopt-then-add.e2e.mjs"
           ],
           "parallel": false
         }
