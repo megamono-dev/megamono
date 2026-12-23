@@ -1051,7 +1051,8 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
   }
   if (options.packageManager === 'pnpm')
     steps.push({ kind: 'configure', id: 'prune-build-approvals' });
-  if (!options.install) {
+  // Springbar's own step does this last, because the map needs Nx once more.
+  if (!options.install && options.serviceRunner !== 'springbar') {
     steps.push({ kind: 'configure', id: 'dehydrate-workspace' });
   }
   steps.push({ kind: 'commit', id: 'commit-workspace' });
@@ -1283,7 +1284,7 @@ function renderPlanStep(
     return `${index + 1}. [staging] remove bootstrap node_modules for an install-free destination`;
   }
   if (step.kind === 'springbar') {
-    return `${index + 1}. [destination] Springbar MCP inspect_candidates -> setup_workspace${plan.options.install ? ', then update AGENTS.md' : ''}`;
+    return `${index + 1}. [destination] Springbar MCP inspect_candidates -> setup_workspace, then update AGENTS.md${plan.options.install ? '' : ' and remove bootstrap node_modules for an install-free destination'}`;
   }
   return `${index + 1}. [${step.cwd}] ${renderCommand(step)}`;
 }
@@ -1893,8 +1894,10 @@ export async function executePlan(
             `Springbar handoff was not applied: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
-        if (plan.springbarResult.configured && plan.options.install)
+        if (plan.springbarResult.configured)
           await updateCommittedAgentsMap(plan, runner);
+        if (!plan.options.install)
+          await removeInstalledDependencies(plan.options.destination);
       } else {
         await runner({
           command: step.command,

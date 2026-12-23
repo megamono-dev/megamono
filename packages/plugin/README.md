@@ -1189,8 +1189,10 @@ commands. Everything outside those sections is yours.
 
 Megamono's generators update the map in the same change, and `--dry-run` shows
 how. That includes the generators in the platform packages, such as
-`@megamono/nx-cloudflare`. A dry run can't show packages or targets that Nx adds
-only when the generator runs. If the generator fails, the map stays as it was.
+`@megamono/nx-cloudflare`. A dry run can't show the packages and targets that
+Nx's own generators and plugins add, or the skills that Playstack installs. If
+the generator fails, the map stays as it was. If `AGENTS.md` is read-only, the
+generator finishes without the map and says so.
 
 After another tool or a hand edit changes the projects, update both sections:
 

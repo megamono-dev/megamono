@@ -136,7 +136,7 @@ export function agentsRulesOutlook(
   config?: string,
 ): AgentsRulesOutlook {
   const disk = workspaceFilesOnDisk(workspaceRoot);
-  const [rules] = agentsFreshness(
+  const { sections, original } = agentsFreshness(
     {
       ...disk,
       read: (path) =>
@@ -147,8 +147,11 @@ export function agentsRulesOutlook(
     readArtifactRegistryFromDisk(workspaceRoot),
     new Map(),
     RULES_ONLY,
-  ).sections;
-  if (!rules || rules.state === 'missing') return 'absent';
+  );
+  const [rules] = sections;
+  // An ejected section stays ejected without its file, but there's no text to
+  // say anything about.
+  if (original === null || !rules || rules.state === 'missing') return 'absent';
   return rules.state === 'stale' ? 'updated' : rules.state;
 }
 

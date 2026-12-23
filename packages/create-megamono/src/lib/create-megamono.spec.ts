@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -1713,6 +1713,56 @@ describe('executePlan', () => {
       message: 'configured',
     });
   });
+
+  it.each([true, false])(
+    'updates the map before it removes the packages of an install-free workspace, with Springbar set up: %s',
+    async (configured) => {
+      const cwd = await fixture();
+      const plan = createPlan(
+        options(cwd, {
+          serviceRunner: 'springbar',
+          verify: 'none',
+          install: false,
+        }),
+      );
+      const { stagingDirectory, destination } = plan.options;
+      const packages = resolve(destination, 'node_modules');
+      const exists = (path: string) =>
+        access(path).then(
+          () => true,
+          () => false,
+        );
+      const updated: boolean[] = [];
+      let first = true;
+      await executePlan(
+        plan,
+        async ({ args, cwd: directory }) => {
+          if (directory === destination && args.includes('megamono:agents'))
+            updated.push(await exists(packages));
+          if (!first) return;
+          first = false;
+          await mkdir(resolve(stagingDirectory, 'node_modules'), {
+            recursive: true,
+          });
+          for (const [file, value] of [
+            ['package.json', {}],
+            ['megamono.json', { version: 1 }],
+          ] as const)
+            await writeFile(
+              resolve(stagingDirectory, file),
+              JSON.stringify(value),
+            );
+        },
+        async () => {
+          if (!configured) throw new Error('springbar-mcp ENOENT');
+          return { configured, message: 'configured' };
+        },
+      );
+      expect(updated).toEqual(configured ? [true] : []);
+      expect(await exists(packages)).toBe(false);
+      expect(plan.springbarResult?.configured).toBe(configured);
+    },
+  );
 
   it('keeps a committed workspace and retry payload when the MCP is unavailable', async () => {
     const cwd = await fixture();

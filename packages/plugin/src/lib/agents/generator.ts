@@ -4,7 +4,11 @@ import {
   type ProjectConfiguration,
   type Tree,
 } from '@nx/devkit';
+import { accessSync, constants, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { FsTree } from 'nx/src/generators/tree';
 import {
+  ARTIFACT_REGISTRY_PATH,
   extractManagedSection,
   readArtifactRegistry,
   writeArtifactRegistry,
@@ -98,28 +102,46 @@ export async function planAgentsMap(
   plan: AgentsMapPlan,
 ): Promise<void> {
   const run = runs.get(tree);
-  if (run) await preview(tree, plan, run);
-}
-
-/** The same for workspace-init, which writes both sections by itself. */
-export async function previewAgentsMap(
-  tree: Tree,
-  plan: AgentsMapPlan,
-): Promise<void> {
-  await preview(tree, plan, { plan: {} });
-}
-
-async function preview(
-  tree: Tree,
-  plan: AgentsMapPlan,
-  run: GeneratorRun,
-): Promise<void> {
+  if (!run) return;
   run.plan = {
     projects: [...(run.plan.projects ?? []), ...(plan.projects ?? [])],
     settings: mergeSettings(run.plan.settings, plan.settings),
   };
   const next = await plannedMap(tree, run.plan).catch(() => undefined);
   if (next) show(next, run);
+}
+
+/**
+ * The same for a generator where nearly every step can change the map, such as
+ * workspace-init. It runs on a copy of the tree, which is then thrown away, and
+ * prints nothing.
+ */
+export async function previewAgentsMap(
+  tree: Tree,
+  generate: (copy: Tree) => Promise<unknown>,
+): Promise<void> {
+  const copy = new FsTree(tree.root, false);
+  const { info, warn } = logger;
+  try {
+    if (!canUpdateMap(tree)) return;
+    for (const { path, content, type } of tree.listChanges())
+      if (type === 'DELETE') copy.delete(path);
+      else if (content) copy.write(path, content);
+    logger.info = logger.warn = () => undefined;
+    await generate(copy);
+  } catch {
+    // The real run stops with this error, and says why.
+    return;
+  } finally {
+    Object.assign(logger, { info, warn });
+  }
+  show(
+    {
+      original: tree.read(AGENTS_PATH, 'utf8'),
+      source: copy.read(AGENTS_PATH, 'utf8'),
+    },
+    { plan: {} },
+  );
 }
 
 /**
@@ -138,7 +160,17 @@ async function updateAgentsMap(
   try {
     const next = await plannedMap(tree, run.plan);
     if (!next) return undefined;
-    if (next.source !== null && next.source !== next.original) {
+    const changes = next.source !== null && next.source !== next.original;
+    const readOnly = readOnlyFiles(tree.root);
+    if (readOnly.length > 0) {
+      if (changes)
+        warnOnce(
+          tree,
+          `The repository map in ${AGENTS_PATH} wasn't updated, because ${readOnly.join(' and ')} can't be written. Allow writing, then run the megamono:agents target.`,
+        );
+      return undefined;
+    }
+    if (changes && next.source !== null) {
       tree.write(AGENTS_PATH, next.source);
       writeArtifactRegistry(tree, next.registry);
       if (process.env.NX_DRY_RUN === 'true') show(next, run);
@@ -157,18 +189,7 @@ async function plannedMap(
   tree: Tree,
   plan: AgentsMapPlan,
 ): Promise<AgentsFreshness | undefined> {
-  const files = withSettings(workspaceFilesInTree(tree), plan.settings);
-  const registry = readArtifactRegistry(tree);
-  if (!hasUneditedAgentsSection(files, registry, MAP_ONLY)) {
-    const [map] = agentsFreshness(
-      files,
-      registry,
-      new Map(),
-      MAP_ONLY,
-    ).sections;
-    if (map?.state === 'edited') warnOnce(tree, map.id);
-    return undefined;
-  }
+  if (!canUpdateMap(tree)) return undefined;
   const projects = new Map<string, Omit<PlannedProject, 'name'>>(
     await resolvedProjects(tree),
   );
@@ -180,23 +201,56 @@ async function plannedMap(
       targets: { ...current?.targets, ...project.targets },
     });
   }
-  return agentsFreshness(files, registry, projects, MAP_ONLY);
+  return agentsFreshness(
+    withSettings(workspaceFilesInTree(tree), plan.settings),
+    readArtifactRegistry(tree),
+    projects,
+    MAP_ONLY,
+  );
+}
+
+/** Whether the map is Megamono's to write. Says so when someone edited it. */
+function canUpdateMap(tree: Tree): boolean {
+  const files = workspaceFilesInTree(tree);
+  const registry = readArtifactRegistry(tree);
+  if (hasUneditedAgentsSection(files, registry, MAP_ONLY)) return true;
+  const [map] = agentsFreshness(files, registry, new Map(), MAP_ONLY).sections;
+  if (map?.state === 'edited') warnOnce(tree, editedMessage(tree, map.id));
+  return false;
+}
+
+/**
+ * The files the map needs that this run couldn't write. Nx writes a generator's
+ * files one by one, so one that fails would leave the others behind.
+ */
+function readOnlyFiles(root: string): readonly string[] {
+  return [AGENTS_PATH, ARTIFACT_REGISTRY_PATH].filter((path) => {
+    const file = join(root, path);
+    if (!existsSync(file)) return false;
+    try {
+      accessSync(file, constants.W_OK);
+      return false;
+    } catch {
+      return true;
+    }
+  });
 }
 
 const warned = new WeakSet<Tree>();
 
-function warnOnce(tree: Tree, id: AgentsSectionId): void {
+function warnOnce(tree: Tree, message: string): void {
   if (warned.has(tree)) return;
   warned.add(tree);
+  logger.warn(message);
+}
+
+function editedMessage(tree: Tree, id: AgentsSectionId): string {
   const config = JSON.parse(tree.read('megamono.json', 'utf8') ?? '{}') as {
     conventions?: { packageManager?: PackageManager };
   };
-  logger.warn(
-    editedSectionMessage(
-      id,
-      packageManagerAdapter(config.conventions?.packageManager ?? 'npm')
-        .agentNx,
-    ),
+  return editedSectionMessage(
+    id,
+    packageManagerAdapter(config.conventions?.packageManager ?? 'npm').agentNx,
   );
 }
 
@@ -225,7 +279,10 @@ function withSettings(
   };
 }
 
-function show({ original, source }: AgentsFreshness, run: GeneratorRun): void {
+function show(
+  { original, source }: Pick<AgentsFreshness, 'original' | 'source'>,
+  run: GeneratorRun,
+): void {
   const body = (text: string | null) =>
     (extractManagedSection(text ?? '', MAP_START, MAP_END) ?? '').split(
       /\r?\n/,

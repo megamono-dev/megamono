@@ -1721,9 +1721,18 @@ function reportUnappliedScope(
   }
 }
 
-export async function workspaceInitGenerator(
+export function workspaceInitGenerator(
   tree: Tree,
   options: WorkspaceInitGeneratorSchema,
+): Promise<GeneratorCallback> {
+  return initializeWorkspace(tree, options);
+}
+
+/** With `preview`, the tree is a copy that shows what a dry run would change. */
+export async function initializeWorkspace(
+  tree: Tree,
+  options: WorkspaceInitGeneratorSchema,
+  preview = false,
 ): Promise<GeneratorCallback> {
   const outputFormat = options.format ?? 'markdown';
   const hostState =
@@ -1772,6 +1781,7 @@ export async function workspaceInitGenerator(
   }
   if (
     tree.root !== '/virtual' &&
+    !preview &&
     !options.dryRun &&
     process.env.NX_DRY_RUN !== 'true'
   ) {
@@ -1948,24 +1958,21 @@ export async function workspaceInitGenerator(
       withRenderMapping(readNxPlugins(tree), renderServiceProjects),
       options.defaultScope,
     );
-  if (options.dryRun || process.env.NX_DRY_RUN === 'true') {
-    await previewAgentsMap(tree, {
-      ...(managedArtifactCanUpdate(
-        tree,
-        'core.project',
-        '.megamono/project.json',
-      ) && getProjects(tree).has('megamono')
-        ? {
-            projects: [
-              {
-                name: 'megamono',
-                root: '.megamono',
-                targets: { agents: agentsTarget(tree) },
-              },
-            ],
-          }
-        : {}),
-    });
+  if (!preview && (options.dryRun || process.env.NX_DRY_RUN === 'true')) {
+    await previewAgentsMap(tree, (copy) =>
+      initializeWorkspace(
+        copy,
+        {
+          ...options,
+          only: requestedModules.join(','),
+          profile: undefined,
+          defaultPlatform,
+          dryRun: false,
+          yes: true,
+        },
+        true,
+      ),
+    );
     return () => undefined;
   }
   if (!options.yes) {

@@ -325,7 +325,15 @@ async function generateLibrary(
     `# Megamono library plan\n\n- Project: ${name}\n- Root: ${root}\n- Package: ${importPath}\n- Tags: ${tags.join(', ')}\n- Tests: ${testRunner}${testRunner === 'vitest' ? ` (${compatibility.scaffoldPackages.vitest}, Node 20.19+/22.12+/24+)` : ''}\n- Publication: ${options.publishable ? (options.access ?? 'restricted') : 'private workspace library'}\n- Install: ${options.skipInstall ? 'deferred to the caller' : batched ? 'once, after every listed library' : 'after generation'}\n\nExisting release workflows are retained. Review release enrollment separately.\n`,
   );
   await planAgentsMap(tree, {
-    projects: [{ name, root, projectType: 'library', tags }],
+    projects: [
+      {
+        name,
+        root,
+        projectType: 'library',
+        tags,
+        targets: testRunner === 'none' ? {} : { test: {} },
+      },
+    ],
   });
   if (options.dryRun || options.planOnly || !options.yes)
     return () => undefined;
