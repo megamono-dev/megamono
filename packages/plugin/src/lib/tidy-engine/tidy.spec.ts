@@ -2080,6 +2080,22 @@ describe('agents-map', () => {
     const { report: left } = await planned(fixture, { only: ['agents'] });
     expect(left.items).toEqual([]);
   });
+
+  it('lists the map when it has to follow a fix, but the file has changes', async () => {
+    const fixture = workspace({
+      projects: [{ ...WEB, tags: WEB.tags.slice(0, 3) }],
+      prepare: (root) => installAgents(root),
+    });
+    await tidy(fixture, only);
+    commit(fixture.root);
+    const agents = `${read(fixture.root, 'AGENTS.md')}\nUnsaved.\n`;
+    writeFileSync(join(fixture.root, 'AGENTS.md'), agents);
+    const { report } = await planned(fixture);
+    expect(decisions(report.items)).toContainEqual(
+      expect.objectContaining({ code: 'agents-map-stale' }),
+    );
+    expect(read(fixture.root, 'AGENTS.md')).toBe(agents);
+  });
 });
 
 describe('health and tidy', () => {
@@ -2095,7 +2111,11 @@ describe('health and tidy', () => {
       report.findings
         .filter(({ fixable }) => fixable)
         .map(({ state, fixable }) => [state, fixable]),
-    ).toEqual([['managed-skill-outdated', 'managed-refresh']]);
+    ).toEqual([
+      ['agents-instructions-outdated', 'agents-map'],
+      ['agents-map-stale', 'agents-map'],
+      ['managed-skill-outdated', 'managed-refresh'],
+    ]);
     const body = renderHealthIssueBody(report);
     expect(body).toContain(
       `\`megamono tidy --yes\` fixes ${found.summary.safe} of ${found.summary.findings}.`,
@@ -2114,6 +2134,9 @@ describe('health and tidy', () => {
         `${message} ${path}`.includes('drift-check'),
       ),
     ).toHaveLength(1);
+    expect(
+      findings.map(({ code }) => code).filter((code) => /^agents-/.test(code)),
+    ).toEqual(['agents-instructions-outdated', 'agents-map-stale']);
   });
 
   it('has a short text plan when there is nothing to do', async () => {

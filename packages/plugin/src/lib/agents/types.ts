@@ -91,3 +91,13 @@ export function sectionBytes(
 ): number {
   return Buffer.byteLength(`${startDelimiter}${body}${endDelimiter}`, 'utf8');
 }
+
+/**
+ * The command that brings both sections up to date. A workspace from before the
+ * `agents` target runs workspace-init, which also adds the target.
+ */
+export function agentsCommand(nx: string, hasTarget: boolean): string {
+  return hasTarget
+    ? `${nx} run megamono:agents`
+    : `${nx} g @megamono/plugin:workspace-init --only=agents --yes`;
+}

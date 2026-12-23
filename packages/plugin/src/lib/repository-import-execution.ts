@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { promisify } from 'node:util';
 import matter = require('gray-matter');
+import { refreshAgentsSectionsAfterSetup } from './agents/refresh';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
 import { readMegamonoConfig } from './config';
 import { repositoryDocumentSchema } from './docs';
@@ -1157,6 +1158,9 @@ export async function executeRepositoryImport(
         if (command.phase === 'graph') {
           assertExpectedGraphDependencies(analysis, output);
         }
+        // The repository map lists the new project, and the checks compare it.
+        if (command.phase === 'docs')
+          refreshAgentsSectionsAfterSetup(workspaceRoot, ['agents.map']);
       } catch (error) {
         throw new ImportExecutionError(command.phase, command.display, {
           cause: error,

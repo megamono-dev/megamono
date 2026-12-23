@@ -31,6 +31,10 @@
       "require": "./dist/lib/webpack-evidence.js",
       "default": "./dist/lib/webpack-evidence.js"
     },
+    "./agents-map": {
+      "types": "./dist/lib/agents/generator.d.ts",
+      "default": "./dist/lib/agents/generator.js"
+    },
     "./package.json": "./package.json",
     "./build-info.json": "./dist/build-info.json",
     "./availability.json": "./availability.json",
@@ -112,7 +116,8 @@
         "options": {
           "commands": [
             "node packages/plugin/e2e/governance.e2e.mjs",
-            "node packages/plugin/e2e/tidy.e2e.mjs"
+            "node packages/plugin/e2e/tidy.e2e.mjs",
+            "node packages/plugin/e2e/agents.e2e.mjs"
           ],
           "parallel": false
         }

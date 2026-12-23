@@ -584,6 +584,7 @@ describe('createPlan', () => {
       'generate-web',
       'initialize-megamono',
       'configure-workspace-identity',
+      'update-agents-map',
       'sync-workspace',
       'format',
       'validate-docs',
@@ -672,6 +673,7 @@ describe('createPlan', () => {
       'generate-desktop',
       'initialize-megamono',
       'configure-workspace-identity',
+      'update-agents-map',
       'commit-workspace',
     ]);
     const rendered = renderPlan(plan);
@@ -697,6 +699,7 @@ describe('createPlan', () => {
       'generate-apple',
       'initialize-megamono',
       'configure-workspace-identity',
+      'update-agents-map',
       'sync-workspace',
       'format',
       'validate-docs',
@@ -756,6 +759,7 @@ describe('createPlan', () => {
       'generate-worker',
       'initialize-megamono',
       'configure-workspace-identity',
+      'update-agents-map',
       'sync-workspace',
       'format',
       'validate-docs',
@@ -805,6 +809,7 @@ describe('createPlan', () => {
       'generate-worker',
       'initialize-megamono',
       'configure-workspace-identity',
+      'update-agents-map',
       'commit-workspace',
     ]);
     expect(renderPlan(plan)).toContain('--platforms=mobile,rust,worker');
@@ -1649,7 +1654,13 @@ describe('executePlan', () => {
       }),
     );
     let first = true;
-    const runner: CommandRunner = async ({ args }) => {
+    let configured = false;
+    const updatedAfter: string[] = [];
+    const runner: CommandRunner = async ({ args, cwd }) => {
+      if (configured) {
+        updatedAfter.push(`${cwd}: ${args.join(' ')}`);
+        throw new Error('The workspace is kept, whatever happens here.');
+      }
       if (args.includes('@megamono/plugin:workspace-init')) {
         await writeFile(
           resolve(plan.options.stagingDirectory, 'megamono.json'),
@@ -1688,8 +1699,15 @@ describe('executePlan', () => {
           dependentApps: ['api'],
         },
       ]);
+      configured = true;
       return { configured: true, message: 'configured' };
     });
+    // The map names springbar.toml, so it's updated once more.
+    expect(updatedAfter).toEqual([
+      expect.stringMatching(
+        new RegExp(`^${plan.options.destination}: .*run megamono:agents$`),
+      ),
+    ]);
     expect(plan.springbarResult).toEqual({
       configured: true,
       message: 'configured',

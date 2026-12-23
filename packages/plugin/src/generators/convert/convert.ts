@@ -5,6 +5,7 @@ import {
   type GeneratorCallback,
   type Tree,
 } from '@nx/devkit';
+import { planAgentsMap, updatesAgentsMap } from '../../lib/agents/generator';
 import {
   analyzeConversion,
   assertConversionReady,
@@ -19,6 +20,7 @@ import {
   createConvertPostFlushCallback,
   hasCompletedConversion,
   normalizedConvertScope,
+  plannedConversionProjects,
   setConvertWarningMode,
   writeConvertMarker,
 } from '../../lib/convert-execution';
@@ -47,7 +49,7 @@ function normalizedMarkerPaths(options: ConvertGeneratorSchema): {
   };
 }
 
-export async function convertGenerator(
+async function convertRepository(
   tree: Tree,
   options: ConvertGeneratorSchema,
   dependencies: ConvertGeneratorDependencies = {},
@@ -78,10 +80,15 @@ export async function convertGenerator(
   const report = renderConvertReport(analysis);
   const persistedReport = renderPersistedConvertReport(analysis);
   logger.info(report.trimEnd());
-  if (dryRun) return;
+  const scope = normalizedConvertScope(options.scope);
+  if (dryRun) {
+    await planAgentsMap(tree, {
+      projects: plannedConversionProjects(analysis, scope),
+    });
+    return;
+  }
   assertConversionReady(analysis);
 
-  const scope = normalizedConvertScope(options.scope);
   const execution = applyConversionPlan(tree, analysis, scope);
   const pluginVersion = dependencies.pluginVersion ?? readPluginVersion();
   const wasInitialized = tree.exists('megamono.json');
@@ -119,5 +126,7 @@ export async function convertGenerator(
     indexDecision,
   );
 }
+
+export const convertGenerator = updatesAgentsMap(convertRepository);
 
 export default convertGenerator;

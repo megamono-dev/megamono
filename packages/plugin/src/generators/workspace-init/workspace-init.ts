@@ -104,6 +104,7 @@ import {
   applyAgentsSections,
   renderAgentsSections,
 } from '../../lib/agents/sections';
+import { previewAgentsMap } from '../../lib/agents/generator';
 import { refreshAgentsSectionsAfterSetup } from '../../lib/agents/refresh';
 import { AGENTS_PATH } from '../../lib/agents/types';
 import { projectsForAgents, workspaceFilesInTree } from '../../lib/agents/tree';
@@ -114,7 +115,7 @@ const compatibility = JSON.parse(
   packageManagers: Record<PackageManager, string>;
 };
 
-/** Both write to the workspace, so neither is cached or runs beside others. */
+/** These write to the workspace, so none is cached or runs beside others. */
 function writingTarget(tree: Tree, executor: string) {
   return {
     executor,
@@ -128,6 +129,8 @@ function writingTarget(tree: Tree, executor: string) {
 const importTarget = (tree: Tree) =>
   writingTarget(tree, '@megamono/plugin:import');
 const tidyTarget = (tree: Tree) => writingTarget(tree, '@megamono/plugin:tidy');
+const agentsTarget = (tree: Tree) =>
+  writingTarget(tree, '@megamono/plugin:agents-sync');
 
 const packagePolicyInputs = [
   ...(['npm', 'pnpm', 'yarn', 'bun'] as const).flatMap((manager) =>
@@ -518,13 +521,17 @@ function ensureImportTarget(tree: Tree): boolean {
   return true;
 }
 
-/** Adds the target, unless the repository has its own with that name. */
-function ensureTidyTarget(tree: Tree): void {
+/** Adds each target, unless the repository has its own with that name. */
+function ensureTidyAndAgentsTargets(tree: Tree): void {
   const project = getProjects(tree).get('megamono');
-  if (!project || project.targets?.tidy) return;
+  if (!project || (project.targets?.tidy && project.targets.agents)) return;
   updateProjectConfiguration(tree, 'megamono', {
     ...project,
-    targets: { ...project.targets, tidy: tidyTarget(tree) },
+    targets: {
+      ...project.targets,
+      tidy: project.targets?.tidy ?? tidyTarget(tree),
+      agents: project.targets?.agents ?? agentsTarget(tree),
+    },
   });
 }
 
@@ -1942,6 +1949,23 @@ export async function workspaceInitGenerator(
       options.defaultScope,
     );
   if (options.dryRun || process.env.NX_DRY_RUN === 'true') {
+    await previewAgentsMap(tree, {
+      ...(managedArtifactCanUpdate(
+        tree,
+        'core.project',
+        '.megamono/project.json',
+      ) && getProjects(tree).has('megamono')
+        ? {
+            projects: [
+              {
+                name: 'megamono',
+                root: '.megamono',
+                targets: { agents: agentsTarget(tree) },
+              },
+            ],
+          }
+        : {}),
+    });
     return () => undefined;
   }
   if (!options.yes) {
@@ -2281,6 +2305,7 @@ export async function workspaceInitGenerator(
           ],
         },
         tidy: tidyTarget(tree),
+        agents: agentsTarget(tree),
         import: importTarget(tree),
         'verify-runtime': verifyRuntimeTarget,
         'verify-dependencies': verifyDependenciesTarget,
@@ -2290,7 +2315,7 @@ export async function workspaceInitGenerator(
     });
   } else if (coreProjectCanUpdate) {
     ensureCheckInputs(tree);
-    ensureTidyTarget(tree);
+    ensureTidyAndAgentsTargets(tree);
     ensureImportTarget(tree);
     ensureVerifyRuntimeTarget(tree);
     ensureVerifyDependenciesTarget(tree);

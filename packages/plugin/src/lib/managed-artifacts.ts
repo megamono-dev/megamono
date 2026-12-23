@@ -6,6 +6,7 @@ import {
   readFileSync,
   readlinkSync,
   readdirSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { join, posix, relative, resolve, sep } from 'node:path';
@@ -797,7 +798,7 @@ export function installedArtifactHash(
 export function artifactFilesOnDisk(workspaceRoot: string) {
   return (path: string): Buffer | null => {
     const file = resolve(workspaceRoot, path);
-    return existsSync(file) && lstatSync(file).isFile()
+    return lstatSync(file, { throwIfNoEntry: false })?.isFile()
       ? readFileSync(file)
       : null;
   };
@@ -820,14 +821,16 @@ export function computeDiskArtifactHash(
   workspaceRoot: string,
   artifact: ManagedArtifactEntry,
 ): string | undefined {
-  const status = lstatSync(resolve(workspaceRoot, artifact.target), {
-    throwIfNoEntry: false,
-  });
-  if (!artifact.files && status?.isSymbolicLink()) {
-    const target = resolve(workspaceRoot, artifact.target);
-    return existsSync(target)
-      ? hashArtifactSymlinkTarget(readlinkSync(target))
-      : undefined;
+  const target = resolve(workspaceRoot, artifact.target);
+  if (
+    !artifact.files &&
+    lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()
+  ) {
+    if (!existsSync(target)) return undefined;
+    // Megamono owns the section, not the file, so a link to it is no edit.
+    return artifact.mode === 'managed-section' && statSync(target).isFile()
+      ? installedArtifactHash(artifact, () => readFileSync(target))
+      : hashArtifactSymlinkTarget(readlinkSync(target));
   }
   return installedArtifactHash(artifact, artifactFilesOnDisk(workspaceRoot));
 }

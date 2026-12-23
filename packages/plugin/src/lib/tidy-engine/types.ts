@@ -118,8 +118,11 @@ export interface TidyFix {
    * Runs once after every other fix, when anything has changed. It keeps a
    * generated file current when another fix changes what the file is made from.
    * It's skipped when `--only` leaves out a finding that this fix resolves.
+   * The findings it returns are listed if its file is one to leave alone.
    */
-  readonly follow?: (context: TidyContext) => void | Promise<void>;
+  readonly follow?: (
+    context: TidyContext,
+  ) => void | readonly TidyFinding[] | Promise<void | readonly TidyFinding[]>;
   /** One line for the text plan when there's more than one item. */
   readonly headline?: (count: number, context: TidyContext) => string;
 }

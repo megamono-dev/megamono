@@ -31,6 +31,11 @@
       "cache": false,
       "parallelism": false
     },
+    "agents": {
+      "executor": "@megamono/plugin:agents-sync",
+      "cache": false,
+      "parallelism": false
+    },
     "import": {
       "executor": "@megamono/plugin:import",
       "cache": false,

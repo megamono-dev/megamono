@@ -17,6 +17,11 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { minVersion, satisfies, validRange } from 'semver';
+import {
+  planAgentsMap,
+  updatesAgentsMap,
+  writeAgentsMap,
+} from '../../lib/agents/generator';
 import { megamonoConfigSchema } from '../../lib/config';
 import {
   assertWorkspaceMutationGitPreflight,
@@ -191,7 +196,7 @@ const lockfiles = [
  * reviewed change; allowDirty permits unrelated uncommitted work but still
  * refuses when any file this run writes (or an install would rewrite) is dirty.
  */
-export async function libraryGenerator(
+async function generateLibraries(
   tree: Tree,
   options: LibraryGeneratorSchema,
 ): Promise<GeneratorCallback> {
@@ -228,6 +233,8 @@ export async function libraryGenerator(
     );
   if (!checked) return callbacks[0] ?? (() => undefined);
   if (dirtyPaths.length) {
+    // The map is one of the files to compare.
+    await writeAgentsMap(tree);
     const written = new Set(tree.listChanges().map(({ path }) => path));
     const conflicts = dirtyPaths.filter(
       (path) =>
@@ -317,6 +324,9 @@ async function generateLibrary(
   logger.info(
     `# Megamono library plan\n\n- Project: ${name}\n- Root: ${root}\n- Package: ${importPath}\n- Tags: ${tags.join(', ')}\n- Tests: ${testRunner}${testRunner === 'vitest' ? ` (${compatibility.scaffoldPackages.vitest}, Node 20.19+/22.12+/24+)` : ''}\n- Publication: ${options.publishable ? (options.access ?? 'restricted') : 'private workspace library'}\n- Install: ${options.skipInstall ? 'deferred to the caller' : batched ? 'once, after every listed library' : 'after generation'}\n\nExisting release workflows are retained. Review release enrollment separately.\n`,
   );
+  await planAgentsMap(tree, {
+    projects: [{ name, root, projectType: 'library', tags }],
+  });
   if (options.dryRun || options.planOnly || !options.yes)
     return () => undefined;
   await beforeMutation();
@@ -544,5 +554,7 @@ async function generateLibrary(
         ...dependencyCallbacks,
       );
 }
+
+export const libraryGenerator = updatesAgentsMap(generateLibraries);
 
 export default libraryGenerator;

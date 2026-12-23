@@ -16,6 +16,7 @@ import type {
   ConvertPlanOperation,
   ConvertVerifyMode,
 } from './convert';
+import type { PlannedProject } from './agents/generator';
 import { inferAppTypeTags } from './app-type';
 import { CONVENTION_RULES } from './config';
 import { packageManagerExec } from './package-manager';
@@ -292,6 +293,47 @@ function configureExtractionAliases(
   });
 }
 
+function applicationTags(analysis: ConvertAnalysis, scope: string): string[] {
+  return [
+    `platform:${appPlatform(analysis)}`,
+    `scope:${scope}`,
+    'type:app',
+    'visibility:internal',
+  ];
+}
+
+function extractedTags(scope: string): string[] {
+  return [`scope:${scope}`, 'type:util'];
+}
+
+/** The projects a conversion adds, for a plan that changes nothing. */
+export function plannedConversionProjects(
+  analysis: ConvertAnalysis,
+  scope: string,
+): readonly PlannedProject[] {
+  return [
+    {
+      name: analysis.appName,
+      root: analysis.destination,
+      projectType: 'application',
+      tags: applicationTags(analysis, scope),
+      targets: projectTargets(analysis),
+    },
+    ...extractionOperations(analysis).flatMap(({ destination }) =>
+      destination
+        ? [
+            {
+              name: basename(destination),
+              root: destination,
+              projectType: 'library' as const,
+              tags: extractedTags(scope),
+            },
+          ]
+        : [],
+    ),
+  ];
+}
+
 function addExtractedProjects(
   tree: Tree,
   analysis: ConvertAnalysis,
@@ -309,7 +351,7 @@ function addExtractedProjects(
     addProjectConfiguration(tree, name, {
       root: operation.destination,
       projectType: 'library',
-      tags: [`scope:${scope}`, 'type:util'],
+      tags: extractedTags(scope),
     });
     projects.set(name, { root: operation.destination });
   }
@@ -434,12 +476,7 @@ export function applyConversionPlan(
   }
   writeJson(tree, 'package.json', rootManifest);
 
-  const tags = [
-    `platform:${appPlatform(analysis)}`,
-    `scope:${scope}`,
-    'type:app',
-    'visibility:internal',
-  ];
+  const tags = applicationTags(analysis, scope);
   addProjectConfiguration(tree, analysis.appName, {
     root: analysis.destination,
     ...(tree.children(`${analysis.destination}/src`).length > 0

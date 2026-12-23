@@ -2,7 +2,7 @@
  * The one rule for `app:<type>` tags, shared by the generators, adoption and
  * every inference plugin. The inference plugins are published on their own and
  * can't depend on @megamono/plugin, so each ships this file. Edit it only in
- * packages/plugin/src/lib/app-type.ts, then run `node tools/sync-app-type.mjs`.
+ * packages/plugin/src/lib/app-type.ts, then run `node tools/sync-shared-files.mjs`.
  */
 import { parseJson } from '@nx/devkit';
 import { readdirSync, readFileSync } from 'node:fs';

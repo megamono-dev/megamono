@@ -1,24 +1,58 @@
 import { createProjectGraphAsync, logger, type ProjectGraph } from '@nx/devkit';
 import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  hashArtifactBytes,
+  ARTIFACT_REGISTRY_PATH,
   readArtifactRegistryFromDisk,
-  writeArtifactRegistryToDisk,
+  renderArtifactRegistryForDisk,
   type ManagedArtifactRegistry,
 } from '../managed-artifacts';
-import { isWorkspaceProjectRoot } from '../resolved-projects';
-import { readAgentsContext, workspaceFilesOnDisk } from './context';
+import { workspaceFilesOnDisk } from './context';
 import {
-  applyAgentsSections,
-  renderAgentsSections,
-  type AgentsSectionId,
-} from './sections';
+  agentsFreshness,
+  agentsProjectsInGraph,
+  hasUneditedAgentsSection,
+  type AgentsFreshness,
+} from './freshness';
+import { AGENTS_SECTIONS, type AgentsSectionId } from './sections';
 import { AGENTS_PATH } from './types';
 
 const RULES_ONLY: readonly AgentsSectionId[] = ['agents.instructions'];
-const REFRESH_WARNING = `Nx couldn't resolve the project graph after setup, so the repository map in ${AGENTS_PATH} may be incomplete. Fix the graph, then run workspace-init --only=agents again.`;
+const REFRESH_WARNING = `Nx couldn't resolve the project graph, so the repository map in ${AGENTS_PATH} may be out of date. Fix the graph, then run the megamono:agents target.`;
+
+/**
+ * Write what `agentsFreshness` worked out. Both files change or neither does:
+ * a section without its hash would look edited from then on.
+ */
+export function writeAgentsSections(
+  workspaceRoot: string,
+  { original, source, registry }: AgentsFreshness,
+): boolean {
+  if (source === null || source === original) return false;
+  const files = [
+    { path: AGENTS_PATH, content: source },
+    {
+      path: ARTIFACT_REGISTRY_PATH,
+      content: renderArtifactRegistryForDisk(workspaceRoot, registry),
+    },
+  ].map(({ path, content }) => {
+    const file = join(workspaceRoot, path);
+    return { file, content, before: readFileSync(file) };
+  });
+  try {
+    for (const { file, content } of files) writeFileSync(file, content, 'utf8');
+  } catch (error) {
+    for (const { file, before } of files)
+      try {
+        writeFileSync(file, before);
+      } catch {
+        // The first error says what is wrong.
+      }
+    throw error;
+  }
+  return true;
+}
 
 /**
  * Render both sections again from the workspace on disk. Only registered
@@ -29,9 +63,9 @@ export async function refreshAgentsSections(
   workspaceRoot: string,
   loadGraph: () => Promise<ProjectGraph> = () =>
     createProjectGraphAsync({ exitOnError: false }),
+  only?: readonly AgentsSectionId[],
 ): Promise<boolean> {
-  if (workspaceFilesOnDisk(workspaceRoot).read(AGENTS_PATH) === null)
-    return false;
+  if (!canRefresh(workspaceRoot, only)) return false;
   let graph: ProjectGraph;
   try {
     graph = await loadGraph();
@@ -39,19 +73,34 @@ export async function refreshAgentsSections(
     logger.warn(REFRESH_WARNING);
     return false;
   }
-  const projects = new Map(
-    Object.entries(graph.nodes)
-      .filter(([, { data }]) => isWorkspaceProjectRoot(data.root))
-      .map(([name, { data }]) => [name, data]),
-  );
-  const { registry, original, source } = renderRegisteredSections(
+  // Read the files after the graph, so an edit made meanwhile isn't lost.
+  return writeAgentsSections(
     workspaceRoot,
-    projects,
+    agentsFreshness(
+      workspaceFilesOnDisk(workspaceRoot),
+      readArtifactRegistryFromDisk(workspaceRoot),
+      agentsProjectsInGraph(graph),
+      only,
+    ),
   );
-  if (source === null || source === original) return false;
-  writeFileSync(join(workspaceRoot, AGENTS_PATH), source, 'utf8');
-  writeArtifactRegistryToDisk(workspaceRoot, registry);
-  return true;
+}
+
+/** Whether AGENTS.md has a section that Megamono may write. */
+function canRefresh(
+  workspaceRoot: string,
+  only?: readonly AgentsSectionId[],
+): boolean {
+  const files = workspaceFilesOnDisk(workspaceRoot);
+  try {
+    return hasUneditedAgentsSection(
+      files,
+      readArtifactRegistryFromDisk(workspaceRoot),
+      only,
+    );
+  } catch {
+    // The check reports a missing or unreadable registry.
+    return false;
+  }
 }
 
 /**
@@ -64,8 +113,9 @@ export function renderAgentsRules(
 ):
   | { readonly source: string; readonly registry: ManagedArtifactRegistry }
   | undefined {
-  const { original, source, registry } = renderRegisteredSections(
-    workspaceRoot,
+  const { original, source, registry } = agentsFreshness(
+    workspaceFilesOnDisk(workspaceRoot),
+    readArtifactRegistryFromDisk(workspaceRoot),
     new Map(),
     RULES_ONLY,
   );
@@ -86,10 +136,7 @@ export function agentsRulesOutlook(
   config?: string,
 ): AgentsRulesOutlook {
   const disk = workspaceFilesOnDisk(workspaceRoot);
-  const { registry, original, source, warnings } = renderRegisteredSections(
-    workspaceRoot,
-    new Map(),
-    RULES_ONLY,
+  const [rules] = agentsFreshness(
     {
       ...disk,
       read: (path) =>
@@ -97,72 +144,37 @@ export function agentsRulesOutlook(
           ? config
           : disk.read(path),
     },
-  );
-  const entry = registry.artifacts.find(({ id }) => id === RULES_ONLY[0]);
-  if (original === null || !entry) return 'absent';
-  if (entry.state === 'ejected') return 'ejected';
-  if (source !== original) return 'updated';
-  return warnings.length > 0 ? 'edited' : 'current';
-}
-
-/** Render the registered sections into the text of AGENTS.md, without writing. */
-function renderRegisteredSections(
-  workspaceRoot: string,
-  projects: Parameters<typeof readAgentsContext>[1],
-  only?: readonly AgentsSectionId[],
-  files = workspaceFilesOnDisk(workspaceRoot),
-) {
-  const original = files.read(AGENTS_PATH);
-  const registry = readArtifactRegistryFromDisk(workspaceRoot);
-  if (original === null)
-    return { registry, original, source: original, warnings: [] };
-  const sections = renderAgentsSections(
-    readAgentsContext(files, projects),
-  ).filter(
-    ({ id }) =>
-      registry.artifacts.some((artifact) => artifact.id === id) &&
-      (only?.includes(id) ?? true),
-  );
-  const { source, written, warnings } = applyAgentsSections(
-    original,
-    sections,
-    registry.artifacts,
-  );
-  const hashes = new Map<string, string>(
-    sections
-      .filter(({ id }) => written.has(id))
-      .map(({ id, body }) => [id, hashArtifactBytes(body)]),
-  );
-  return {
-    original,
-    source,
-    warnings,
-    registry: {
-      ...registry,
-      artifacts: registry.artifacts.map((artifact) => {
-        const hash = hashes.get(artifact.id);
-        return hash
-          ? { ...artifact, templateHash: hash, installedHash: hash }
-          : artifact;
-      }),
-    },
-  };
+    readArtifactRegistryFromDisk(workspaceRoot),
+    new Map(),
+    RULES_ONLY,
+  ).sections;
+  if (!rules || rules.state === 'missing') return 'absent';
+  return rules.state === 'stale' ? 'updated' : rules.state;
 }
 
 /**
- * `workspace-init` runs this last. It can register plugins and lint
- * configuration, and the projects and targets those infer only appear once its
- * files and packages are in place.
+ * Generators run this last, once their files and packages are in place. The
+ * projects and targets that plugins infer only appear then.
  *
  * It needs a new process: the one running the generator keeps the file list Nx
  * read at the start, so its graph misses every project the run has just added.
  */
-export function refreshAgentsSectionsAfterSetup(workspaceRoot: string): void {
+export function refreshAgentsSectionsAfterSetup(
+  workspaceRoot: string,
+  only?: readonly AgentsSectionId[],
+): void {
+  if (!canRefresh(workspaceRoot, only)) return;
   const script =
-    'require(process.argv[1]).refreshAgentsSections(process.argv[2]).then(() => process.exit(0), () => process.exit(1))';
+    'require(process.argv[1]).refreshAgentsSections(process.argv[2], undefined, JSON.parse(process.argv[3])).then(() => process.exit(0), () => process.exit(1))';
   const { status } = spawnSync(
     process.execPath,
-    ['-e', script, __filename, workspaceRoot],
+    [
+      '-e',
+      script,
+      __filename,
+      workspaceRoot,
+      JSON.stringify(only ?? AGENTS_SECTIONS.map(({ id }) => id)),
+    ],
     {
       cwd: workspaceRoot,
       env: { ...process.env, NX_DAEMON: 'false' },

@@ -1,3 +1,4 @@
+import { planAgentsMap, updatesAgentsMap } from '../../lib/agents/generator';
 import { preserveWorkspaceYaml } from '../../lib/preserve-workspace-yaml';
 import { wireGeneratedReactLint } from '../../lib/generated-react-lint';
 import { wireExpoValidation } from '../../lib/expo-validation';
@@ -2316,7 +2317,7 @@ async function confirm(options: AppGeneratorSchema): Promise<boolean> {
   return answer.confirmed;
 }
 
-export async function appGenerator(
+async function generateApp(
   tree: Tree,
   rawOptions: AppGeneratorSchema,
 ): Promise<GeneratorCallback> {
@@ -2329,6 +2330,20 @@ export async function appGenerator(
   }
   const state = assertProjectPreflight(tree, options);
   logger.info(renderPlan(options));
+  if (state === 'create')
+    await planAgentsMap(tree, {
+      projects: [
+        {
+          name: options.projectName,
+          root: options.directory,
+          projectType: 'application',
+          tags: [...options.tags],
+        },
+      ],
+      ...(options.port
+        ? { settings: { ports: { [options.name]: options.port } } }
+        : {}),
+    });
   if (state === 'noop' || options.dryRun) return () => undefined;
   if (!(await confirm(rawOptions))) return () => undefined;
 
@@ -2400,5 +2415,7 @@ export async function appGenerator(
     ),
   );
 }
+
+export const appGenerator = updatesAgentsMap(generateApp);
 
 export default appGenerator;

@@ -419,7 +419,7 @@ export async function planTidy(
       if (!fix.follow || (left && !selected(fix.group))) continue;
       const before = snapshot(tree);
       const undo = checkpoint(tree, context);
-      await fix.follow(context);
+      const followed = await fix.follow(context);
       restoreLineEndings(tree);
       const changes = difference(tree, before, snapshot(tree));
       const reason = reasonToAsk({}, changes, context);
@@ -427,7 +427,7 @@ export async function planTidy(
         undo();
         const known = new Set(items.map(({ code }) => code));
         if (selected(fix.group))
-          for (const finding of (await fix.find?.(context)) ?? [])
+          for (const finding of followed ?? [])
             if (!known.has(finding.code)) ask(fix, finding, reason);
       } else assertAllowed(fix.id, {}, changes, context);
     }

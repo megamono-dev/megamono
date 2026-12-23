@@ -8,6 +8,7 @@ import {
 } from '@nx/devkit';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { updatesAgentsMap } from '../../lib/agents/generator';
 import { compatiblePlaystackPackageVersion } from '../../lib/emissions';
 import { isSafeWorkspaceRelativePath } from '../../lib/config';
 import {
@@ -188,7 +189,7 @@ function plannedPlaystackConfiguration(tree: Tree): {
   return { targets: normalizedTargets };
 }
 
-export async function playstackSkillsGenerator(
+async function addPlaystackSkills(
   tree: Tree,
   options: PlaystackSkillsGeneratorSchema,
 ): Promise<GeneratorCallback | void> {
@@ -239,5 +240,7 @@ export async function playstackSkillsGenerator(
     install,
   );
 }
+
+export const playstackSkillsGenerator = updatesAgentsMap(addPlaystackSkills);
 
 export default playstackSkillsGenerator;

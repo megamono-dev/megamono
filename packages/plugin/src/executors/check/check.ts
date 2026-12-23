@@ -1,4 +1,9 @@
 import { logger, type ExecutorContext, type PromiseExecutor } from '@nx/devkit';
+import {
+  AGENTS_FINDINGS,
+  staleAgentsSections,
+} from '../../lib/agents/freshness';
+import { AGENTS_PATH } from '../../lib/agents/types';
 import { readMegamonoConfig, type MegamonoConfig } from '../../lib/config';
 import {
   adoptedStructuralRules,
@@ -108,6 +113,22 @@ export async function collectCheckFindings(
   add(validateInstalledSkills(context.root));
   add(findGeminiContext(context.root));
   add(validateManagedArtifactRegistry(context.root));
+  const enforced =
+    options.ci === true ||
+    process.env.CI === 'true' ||
+    packageSourceProfile === 'ci' ||
+    packageSourceProfile === 'release';
+  add(
+    // Local work is never blocked halfway through a change.
+    staleAgentsSections(context.root, context.projectGraph, config).map(
+      ({ id, command }) => ({
+        severity: enforced ? ('error' as const) : ('warning' as const),
+        code: AGENTS_FINDINGS[id].code,
+        path: AGENTS_PATH,
+        message: `${AGENTS_FINDINGS[id].message}. Run ${command}.`,
+      }),
+    ),
+  );
   const excludedNames = [
     ...new Set(
       (typeof options.excludeProjects === 'string'
