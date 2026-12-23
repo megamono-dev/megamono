@@ -18,7 +18,10 @@ import {
   findEslintFlatConfig,
   prependEslintFlatConfig,
 } from '../../lib/eslint-flat-config';
-import { missingNxEslintPackages } from '../../lib/eslint-setup';
+import {
+  legacyEslintConfig,
+  missingNxEslintPackages,
+} from '../../lib/eslint-setup';
 import { createAndroidApp, validateAndroidApplicationId } from './android';
 import {
   addDependenciesToPackageJson,
@@ -627,6 +630,30 @@ function assertProjectPreflight(
     );
   }
   return 'create';
+}
+
+/** Next's lint rules only come as a flat config. */
+function assertFlatEslintConfig(
+  tree: Tree,
+  options: NormalizedAppOptions,
+): void {
+  if (options.type !== 'web' && options.type !== 'site') return;
+  const legacy = legacyEslintConfig(tree);
+  if (!legacy) return;
+  const convert = /\.(?:json|ya?ml)$/.test(legacy)
+    ? `Convert it with Nx and commit that:
+
+  ${packageManagerAdapter(options.packageManager).agentNx} generate @nx/eslint:convert-to-flat-config
+  git add -A
+  git commit -m "Move to a flat ESLint config"
+
+Then run`
+    : 'Nx can only convert JSON and YAML files, so replace it with an eslint.config.mjs yourself and commit that. Then run';
+  throw new AppGeneratorError(
+    `A ${options.type} app needs a flat ESLint config, and this repo has ${legacy}. Megamono wrote no app files. ${convert} the same command again.`,
+    3,
+    'plugin-incompatible',
+  );
 }
 
 function renderPlan(options: NormalizedAppOptions): string {
@@ -2433,6 +2460,7 @@ async function generateApp(
     );
   }
   const state = assertProjectPreflight(tree, options);
+  if (state === 'create') assertFlatEslintConfig(tree, options);
   logger.info(renderPlan(options));
   if (state === 'create')
     await planAgentsMap(tree, {

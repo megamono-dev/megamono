@@ -83,6 +83,40 @@ function fails(command, args, cwd, environment) {
   return output;
 }
 
+/** Carry out numbered steps literally: commands, a rename, and lines to add. */
+function followSteps(message, repo) {
+  // eslint-disable-next-line no-control-regex
+  const plain = message.replace(/\u001b\[[0-9;]*m/g, '');
+  const steps = plain
+    .slice(plain.indexOf('add them yourself:'))
+    .split(/\n\d+\. /)
+    .slice(1);
+  assert.equal(steps.length, 5, plain);
+  for (const step of steps) {
+    const file = /(eslint\.config\.[a-z]+)/.exec(step)?.[1];
+    const lines = step
+      .slice(step.indexOf('\n\n') + 2)
+      .split(/\n\n(?= ?\S*(?: NX |Pass --verbose|If this))/)[0];
+    const rename = /change `(.+?)` to `(.+?)`/.exec(step);
+    if (!file)
+      for (const command of step.match(/^ {2}(?:git|megamono) .+$/gm) ?? [])
+        passes('sh', ['-c', command], repo);
+    else {
+      const path = join(repo, file);
+      const source = readFileSync(path, 'utf8');
+      if (rename) {
+        assert.ok(source.includes(rename[1]));
+        writeFileSync(path, source.replace(rename[1], rename[2]));
+      } else if (step.startsWith('Add these lines at the top'))
+        writeFileSync(path, `${lines.trimEnd()}\n\n${source}`);
+      else {
+        assert.match(step, /^Add these lines at the end/);
+        writeFileSync(path, `${source}\n${lines.trimEnd()}\n`);
+      }
+    }
+  }
+}
+
 function lane(name) {
   const [nx, manager, linter] = name.split(':');
   const [pm, version] = manager.split('@');
@@ -190,6 +224,7 @@ function lane(name) {
   passes('sh', ['-c', install], repo);
   git('add', '-A');
   git('commit', '-qm', 'Add the Megamono plugin');
+  const withPlugin = git('rev-parse', 'HEAD').trim();
   const init = [
     'init',
     '--profile=full',
@@ -242,21 +277,24 @@ function lane(name) {
       : [pm, ['exec', 'eslint', ...paths], repo];
   passes(...eslint('packages/own'));
   passes(...nxRun('run-many', '-t', 'lint', '--parallel=1'));
-  const page = [
-    'apps/web/src/app/page.tsx',
-    'apps/web/src/pages/index.tsx',
-  ].find((path) => existsSync(join(repo, path)));
-  const source = text(page);
-  writeFileSync(
-    join(repo, page),
-    `import { own } from '${'../'.repeat(page.split('/').length - 1)}packages/own/src/index';\n${source}\nexport const fromOwn = own;\n`,
-  );
-  assert.match(
-    run(...eslint(page)).output,
-    /@nx\/enforce-module-boundaries/,
-    'a relative import into another project is caught',
-  );
-  writeFileSync(join(repo, page), source);
+  const catchesViolation = () => {
+    const page = [
+      'apps/web/src/app/page.tsx',
+      'apps/web/src/pages/index.tsx',
+    ].find((path) => existsSync(join(repo, path)));
+    const source = text(page);
+    writeFileSync(
+      join(repo, page),
+      `import { own } from '${'../'.repeat(page.split('/').length - 1)}packages/own/src/index';\n${source}\nexport const fromOwn = own;\n`,
+    );
+    assert.match(
+      run(...eslint(page)).output,
+      /@nx\/enforce-module-boundaries/,
+      'a relative import into another project is caught',
+    );
+    writeFileSync(join(repo, page), source);
+  };
+  catchesViolation();
   step('linted');
 
   git('add', '-A');
@@ -287,6 +325,43 @@ function lane(name) {
     refused,
     /clean working tree.*\(packages\/own\/src\/index\.ts\)/,
   );
+  if (config) {
+    // A config that Megamono can't edit: carry out what it prints, as printed.
+    git('checkout', '-qf', withPlugin);
+    git('clean', '-fdq');
+    git('switch', '-qc', 'by-hand');
+    passes(pm, ['install'], repo);
+    writeFileSync(
+      join(repo, config),
+      `import nx from '@nx/eslint-plugin';
+
+const compose = (...own) => [
+  ...nx.configs['flat/base'],
+  ...nx.configs['flat/typescript'],
+  ...nx.configs['flat/javascript'],
+  ...own,
+];
+
+// Ours
+export default compose({ rules: { 'no-alert': 'error' } });
+`,
+    );
+    git('commit', '-qam', 'Compose the ESLint config');
+    followSteps(fails(...megamono(...init)), repo);
+    step('added the rules by hand');
+    assert.match(text(config), /\/\/ Ours\nconst ownConfig = compose\(/);
+    git('add', '-A');
+    git('commit', '-qm', 'Set up lint', '--allow-empty');
+    passes(...add('web'));
+    passes(...nxRun('run', 'megamono:check'));
+    passes(...nxRun('run-many', '-t', 'lint', '--parallel=1'));
+    catchesViolation();
+    writeFileSync(
+      join(repo, 'packages/own/src/index.ts'),
+      "export const own = 'own';\nalert(own);\n",
+    );
+    assert.match(fails(...eslint('packages/own')), /no-alert/);
+  }
   step('passed');
   rmSync(repo, { recursive: true, force: true });
 }

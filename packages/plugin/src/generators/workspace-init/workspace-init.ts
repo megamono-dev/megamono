@@ -3,6 +3,7 @@ import { newWorkspaceDocsLayout } from '../../lib/docs-layout-init';
 import { designHandoffFiles } from '../../lib/docs-design';
 import {
   appendEslintFlatConfig,
+  eslintConfigExport,
   findEslintFlatConfig,
   hasMegamonoEslintConfig,
   prependEslintFlatConfig,
@@ -75,6 +76,7 @@ import {
   renderWorkspaceInitSurvey,
   resolveWorkspaceDocsContract,
   surveyWorkspaceInit,
+  type WorkspaceInitModule,
 } from '../../lib/workspace-init-plan';
 import { inferAppTypeTags } from '../../lib/app-type';
 import {
@@ -1272,19 +1274,98 @@ function rootEslintConfig(tree: Tree): string {
   );
 }
 
-const UNREADABLE_ESLINT_CONFIG =
-  "Megamono can't tell where this ESLint config lists its entries.";
+/** Options that say how to run init, not what to set up. */
+const RUN_OPTIONS = new Set([
+  'only',
+  'profile',
+  'survey',
+  'dryRun',
+  'format',
+  'report',
+  'bootstrap',
+]);
 
-/** What to do by hand when a config can't be edited without guessing. */
-function eslintByHand(path: string, source: string, reason: string): string {
-  const cjs = path.endsWith('.cjs') || /\bmodule\.exports\b/.test(source);
-  return `${reason} Megamono didn't change anything. Add these lines to ${path} yourself.
+/** The command that repeats this init for other modules. */
+function initCommand(
+  options: WorkspaceInitGeneratorSchema,
+  modules: readonly WorkspaceInitModule[],
+): string {
+  const defaults: Record<string, unknown> = {
+    localPackages: 'registry',
+    interactive: true,
+    yes: false,
+    ci: false,
+    ciMode: 'auto',
+    docsRoot: 'docs',
+    defaultScope: 'shared',
+    toolchainPin: 'none',
+  };
+  const flags = Object.entries(options)
+    .filter(
+      ([name, value]) =>
+        !RUN_OPTIONS.has(name) &&
+        ['string', 'number', 'boolean'].includes(typeof value) &&
+        value !== defaults[name],
+    )
+    .map(([name, value]) => {
+      if (value === true) return `--${name}`;
+      const flag = `--${name}=${value}`;
+      return /^[\w@%+=:,./-]+$/.test(flag)
+        ? flag
+        : `'${flag.replaceAll("'", "'\\''")}'`;
+    });
+  return ['megamono init', `--only=${modules.join(',')}`, ...flags].join(' ');
+}
 
-At the top:
-${cjs ? ESLINT_REQUIRES_BODY : ESLINT_IMPORTS_BODY}
-As the first entry of the config it exports, so your own rules still win:
-${ESLINT_RULES_BODY}
-Commit that and run init again. Or run init without the lint module.`;
+/**
+ * What to do by hand when a config can't be edited without guessing. The lines
+ * import megamono.json, so the rest of init has to come first. Renaming the
+ * export works for any shape, and `await` and `flat` for whatever it returns.
+ */
+function eslintByHand(
+  tree: Tree,
+  path: string,
+  source: string,
+  options: WorkspaceInitGeneratorSchema,
+  modules: readonly WorkspaceInitModule[],
+): string {
+  const exported = eslintConfigExport(source);
+  const others = modules.filter((module) => module !== 'lint');
+  const first = others.length > 0 ? others : (['health'] as const);
+  if (!exported)
+    return `${path} doesn't have one default export that Megamono can read. Nothing was changed. Fix the file, commit it and run init again, or leave lint out:
+
+  ${initCommand(options, first)}`;
+  const cjs = exported === 'module.exports =';
+  const own = /\bownConfig\b/.test(source) ? 'repoConfig' : 'ownConfig';
+  const steps = [
+    ...(tree.exists('megamono.json')
+      ? []
+      : [
+          `${others.length > 0 ? 'Set up everything else' : 'Lint needs megamono.json, so set up one other part'} first, and commit it:
+
+  ${initCommand(options, first)}
+  git add -A
+  git commit -m "Adopt Megamono"`,
+        ]),
+    `In ${path}, change \`${exported}\` to \`const ${own} =\`.`,
+    `Add these lines at the top of ${path}:
+${cjs ? ESLINT_REQUIRES_BODY : ESLINT_IMPORTS_BODY}`.trimEnd(),
+    `Add these lines at the end of ${path}. Your own rules come last, so they still win:
+
+${exported} [
+  megamonoPlugin.createConfig(megamonoConfig),
+  ${cjs ? '' : 'await '}${own},
+].flat();`,
+    `Commit that, then set up lint:
+
+  git add -A
+  git commit -m "Add Megamono's lint rules"
+  ${initCommand(options, ['lint'])}`,
+  ];
+  return `Megamono can't edit ${path} safely, so nothing was changed. To use its lint rules, add them yourself:
+
+${steps.map((step, index) => `${index + 1}. ${step}`).join('\n\n')}`;
 }
 
 function wireEslintConfig(
@@ -1405,7 +1486,7 @@ function wireEslintConfig(
     if (updated === undefined) {
       throw new WorkspaceInitError(
         'conflict',
-        eslintByHand(path, source, UNREADABLE_ESLINT_CONFIG),
+        `Megamono can't edit ${path} safely.`,
       );
     }
     tree.write(path, updated);
@@ -1498,7 +1579,12 @@ function delimiterCount(source: string, delimiter: string): number {
   return source.split(delimiter).length - 1;
 }
 
-function preflightEslintConfig(tree: Tree, policyVersion = 1): void {
+function preflightEslintConfig(
+  tree: Tree,
+  options: WorkspaceInitGeneratorSchema,
+  modules: readonly WorkspaceInitModule[],
+  policyVersion = 1,
+): void {
   const path = rootEslintConfig(tree);
   const current = tree.read(path, 'utf8');
   if (current === null) return;
@@ -1573,13 +1659,7 @@ function preflightEslintConfig(tree: Tree, policyVersion = 1): void {
   if (/\.[cm]?ts$/.test(path) || !locateEslintFlatConfig(current))
     throw new WorkspaceInitError(
       'conflict',
-      eslintByHand(
-        path,
-        current,
-        /\.[cm]?ts$/.test(path)
-          ? `Megamono can't edit an ESLint config written in TypeScript.`
-          : UNREADABLE_ESLINT_CONFIG,
-      ),
+      eslintByHand(tree, path, current, options, modules),
     );
   if (!hasRegisteredWiring && registersOwnNxPlugin(current))
     throw new WorkspaceInitError(
@@ -1999,7 +2079,12 @@ export async function initializeWorkspace(
     throw new WorkspaceInitError('conflict', adoptionPlan.conflicts.join(' '));
   }
   if (requestedModules.includes('lint') && lintCanWire)
-    preflightEslintConfig(tree, existingConfig?.version);
+    preflightEslintConfig(
+      tree,
+      { ...options, ...(defaultPlatform ? { defaultPlatform } : {}) },
+      requestedModules,
+      existingConfig?.version,
+    );
   logger.info(renderWorkspaceInitPlan(adoptionPlan, outputFormat));
   const inferenceNames =
     requestedModules.includes('inference') &&

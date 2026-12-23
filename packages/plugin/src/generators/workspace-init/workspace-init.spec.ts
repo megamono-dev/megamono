@@ -1444,41 +1444,96 @@ export default [
     },
   );
 
+  const refusal = (planned: Tree, given: WorkspaceInitGeneratorSchema) =>
+    workspaceInitGenerator(planned, given).then(
+      () => 'no refusal',
+      (reason: Error) => reason.message,
+    );
+
+  it('says how to add the rules to a config it cannot edit, in an order that works', async () => {
+    tree.write('eslint.config.mjs', 'export default antfu();\n');
+    const before = tree.listChanges();
+    expect(
+      await refusal(tree, {
+        only: 'docs,lint,health',
+        defaultPlatform: 'web',
+        docsRoot: "team's docs",
+        yes: true,
+        interactive: false,
+      }),
+    )
+      .toBe(`workspace-init-conflict: Megamono can't edit eslint.config.mjs safely, so nothing was changed. To use its lint rules, add them yourself:
+
+1. Set up everything else first, and commit it:
+
+  megamono init --only=docs,health --defaultPlatform=web '--docsRoot=team'\\''s docs' --yes --interactive=false
+  git add -A
+  git commit -m "Adopt Megamono"
+
+2. In eslint.config.mjs, change \`export default\` to \`const ownConfig =\`.
+
+3. Add these lines at the top of eslint.config.mjs:
+
+import megamonoConfig from './megamono.json' with { type: 'json' };
+import megamonoPlugin from '@megamono/plugin/eslint';
+
+4. Add these lines at the end of eslint.config.mjs. Your own rules come last, so they still win:
+
+export default [
+  megamonoPlugin.createConfig(megamonoConfig),
+  await ownConfig,
+].flat();
+
+5. Commit that, then set up lint:
+
+  git add -A
+  git commit -m "Add Megamono's lint rules"
+  megamono init --only=lint --defaultPlatform=web '--docsRoot=team'\\''s docs' --yes --interactive=false`);
+    expect(tree.listChanges()).toEqual(before);
+  });
+
   it.each([
-    'export default defineConfig([])',
-    'let config = []; export default config',
-    'export default [',
-    'export default [].concat([])',
-    'export default antfu()',
-    'module.exports = {}',
-    '',
-  ])(
-    'leaves an ESLint config it cannot read and says what to add: %s',
+    ['eslint.config.mjs', 'export default defineConfig([])'],
+    ['eslint.config.mjs', 'let config = []; export default config'],
+    ['eslint.config.mjs', 'export default [].concat([])'],
+    ['eslint.config.mts', 'export default [] satisfies unknown[];\n'],
+    ['eslint.config.cjs', 'module.exports = {}'],
+  ])('leaves an unsupported %s alone: %s', async (path, source) => {
+    tree.write(path, source);
+    const before = tree.listChanges();
+    const message = await refusal(tree, { only: 'lint', yes: true });
+    const cjs = path.endsWith('.cjs');
+    expect(message).toContain('nothing was changed');
+    // Lint can't come first: the lines import megamono.json.
+    expect(message).toContain('  megamono init --only=health --yes\n');
+    expect(message).toContain(
+      cjs ? 'change `module.exports =` to' : 'change `export default` to',
+    );
+    expect(message).toContain(
+      cjs ? "require('@megamono/plugin/eslint')" : 'with { type:',
+    );
+    expect(message.includes('await')).toBe(!cjs);
+    expect(tree.listChanges()).toEqual(before);
+  });
+
+  it.each(['', 'export default []; export default [];'])(
+    'asks for one default export: %s',
     async (source) => {
       tree.write('eslint.config.mjs', source);
       const before = tree.listChanges();
-      const error = await workspaceInitGenerator(tree, {
-        only: 'lint',
-        yes: true,
-      }).catch((reason: Error) => reason.message);
-      expect(error).toContain("Megamono didn't change anything");
-      expect(error).toContain('megamonoPlugin.createConfig(megamonoConfig),');
-      expect(error).toContain(
-        source.startsWith('module.exports')
-          ? "require('@megamono/plugin/eslint')"
-          : "from '@megamono/plugin/eslint'",
-      );
+      const message = await refusal(tree, { only: 'docs,lint', yes: true });
+      expect(message).toContain("doesn't have one default export");
+      expect(message).toContain('  megamono init --only=docs --yes');
       expect(tree.listChanges()).toEqual(before);
     },
   );
 
-  it('leaves a TypeScript ESLint config and says what to add', async () => {
-    tree.write('eslint.config.mts', 'export default [];\n');
-    const before = tree.listChanges();
-    await expect(
-      workspaceInitGenerator(tree, { only: 'lint', yes: true }),
-    ).rejects.toThrow(/Add these lines to eslint\.config\.mts yourself/);
-    expect(tree.listChanges()).toEqual(before);
+  it('leaves out the first step once megamono.json is there', async () => {
+    await workspaceInitGenerator(tree, { only: 'docs', yes: true });
+    tree.write('eslint.config.mjs', 'export default antfu();\n');
+    const message = await refusal(tree, { only: 'docs,lint', yes: true });
+    expect(message).toContain('1. In eslint.config.mjs, change');
+    expect(message).not.toContain('--only=docs');
   });
 
   it.each([

@@ -1,8 +1,19 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import { execFileSync } from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   assessWorkspaceInitHostReadiness,
   assertWorkspaceMutationGitPreflight,
   cliInstallChanges,
+  collectWorkspaceInitHostState,
   assertWorkspaceInitPreflight,
   resolveWorkspaceDefaultBranch,
   type WorkspaceInitHostState,
@@ -213,6 +224,33 @@ describe('workspace init preflight', () => {
     );
     expect(cliInstallChanges('not json')).toEqual([]);
     expect(cliInstallChanges('{}')).toEqual([]);
+  });
+
+  it('names changes from a workspace below the Git root', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'megamono-nested-')));
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+    const add = async () =>
+      assertWorkspaceMutationGitPreflight(
+        await collectWorkspaceInitHostState(join(root, 'web')),
+        'Application addition',
+        { allowedChanges: cliInstallChanges('["package.json"]') },
+      );
+    try {
+      git('init', '-q', '-b', 'feature');
+      git('config', 'init.defaultBranch', 'main');
+      mkdirSync(join(root, 'web'));
+      writeFileSync(join(root, 'web/package.json'), '{}');
+      await expect(add()).resolves.toBeUndefined();
+      // The Git root's own manifest isn't what the install changed.
+      writeFileSync(join(root, 'package.json'), '{}');
+      await expect(add()).rejects.toThrow('(../package.json)');
+      rmSync(join(root, 'package.json'));
+      writeFileSync(join(root, 'web/own.ts'), '');
+      await expect(add()).rejects.toThrow('(own.ts)');
+    } finally {
+      rmSync(root, { recursive: true });
+    }
   });
 
   it('says how to commit an adoption that is not committed yet', () => {

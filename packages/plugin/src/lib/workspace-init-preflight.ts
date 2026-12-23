@@ -1,5 +1,6 @@
 import type { Tree } from '@nx/devkit';
 import { execFile } from 'node:child_process';
+import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import semver = require('semver');
 import {
@@ -246,6 +247,12 @@ export async function collectWorkspaceInitHostState(
     '--porcelain=v1',
     '--untracked-files=all',
   ]);
+  // Git names files from its own root, which may be above the workspace.
+  const prefix =
+    (await commandOutput(workspaceRoot, 'git', [
+      'rev-parse',
+      '--show-prefix',
+    ])) ?? '';
   const branch = await commandOutput(workspaceRoot, 'git', [
     'symbolic-ref',
     '--quiet',
@@ -263,7 +270,11 @@ export async function collectWorkspaceInitHostState(
     git: {
       available: true,
       clean: status === '',
-      dirtyPaths: status ? parsePorcelainPaths(status) : [],
+      dirtyPaths: status
+        ? parsePorcelainPaths(status).map((path) =>
+            posix.relative(prefix, path),
+          )
+        : [],
       ...(branch ? { branch } : {}),
       ...(defaultBranch ? { defaultBranch } : {}),
     },

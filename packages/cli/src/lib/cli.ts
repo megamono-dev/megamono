@@ -19,7 +19,7 @@ import {
 } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { dirname, join, parse, relative, resolve } from 'node:path';
+import { dirname, join, parse, posix, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { subset, validRange } from 'semver';
 import {
@@ -530,12 +530,27 @@ async function gitOutput(
   }
 }
 
+/** Every changed file in the Git repo, named from the workspace root. */
 async function changedFiles(root: string): Promise<readonly string[]> {
+  // Git's root may be above the workspace.
+  const prefix = (await gitOutput(root, ['rev-parse', '--show-prefix'])) ?? '';
   const listed = await Promise.all([
-    gitOutput(root, ['diff', '--name-only', '--relative', 'HEAD']),
-    gitOutput(root, ['ls-files', '--others', '--exclude-standard']),
+    gitOutput(root, ['diff', '--name-only', 'HEAD']),
+    gitOutput(root, [
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '--full-name',
+      ':/',
+    ]),
   ]);
-  return listed.flatMap((files) => files?.split(/\r?\n/).filter(Boolean) ?? []);
+  return listed.flatMap(
+    (files) =>
+      files
+        ?.split(/\r?\n/)
+        .filter(Boolean)
+        .map((path) => posix.relative(prefix, path)) ?? [],
+  );
 }
 
 /** What to do about uncommitted changes, down to the commands. */

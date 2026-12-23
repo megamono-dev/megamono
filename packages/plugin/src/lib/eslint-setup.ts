@@ -40,6 +40,13 @@ export function hasRootEslintConfig(tree: Tree): boolean {
   );
 }
 
+/** The root `.eslintrc` file, when the repo has no flat config yet. */
+export function legacyEslintConfig(tree: Tree): string | undefined {
+  return findEslintFlatConfig((path) => tree.exists(path))
+    ? undefined
+    : LEGACY_CONFIG_FILES.find((path) => tree.exists(path));
+}
+
 function declaredVersion(tree: Tree, name: string): string | undefined {
   const manifest = JSON.parse(tree.read('package.json', 'utf8') ?? '{}');
   return ['dependencies', 'devDependencies', 'peerDependencies']

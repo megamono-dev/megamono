@@ -281,6 +281,22 @@ export function locateEslintFlatConfig(
   return locateEntries(parseConfig(source))?.entries;
 }
 
+/** How the file spells its one export, or `undefined` if it has none or several. */
+export function eslintConfigExport(
+  source: string,
+): 'export default' | 'module.exports =' | undefined {
+  const file = parseConfig(source);
+  const found = file.statements.flatMap((statement) =>
+    ts.isExportAssignment(statement) && !statement.isExportEquals
+      ? (['export default'] as const)
+      : ts.isExpressionStatement(statement) &&
+          /^module\.exports = /.test(statement.getText(file))
+        ? (['module.exports ='] as const)
+        : [],
+  );
+  return found.length === 1 ? found[0] : undefined;
+}
+
 /** Whether the config already uses Megamono's rules, however that was written. */
 export function hasMegamonoEslintConfig(source: string): boolean {
   const file = parseConfig(source);
