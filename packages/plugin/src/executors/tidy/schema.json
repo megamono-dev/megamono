@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "MegamonoTidyExecutor",
+  "version": 2,
+  "title": "Tidy a Megamono workspace",
+  "description": "Plan the fixes for what check and health find, and apply the safe ones with --yes.",
+  "type": "object",
+  "properties": {
+    "yes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Apply the safe fixes. Without it, tidy only prints the plan."
+    },
+    "only": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ],
+      "description": "Limit the run to some groups, such as docs,tags. The groups are agents, docs, managed, reports and tags."
+    },
+    "json": {
+      "type": "boolean",
+      "default": false,
+      "description": "Print the plan as JSON, in the shape of schemas/tidy-plan.schema.json."
+    },
+    "allowDirty": {
+      "type": "boolean",
+      "default": false,
+      "description": "Apply the fixes even with uncommitted changes. They end up in the same diff as your own work. Files with changes of their own are left alone and listed."
+    },
+    "profile": {
+      "type": "string",
+      "enum": ["development", "migration", "ci", "release"],
+      "description": "The profile check and health use. In migration, every tag is left for you to review."
+    },
+    "now": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Reference time for deterministic fixtures."
+    }
+  },
+  "additionalProperties": false
+}

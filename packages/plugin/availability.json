@@ -178,6 +178,12 @@
       "factory": "./dist/generators/adoption-policy/adoption-policy",
       "schema": "./dist/generators/adoption-policy/schema.json",
       "description": "Report or apply a reviewed exact adoption policy"
+    },
+    "tidy": {
+      "status": "available",
+      "factory": "./dist/generators/tidy/tidy",
+      "schema": "./dist/generators/tidy/schema.json",
+      "description": "Plan the fixes for what check and health find, and apply the safe ones"
     }
   },
   "executors": {
@@ -264,6 +270,12 @@
       "implementation": "./dist/executors/serve-node/serve-node",
       "schema": "./dist/executors/serve-node/schema.json",
       "description": "Serve a Node application with @nx/js:node on its megamono.json port"
+    },
+    "tidy": {
+      "status": "available",
+      "implementation": "./dist/executors/tidy/tidy",
+      "schema": "./dist/executors/tidy/schema.json",
+      "description": "Plan the fixes for what check and health find, and apply the safe ones"
     }
   }
 }

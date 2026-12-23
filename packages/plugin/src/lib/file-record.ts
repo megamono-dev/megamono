@@ -238,10 +238,10 @@ async function writeNoted(
 export async function writeRecorded(
   record: FileRecord,
   path: string,
-  content: string,
+  content: Buffer | string,
 ): Promise<void> {
   if (!record.states.has(path)) throw new Error(`${path} wasn't recorded.`);
-  const bytes = Buffer.from(content, 'utf8');
+  const bytes = Buffer.from(content);
   const now = await readPathState(path);
   if (now.kind === 'file' && now.bytes.equals(bytes)) return;
   const saved = join(record.copy, 'new', relative(record.root, path));

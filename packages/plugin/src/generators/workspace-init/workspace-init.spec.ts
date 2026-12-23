@@ -1665,6 +1665,48 @@ export default [
     );
   });
 
+  const TIDY = {
+    executor: '@megamono/plugin:tidy',
+    cache: false,
+    parallelism: false,
+  };
+
+  it('gives a new workspace the tidy target', async () => {
+    await workspaceInitGenerator(tree, options);
+    expect(readProjectConfiguration(tree, 'megamono').targets?.tidy).toEqual(
+      TIDY,
+    );
+  });
+
+  it.each([
+    ['adds the tidy target to a workspace from before it', undefined, TIDY],
+    [
+      "keeps a repository's own tidy target",
+      { executor: 'nx:noop' },
+      { executor: 'nx:noop' },
+    ],
+  ])('%s', async (_, before, after) => {
+    await workspaceInitGenerator(tree, options);
+    const path = '.megamono/project.json';
+    updateJson(tree, path, (project) => {
+      delete project.targets.tidy;
+      if (before) project.targets.tidy = before;
+      return project;
+    });
+    const hash = hashArtifactBytes(tree.read(path) ?? '');
+    updateJson(tree, '.megamono/artifacts.json', (registry) => {
+      const entry = registry.artifacts.find(
+        ({ id }: { id: string }) => id === 'core.project',
+      );
+      entry.templateHash = entry.installedHash = hash;
+      return registry;
+    });
+    await workspaceInitGenerator(tree, options);
+    expect(readProjectConfiguration(tree, 'megamono').targets?.tidy).toEqual(
+      after,
+    );
+  });
+
   it('preserves an edited managed skill on rerun', async () => {
     await workspaceInitGenerator(tree, options);
     const path = '.agents/skills/structure-review/SKILL.md';

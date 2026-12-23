@@ -1,0 +1,337 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://megamono.com/schemas/tidy-plan.schema.json",
+  "title": "Megamono tidy plan",
+  "description": "What megamono tidy --json prints. New optional properties, codes, fixes and groups can appear without a new schemaVersion, so ignore the ones you don't know.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "type",
+    "status",
+    "profile",
+    "only",
+    "summary",
+    "items",
+    "changes"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "type": {
+      "const": "megamono.tidy"
+    },
+    "status": {
+      "enum": ["planned", "applied", "refused", "failed"],
+      "description": "planned and refused wrote nothing. applied wrote every safe fix. failed has an error that says whether files changed."
+    },
+    "profile": {
+      "enum": ["development", "migration", "ci", "release", null]
+    },
+    "only": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "The groups --only selected, or null for all of them."
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/change"
+      },
+      "description": "Every file the safe fixes change."
+    },
+    "remaining": {
+      "type": "object",
+      "description": "What check and health still report after applying.",
+      "required": ["summary", "items"],
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/summary"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Worth knowing before you trust the result, such as with --allow-dirty."
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": [
+            "uncommitted-changes",
+            "git-unavailable",
+            "relayout-unfinished",
+            "git-operation",
+            "tidy-interrupted",
+            "invalid-options",
+            "plan-failed",
+            "write-failed",
+            "recheck-failed",
+            "unresolved-findings"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "$defs": {
+    "summary": {
+      "type": "object",
+      "required": ["findings", "safe", "decisions"],
+      "properties": {
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "safe": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "decisions": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "required": ["path", "action"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "enum": ["create", "update", "delete", "move"]
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Where a moved file was."
+        }
+      }
+    },
+    "item": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/safeItem"
+        },
+        {
+          "$ref": "#/$defs/decisionItem"
+        }
+      ]
+    },
+    "safeItem": {
+      "type": "object",
+      "required": [
+        "safe",
+        "fix",
+        "group",
+        "source",
+        "code",
+        "summary",
+        "files"
+      ],
+      "properties": {
+        "safe": {
+          "const": true
+        },
+        "fix": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The ID of the fix that --yes applies."
+        },
+        "group": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What --only selects. Missing when only a full run lists the item."
+        },
+        "source": {
+          "enum": ["check", "health", "survey"],
+          "description": "The command that reports the problem. survey means that tidy looked for it itself."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The check diagnostic code, or the health finding state."
+        },
+        "check": {
+          "enum": [
+            "dependency-alignment",
+            "spec-drift",
+            "stale-plans",
+            "orphaned-libraries",
+            "integration-template-drift"
+          ]
+        },
+        "fingerprint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "With check, identifies the finding in .megamono/health.json."
+        },
+        "severity": {
+          "enum": ["error", "warning"]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative to the workspace root."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the finding is about, such as a tag family or a topic."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/change"
+          }
+        }
+      }
+    },
+    "decisionItem": {
+      "type": "object",
+      "required": ["safe", "source", "code", "summary", "next", "files"],
+      "properties": {
+        "safe": {
+          "const": false
+        },
+        "group": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What --only selects. Missing when only a full run lists the item."
+        },
+        "source": {
+          "enum": ["check", "health", "survey"],
+          "description": "The command that reports the problem. survey means that tidy looked for it itself."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The check diagnostic code, or the health finding state."
+        },
+        "check": {
+          "enum": [
+            "dependency-alignment",
+            "spec-drift",
+            "stale-plans",
+            "orphaned-libraries",
+            "integration-template-drift"
+          ]
+        },
+        "fingerprint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "With check, identifies the finding in .megamono/health.json."
+        },
+        "severity": {
+          "enum": ["error", "warning"]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative to the workspace root."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the finding is about, such as a tag family or a topic."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "next": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What to decide or do."
+        },
+        "skill": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The managed skill that helps with it."
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "writtenBy": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The tool that wrote the file."
+              },
+              "probablyWrittenBy": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The tool that usually writes this file, when nothing proves it did."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

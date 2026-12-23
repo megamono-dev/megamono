@@ -1178,6 +1178,92 @@ Package-source profiles keep local evaluation separate from publication policy.
 also require the selected manager's lockfile. `--ci` remains an alias for the
 `ci` profile, and `CI=true` selects it when no profile is passed.
 
+### Fix what check and health find
+
+`tidy` sorts every finding from `megamono:check` and `megamono:health` into a
+safe fix or a decision for you, and prints the plan. It's the generator behind
+`megamono tidy`, so `--dry-run` works too:
+
+```sh
+npm exec nx -- g @megamono/plugin:tidy
+npm exec nx -- g @megamono/plugin:tidy --yes
+```
+
+Nothing changes without `--yes`. Then it applies only these fixes, and runs the
+checks again to confirm what's left:
+
+| Fix                     | Group     | What it does                                                            |
+| ----------------------- | --------- | ----------------------------------------------------------------------- |
+| `docs-index`            | `docs`    | Writes both docs indexes again                                          |
+| `docs-archive-terminal` | `docs`    | Moves completed and aborted plans to the archive, and updates links     |
+| `docs-prune-expired`    | `reports` | Deletes reports past their retention period, and lists each one first   |
+| `managed-refresh`       | `managed` | Updates managed skills that nobody has edited                           |
+| `tags-infer`            | `tags`    | Adds a platform, app or visibility tag that has only one possible value |
+| `topics-extend`         | `docs`    | Adds a topic to `megamono.json` that an accepted document already uses  |
+| `agents-map`            | `agents`  | Writes the unedited Megamono sections of `AGENTS.md` again              |
+
+- `--yes` refuses over uncommitted changes unless you pass `--allowDirty`. The
+  fixes then end up in the same diff as your own work, so to undo them, restore
+  only the files in the plan. Outside a Git repository, `--yes` always
+  refuses.
+- Tidy only rewrites, moves or deletes a file that Git tracks and that has no
+  changes, staged or not, since the last commit, even with `--allowDirty`. Line
+  endings that Git converts don't count as a change, and each file keeps its own.
+  For any other file, such as one that's ignored, edited, behind a symbolic link
+  or not UTF-8, tidy says why and leaves the change to you.
+- It waits while Git is in the middle of a merge, rebase, cherry-pick or bisect.
+  After a run that was killed, it gives the Git commands that go back.
+- Tidy stages every fix before it writes. If one fails, nothing is written. If a
+  write fails halfway, every file goes back, and tidy names any that couldn't.
+- It never moves docs between the nested and flat layouts. It asks, and names the
+  `megamono-docs:relayout` command that previews the move.
+- If a relayout was interrupted, tidy stops before it plans or writes anything,
+  and says how to recover.
+- It never changes source code, accepted specs or decisions, managed files that
+  you've edited or ejected, or another tool's files.
+- `--profile=migration` leaves every tag to you.
+- `--json` prints the plan in the shape of `schemas/tidy-plan.schema.json`. The
+  schema can gain optional properties, codes, fixes and groups without a new
+  `schemaVersion`.
+
+Health plans the same fixes. Each finding in `.megamono/health.json` that has a
+safe fix names it in `fixable`, and `tidy` holds the counts that open the weekly
+issue. The health workflow never applies them.
+
+`workspace-init` adds the `megamono:tidy` target. In a workspace from before it,
+run `workspace-init` again. If you've edited `.megamono/project.json`, Megamono
+leaves the file alone, so add the target yourself:
+
+```json
+{
+  "targets": {
+    "tidy": {
+      "executor": "@megamono/plugin:tidy",
+      "cache": false,
+      "parallelism": false
+    }
+  }
+}
+```
+
+#### Add a fix to tidy
+
+1. Add `packages/plugin/src/lib/tidy-engine/fixes/<fix-id>.ts`, and export a `TidyFix`:
+   its `id`, its `group`, the finding `codes` it resolves, and a `plan` function.
+2. In `plan`, return `{ safe: true, summary, apply }` when there's one right
+   answer, `{ safe: false, next }` when a person has to choose, or `undefined`
+   when the fix doesn't apply. `apply` changes the tree it's given, never the
+   disk. List each file it deletes or moves in `deletes` or `moves`.
+3. If neither check nor health reports the problem, add a `find` function that
+   returns the findings.
+4. If the fix writes a file that's generated from something other fixes change,
+   add a `follow` function that writes it again.
+5. Add one line to the list in `fixes/index.ts`.
+6. Add a `describe('<fix-id>')` block with a fixture to `tidy.spec.ts`. A test
+   fails if a fix has none.
+
+A new `group` works with `--only` without any other change.
+
 ### ESLint rules
 
 The `@megamono/plugin/eslint` flat-config export provides

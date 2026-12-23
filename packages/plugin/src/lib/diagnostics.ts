@@ -17,6 +17,8 @@ export interface Diagnostic {
   readonly path?: string;
   /** Every file involved, for findings that are about more than one. */
   readonly files?: readonly DiagnosticFile[];
+  /** What the finding is about, such as a missing tag's family or a topic. */
+  readonly subject?: string;
   readonly identity?: DependencyFindingIdentity;
 }
 

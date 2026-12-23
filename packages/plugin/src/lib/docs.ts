@@ -657,6 +657,7 @@ export async function validateRepositoryDocs(
           code: 'docs-topic-vocabulary',
           message: `Unknown topic "${topic}". Add it to megamono.json topics.extend.`,
           path: relativePath,
+          subject: topic,
         });
       }
     }
@@ -709,6 +710,7 @@ export async function validateRepositoryDocs(
           code: 'docs-reference-integrity',
           message: `Reference ${reference} does not resolve in the hot or archived corpus.`,
           path: document.relativePath,
+          subject: reference,
         });
       }
     }
@@ -720,6 +722,7 @@ export async function validateRepositoryDocs(
           code: 'docs-supersedes-integrity',
           message: `Superseded ID ${document.data.supersedes} does not resolve.`,
           path: document.relativePath,
+          subject: document.data.supersedes,
         });
       } else if (target.data.type !== document.data.type) {
         diagnostics.push({

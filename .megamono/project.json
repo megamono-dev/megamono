@@ -26,6 +26,11 @@
         "{workspaceRoot}/**/.grok/skills/**/*"
       ]
     },
+    "tidy": {
+      "executor": "@megamono/plugin:tidy",
+      "cache": false,
+      "parallelism": false
+    },
     "import": {
       "executor": "@megamono/plugin:import",
       "cache": false,

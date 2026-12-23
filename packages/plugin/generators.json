@@ -104,6 +104,11 @@
       "factory": "./dist/generators/adoption-policy/adoption-policy",
       "schema": "./dist/generators/adoption-policy/schema.json",
       "description": "Report or apply a reviewed exact adoption policy"
+    },
+    "tidy": {
+      "factory": "./dist/generators/tidy/tidy",
+      "schema": "./dist/generators/tidy/schema.json",
+      "description": "Plan the fixes for what check and health find, and apply the safe ones"
     }
   }
 }

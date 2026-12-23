@@ -9,6 +9,6 @@ Use this skill only when the user asks to update or reconcile an active plan.
 
 Locate the plan through `docs/INDEX.md`, then compare it with the current implementation, tests, and relevant decisions. Update factual progress, ordering, blockers, and next steps without rewriting the plan's original intent. Preserve stable IDs and references.
 
-Only non-terminal plans may be edited directly. Do not mark a plan completed or aborted, move it to archives, or invent a branch state. Terminal transitions belong to `megamono-docs:archive` and require explicit user direction.
+Only non-terminal plans may be edited directly. Do not mark a plan completed or aborted, move it to archives, or invent a branch state. Terminal transitions belong to `megamono-docs:archive` and require explicit user direction. Once a plan's status is completed or aborted, the `docs-archive-terminal` fix in `megamono tidy` moves it to the archive.
 
 For routing examples, read [references/triggers.md](references/triggers.md).

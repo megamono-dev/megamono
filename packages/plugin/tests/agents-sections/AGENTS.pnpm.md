@@ -37,6 +37,7 @@ Replace this paragraph with what someone new to this repository needs to know: w
 ### Before you finish
 
 - Run the commands under Verify in the map, in order.
+- After structural work, run `megamono tidy`. Add `--yes` only if its plan is what you expect.
 
 ### Affected CI
 

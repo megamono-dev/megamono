@@ -39,6 +39,7 @@
     "./schemas/megamono.schema.json": "./schemas/megamono.schema.json",
     "./schemas/artifacts.schema.json": "./schemas/artifacts.schema.json",
     "./schemas/playstack-integration.schema.json": "./schemas/playstack-integration.schema.json",
+    "./schemas/tidy-plan.schema.json": "./schemas/tidy-plan.schema.json",
     "./eslint": {
       "types": "./dist/eslint/plugin.d.ts",
       "import": "./dist/eslint.cjs",
@@ -100,10 +101,20 @@
         "executor": "nx:run-commands",
         "cache": false,
         "dependsOn": [
-          "build"
+          "build",
+          {
+            "projects": [
+              "@megamono/cli"
+            ],
+            "target": "build"
+          }
         ],
         "options": {
-          "command": "node packages/plugin/e2e/governance.e2e.mjs"
+          "commands": [
+            "node packages/plugin/e2e/governance.e2e.mjs",
+            "node packages/plugin/e2e/tidy.e2e.mjs"
+          ],
+          "parallel": false
         }
       },
       "e2e-prisma-buildable": {

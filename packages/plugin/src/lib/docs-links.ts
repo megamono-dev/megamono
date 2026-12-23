@@ -51,6 +51,34 @@ const FRONT_MATTER =
   /^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 const EXTERNAL = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 const TEMPLATE = /\{\{|\$\{|<%/;
+const CHARACTER_CODE = '&(?:#\\d+|#x[\\da-f]+|[a-z][a-z\\d]*);';
+/** HTML also reads a numeric code without its semicolon. */
+const ATTRIBUTE_CODE = `${CHARACTER_CODE}|&#(?:\\d+|x[\\da-f]+)`;
+
+/** What each character code stands for, from the Markdown parser's own table. */
+const characters = new Map<string, string>();
+
+const terminated = (code: string) => (code.endsWith(';') ? code : `${code};`);
+
+async function readCharacterCodes(source: string): Promise<void> {
+  const codes = [
+    ...new Set(
+      [...source.matchAll(new RegExp(ATTRIBUTE_CODE, 'gi'))].map(([code]) =>
+        terminated(code),
+      ),
+    ),
+  ].filter((code) => !characters.has(code));
+  if (codes.length === 0) return;
+  // The letters around a code keep it from being trimmed or read as Markdown.
+  const { children = [] } = await parseMarkdown(
+    codes.map((code) => `x${code}x`).join('\n\n'),
+    'codes.md',
+  );
+  for (const [index, code] of codes.entries()) {
+    const text = children[index]?.children?.map(({ value }) => value).join('');
+    characters.set(code, text?.slice(1, -1) ?? code);
+  }
+}
 
 async function parseMarkdown(
   source: string,
@@ -112,6 +140,34 @@ function destinationAt(
   return { start, end: Math.min(index, end), style: 'bare' };
 }
 
+/**
+ * Offsets of link attributes without quotes. Each tag is read attribute by
+ * attribute, so text and other attributes that look like a link don't count.
+ */
+function unquotedLinks(html: string): readonly (readonly [number, number])[] {
+  const found: [number, number][] = [];
+  const attribute =
+    /[\s/]*([^\s/>=][^\s/>=]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|([^\s"'>][^\s>]*)))?/y;
+  for (const tag of html.matchAll(/(?<!\\)<[a-z][^\s/>]*/gi)) {
+    const links: [number, number][] = [];
+    let end = tag.index + tag[0].length;
+    attribute.lastIndex = end;
+    for (
+      let match = attribute.exec(html);
+      match;
+      match = attribute.exec(html)
+    ) {
+      const [, name, value] = match;
+      end = attribute.lastIndex;
+      // An MDX expression isn't a path.
+      if (value && /^(?:href|src)$/i.test(name) && !value.startsWith('{'))
+        links.push([end - value.length, end]);
+    }
+    if (/^[\s/]*>/.test(html.slice(end, end + 512))) found.push(...links);
+  }
+  return found;
+}
+
 function nodeDestinations(
   source: string,
   node: MarkdownNode,
@@ -127,6 +183,12 @@ function nodeDestinations(
     line: source.slice(0, found.start).split('\n').length,
     raw: source.slice(found.start, found.end),
   });
+  const unquoted = (html: string) =>
+    unquotedLinks(html).map(([from, to]) =>
+      destination({ start: start + from, end: start + to, style: 'attribute' }),
+    );
+  // The parser reads a tag as text when a value without quotes has a slash.
+  if (node.type === 'text') return unquoted(source.slice(start, end));
   if (node.type === 'html' || node.type === 'jsx') {
     const value = source.slice(start, end);
     // Comments keep their place in the string, so offsets still line up.
@@ -135,15 +197,18 @@ function nodeDestinations(
     );
     return [
       ...visible.matchAll(/\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi),
-    ].map((match) => {
-      const raw = match[1] ?? match[2];
-      const valueStart = start + match.index + match[0].length - 1 - raw.length;
-      return destination({
-        start: valueStart,
-        end: valueStart + raw.length,
-        style: 'attribute',
-      });
-    });
+    ]
+      .map((match) => {
+        const raw = match[1] ?? match[2];
+        const valueStart =
+          start + match.index + match[0].length - 1 - raw.length;
+        return destination({
+          start: valueStart,
+          end: valueStart + raw.length,
+          style: 'attribute',
+        });
+      })
+      .concat(unquoted(visible));
   }
   let open: number;
   if (node.type === 'definition') {
@@ -198,18 +263,39 @@ async function linkDestinations(
     found.push(...nodeDestinations(source, node));
     for (const child of node.children ?? []) visit(child);
   };
+  await readCharacterCodes(source);
   visit(await parseMarkdown(source, path));
   return [...frontMatterDestinations(source), ...found].sort(
     (left, right) => left.start - right.start,
   );
 }
 
+const decodeCharacter = (code: string) =>
+  characters.get(terminated(code)) ?? code;
+
+/** Undoes escapes and character codes, which leaves the URL itself. */
+function toUrl(value: string, style: LinkDestination['style']): string {
+  if (style === 'front-matter') return value;
+  return style === 'attribute'
+    ? value.replace(new RegExp(ATTRIBUTE_CODE, 'gi'), decodeCharacter)
+    : value.replace(
+        new RegExp(`\\\\([!-/:-@[-\`{-~])|${CHARACTER_CODE}`, 'gi'),
+        (text, escaped?: string) => escaped ?? decodeCharacter(text),
+      );
+}
+
+/** Where a link's path ends. The # in a character code is part of the code. */
+function pathEnd(raw: string, style: LinkDestination['style']): number {
+  if (style === 'front-matter') return raw.search(/[#?]/);
+  const code = style === 'attribute' ? ATTRIBUTE_CODE : CHARACTER_CODE;
+  for (const match of raw.matchAll(new RegExp(`${code}|[#?]`, 'gi')))
+    if (/^[#?]$/.test(decodeCharacter(match[0]))) return match.index;
+  return -1;
+}
+
 function decode(value: string, style: LinkDestination['style']): string {
   if (style === 'front-matter') return value;
-  const plain =
-    style === 'attribute'
-      ? value.replaceAll('&amp;', '&')
-      : value.replace(/\\([!-/:-@[-`{-~])/g, '$1').replaceAll('&amp;', '&');
+  const plain = toUrl(value, style);
   try {
     return decodeURIComponent(plain);
   } catch {
@@ -222,7 +308,12 @@ function encode(value: string, style: LinkDestination['style']): string {
   const escaped = value
     .replaceAll('%', '%25')
     .replace(/[#?]/g, encodeURIComponent);
-  if (style === 'angle') return escaped.replace(/[<>\\]/g, encodeURIComponent);
+  if (style === 'angle')
+    return escaped
+      .replace(/[<>\\]/g, encodeURIComponent)
+      .replace(new RegExp(CHARACTER_CODE, 'gi'), (code) =>
+        code.replace('&', '%26'),
+      );
   return escaped.replace(
     /[\s()<>"'\\&]/g,
     (character) =>
@@ -273,8 +364,9 @@ function resolveLink(
   relocate: (path: string) => string,
 ): ResolvedLink | undefined {
   const { raw, style } = link;
-  if (!raw || EXTERNAL.test(raw) || TEMPLATE.test(raw)) return undefined;
-  const cut = raw.search(/[#?]/);
+  if (!raw || EXTERNAL.test(toUrl(raw, style)) || TEMPLATE.test(raw))
+    return undefined;
+  const cut = pathEnd(raw, style);
   const path = cut < 0 ? raw : raw.slice(0, cut);
   if (!path) return undefined;
   const suffix = cut < 0 ? '' : raw.slice(cut);

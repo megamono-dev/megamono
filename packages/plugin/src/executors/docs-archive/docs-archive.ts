@@ -11,20 +11,11 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import matter = require('gray-matter');
-import { format } from 'prettier';
 import { readMegamonoConfig } from '../../lib/config';
 import { formatDiagnostic, hasErrors } from '../../lib/diagnostics';
 import { generateDocsIndexes, validateRepositoryDocs } from '../../lib/docs';
-import { planDocumentArchive } from '../../lib/docs-lifecycle';
+import { planDocumentArchive, renderDocument } from '../../lib/docs-lifecycle';
 import type { DocsArchiveExecutorSchema } from './schema';
-
-async function renderDocument(
-  content: string,
-  data: Readonly<Record<string, unknown>>,
-): Promise<string> {
-  return format(matter.stringify(content, data), { parser: 'markdown' });
-}
 
 async function exists(path: string): Promise<boolean> {
   try {
