@@ -81,7 +81,7 @@ describe('playstack-lint generator', () => {
 
   it.each([
     'export default defineConfig([])',
-    'const config = []; export default config',
+    'let config = []; export default config',
     'export default [',
   ])('rejects unsupported exports before any writes: %s', async (source) => {
     const tree = fixture();
@@ -92,6 +92,43 @@ describe('playstack-lint generator', () => {
     );
     expect(snapshot(tree)).toEqual(before);
   });
+
+  it('edits a config exported through a const, and keeps what is in it', async () => {
+    const tree = fixture();
+    const own = `// Why we lint
+import nx from '@nx/eslint-plugin';
+
+const config = [
+  ...nx.configs['flat/base'],
+  { rules: { 'no-console': 'error' } }, // ours
+];
+
+export default config;
+`;
+    tree.write('eslint.config.mjs', own);
+    await playstackLintGenerator(tree, {});
+    const applied = tree.read('eslint.config.mjs', 'utf8') ?? '';
+    // Without the two managed sections, it's the owner's file again.
+    expect(
+      applied
+        .replace(
+          /\/\/ megamono playstack lint imports start[\s\S]*?imports end\n\n/,
+          '',
+        )
+        .replace(
+          / *\/\/ megamono playstack lint config start[\s\S]*?config end\n/,
+          '',
+        ),
+    ).toBe(own);
+    const added = applied.indexOf('playstackLintWarnings(playstackLintConfigs');
+    expect(added).toBeGreaterThan(applied.indexOf('// ours'));
+    expect(added).toBeLessThan(applied.indexOf('export default config;'));
+
+    const changes = snapshot(tree);
+    await playstackLintGenerator(tree, {});
+    expect(snapshot(tree)).toEqual(changes);
+  });
+
   it('plans without mutation, then adds the warning-first preset idempotently', async () => {
     const tree = fixture();
     const before = snapshot(tree);

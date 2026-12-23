@@ -1,5 +1,6 @@
 import type { Tree } from '@nx/devkit';
 import { execFile } from 'node:child_process';
+import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import semver = require('semver');
 import {
@@ -14,6 +15,8 @@ import {
 import {
   isPackageManager,
   lockfileManagers,
+  PACKAGE_MANAGERS,
+  packageManagerAdapter,
   type PackageManager,
 } from './package-manager';
 import {
@@ -65,11 +68,63 @@ export function parsePorcelainPaths(status: string): string[] {
   });
 }
 
+/** What a package manager's own install changes at the workspace root. */
+const INSTALL_FILES: ReadonlySet<string> = new Set([
+  'package.json',
+  'pnpm-workspace.yaml',
+  ...PACKAGE_MANAGERS.flatMap(
+    (manager) => packageManagerAdapter(manager).lockfiles,
+  ),
+]);
+
+/**
+ * The files that the CLI's own plugin install changed. It checks that the tree
+ * is clean before it installs, then passes them here. Any file that isn't a
+ * manifest or a lockfile still counts as uncommitted work.
+ */
+export function cliInstallChanges(
+  value = process.env['MEGAMONO_INSTALL_CHANGES'],
+): readonly string[] {
+  if (!value) return [];
+  try {
+    const paths: unknown = JSON.parse(value);
+    return Array.isArray(paths)
+      ? paths.filter(
+          (path): path is string =>
+            typeof path === 'string' && INSTALL_FILES.has(path),
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** What to do about uncommitted changes. */
+function commitFirst(changed: readonly string[]): string {
+  if (changed.includes('megamono.json'))
+    return ' Your Megamono setup isn\'t committed yet. Run `git add -A`, then `git commit -m "Adopt Megamono"`, then run this again.';
+  return ` Commit or stash your changes${
+    changed.length > 0
+      ? ` (${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ` and ${changed.length - 3} more` : ''})`
+      : ''
+  }, then run this again.`;
+}
+
 export function assertWorkspaceMutationGitPreflight(
   state: WorkspaceInitHostState,
   operation: string,
-  options: { readonly allowDirty?: boolean } = {},
+  options: {
+    readonly allowDirty?: boolean;
+    /** Files that may have changed, such as those from `cliInstallChanges`. */
+    readonly allowedChanges?: readonly string[];
+  } = {},
 ): void {
+  const allowed = new Set(options.allowedChanges);
+  const changed = (state.git.dirtyPaths ?? []).filter(
+    (path) => !allowed.has(path),
+  );
+  const onlyAllowed =
+    changed.length === 0 && (state.git.dirtyPaths?.length ?? 0) > 0;
   if (!state.git.available) {
     throw new WorkspaceInitError(
       'preflight',
@@ -80,10 +135,10 @@ export function assertWorkspaceMutationGitPreflight(
       }`,
     );
   }
-  if (!state.git.clean && !options.allowDirty) {
+  if (!state.git.clean && !options.allowDirty && !onlyAllowed) {
     throw new WorkspaceInitError(
       'preflight',
-      `${operation} requires a clean working tree.`,
+      `${operation} requires a clean working tree.${commitFirst(changed)}`,
     );
   }
   if (!state.git.branch) {
@@ -101,7 +156,7 @@ export function assertWorkspaceMutationGitPreflight(
   if (state.git.branch === state.git.defaultBranch) {
     throw new WorkspaceInitError(
       'preflight',
-      `${operation} must not run on the default branch ${state.git.defaultBranch}.`,
+      `${operation} must not run on the default branch ${state.git.defaultBranch}. Create a branch with \`git switch -c megamono-changes\`, then run this again.`,
     );
   }
 }
@@ -192,6 +247,12 @@ export async function collectWorkspaceInitHostState(
     '--porcelain=v1',
     '--untracked-files=all',
   ]);
+  // Git names files from its own root, which may be above the workspace.
+  const prefix =
+    (await commandOutput(workspaceRoot, 'git', [
+      'rev-parse',
+      '--show-prefix',
+    ])) ?? '';
   const branch = await commandOutput(workspaceRoot, 'git', [
     'symbolic-ref',
     '--quiet',
@@ -209,7 +270,11 @@ export async function collectWorkspaceInitHostState(
     git: {
       available: true,
       clean: status === '',
-      dirtyPaths: status ? parsePorcelainPaths(status) : [],
+      dirtyPaths: status
+        ? parsePorcelainPaths(status).map((path) =>
+            posix.relative(prefix, path),
+          )
+        : [],
       ...(branch ? { branch } : {}),
       ...(defaultBranch ? { defaultBranch } : {}),
     },

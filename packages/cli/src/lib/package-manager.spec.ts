@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PACKAGE_MANAGERS, packageManagerAdapter } from './package-manager.js';
 
@@ -26,4 +29,43 @@ describe('package-manager adapters', () => {
       adapter.addArgs(['example@1.0.0'], { development: true, exact: true }),
     ).toContain('example@1.0.0');
   });
+
+  const classic = '# yarn lockfile v1\n';
+  const workspaces = { workspaces: ['packages/*'] };
+  it.each([
+    ['pnpm', { 'pnpm-workspace.yaml': '' }, {}, ['add', '-w', 'x']],
+    ['pnpm', {}, {}, ['add', 'x']],
+    ['yarn', { 'yarn.lock': classic }, workspaces, ['add', '-W', 'x']],
+    ['yarn', { 'yarn.lock': classic }, {}, ['add', 'x']],
+    ['yarn', { 'yarn.lock': '__metadata:\n' }, workspaces, ['add', 'x']],
+    [
+      'yarn',
+      {},
+      { ...workspaces, packageManager: 'yarn@1.22.22' },
+      ['add', '-W', 'x'],
+    ],
+    [
+      'yarn',
+      { 'yarn.lock': classic },
+      { ...workspaces, packageManager: 'yarn@4.9.4' },
+      ['add', 'x'],
+    ],
+    ['npm', {}, workspaces, ['install', 'x']],
+    ['bun', {}, workspaces, ['add', 'x']],
+  ] as const)(
+    'adds to a workspace root with %s %j %j',
+    async (manager, files, manifest, expected) => {
+      const root = await mkdtemp(join(tmpdir(), 'megamono-add-'));
+      try {
+        await writeFile(join(root, 'package.json'), JSON.stringify(manifest));
+        for (const [name, content] of Object.entries(files))
+          await writeFile(join(root, name), content);
+        expect(packageManagerAdapter(manager).addArgs(['x'], { root })).toEqual(
+          expected,
+        );
+      } finally {
+        await rm(root, { recursive: true });
+      }
+    },
+  );
 });

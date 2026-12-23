@@ -18,6 +18,9 @@ export default [
             '{projectRoot}/e2e/expo-default-consumer.e2e.mjs',
           ],
           ignoredDependencies: [
+            // Loaded from the consumer's root, and optional: ESLint refuses a
+            // second copy of the plugin that their own config registers.
+            '@nx/eslint-plugin',
             '@nx/expo',
             '@nx/js',
             '@nx/nest',

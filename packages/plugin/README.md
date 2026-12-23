@@ -1342,6 +1342,32 @@ from `content-collections/public-repo-docs`; unrestricted entry points remain
 available to internal applications.
 `workspace-init` reads their configured severities from `megamono.json`.
 
+`createConfig` also sets the severity of `@nx/enforce-module-boundaries`, and
+registers the `@nx` plugin from the repo's own `@nx/eslint-plugin`. If that
+package isn't installed, it leaves the rule out.
+
+`workspace-init` adds `createConfig` as the first entry of the root ESLint
+config, so your own rules still win. Your rules, ignores, plugins and comments
+all stay. If the repo has a Prettier or Oxfmt setup, Nx then reformats the whole
+file with it, so the diff can show more than the new lines. It can edit `eslint.config.js`, `.mjs` and `.cjs`
+files that export one of these, directly or through a `const`:
+
+- an array, with or without spreads
+- `defineConfig(...)` from `eslint/config`
+- `tseslint.config(...)` from `typescript-eslint`
+
+With any other shape, such as a config factory, `.concat()` or a TypeScript
+config, it stops before it writes anything and prints the steps to add the rules
+yourself. The lines import `megamono.json`, so you set up the other modules
+first, then add the lines, then run `megamono init --only=lint`. A CommonJS
+config that exports a promise can't follow those steps: move it to `.mjs` first.
+
+It also stops if the config registers `@nx` from `import * as nx` or FlatCompat,
+because ESLint refuses two copies of a plugin.
+
+A repo on Nx 20 or later without ESLint gets a root config with Nx's own rules,
+and the packages it needs. They're listed in the plan.
+
 `no-bare-jsx-strings` checks inline JSX literals; message-catalog expressions and
 localization calls are application-owned, and passing this rule does not establish
 translation completeness. It neither supplies `t()` nor installs an i18n package.
@@ -1527,6 +1553,33 @@ npm exec nx -- run @megamono/plugin:test
 npm exec nx -- run @megamono/plugin:lint
 npm exec nx -- run @megamono/plugin:build
 ```
+
+### Build scripts on pnpm 11
+
+pnpm 11 stops an install with `ERR_PNPM_IGNORED_BUILDS` when a new package has a
+build script that you haven't allowed or denied. Megamono never decides that for
+you. Two commands bring such a package:
+
+| When you run                              | Package   |
+| ----------------------------------------- | --------- |
+| `pnpm add -w --save-dev @megamono/plugin` | `esbuild` |
+| `megamono add app worker`                 | `workerd` |
+
+Decide before you run the command. Add the package to `pnpm-workspace.yaml` with
+`true` to allow its script, or `false` to deny it:
+
+```yaml
+allowBuilds:
+  esbuild: false
+  workerd: false
+```
+
+Then commit that. Adopting a repo and adding an app both work with the scripts
+denied. If the install already stopped, set the values and run `pnpm install`.
+
+From pnpm 11.26.0, `--allow-build='!esbuild'` on `pnpm add` denies a script too.
+Don't use it on an older version: pnpm 10 and earlier 11 releases don't record
+the denial, and pnpm 9 rejects the option.
 
 ### Prisma installation policy
 

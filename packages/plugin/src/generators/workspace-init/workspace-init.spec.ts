@@ -2,6 +2,7 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { prompt } from 'enquirer';
 import { vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import {
   chmodSync,
   mkdtempSync,
@@ -28,6 +29,8 @@ import { readPluginVersion } from '../../lib/managed-skills';
 import { hashArtifactBytes } from '../../lib/managed-artifacts';
 import * as inferenceYalc from '../../lib/inference-yalc';
 
+import { NX_ESLINT_PACKAGES } from '../../lib/eslint-setup';
+import { createWorkspaceInitPlan } from '../../lib/workspace-init-plan';
 import { workspaceInitGenerator } from './workspace-init';
 import { WorkspaceInitGeneratorSchema } from './schema';
 import { workspaceEjectGenerator } from '../workspace-eject/workspace-eject';
@@ -176,16 +179,10 @@ export default [
         const eslint = new ESLint({
           overrideConfigFile: true,
           overrideConfig: [
+            // The repository registers the same plugin as Megamono does.
             {
               plugins: {
-                '@nx': {
-                  rules: {
-                    'enforce-module-boundaries': {
-                      meta: { schema: [{ type: 'object' }] },
-                      create: () => ({}),
-                    },
-                  },
-                },
+                '@nx': createRequire(__filename)('@nx/eslint-plugin'),
               },
             },
             ...entries,
@@ -1397,6 +1394,16 @@ export default [
     );
   });
 
+  function planOf(planned: Tree): { dependencies: string[] } {
+    return {
+      dependencies: createWorkspaceInitPlan(planned, { only: 'lint' })
+        .operations.map(({ target }) => target)
+        .filter((target) => target.startsWith('package.json#devDependencies.'))
+        .map((target) => target.replace('package.json#devDependencies.', ''))
+        .filter((name) => NX_ESLINT_PACKAGES.includes(name)),
+    };
+  }
+
   it('adds a separator to an existing flat config without a trailing comma', async () => {
     tree.write(
       'eslint.config.mjs',
@@ -1437,21 +1444,235 @@ export default [
     },
   );
 
+  const refusal = (planned: Tree, given: WorkspaceInitGeneratorSchema) =>
+    workspaceInitGenerator(planned, given).then(
+      () => 'no refusal',
+      (reason: Error) => reason.message,
+    );
+
+  it('says how to add the rules to a config it cannot edit, in an order that works', async () => {
+    tree.write('eslint.config.mjs', 'export default antfu();\n');
+    const before = tree.listChanges();
+    expect(
+      await refusal(tree, {
+        only: 'docs,lint,health',
+        defaultPlatform: 'web',
+        docsRoot: "team's docs",
+        yes: true,
+        interactive: false,
+      }),
+    )
+      .toBe(`workspace-init-conflict: Megamono can't edit eslint.config.mjs safely, so nothing was changed. To use its lint rules, add them yourself:
+
+1. Set up everything else first, and commit it:
+
+  megamono init --only=docs,health --defaultPlatform=web '--docsRoot=team'\\''s docs' --yes --interactive=false
+  git add -A
+  git commit -m "Adopt Megamono"
+
+2. In eslint.config.mjs, change \`export default\` to \`const ownConfig =\`.
+
+3. Add these lines at the top of eslint.config.mjs:
+
+import megamonoConfig from './megamono.json' with { type: 'json' };
+import megamonoPlugin from '@megamono/plugin/eslint';
+
+4. Add these lines at the end of eslint.config.mjs. Your own rules come last, so they still win:
+
+export default [
+  megamonoPlugin.createConfig(megamonoConfig),
+  await ownConfig,
+].flat();
+
+5. Commit that, then set up lint:
+
+  git add -A
+  git commit -m "Add Megamono's lint rules"
+  megamono init --only=lint --defaultPlatform=web '--docsRoot=team'\\''s docs' --yes --interactive=false`);
+    expect(tree.listChanges()).toEqual(before);
+  });
+
   it.each([
-    'export default defineConfig([])',
-    'const config = []; export default config',
-    'export default [',
-  ])(
-    'rejects unsupported ESLint exports without writes: %s',
+    ['eslint.config.mjs', 'export default defineConfig([])'],
+    ['eslint.config.mjs', 'let config = []; export default config'],
+    ['eslint.config.mjs', 'export default [].concat([])'],
+    ['eslint.config.mts', 'export default [] satisfies unknown[];\n'],
+    ['eslint.config.cjs', 'module.exports = {}'],
+  ])('leaves an unsupported %s alone: %s', async (path, source) => {
+    tree.write(path, source);
+    const before = tree.listChanges();
+    const message = await refusal(tree, { only: 'lint', yes: true });
+    const cjs = path.endsWith('.cjs');
+    expect(message).toContain('nothing was changed');
+    // Lint can't come first: the lines import megamono.json.
+    expect(message).toContain('  megamono init --only=health --yes\n');
+    expect(message).toContain(
+      cjs ? 'change `module.exports =` to' : 'change `export default` to',
+    );
+    expect(message).toContain(
+      cjs ? "require('@megamono/plugin/eslint')" : 'with { type:',
+    );
+    expect(message.includes('await')).toBe(!cjs);
+    expect(tree.listChanges()).toEqual(before);
+  });
+
+  it.each(['', 'export default []; export default [];'])(
+    'asks for one default export: %s',
     async (source) => {
       tree.write('eslint.config.mjs', source);
       const before = tree.listChanges();
-      await expect(
-        workspaceInitGenerator(tree, { only: 'lint', yes: true }),
-      ).rejects.toThrow('must export a flat config array');
+      const message = await refusal(tree, { only: 'docs,lint', yes: true });
+      expect(message).toContain("doesn't have one default export");
+      expect(message).toContain('  megamono init --only=docs --yes');
       expect(tree.listChanges()).toEqual(before);
     },
   );
+
+  it('leaves out the first step once megamono.json is there', async () => {
+    await workspaceInitGenerator(tree, { only: 'docs', yes: true });
+    tree.write('eslint.config.mjs', 'export default antfu();\n');
+    const message = await refusal(tree, { only: 'docs,lint', yes: true });
+    expect(message).toContain('1. In eslint.config.mjs, change');
+    expect(message).not.toContain('--only=docs');
+  });
+
+  it.each([
+    "import * as nx from '@nx/eslint-plugin';\nexport default [{ plugins: { '@nx': nx } }];\n",
+    "export default [...compat.config({ plugins: ['@nx'] })];\n",
+  ])('leaves a config whose own @nx plugin would clash: %s', async (source) => {
+    tree.write('eslint.config.mjs', source);
+    const before = tree.listChanges();
+    await expect(
+      workspaceInitGenerator(tree, { only: 'lint', yes: true }),
+    ).rejects.toThrow('registers the @nx plugin');
+    expect(tree.listChanges()).toEqual(before);
+  });
+
+  it.each([
+    [
+      'eslint.config.mjs',
+      `import nx from '@nx/eslint-plugin';
+
+const eslintConfig = [
+  ...nx.configs['flat/base'],
+  // keep this
+  { rules: { 'no-console': 'error' } },
+];
+
+export default eslintConfig;
+`,
+    ],
+    [
+      'eslint.config.cjs',
+      `const nx = require('@nx/eslint-plugin');
+
+module.exports = [
+  ...nx.configs['flat/base'],
+  // keep this
+  { rules: { 'no-console': 'error' } },
+];
+`,
+    ],
+    [
+      'eslint.config.js',
+      `import tseslint from 'typescript-eslint';
+
+export default tseslint.config(
+  ...tseslint.configs.recommended,
+  // keep this
+  { rules: { 'no-console': 'error' } },
+);
+`,
+    ],
+  ])(
+    'wires the %s that exists, first, and changes nothing else',
+    async (path, source) => {
+      tree.write(path, source);
+      await workspaceInitGenerator(tree, { only: 'lint', yes: true });
+      const wired = tree.read(path, 'utf8') ?? '';
+      const own = wired
+        .replace(
+          /\/\/ megamono eslint imports start[\s\S]*?imports end\n\n/,
+          '',
+        )
+        .replace(
+          /\n? *\/\/ megamono eslint rules start[\s\S]*?rules end\n/,
+          '\n',
+        );
+      expect(own.replace(/\(\n+/g, '(\n').replace(/\[\n+/g, '[\n')).toBe(
+        source,
+      );
+      expect(wired.indexOf('megamonoPlugin.createConfig')).toBeLessThan(
+        wired.indexOf('...'),
+      );
+      expect(wired.includes('require(')).toBe(path.endsWith('.cjs'));
+      expect(
+        ['js', 'mjs', 'cjs']
+          .map((extension) => `eslint.config.${extension}`)
+          .filter((file) => tree.exists(file)),
+      ).toEqual([path]);
+      expect(
+        readJson(tree, '.megamono/artifacts.json')
+          .artifacts.filter(({ id }: { id: string }) =>
+            id.startsWith('lint.eslint-'),
+          )
+          .map(({ target }: { target: string }) => target),
+      ).toEqual([path, path]);
+      await workspaceInitGenerator(tree, { only: 'lint', yes: true });
+      expect(tree.read(path, 'utf8')).toBe(wired);
+    },
+  );
+
+  it.each([
+    [
+      'eslint.config.mts',
+      `import megamonoPlugin from '@megamono/plugin/eslint';
+import megamonoConfig from './megamono.json' with { type: 'json' };
+export default [megamonoPlugin.createConfig(megamonoConfig)];
+`,
+    ],
+    [
+      'eslint.config.mjs',
+      `import megamono from '@megamono/plugin/eslint';
+import config from './megamono.json' with { type: 'json' };
+export default antfu({}, megamono.createConfig(config));
+`,
+    ],
+  ])('accepts %s once the lines were added by hand', async (path, source) => {
+    tree.write(path, source);
+    await workspaceInitGenerator(tree, { only: 'lint', yes: true });
+    expect(tree.read(path, 'utf8')).toBe(source);
+    expect(tree.exists('eslint.config.mjs')).toBe(path === 'eslint.config.mjs');
+  });
+
+  it('gives a repository without ESLint a config that works, and its packages', async () => {
+    const existing = createTreeWithEmptyWorkspace();
+    for (const target of [tree, existing])
+      target.write(
+        'package.json',
+        JSON.stringify({ devDependencies: { nx: '24.1.1' } }),
+      );
+    existing.write('eslint.config.mjs', 'export default [];\n');
+    // Its own config stays; only the boundary rule's plugin is missing.
+    expect(planOf(existing).dependencies).toEqual(['@nx/eslint-plugin']);
+
+    const plan = planOf(tree);
+    expect(plan.dependencies).toEqual([
+      '@eslint/js',
+      '@nx/eslint-plugin',
+      'eslint',
+      'eslint-config-prettier',
+      'typescript-eslint',
+    ]);
+    await workspaceInitGenerator(tree, { only: 'lint', yes: true });
+    const source = tree.read('eslint.config.mjs', 'utf8') ?? '';
+    expect(source).toContain("import nx from '@nx/eslint-plugin';");
+    expect(source).toContain("...nx.configs['flat/typescript'],");
+    const { devDependencies } = readJson(tree, 'package.json');
+    expect(Object.keys(devDependencies)).toEqual(
+      expect.arrayContaining(plan.dependencies),
+    );
+  });
 
   it('preserves modified managed ESLint wiring', async () => {
     await workspaceInitGenerator(tree, { only: 'lint', yes: true });

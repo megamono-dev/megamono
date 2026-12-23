@@ -94,13 +94,18 @@
           "build",
           {
             "projects": [
-              "@megamono/plugin"
+              "@megamono/plugin",
+              "nx-cloudflare"
             ],
             "target": "build"
           }
         ],
         "options": {
-          "command": "node packages/cli/e2e/ephemeral-survey.e2e.mjs"
+          "commands": [
+            "node packages/cli/e2e/ephemeral-survey.e2e.mjs",
+            "node packages/plugin/e2e/adopt-then-add.e2e.mjs 24.1.1:npm:eslint"
+          ],
+          "parallel": false
         }
       },
       "build": {

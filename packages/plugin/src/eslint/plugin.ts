@@ -1,10 +1,15 @@
-import type { Linter, Rule } from 'eslint';
+import type { ESLint, Linter, Rule } from 'eslint';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import type { MegamonoConfig } from '../lib/config';
 import { docsVisibilityBoundary } from './rules/docs-visibility-boundary';
 import { noBareJsxStrings } from './rules/no-bare-jsx-strings';
 import { noDeepRelativeImports } from './rules/no-deep-relative-imports';
 import { platformBoundary } from './rules/platform-boundary';
-import { withBoundaryAllowances } from './reviewed-boundaries';
+import {
+  policyWorkspaceRoot,
+  withBoundaryAllowances,
+} from './reviewed-boundaries';
 import { createReactConfig, withReactConfig } from './react-config';
 
 type ConfigInput = Pick<MegamonoConfig, 'conventions'> & {
@@ -22,6 +27,23 @@ function severity(
   return configured === 'warning' ? 'warn' : (configured ?? fallback);
 }
 
+/**
+ * Nx's ESLint plugin, as the repository's own config gets it. ESLint accepts a
+ * plugin that two entries register only when both give the same object.
+ */
+function nxEslintPlugin(): ESLint.Plugin | undefined {
+  // Lint often runs in a project's folder, and that may have its own copy.
+  const root = policyWorkspaceRoot(process.cwd());
+  const require = createRequire(join(root, 'package.json'));
+  let path: string;
+  try {
+    path = require.resolve('@nx/eslint-plugin');
+  } catch {
+    return undefined;
+  }
+  return require(path) as ESLint.Plugin;
+}
+
 const rules = {
   'docs-visibility-boundary': docsVisibilityBoundary,
   'no-bare-jsx-strings': noBareJsxStrings,
@@ -36,17 +58,28 @@ export const megamonoEslintPlugin = {
   createReactConfig,
   withReactConfig,
   createConfig(config: ConfigInput): Linter.Config {
+    const nx = nxEslintPlugin();
     return {
       name: '@megamono/plugin/recommended',
-      files: ['**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}'],
-      ignores: ['**/eslint.config.{js,cjs,mjs,ts,cts,mts}'],
-      plugins: { megamono: megamonoEslintPlugin },
+      // Not `files`: that would also lint files the repository's own config
+      // doesn't, such as TypeScript without a parser for it.
+      ignores: [
+        '**/*',
+        '!**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}',
+        '**/eslint.config.{js,cjs,mjs,ts,cts,mts}',
+      ],
+      plugins: { megamono: megamonoEslintPlugin, ...(nx ? { '@nx': nx } : {}) },
       rules: {
-        '@nx/enforce-module-boundaries': severity(
-          config,
-          'module-boundaries',
-          'error',
-        ),
+        // A rule whose plugin is missing stops ESLint from reading the config.
+        ...(nx
+          ? {
+              '@nx/enforce-module-boundaries': severity(
+                config,
+                'module-boundaries',
+                'error',
+              ),
+            }
+          : {}),
         'megamono/docs-visibility-boundary':
           severity(config, 'docs-visibility-boundary', 'error') === 'off'
             ? 'off'

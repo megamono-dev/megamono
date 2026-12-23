@@ -129,6 +129,24 @@ describe('app generator', () => {
     });
   });
 
+  it.each([
+    ['.eslintrc.json', 'generate @nx/eslint:convert-to-flat-config\n'],
+    ['.eslintrc.js', 'replace it with an eslint.config.mjs yourself'],
+  ])('says how to replace %s before it writes a web app', async (path, fix) => {
+    const tree = workspace();
+    tree.write(path, '{}');
+    const before = snapshot(tree);
+    await expect(
+      appGenerator(tree, {
+        type: 'web',
+        scope: 'acme',
+        yes: true,
+        interactive: false,
+      }),
+    ).rejects.toThrow(fix);
+    expect(snapshot(tree)).toBe(before);
+  });
+
   it('gives a second API app its own axios and keeps one the workspace already has', async () => {
     const generate = (
       tree: ReturnType<typeof workspace>,

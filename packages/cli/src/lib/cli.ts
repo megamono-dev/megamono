@@ -19,7 +19,7 @@ import {
 } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { dirname, join, parse, relative, resolve } from 'node:path';
+import { dirname, join, parse, posix, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { subset, validRange } from 'semver';
 import {
@@ -130,6 +130,8 @@ export interface ActiveToolchainState {
 export interface WorkspaceMutationState {
   readonly available: boolean;
   readonly clean: boolean;
+  /** Changed and new files, from the workspace root. */
+  readonly changed?: readonly string[];
   readonly branch?: string;
   readonly defaultBranch?: string;
 }
@@ -528,6 +530,44 @@ async function gitOutput(
   }
 }
 
+/** Every changed file in the Git repo, named from the workspace root. */
+async function changedFiles(root: string): Promise<readonly string[]> {
+  // Git's root may be above the workspace.
+  const prefix = (await gitOutput(root, ['rev-parse', '--show-prefix'])) ?? '';
+  const listed = await Promise.all([
+    gitOutput(root, ['diff', '--name-only', 'HEAD']),
+    gitOutput(root, [
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '--full-name',
+      ':/',
+    ]),
+  ]);
+  return listed.flatMap(
+    (files) =>
+      files
+        ?.split(/\r?\n/)
+        .filter(Boolean)
+        .map((path) => posix.relative(prefix, path)) ?? [],
+  );
+}
+
+/** What to do about uncommitted changes, down to the commands. */
+function commitFirst(changed: readonly string[], command: string): string {
+  if (changed.includes('megamono.json'))
+    return ` Your Megamono setup isn't committed yet. Run:
+
+  git add -A
+  git commit -m "Adopt Megamono"
+  ${command}`;
+  return ` Commit or stash your changes${
+    changed.length > 0
+      ? ` (${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ` and ${changed.length - 3} more` : ''})`
+      : ''
+  }, then run: ${command}`;
+}
+
 async function collectWorkspaceMutationState(
   root: string,
 ): Promise<WorkspaceMutationState> {
@@ -553,24 +593,34 @@ async function collectWorkspaceMutationState(
   return {
     available: true,
     clean: status === '',
+    ...(status ? { changed: await changedFiles(root) } : {}),
     ...(branch ? { branch } : {}),
     ...(defaultBranch ? { defaultBranch } : {}),
   };
+}
+
+function workspaceMutationState(
+  io: MegamonoCliIo,
+  { root }: Workspace,
+): Promise<WorkspaceMutationState> {
+  return io.workspaceMutationState?.() ?? collectWorkspaceMutationState(root);
 }
 
 async function assertWorkspaceMutationPreflight(
   io: MegamonoCliIo,
   workspace: Workspace,
   operation: string,
+  command: string,
 ): Promise<void> {
-  const state = io.workspaceMutationState
-    ? await io.workspaceMutationState()
-    : await collectWorkspaceMutationState(workspace.root);
+  const state = await workspaceMutationState(io, workspace);
   if (!state.available) {
     throw new CliError(`${operation} requires a Git worktree.`, 3);
   }
   if (!state.clean) {
-    throw new CliError(`${operation} requires a clean working tree.`, 3);
+    throw new CliError(
+      `${operation} requires a clean working tree.${commitFirst(state.changed ?? [], command)}`,
+      3,
+    );
   }
   if (!state.branch) {
     throw new CliError(
@@ -586,7 +636,10 @@ async function assertWorkspaceMutationPreflight(
   }
   if (state.branch === state.defaultBranch) {
     throw new CliError(
-      `${operation} must not run on the default branch ${state.defaultBranch}.`,
+      `${operation} must not run on the default branch ${state.defaultBranch}. Create a branch, then run it again:
+
+  git switch -c megamono-changes
+  ${command}`,
       3,
     );
   }
@@ -1554,7 +1607,7 @@ async function runGenerate(
   }
   if (!localPackageAvailable(root, '@megamono/plugin')) {
     throw new CliError(
-      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(manager, 'registry')}. Commit that dependency change, then rerun megamono generate ${name}.`,
+      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(root, manager, 'registry')}. Commit that dependency change, then rerun megamono generate ${name}.`,
       3,
     );
   }
@@ -1592,6 +1645,7 @@ function playstackInvocation(
 }
 
 function pluginInstallInstruction(
+  root: string,
   manager: PackageManager,
   source: LocalPackageSource,
 ): string {
@@ -1602,6 +1656,7 @@ function pluginInstallInstruction(
     manager,
     ...packageManagerAdapter(manager).addArgs(['@megamono/plugin'], {
       development: true,
+      root,
     }),
   ].join(' ');
 }
@@ -2029,7 +2084,7 @@ async function installPlaystackPackages(
     if (externalPackages.length > 0) {
       const installArgs = packageManagerAdapter(
         workspace.packageManager,
-      ).addArgs(externalPackages);
+      ).addArgs(externalPackages, { root: workspace.root });
       await runRequired(
         io,
         workspace,
@@ -2082,7 +2137,7 @@ async function installPlaystackPackages(
   if (needsCli) {
     const installArgs = packageManagerAdapter(workspace.packageManager).addArgs(
       ['@playstack/cli'],
-      { development: true },
+      { development: true, root: workspace.root },
     );
     await runRequired(
       io,
@@ -2096,6 +2151,7 @@ async function installPlaystackPackages(
   if (products.length > 0) {
     const installArgs = packageManagerAdapter(workspace.packageManager).addArgs(
       products,
+      { root: workspace.root },
     );
     await runRequired(
       io,
@@ -2353,6 +2409,7 @@ async function installAppPlugins(
     await runAddCommand(io, workspace, workspace.packageManager, [
       ...packageManagerAdapter(workspace.packageManager).addArgs(specs, {
         development: true,
+        root: workspace.root,
       }),
     ]);
   }
@@ -2361,7 +2418,7 @@ async function installAppPlugins(
     await runAddCommand(io, workspace, workspace.packageManager, [
       ...packageManagerAdapter(workspace.packageManager).addArgs(
         registry.map((name) => `${name}@${nxVersion}`),
-        { development: true },
+        { development: true, root: workspace.root },
       ),
     ]);
   }
@@ -2502,7 +2559,7 @@ async function addWorkspace(io: MegamonoCliIo): Promise<Workspace> {
   }
   if (!localPackageAvailable(root, '@megamono/plugin')) {
     throw new CliError(
-      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(workspace.packageManager, 'registry')}.`,
+      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(root, workspace.packageManager, 'registry')}.`,
       3,
     );
   }
@@ -2524,6 +2581,11 @@ async function runAdd(
     throw new CliError(ADD_HELP, 2);
   }
   const workspace = await addWorkspace(io);
+  const rerun = `megamono add ${args
+    .map((arg) =>
+      /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`,
+    )
+    .join(' ')}`;
   if (subject === 'springbar') {
     const parsed = parseInitOptions(['--springbar', ...args.slice(1)]);
     if (
@@ -2546,7 +2608,12 @@ async function runAdd(
     }
     const dryRun = parsed.dryRun || !args.includes('--yes');
     if (!dryRun)
-      await assertWorkspaceMutationPreflight(io, workspace, 'Springbar setup');
+      await assertWorkspaceMutationPreflight(
+        io,
+        workspace,
+        'Springbar setup',
+        rerun,
+      );
     const result = await (io.configureSpringbar ?? configureSpringbarWorkspace)(
       {
         workspaceRoot: workspace.root,
@@ -2581,6 +2648,7 @@ async function runAdd(
         io,
         workspace,
         'Playstack integration generation',
+        rerun,
       );
     const [command, commandArgs] = nxInvocation(
       workspace.packageManager,
@@ -2604,7 +2672,12 @@ async function runAdd(
     if (positional && explicitName)
       throw new CliError('Specify the library name only once.', 2);
     if (!parsed.dryRun && parsed.yes)
-      await assertWorkspaceMutationPreflight(io, workspace, 'Library addition');
+      await assertWorkspaceMutationPreflight(
+        io,
+        workspace,
+        'Library addition',
+        rerun,
+      );
     const [command, commandArgs] = nxInvocation(
       workspace.packageManager,
       [
@@ -2635,6 +2708,7 @@ async function runAdd(
         io,
         workspace,
         'Database addition',
+        rerun,
       );
     }
     const generatorArgs = [
@@ -2678,6 +2752,7 @@ async function runAdd(
       io,
       workspace,
       'Application addition',
+      rerun,
     );
   }
   const required = requiredAppPlugins(type);
@@ -2727,8 +2802,16 @@ async function runAdd(
     'app',
     workspace.root,
   );
+  // The tree was clean before the install, so everything in it now is from there.
+  // The generator accepts the manifest, lockfile and workspace file, no more.
+  const changed = installed.length
+    ? (await workspaceMutationState(io, workspace)).changed
+    : undefined;
   const generated = await io.runCommand(command, commandArgs, {
     cwd: workspace.root,
+    ...(changed?.length
+      ? { env: { MEGAMONO_INSTALL_CHANGES: JSON.stringify(changed) } }
+      : {}),
   });
   suggestFeedback(io, command, commandArgs, generated);
   if (generated.exitCode !== 0 && !parsed.dryRun) {
@@ -2737,14 +2820,14 @@ async function runAdd(
         installed.length > 0
           ? ` Dependencies already installed: ${installed.join(', ')}.`
           : ''
-      } Inspect git diff for partial files, resolve the reported error, then retry: megamono add app ${type}`,
+      } Inspect git diff for partial files, resolve the reported error, commit or discard the changes, then retry: ${rerun}`,
     );
   }
   return { exitCode: generated.exitCode };
 }
 
 function renderPlaystackSurveyPlan(
-  manager: PackageManager,
+  { root, packageManager: manager }: Workspace,
   options: InitOptions,
   surfaces: Readonly<Partial<Record<PlaystackSurfaceKind, string>>>,
 ): string {
@@ -2755,9 +2838,9 @@ function renderPlaystackSurveyPlan(
       ? `yalc add @playstack/cli --dev --no-pure${
           products ? `; yalc add ${products} --no-pure` : ''
         }; ${manager} install`
-      : `${manager} ${adapter.addArgs(['@playstack/cli'], { development: true }).join(' ')}${
+      : `${manager} ${adapter.addArgs(['@playstack/cli'], { development: true, root }).join(' ')}${
           products
-            ? `; ${manager} ${adapter.addArgs(options.playstackPackages).join(' ')}`
+            ? `; ${manager} ${adapter.addArgs(options.playstackPackages, { root }).join(' ')}`
             : ''
         }`;
   const capabilities = options.playstackCapabilities
@@ -2776,12 +2859,12 @@ function renderPlaystackSurveyPlan(
 }
 
 function renderPlaystackDryRunPlan(
-  manager: PackageManager,
+  workspace: Workspace,
   options: InitOptions,
   surfaces: Readonly<Partial<Record<PlaystackSurfaceKind, string>>>,
 ): string {
   return `Playstack dry run: no packages will be installed and no Playstack files will be written. ${renderPlaystackSurveyPlan(
-    manager,
+    workspace,
     options,
     surfaces,
   ).replace(
@@ -2943,6 +3026,7 @@ async function runInit(
   if (!pluginAvailable) {
     throw new CliError(
       `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(
+        root,
         workspace.packageManager,
         options.localPackages,
       )}. Commit that dependency change, then rerun megamono init.`,
@@ -2994,9 +3078,7 @@ async function runInit(
   const playstackAvailable = localPackageAvailable(root, '@playstack/cli');
   const surfaces = await resolvePlaystackSurfaces(io, workspace, options);
   if (options.dryRun) {
-    io.stdout(
-      renderPlaystackDryRunPlan(workspace.packageManager, options, surfaces),
-    );
+    io.stdout(renderPlaystackDryRunPlan(workspace, options, surfaces));
     if (!playstackAvailable) return { exitCode: 0 };
     await addPlaystackCapabilities(io, workspace, options, surfaces, true);
     const [command, commandArgs] = playstackInvocation(
@@ -3011,9 +3093,7 @@ async function runInit(
   }
   if (options.survey) {
     if (!playstackAvailable) {
-      io.stdout(
-        renderPlaystackSurveyPlan(workspace.packageManager, options, surfaces),
-      );
+      io.stdout(renderPlaystackSurveyPlan(workspace, options, surfaces));
       return { exitCode: 0 };
     }
   } else {
@@ -3080,7 +3160,7 @@ async function readyWorkspace(io: MegamonoCliIo): Promise<Workspace> {
     throw new CliError('The workspace-local nx package is not installed.', 3);
   if (!localPackageAvailable(root, '@megamono/plugin'))
     throw new CliError(
-      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(packageManager, 'registry')}.`,
+      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(root, packageManager, 'registry')}.`,
       3,
     );
   return { root, packageManager };
@@ -3286,7 +3366,7 @@ async function runTidy(
   const { root, packageManager } = await readyWorkspace(io);
   if ((await localGeneratorAvailability(root, 'tidy'))?.status !== 'available')
     throw new CliError(
-      `The installed @megamono/plugin doesn't have tidy yet. To update it, run: ${pluginInstallInstruction(packageManager, 'registry')}.`,
+      `The installed @megamono/plugin doesn't have tidy yet. To update it, run: ${pluginInstallInstruction(root, packageManager, 'registry')}.`,
       3,
     );
   const json = options.includes('--json');
@@ -3797,7 +3877,8 @@ export async function runMegamonoCli(
       io.stderr(
         `If this looks like a Megamono issue, run: ${feedbackCommand({
           command: ['megamono', ...args].join(' '),
-          error: message,
+          // The rest is what to do next, which would bury this command.
+          error: message.split('\n')[0],
           exitCode,
         })}`,
       );

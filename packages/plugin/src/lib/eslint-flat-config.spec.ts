@@ -2,6 +2,8 @@ import ts = require('typescript');
 import {
   appendEslintFlatConfig,
   locateEslintFlatConfig,
+  prependEslintFlatConfig,
+  prependEslintImports,
   wrapEslintBoundaryAllowances,
   hasBoundaryAllowanceEslintActivation,
 } from './eslint-flat-config';
@@ -52,6 +54,55 @@ describe('syntax-aware ESLint flat config editing', () => {
     },
   );
 
+  it.each([
+    [
+      'const config = [own]; export default config;',
+      'const config = [\nadded,\nown]',
+    ],
+    [
+      'const config = [own];\nmodule.exports = config;',
+      'const config = [\nadded,\nown]',
+    ],
+    ['module.exports = [own];', 'module.exports = [\nadded,\nown]'],
+    [
+      "import { defineConfig } from 'eslint/config'; export default defineConfig([own]);",
+      'defineConfig([\nadded,\nown])',
+    ],
+    [
+      "const { defineConfig: define } = require('eslint/config'); module.exports = define(own, other);",
+      'define(\nadded,\nown, other)',
+    ],
+    [
+      "import tseslint from 'typescript-eslint'; export default tseslint.config(...own);",
+      'tseslint.config(\nadded,\n...own)',
+    ],
+    [
+      "import { config } from 'typescript-eslint'; export default config();",
+      'export default config(\nadded,\n)',
+    ],
+    [
+      "const tseslint = require('typescript-eslint'); const eslintConfig = tseslint.config([own]); module.exports = eslintConfig;",
+      'tseslint.config([\nadded,\nown])',
+    ],
+  ])('adds the first entry to: %s', (source, expected) => {
+    const updated = prependEslintFlatConfig(source, 'added,');
+    expect(updated).toContain(expected);
+    expect(updated?.replace('\nadded,\n', '')).toBe(source);
+  });
+
+  it('keeps comments and directives that only count at the top first', () => {
+    const add = (source: string) => prependEslintImports(source, 'IMPORTS\n');
+    expect(add('// @ts-check\n\nimport a from "a";\n')).toBe(
+      '// @ts-check\nIMPORTS\n\nimport a from "a";\n',
+    );
+    expect(add("#!/usr/bin/env node\n'use strict';\nconst a = 1;\n")).toBe(
+      "#!/usr/bin/env node\n'use strict';\nIMPORTS\nconst a = 1;\n",
+    );
+    expect(add('// about this file\nconst a = 1;\n')).toBe(
+      'IMPORTS\n// about this file\nconst a = 1;\n',
+    );
+  });
+
   it('puts a required separator before, not inside, trailing comments', () => {
     expect(
       appendEslintFlatConfig('export default [config // keep\n]', '  added,'),
@@ -59,7 +110,12 @@ describe('syntax-aware ESLint flat config editing', () => {
   });
 
   it.each([
-    'const config = []; export default config;',
+    'let config = []; export default config;',
+    'const config = make(); export default config;',
+    'export default [].concat([]);',
+    'export default antfu([]);',
+    "import { defineConfig } from 'other'; export default defineConfig([]);",
+    'export default []; module.exports = [];',
     'export default defineConfig([]);',
     'export default {}; const unrelated = [];',
     '// export default []\nconst config = [];',
@@ -104,6 +160,20 @@ describe('canonical v2 boundary policy wrapper', () => {
       expect(hasBoundaryAllowanceEslintActivation(source)).toBe(false);
     },
   );
+  it('wraps a config helper and a named config', () => {
+    const helper = `${imports}import { defineConfig } from 'eslint/config';\nexport default defineConfig([megamonoPlugin.createConfig(megamonoConfig), own]);\n`;
+    const wrappedHelper = wrapEslintBoundaryAllowances(helper) ?? '';
+    expect(wrappedHelper).toContain(
+      'withBoundaryAllowances(megamonoConfig, defineConfig([',
+    );
+    expect(hasBoundaryAllowanceEslintActivation(wrappedHelper)).toBe(true);
+    const named = `${imports}const config = [megamonoPlugin.createConfig(megamonoConfig)];\nexport default config;\n`;
+    const wrappedNamed = wrapEslintBoundaryAllowances(named) ?? '';
+    expect(wrappedNamed).toContain(
+      'const config = megamonoPlugin.withBoundaryAllowances(megamonoConfig, [',
+    );
+    expect(hasBoundaryAllowanceEslintActivation(wrappedNamed)).toBe(true);
+  });
   it('requires canonical imports and a real createConfig call', () => {
     const array =
       'export default megamonoPlugin.withBoundaryAllowances(megamonoConfig, [megamonoPlugin.createConfig(megamonoConfig)]);';

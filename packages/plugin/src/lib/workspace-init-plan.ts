@@ -31,6 +31,8 @@ import {
   type PackageManager,
 } from './package-manager';
 import { workspaceInitDependencyAssessments } from './dependency-compatibility';
+import { ESLINT_FLAT_CONFIG_FILES } from './eslint-flat-config';
+import { NX_ESLINT_PACKAGES } from './eslint-setup';
 import { planExpoValidation } from './expo-validation';
 import { findRenamedNativePhpPackage } from './renamed-packages';
 import {
@@ -1191,9 +1193,7 @@ export function surveyWorkspaceInit(
     ci: workflows.filter((path) => !/health/i.test(path)),
     health: workflows.filter((path) => /health/i.test(path)),
     eslint: [
-      'eslint.config.js',
-      'eslint.config.mjs',
-      'eslint.config.cjs',
+      ...ESLINT_FLAT_CONFIG_FILES,
       '.eslintrc',
       '.eslintrc.json',
       '.eslintrc.js',
@@ -1348,6 +1348,7 @@ export function createWorkspaceInitPlan(
   const dependencyAssessments = workspaceInitDependencyAssessments(
     tree,
     new Set(modules),
+    { bootstrap: options.bootstrap },
   );
   for (const assessment of dependencyAssessments) {
     if (assessment.action === 'conflict') {
@@ -1877,6 +1878,15 @@ export function createWorkspaceInitPlan(
         ? 'Retain legacy ESLint configuration; Megamono tags and structural checks remain available.'
         : 'Wire Megamono structural rules.',
     );
+    for (const { name, action, message } of dependencyAssessments)
+      if (action === 'add' && NX_ESLINT_PACKAGES.includes(name))
+        operation(
+          operations,
+          'lint',
+          'modify',
+          `package.json#devDependencies.${name}`,
+          message,
+        );
     if (legacyOnly) {
       reductions.push({
         module: 'lint',

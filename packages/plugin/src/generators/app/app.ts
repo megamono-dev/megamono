@@ -15,8 +15,13 @@ import {
 } from '../../lib/generated-library-inference';
 import {
   appendEslintFlatConfig,
+  findEslintFlatConfig,
   prependEslintFlatConfig,
 } from '../../lib/eslint-flat-config';
+import {
+  legacyEslintConfig,
+  missingNxEslintPackages,
+} from '../../lib/eslint-setup';
 import { createAndroidApp, validateAndroidApplicationId } from './android';
 import {
   addDependenciesToPackageJson,
@@ -50,6 +55,7 @@ import {
 } from './expo-sdk';
 import {
   assertWorkspaceMutationGitPreflight,
+  cliInstallChanges,
   collectWorkspaceInitHostState,
 } from '../../lib/workspace-init-preflight';
 import type { AppGeneratorSchema, AppType } from './schema';
@@ -626,6 +632,30 @@ function assertProjectPreflight(
   return 'create';
 }
 
+/** Next's lint rules only come as a flat config. */
+function assertFlatEslintConfig(
+  tree: Tree,
+  options: NormalizedAppOptions,
+): void {
+  if (options.type !== 'web' && options.type !== 'site') return;
+  const legacy = legacyEslintConfig(tree);
+  if (!legacy) return;
+  const convert = /\.(?:json|ya?ml)$/.test(legacy)
+    ? `Convert it with Nx and commit that:
+
+  ${packageManagerAdapter(options.packageManager).agentNx} generate @nx/eslint:convert-to-flat-config
+  git add -A
+  git commit -m "Move to a flat ESLint config"
+
+Then run`
+    : 'Nx can only convert JSON and YAML files, so replace it with an eslint.config.mjs yourself and commit that. Then run';
+  throw new AppGeneratorError(
+    `A ${options.type} app needs a flat ESLint config, and this repo has ${legacy}. Megamono wrote no app files. ${convert} the same command again.`,
+    3,
+    'plugin-incompatible',
+  );
+}
+
 function renderPlan(options: NormalizedAppOptions): string {
   const lines = [
     '# Megamono application plan',
@@ -1159,7 +1189,7 @@ async function createWebApp(
   if (nextInference)
     scopeGeneratedLibraryInference(tree, options.directory, pluginsBefore);
   // Next rewrites its declaration and creates app-local output during development.
-  const eslintPath = `${options.directory}/eslint.config.mjs`;
+  const eslintPath = projectEslintConfig(tree, options.directory);
   const eslintConfig = prependEslintFlatConfig(
     tree.read(eslintPath, 'utf8') ?? '',
     "  { ignores: ['**/next-env.d.ts', '**/.next/**'] },",
@@ -1288,7 +1318,7 @@ async function createWebApp(
     );
   }
   if (styling === 'panda') {
-    const eslintPath = `${options.directory}/eslint.config.mjs`;
+    const eslintPath = projectEslintConfig(tree, options.directory);
     const eslintSource = tree.read(eslintPath, 'utf8') ?? '';
     const eslintConfig = prependEslintFlatConfig(
       eslintSource,
@@ -2307,9 +2337,33 @@ function addProductionAuditTarget(tree: Tree, projectName: string): void {
   });
 }
 
+/** Nx writes a project's config in the same format as the root one. */
+function projectEslintConfig(tree: Tree, root: string): string {
+  return (
+    findEslintFlatConfig((path) => tree.exists(path), root) ??
+    `${root}/eslint.config.mjs`
+  );
+}
+
+/** Nx leaves out the packages a new project's config loads when a root config exists. */
+function addMissingEslintPackages(
+  tree: Tree,
+  existingProjects: ReadonlySet<string>,
+): void {
+  const needed = [...getProjects(tree)].some(
+    ([name, { root }]) =>
+      !existingProjects.has(name) &&
+      tree
+        .read(projectEslintConfig(tree, root), 'utf8')
+        ?.includes('@nx/eslint-plugin'),
+  );
+  if (needed)
+    addDependenciesToPackageJson(tree, {}, missingNxEslintPackages(tree));
+}
+
 /** Inferred lint runs `eslint .`; keep WXT output and generated types out. */
 function ignoreExtensionBuildOutput(tree: Tree, root: string): void {
-  const path = `${root}/eslint.config.mjs`;
+  const path = projectEslintConfig(tree, root);
   const source = tree.read(path, 'utf8');
   if (!source || source.includes('.output/')) return;
   const updated = prependEslintFlatConfig(
@@ -2402,9 +2456,11 @@ async function generateApp(
     assertWorkspaceMutationGitPreflight(
       await collectWorkspaceInitHostState(tree.root),
       'Application addition',
+      { allowedChanges: cliInstallChanges() },
     );
   }
   const state = assertProjectPreflight(tree, options);
+  if (state === 'create') assertFlatEslintConfig(tree, options);
   logger.info(renderPlan(options));
   if (state === 'create')
     await planAgentsMap(tree, {
@@ -2436,6 +2492,7 @@ async function generateApp(
     if (options.type === 'extension' && inferred.includes(options.directory))
       ignoreExtensionBuildOutput(tree, options.directory);
   }
+  addMissingEslintPackages(tree, existingProjects);
   declareGeneratedRuntimeDependencies(
     tree,
     rootDependenciesBefore,
