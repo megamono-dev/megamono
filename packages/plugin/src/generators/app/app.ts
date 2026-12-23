@@ -2239,6 +2239,34 @@ function declareGeneratedRuntimeDependencies(
   }
 }
 
+/**
+ * Nx adds axios to the root's production dependencies, with a range that still
+ * allows vulnerable versions. Only the generated e2e tests import it, so when
+ * this run added it, keep it there alone, at the reviewed version.
+ */
+function declareApiTestClient(
+  tree: Tree,
+  before: ReadonlySet<string>,
+  directory: string,
+): void {
+  const path = `${directory}-e2e/package.json`;
+  if (before.has('axios') || !tree.exists(path)) return;
+  const declared = readJson<DependencyManifest>(tree, path);
+  if (!declared.devDependencies?.axios) return;
+  updateJson(tree, path, (manifest: DependencyManifest) => ({
+    ...manifest,
+    devDependencies: {
+      ...manifest.devDependencies,
+      axios: packageVersion('axios'),
+    },
+  }));
+  updateJson(tree, 'package.json', (manifest: DependencyManifest) => {
+    const dependencies = { ...manifest.dependencies };
+    delete dependencies.axios;
+    return { ...manifest, dependencies };
+  });
+}
+
 /** pnpm workspaces: audit only this application's production closure. */
 function addProductionAuditTarget(tree: Tree, projectName: string): void {
   const project = getProjects(tree).get(projectName);
@@ -2330,6 +2358,8 @@ export async function appGenerator(
     existingProjects,
     options.projectName,
   );
+  if (options.type === 'api')
+    declareApiTestClient(tree, rootDependenciesBefore, options.directory);
   if (options.packageManager === 'pnpm')
     addProductionAuditTarget(tree, options.projectName);
 

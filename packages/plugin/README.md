@@ -380,12 +380,13 @@ generation-only fixture does not qualify the Android toolchain.
 
 Application and library generation preserve existing `pnpm-workspace.yaml` comments while applying real workspace/dependency-policy changes. Invalid YAML fails before the composed generator runs. Neither wrapper chooses a new pnpm store or changes `.npmrc`.
 
-Framework generators add runtime packages (Nest, `axios`, Next/React) to the
+Framework generators add runtime packages (Nest, Next/React) to the
 root manifest. Application generation also declares each runtime package it
 added in the generated projects that import it (an e2e project gets it as a
 development dependency), or in the application itself for framework peers such
 as `rxjs`. The root declarations remain because Nx plugins resolve framework
-packages from the workspace root. In pnpm workspaces each generated application
+packages from the workspace root. Only an API's generated e2e tests use `axios`,
+so it's declared there and not at the root. In pnpm workspaces each generated application
 also gets an `audit` target (`@megamono/plugin:audit-production`): it lists the
 project's production closure with `pnpm list --prod --json --depth Infinity
 --filter <package>`, including workspace packages it depends on, and checks only
