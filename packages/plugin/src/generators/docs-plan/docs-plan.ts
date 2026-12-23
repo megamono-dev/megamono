@@ -4,6 +4,7 @@ import {
   docsIndexCallback,
   normalizeSlug,
   readDocsGeneratorConfig,
+  recordProjectName,
   validateCommonOptions,
   writeRecord,
   type RecordDefinition,
@@ -41,8 +42,8 @@ export function planRecord(
       status: 'backlog',
       visibility: 'internal',
       projects: projects
-        ? projects.map((project) => normalizeSlug(project, 'project'))
-        : [common.project],
+        ? projects.map((project) => recordProjectName(project))
+        : [common.projectName],
       topics: common.topics,
       summary: common.title,
       date: common.isoDate,

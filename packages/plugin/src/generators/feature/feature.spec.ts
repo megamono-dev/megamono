@@ -18,7 +18,7 @@ import { megamonoConfigSchema } from '../../lib/config';
 import { validateRepositoryDocs } from '../../lib/docs';
 import { featureSpecId } from '../../lib/feature-docs';
 import { runRepositoryHealth } from '../../lib/health';
-import type { DocsLayout } from '../../lib/docs-layout';
+import { projectDocumentPath, type DocsLayout } from '../../lib/docs-layout';
 import {
   collectWorkspaceInitHostState,
   isHostedWorkspaceTree,
@@ -480,9 +480,69 @@ describe('what megamono add feature refuses', () => {
     const before = files(repo.tree);
     const second = repo.add({ name: 'billing', app: 'acme-api', with: 'ui' });
     await expect(second).rejects.toThrow(/Nothing was written/);
-    await expect(second).rejects.toThrow(/libs\/nest-billing\n/);
+    await expect(second).rejects.toThrow(
+      /the folder libs\/nest-billing already exists\n/,
+    );
     await expect(second).rejects.toThrow(PATHS.nested.plan);
     expect(files(repo.tree)).toEqual(before);
+  });
+
+  it.each(['nested', 'flat'] as const)(
+    'checks every path and name length first, with layout %s',
+    async (layout) => {
+      const repo = await workspace({ layout });
+      repo.tree.write('libs/nest-billing-ui', 'Not a folder.\n');
+      const before = files(repo.tree);
+      const title = `Billing ${'x'.repeat(262)}`;
+      for (const dryRun of [true, false]) {
+        const error = await repo
+          .add({ name: 'billing', app: 'acme-api', with: 'ui', title, dryRun })
+          .then(
+            () => '',
+            ({ message }: Error) => message,
+          );
+        expect(error).toContain('Nothing was written');
+        expect(error).toContain(
+          "- libs/nest-billing-ui is in the way, and it isn't a folder",
+        );
+        // The spec and the plan.
+        expect(error.match(/the limit is 255/g)).toHaveLength(2);
+      }
+      await expect(
+        repo.add({ name: 'b'.repeat(245), app: 'acme-api', docs: false }),
+      ).rejects.toThrow('the limit is 255');
+      expect(files(repo.tree)).toEqual(before);
+    },
+  );
+
+  it("stops for a file where the docs need the project's folder", async () => {
+    const repo = await workspace({ layout: 'nested' });
+    repo.tree.write('docs/plans/acme-api', 'Not a folder.\n');
+    const before = files(repo.tree);
+    await expect(
+      repo.add({ name: 'billing', app: 'acme-api' }),
+    ).rejects.toThrow(
+      "docs/plans/acme-api is in the way, and it isn't a folder",
+    );
+    expect(files(repo.tree)).toEqual(before);
+  });
+
+  it("stops for an app whose name the docs can't hold", async () => {
+    const repo = await workspace({
+      prepare: (tree) =>
+        writeJson(tree, 'apps/api/project.json', {
+          name: 'acme_api',
+          projectType: 'application',
+          tags: API_TAGS,
+        }),
+    });
+    const before = files(repo.tree);
+    await expect(
+      repo.add({ name: 'billing', app: 'acme_api' }),
+    ).rejects.toThrow('Rename the project, or add --no-docs');
+    expect(files(repo.tree)).toEqual(before);
+    await repo.add({ name: 'billing', app: 'acme_api', docs: false });
+    expect(getProjects(repo.tree).has('acme-nest-billing')).toBe(true);
   });
 
   it("stops for a document that has the plan's place", async () => {
@@ -576,6 +636,79 @@ describe('what megamono add feature refuses', () => {
 });
 
 describe('the apps megamono add feature is for', () => {
+  it.each(['nested', 'flat'] as const)(
+    'names a scoped app as Nx does, with layout %s',
+    async (layout) => {
+      const repo = await workspace({
+        layout,
+        prepare: (tree) =>
+          writeJson(tree, 'apps/api/project.json', {
+            name: '@shopws/shop',
+            projectType: 'application',
+            tags: API_TAGS,
+          }),
+      });
+      await repo.add({ name: 'billing', app: '@shopws/shop' });
+      const { documents } = await validateRepositoryDocs(
+        onDisk(repo.tree),
+        megamonoConfigSchema.parse(JSON.parse(repo.read('megamono.json'))),
+      );
+      expect(documents.map(({ data }) => data.id).sort()).toEqual([
+        'plan-shopws-shop-20261222-billing',
+        'spec-shopws-shop-0000',
+      ]);
+      const projects = getProjects(repo.tree);
+      for (const { data, relativePath } of documents) {
+        expect(relativePath).toContain('/shopws-shop');
+        expect(data.projects).toEqual(['@shopws/shop', 'acme-nest-billing']);
+        for (const name of data.projects) expect(projects.has(name)).toBe(true);
+      }
+      expect(await docsErrors(repo)).toEqual([]);
+    },
+  );
+
+  it.each(['nested', 'flat'] as const)(
+    'keeps working after the newest spec is retired, with layout %s',
+    async (layout) => {
+      const repo = await workspace({ layout });
+      const at = (type: 'spec' | 'plan', name: string, archived = false) =>
+        projectDocumentPath({
+          layout,
+          type,
+          project: 'acme-api',
+          name,
+          archived,
+          docsRoot: 'docs',
+        });
+      await repo.add({ name: 'billing', app: 'acme-api' });
+      const archive = (type: 'spec' | 'plan', name: string, status: string) => {
+        repo.tree.write(
+          at(type, name, true),
+          repo.read(at(type, name)).replace(/^status: .*$/m, status),
+        );
+        repo.tree.delete(at(type, name));
+      };
+      archive('spec', '00-billing.md', 'status: "retired"');
+      archive(
+        'plan',
+        '20261222-billing.md',
+        'status: "completed"\ncompleted_at: "2026-12-22T12:00:00Z"',
+      );
+      expect(await docsErrors(repo)).toEqual([]);
+      await repo.add({ name: 'refunds', app: 'acme-api' });
+      expect(matter(repo.read(at('spec', '01-refunds.md'))).data.id).toBe(
+        'spec-acme-api-0001',
+      );
+      expect(await docsErrors(repo)).toEqual([]);
+      // A plan's ID has its date and title, so only the same ones clash.
+      await expect(
+        repo.add({ name: 'invoices', app: 'acme-api', title: 'Billing' }),
+      ).rejects.toThrow(
+        `${at('plan', '20261222-billing.md', true)} already has the ID plan-acme-api-20261222-billing`,
+      );
+    },
+  );
+
   it('takes a scope and a platform instead of an app', async () => {
     const repo = await workspace();
     await repo.add({ name: 'search', scope: 'shared', platform: 'neutral' });

@@ -9,9 +9,11 @@ import {
   type MegamonoConfig,
 } from '../lib/config';
 import { resolveDocsLayout, type DocsLayout } from '../lib/docs-layout';
+import { blockedPath } from '../lib/blocked-path';
 import {
   DOCS_INDEX_ARTIFACTS,
   generateDocsIndexes,
+  isDocumentProjectName,
   renderDocsIndexes,
   repositoryDocumentSchema,
   validateRepositoryDocs,
@@ -57,6 +59,17 @@ export function normalizeSlug(value: string, label = 'value'): string {
     .replace(/^-+|-+$/g, '');
   if (!slug) throw new Error(`${label} must contain a letter or number.`);
   return slug;
+}
+
+/**
+ * A project as `projects` lists it, which is the name Nx has for it. IDs and
+ * paths use the slug. A planned project's name, such as `Future Project`, can
+ * only be listed as its slug.
+ */
+export function recordProjectName(value: string, label = 'project'): string {
+  const projectSlug = normalizeSlug(value, label);
+  const name = value.trim();
+  return isDocumentProjectName(name) ? name : projectSlug;
 }
 
 export function dateParts(date = new Date()): {
@@ -135,7 +148,10 @@ export function validateCommonOptions(
   tree: Tree,
   options: CommonRecordOptions,
 ): {
+  /** The slug, for IDs and paths. */
   readonly project: string;
+  /** The name to list in `projects`. */
+  readonly projectName: string;
   readonly title: string;
   readonly topics: readonly string[];
   readonly references: readonly string[];
@@ -203,6 +219,7 @@ export function validateCommonOptions(
   const { iso, compact } = dateParts(parsedDate);
   return {
     project,
+    projectName: recordProjectName(options.project),
     title,
     topics,
     references,
@@ -225,6 +242,8 @@ export async function writeRecord(
       `Refusing to overwrite existing record ${definition.path}.`,
     );
   }
+  const blocked = blockedPath(tree, definition.path);
+  if (blocked) throw new Error(`Nothing was written: ${blocked}.`);
   const paths = listMarkdownPaths(tree, '');
   const duplicatePath = paths.find(
     (path) => readRecordId(tree, path) === definition.id,

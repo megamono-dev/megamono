@@ -39,7 +39,7 @@ export async function docsAuditGenerator(
       type: 'audit',
       status: 'current',
       visibility: 'internal',
-      projects: [common.project],
+      projects: [common.projectName],
       topics: common.topics,
       summary: common.title,
       date: common.isoDate,

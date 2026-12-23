@@ -129,6 +129,17 @@ function addFeature({ repo, text, git, megamono, nxRun }) {
   const listed = passes(...megamono(...add, '--dry-run'));
   assert.equal(status(), '', 'a dry run writes nothing');
   assert.match(listed, /CREATE.* libs\/billing\/package\.json/);
+  // One file where a library's folder goes, and a title too long for a file name.
+  mkdirSync(join(repo, 'libs'), { recursive: true });
+  writeFileSync(join(repo, 'libs/billing-data'), 'Ours\n');
+  git('add', '-A');
+  git('commit', '-qm', 'Add a file');
+  const blocked = fails(...megamono(...add, `--title=${'x'.repeat(270)}`));
+  assert.match(blocked, /libs\/billing-data is in the way/);
+  assert.match(blocked, /the limit is 255/);
+  assert.equal(status(), '', 'nothing is half written');
+  git('rm', '-q', 'libs/billing-data');
+  git('commit', '-qm', 'Remove the file');
   passes(...megamono(...add));
   const created = status();
   const record = (folder) =>

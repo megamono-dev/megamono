@@ -419,8 +419,8 @@ Without --app, pass both --scope and --platform. That's for a feature that
 several apps will use, and its spec lists only the libraries.
 
 It writes without asking, so it needs a branch of your own with nothing
-uncommitted. If a library, the spec or the plan already exists, it says so and
-writes nothing.
+uncommitted. If a library, the spec or the plan already exists, or a file is in the
+way, it says so and writes nothing.
 
 Examples:
   megamono add feature billing --app=acme-api --dry-run

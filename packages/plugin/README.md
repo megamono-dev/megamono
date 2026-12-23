@@ -382,8 +382,8 @@ Node features are called `nest-<name>` while `conventions.nestFeatureLibraries`
 is on in `megamono.json`, which is what `megamono:check` expects.
 
 The command writes without asking, so it needs a branch of your own with nothing
-uncommitted. If a library, the spec or the plan already exists, it lists what's
-in the way and writes nothing. It does the same if the docs already have an
+uncommitted. If a library, the spec or the plan already exists, a file is in the
+way or a name is too long, it lists what's wrong and writes nothing. It does the same if the docs already have an
 error, because it couldn't update their index. Without the docs module, run
 `megamono add docs` first or use `--no-docs`.
 
@@ -1556,7 +1556,9 @@ npm exec nx -- generate @megamono/plugin:docs-audit <target> --project=<project>
 
 Record generators default to internal visibility, validate controlled topics before
 writing, and are no-ops when rerun with identical inputs. Help describes required
-versus inferred options. Documentation project namespaces may describe planned
+versus inferred options. `projects` lists a project by its Nx name, such as
+`@acme/web`, and the ID and path use `acme-web`. A new spec gets the number after
+the project's highest, and archived specs keep theirs. Documentation project namespaces may describe planned
 work; they are not limited to existing Nx projects. Topics come from the built-in
 vocabulary plus `megamono.json` `topics.extend`. Invalid lists, unknown topics and
 unresolved references fail before a new record is written.

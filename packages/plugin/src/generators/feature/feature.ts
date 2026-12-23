@@ -12,9 +12,11 @@ import {
   type PlannedProject,
 } from '../../lib/agents/generator';
 import { isMegamonoProject } from '../../lib/agents/context';
+import { blockedPath } from '../../lib/blocked-path';
 import { boundaryConstraints } from '../../lib/boundary-policy';
 import { megamonoConfigSchema, type MegamonoConfig } from '../../lib/config';
 import {
+  isDocumentProjectName,
   validateRepositoryDocs,
   type RepositoryDocument,
 } from '../../lib/docs';
@@ -37,6 +39,7 @@ import {
 } from '../docs-record';
 import { specRecord } from '../docs-spec/docs-spec';
 import {
+  blockedLibrary,
   createLibrary,
   libraryConflict,
   planLibrary,
@@ -220,6 +223,11 @@ async function planDocs(
     throw new Error(
       'This repo has no Megamono docs for the spec and the plan. Set them up with megamono add docs, or add --no-docs to create only the library.',
     );
+  // Docs name projects as Nx does, and a spec for another name points nowhere.
+  if (app && !isDocumentProjectName(app.name))
+    throw new Error(
+      `Nothing was written. Docs can only name a project like web or @acme/web, and this one is called ${app.name}. Rename the project, or add --no-docs to create only the library.`,
+    );
   // Anything already wrong would stop the index after the files are written.
   const { documents, diagnostics } = await validateRepositoryDocs(
     tree.root,
@@ -279,27 +287,31 @@ function whereTheCodeLives(
   ].join('\n');
 }
 
-/** Name everything that's already there, so one run is enough to see it all. */
+/** Name everything that would stop a write, so one run is enough to see it all. */
 function assertNothingInTheWay(
   tree: Tree,
   libraries: readonly LibraryPlan[],
   docs: FeatureDocs | undefined,
+  docsRoot: string,
 ): void {
   const found = [
-    ...libraries.flatMap((library) => libraryConflict(tree, library) ?? []),
+    ...libraries.flatMap(
+      (library) =>
+        libraryConflict(tree, library) ?? blockedLibrary(tree, library) ?? [],
+    ),
     ...(docs
-      ? [docs.spec, docs.plan].flatMap(({ id, path }) =>
-          tree.exists(path)
-            ? [`the document ${path}`]
-            : docs.documents.some(({ data }) => data.id === id)
-              ? [`a document with the ID ${id}`]
-              : [],
-        )
+      ? [docs.spec, docs.plan].flatMap(({ id, path }) => {
+          if (tree.exists(path)) return [`the document ${path} already exists`];
+          const same = docs.documents.find(({ data }) => data.id === id);
+          return same
+            ? [`${docsRoot}/${same.relativePath} already has the ID ${id}`]
+            : (blockedPath(tree, path) ?? []);
+        })
       : []),
   ];
   if (found.length > 0)
     throw new Error(
-      `Nothing was written, because this already exists:\n\n${found.map((entry) => `- ${entry}`).join('\n')}\n\nChoose another feature name${docs ? ', or another --title if only a document is in the way' : ''}.`,
+      `Nothing was written, because of this:\n\n${found.map((entry) => `- ${entry}`).join('\n')}\n\nChoose another feature name${docs ? ', or another --title if only a document is in the way' : ''}.`,
     );
 }
 
@@ -445,7 +457,7 @@ async function generateFeature(
     options.docs === false
       ? undefined
       : await planDocs(tree, options, target, libraries, config);
-  assertNothingInTheWay(tree, libraries, docs);
+  assertNothingInTheWay(tree, libraries, docs, config.docs.root);
   logger.info(renderPlan(target, libraries, docs));
   await planAgentsMap(tree, {
     projects: libraries.map(plannedLibraryProject),

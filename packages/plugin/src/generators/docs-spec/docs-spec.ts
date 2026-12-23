@@ -2,6 +2,7 @@ import type { GeneratorCallback, Tree } from '@nx/devkit';
 import {
   projectDocumentDirectory,
   projectDocumentPath,
+  projectSlug,
 } from '../../lib/docs-layout';
 import {
   docsIndexCallback,
@@ -9,6 +10,7 @@ import {
   normalizeSlug,
   readDocsGeneratorConfig,
   readRecordId,
+  recordProjectName,
   validateCommonOptions,
   writeRecord,
   type RecordDefinition,
@@ -19,13 +21,22 @@ function normalizeArchitecture(
   projects: readonly string[],
   options: DocsSpecGeneratorSchema,
 ) {
+  // An edge can use the slug of a project that's listed by its full name.
+  const endpoint = (value: string, label: string) => {
+    const name = recordProjectName(value, label);
+    return projects.includes(name)
+      ? name
+      : (projects.find(
+          (project) => projectSlug(project) === projectSlug(name),
+        ) ?? name);
+  };
   const normalizeEdges = (
     edges: DocsSpecGeneratorSchema['allowedDependencies'],
     label: string,
   ) =>
     (edges ?? []).map((edge) => ({
-      from: normalizeSlug(edge.from, `${label} from`),
-      to: normalizeSlug(edge.to, `${label} to`),
+      from: endpoint(edge.from, `${label} from`),
+      to: endpoint(edge.to, `${label} to`),
     }));
   const allowed = normalizeEdges(
     options.allowedDependencies,
@@ -86,11 +97,12 @@ export function specRecord(
     title: rawTitle,
     topics: options.topics ?? ['architecture'],
   });
-  const projects = (options.projects ?? [common.project]).map((project) =>
-    normalizeSlug(project, 'project'),
+  const projects = (options.projects ?? [common.projectName]).map((project) =>
+    recordProjectName(project),
   );
   // The project in a spec's ID always belongs in its projects list.
-  if (!projects.includes(common.project)) projects.unshift(common.project);
+  if (!projects.map(projectSlug).includes(common.project))
+    projects.unshift(common.projectName);
   if (new Set(projects).size !== projects.length) {
     throw new Error('projects must not contain duplicates.');
   }
@@ -136,7 +148,8 @@ export function specRecord(
     }
     number = Number(match[1]);
   } else {
-    const numbers = listMarkdownPaths(tree, directory)
+    // Archived specs keep their numbers, wherever either layout put them.
+    const numbers = listMarkdownPaths(tree, common.docsRoot)
       .map((path) => readRecordId(tree, path))
       .flatMap((id) => {
         const match = id?.match(

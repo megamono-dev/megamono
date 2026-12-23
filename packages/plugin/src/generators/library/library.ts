@@ -17,6 +17,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { minVersion, satisfies, validRange } from 'semver';
+import { blockedPath } from '../../lib/blocked-path';
 import {
   planAgentsMap,
   updatesAgentsMap,
@@ -352,16 +353,27 @@ export function libraryConflict(
   tree: Tree,
   { name, root, importPath }: LibraryPlan,
 ): string | undefined {
-  if (tree.children(root).length) return `the folder ${root}`;
+  if (tree.children(root).length) return `the folder ${root} already exists`;
   const projects = getProjects(tree);
-  if (projects.has(name)) return `the project ${name}`;
+  if (projects.has(name)) return `the project ${name} already exists`;
   const owner = [...projects].find(
     ([, project]) =>
       project.root === root ||
       (tree.exists(`${project.root}/package.json`) &&
         readJson(tree, `${project.root}/package.json`).name === importPath),
   );
-  return owner && `the package ${importPath}, in ${owner[1].root}`;
+  return (
+    owner && `the package ${importPath} already exists, in ${owner[1].root}`
+  );
+}
+
+/** Why the library's files can't be written, or undefined. */
+export function blockedLibrary(
+  tree: Tree,
+  { name, root }: LibraryPlan,
+): string | undefined {
+  // Nx names the starter after the project, which makes it the longest name.
+  return blockedPath(tree, `${root}/src/lib/${name}.ts`);
 }
 
 export function plannedLibraryProject({
@@ -391,6 +403,8 @@ async function generateLibrary(
     throw new Error(
       `Library ${name} or ${root} already exists; relocation and publication changes require a separate reviewed migration.`,
     );
+  const blocked = blockedLibrary(tree, plan);
+  if (blocked) throw new Error(`Nothing was written for ${name}: ${blocked}.`);
   logger.info(
     `# Megamono library plan\n\n- Project: ${name}\n- Root: ${root}\n- Package: ${importPath}\n- Tags: ${tags.join(', ')}\n- Tests: ${testRunner}${testRunner === 'vitest' ? ` (${compatibility.scaffoldPackages.vitest}, Node 20.19+/22.12+/24+)` : ''}\n- Publication: ${options.publishable ? (options.access ?? 'restricted') : 'private workspace library'}\n- Install: ${options.skipInstall ? 'deferred to the caller' : batched ? 'once, after every listed library' : 'after generation'}\n\nExisting release workflows are retained. Review release enrollment separately.\n`,
   );
