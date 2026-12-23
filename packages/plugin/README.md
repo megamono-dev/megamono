@@ -1281,10 +1281,15 @@ npm exec nx -- run megamono-docs:relayout --to=flat --yes
 
 The first command changes nothing. The second moves each file with `git mv`,
 updates the Markdown links that point at it, sets `docs.layout`, regenerates the
-indexes, updates the Megamono rules in `AGENTS.md` and stages the result. It needs
-a clean Git tree and never replaces a file. Links in code blocks stay as they are,
-and the plan lists any old path it finds outside a link. To go back, run it with
-`--to=nested`.
+indexes, updates the Megamono rules in `AGENTS.md` and stages the result. To go
+back, run it with `--to=nested`.
+
+It needs a clean Git tree and never replaces a file. Links in code blocks stay as
+they are. The plan lists any old path it finds outside a link, and any symlink
+that will stop working. A file Git ignores is updated but not staged.
+
+If a step fails, every file goes back to how it was, including files Git doesn't
+track. If one can't go back, the message names it and says where its copy is.
 
 If your repository was set up before this target existed, add it to
 `docs/project.json`:

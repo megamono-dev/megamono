@@ -16,6 +16,7 @@ import {
 } from './sections';
 import { AGENTS_PATH } from './types';
 
+const RULES_ONLY: readonly AgentsSectionId[] = ['agents.instructions'];
 const REFRESH_WARNING = `Nx couldn't resolve the project graph after setup, so the repository map in ${AGENTS_PATH} may be incomplete. Fix the graph, then run workspace-init --only=agents again.`;
 
 /**
@@ -42,7 +43,7 @@ export async function refreshAgentsSections(
       .filter(([, { data }]) => isWorkspaceProjectRoot(data.root))
       .map(([name, { data }]) => [name, data]),
   );
-  return writeRegisteredSections(workspaceRoot, projects).changed;
+  return writeRegisteredSections(workspaceRoot, projects);
 }
 
 /**
@@ -50,24 +51,57 @@ export async function refreshAgentsSections(
  * don't use the projects, so this needs no graph and leaves the map alone.
  */
 export function refreshAgentsRules(workspaceRoot: string): boolean {
-  const { changed, warnings } = writeRegisteredSections(
-    workspaceRoot,
-    new Map(),
-    ['agents.instructions'],
-  );
-  for (const warning of warnings) logger.warn(warning);
-  return changed;
+  return writeRegisteredSections(workspaceRoot, new Map(), RULES_ONLY);
 }
 
-function writeRegisteredSections(
+export type AgentsRulesOutlook =
+  'updated' | 'current' | 'edited' | 'ejected' | 'absent';
+
+/**
+ * What `refreshAgentsRules` would do once `config` is the text of
+ * megamono.json. It writes nothing.
+ */
+export function agentsRulesOutlook(
+  workspaceRoot: string,
+  config?: string,
+): AgentsRulesOutlook {
+  const disk = workspaceFilesOnDisk(workspaceRoot);
+  const { registry, original, source, warnings } = renderRegisteredSections(
+    workspaceRoot,
+    new Map(),
+    RULES_ONLY,
+    {
+      ...disk,
+      read: (path) =>
+        path === 'megamono.json' && config !== undefined
+          ? config
+          : disk.read(path),
+    },
+  );
+  const entry = registry.artifacts.find(({ id }) => id === RULES_ONLY[0]);
+  if (original === null || !entry) return 'absent';
+  if (entry.state === 'ejected') return 'ejected';
+  if (source !== original) return 'updated';
+  return warnings.length > 0 ? 'edited' : 'current';
+}
+
+/** Render the registered sections into the text of AGENTS.md, without writing. */
+function renderRegisteredSections(
   workspaceRoot: string,
   projects: Parameters<typeof readAgentsContext>[1],
   only?: readonly AgentsSectionId[],
-): { readonly changed: boolean; readonly warnings: readonly string[] } {
-  const files = workspaceFilesOnDisk(workspaceRoot);
+  files = workspaceFilesOnDisk(workspaceRoot),
+) {
   const original = files.read(AGENTS_PATH);
-  if (original === null) return { changed: false, warnings: [] };
   const registry = readArtifactRegistryFromDisk(workspaceRoot);
+  if (original === null)
+    return {
+      registry,
+      original,
+      source: original,
+      hashes: new Map<string, string>(),
+      warnings: [],
+    };
   const sections = renderAgentsSections(
     readAgentsContext(files, projects),
   ).filter(
@@ -80,13 +114,26 @@ function writeRegisteredSections(
     sections,
     registry.artifacts,
   );
-  if (source === original) return { changed: false, warnings };
-  writeFileSync(join(workspaceRoot, AGENTS_PATH), source, 'utf8');
-  const hashes = new Map(
+  const hashes = new Map<string, string>(
     sections
       .filter(({ id }) => written.has(id))
-      .map(({ id, body }) => [id as string, hashArtifactBytes(body)]),
+      .map(({ id, body }) => [id, hashArtifactBytes(body)]),
   );
+  return { registry, original, source, hashes, warnings };
+}
+
+function writeRegisteredSections(
+  workspaceRoot: string,
+  projects: Parameters<typeof readAgentsContext>[1],
+  only?: readonly AgentsSectionId[],
+): boolean {
+  const { registry, original, source, hashes } = renderRegisteredSections(
+    workspaceRoot,
+    projects,
+    only,
+  );
+  if (source === null || source === original) return false;
+  writeFileSync(join(workspaceRoot, AGENTS_PATH), source, 'utf8');
   writeArtifactRegistryToDisk(workspaceRoot, {
     ...registry,
     artifacts: registry.artifacts.map((artifact) => {
@@ -96,7 +143,7 @@ function writeRegisteredSections(
         : artifact;
     }),
   });
-  return { changed: true, warnings };
+  return true;
 }
 
 /**

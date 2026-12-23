@@ -1,17 +1,25 @@
 import { execFileSync } from 'node:child_process';
 import {
+  appendFileSync,
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ExecutorContext } from '@nx/devkit';
-import docsRelayoutExecutor from '../executors/docs-relayout/docs-relayout';
+import docsRelayoutExecutor, {
+  renderRelayoutPlan,
+} from '../executors/docs-relayout/docs-relayout';
 import { refreshAgentsRules } from './agents/refresh';
 import { AGENTS_SECTIONS } from './agents/sections';
 import { DEFAULT_MEGAMONO_CONFIG, readMegamonoConfig } from './config';
@@ -25,6 +33,7 @@ import {
 } from './docs-relayout';
 import {
   hashArtifactBytes,
+  readArtifactRegistryFromDisk,
   writeArtifactRegistryToDisk,
 } from './managed-artifacts';
 
@@ -75,16 +84,27 @@ describe('docs relayout', { timeout: 60_000 }, () => {
     git('add', '-A');
     git('commit', '-qm', 'step', '--allow-empty');
   };
-  /** Every file and folder, so an empty folder left behind shows up too. */
+  /**
+   * Every file, folder and symlink with its permissions, so an empty folder left
+   * behind shows up too.
+   */
   const snapshot = (directory = ''): Record<string, string> =>
     Object.fromEntries(
       readdirSync(join(root, directory), { withFileTypes: true })
         .filter(({ name }) => name !== '.git')
         .flatMap((entry) => {
           const path = directory ? `${directory}/${entry.name}` : entry.name;
+          if (entry.isSymbolicLink())
+            return [[path, `-> ${readlinkSync(join(root, path))}`]];
+          const mode = (lstatSync(join(root, path)).mode & 0o7777).toString(8);
           return entry.isDirectory()
-            ? [[`${path}/`, ''], ...Object.entries(snapshot(path))]
-            : [[path, read(path)]];
+            ? [[`${path}/`, mode], ...Object.entries(snapshot(path))]
+            : [
+                [
+                  path,
+                  `${mode} ${readFileSync(join(root, path)).toString('latin1')}`,
+                ],
+              ];
         }),
     );
   const config = () => readMegamonoConfig(root);
@@ -99,6 +119,45 @@ describe('docs relayout', { timeout: 60_000 }, () => {
     );
     expect(diagnostics).toEqual([]);
     await generateDocsIndexes(root, await config(), documents);
+  };
+
+  /** Adopts `agents`, with registered sections in AGENTS.md. */
+  const addAgents = async () => {
+    const [rules, map] = AGENTS_SECTIONS;
+    write(
+      'megamono.json',
+      `${JSON.stringify({
+        ...(await config()),
+        adoption: {
+          ...DEFAULT_MEGAMONO_CONFIG.adoption,
+          modules: ['agents', 'docs'],
+        },
+      })}\n`,
+    );
+    write(
+      'AGENTS.md',
+      `# Ours\n\n${[rules, map].map(({ startDelimiter, endDelimiter }) => `${startDelimiter}\nold\n${endDelimiter}`).join('\n\n')}\n`,
+    );
+    mkdirSync(join(root, '.megamono'), { recursive: true });
+    writeArtifactRegistryToDisk(root, {
+      schemaVersion: 1,
+      artifacts: [rules, map].map(({ id, startDelimiter, endDelimiter }) => ({
+        id,
+        module: 'agents',
+        mode: 'managed-section' as const,
+        target: 'AGENTS.md',
+        sourceVersion: '0.1.0',
+        templateHash: hashArtifactBytes('\nold\n'),
+        installedHash: hashArtifactBytes('\nold\n'),
+        state: 'managed' as const,
+        ejectable: true,
+        startDelimiter,
+        endDelimiter,
+      })),
+    });
+    refreshAgentsRules(root);
+    await reindex();
+    commit();
   };
 
   beforeEach(async () => {
@@ -254,41 +313,8 @@ describe('docs relayout', { timeout: 60_000 }, () => {
   });
 
   it('updates the rules in AGENTS.md, and nothing else there', async () => {
-    const [rules, map] = AGENTS_SECTIONS;
-    write(
-      'megamono.json',
-      `${JSON.stringify({
-        ...(await config()),
-        adoption: {
-          ...DEFAULT_MEGAMONO_CONFIG.adoption,
-          modules: ['agents', 'docs'],
-        },
-      })}\n`,
-    );
-    write(
-      'AGENTS.md',
-      `# Ours\n\n${[rules, map].map(({ startDelimiter, endDelimiter }) => `${startDelimiter}\nold\n${endDelimiter}`).join('\n\n')}\n`,
-    );
-    mkdirSync(join(root, '.megamono'), { recursive: true });
-    writeArtifactRegistryToDisk(root, {
-      schemaVersion: 1,
-      artifacts: [rules, map].map(({ id, startDelimiter, endDelimiter }) => ({
-        id,
-        module: 'agents',
-        mode: 'managed-section' as const,
-        target: 'AGENTS.md',
-        sourceVersion: '0.1.0',
-        templateHash: hashArtifactBytes('\nold\n'),
-        installedHash: hashArtifactBytes('\nold\n'),
-        state: 'managed' as const,
-        ejectable: true,
-        startDelimiter,
-        endDelimiter,
-      })),
-    });
-    refreshAgentsRules(root);
-    await reindex();
-    commit();
+    const [, map] = AGENTS_SECTIONS;
+    await addAgents();
     const before = snapshot();
     expect(read('AGENTS.md')).toContain('`docs/specs/<project>/NN-<slug>.md`');
 
@@ -314,6 +340,7 @@ describe('docs relayout', { timeout: 60_000 }, () => {
 
   it('refuses a tree with changes, tracked or not', async () => {
     write('scratch.txt', 'x');
+    const source = read('src/a.ts');
     const before = snapshot();
     expect(await relayout('flat')).toEqual({ success: false });
     expect(await relayout('flat', false)).toEqual({ success: true });
@@ -321,7 +348,7 @@ describe('docs relayout', { timeout: 60_000 }, () => {
     write('src/a.ts', 'changed');
     expect(await relayout('flat')).toEqual({ success: false });
     write('scratch.txt', 'x');
-    write('src/a.ts', before['src/a.ts']);
+    write('src/a.ts', source);
     expect(snapshot()).toEqual(before);
   });
 
@@ -386,6 +413,251 @@ describe('docs relayout', { timeout: 60_000 }, () => {
     expect(git('status', '--porcelain')).toBe('');
   });
 
+  describe('when a step fails', { timeout: 180_000 }, () => {
+    /** The files, what Git has staged, its flags, and leftovers in .git. */
+    const everything = () => ({
+      files: snapshot(),
+      index: git('ls-files', '-s', '-v'),
+      status: git('status', '--porcelain', '--ignored'),
+      copies: readdirSync(join(root, '.git')).filter((name) =>
+        name.startsWith('megamono-relayout-'),
+      ),
+    });
+    const ignore = (...paths: string[]) => {
+      write('.gitignore', `${paths.join('\n')}\n`);
+      git('rm', '-q', '--cached', '--', ...paths);
+      commit();
+    };
+
+    it.each<[string, () => void, string]>([
+      ['tracked', () => undefined, 'AGENTS.md'],
+      [
+        'ignored',
+        () => {
+          ignore(
+            'AGENTS.md',
+            '.megamono/artifacts.json',
+            'docs/archives/INDEX.md',
+          );
+          chmodSync(join(root, 'AGENTS.md'), 0o600);
+        },
+        'AGENTS.md',
+      ],
+      [
+        'a symlink',
+        () => {
+          git('mv', 'AGENTS.md', 'CLAUDE.md');
+          symlinkSync('CLAUDE.md', join(root, 'AGENTS.md'));
+          commit();
+        },
+        'CLAUDE.md',
+      ],
+      [
+        'missing',
+        () => {
+          git('rm', '-q', 'AGENTS.md');
+          commit();
+        },
+        '',
+      ],
+      [
+        'tracked, next to hidden edits',
+        () => {
+          write('notes.txt', 'one\n');
+          commit();
+          git('update-index', '--assume-unchanged', 'src/a.ts');
+          git('update-index', '--skip-worktree', 'notes.txt');
+          appendFileSync(join(root, 'src/a.ts'), '// mine\n');
+          appendFileSync(join(root, 'notes.txt'), 'mine\n');
+        },
+        'AGENTS.md',
+      ],
+    ])(
+      'puts everything back after any step with AGENTS.md %s',
+      async (variant, arrange, rulesFile) => {
+        await addAgents();
+        arrange();
+        const before = everything();
+        const flat = await plan('flat');
+        expect(flat.problems).toEqual([]);
+
+        let last = 0;
+        const steps: string[] = [];
+        for (let failing = 0; failing <= last; failing += 1) {
+          let step = 0;
+          const run = applyDocsRelayout(root, await config(), flat, {
+            afterStep: (name) => {
+              if (failing === 0) steps[step] = name;
+              // The first run finds how many steps there are.
+              if (failing > 0 ? step === failing - 1 : name === 'count renames')
+                throw new Error(`stopped after ${name}`);
+              step += 1;
+            },
+          });
+          await expect(run).rejects.toThrow(
+            /^The move failed, so everything is back as it was: stopped after /,
+          );
+          expect(everything()).toEqual(before);
+          last = steps.length;
+        }
+        expect(steps.includes('write AGENTS.md')).toBe(rulesFile !== '');
+        expect(steps.filter((name) => name.startsWith('move '))).toHaveLength(
+          5,
+        );
+
+        // Then it works, and nothing it wrote is left out of the commit.
+        await applyDocsRelayout(root, await config(), flat);
+        expect(everything().copies).toEqual([]);
+        expect(git('diff', '--name-only')).toBe('');
+        if (rulesFile)
+          expect(read(rulesFile)).toContain(
+            '`docs/specs/<project>-NN-<slug>.md`',
+          );
+        if (variant === 'a symlink')
+          expect(git('diff', '--cached', '--name-only')).toContain('CLAUDE.md');
+      },
+    );
+
+    it('puts everything back when Git refuses to stage', async () => {
+      await addAgents();
+      write('.git/info/attributes', 'docs/INDEX.md filter=picky\n');
+      git(
+        'config',
+        'filter.picky.clean',
+        `f() { text=$(cat); case "$text" in *specs/web-00*) exit 1;; esac; printf '%s\\n' "$text"; }; f`,
+      );
+      git('config', 'filter.picky.required', 'true');
+      const before = everything();
+      await expect(
+        applyDocsRelayout(root, await config(), await plan('flat')),
+      ).rejects.toThrow(/everything is back as it was[^]*picky/);
+      expect(everything()).toEqual(before);
+    });
+
+    it('names what it could not put back, and keeps the copy', async () => {
+      const original = read('docs/specs/web/00-contract.md');
+      const failure = await applyDocsRelayout(
+        root,
+        await config(),
+        await plan('flat'),
+        {
+          afterStep: (name) => {
+            if (name !== 'stage') return;
+            // Another program puts a folder where the file was.
+            write('docs/specs/web/00-contract.md/theirs.txt', 'keep me');
+            throw new Error('stopped');
+          },
+        },
+      ).catch((error: Error) => error.message);
+      expect(failure).not.toContain('everything is back');
+      expect(failure).toContain('- docs/specs/web/00-contract.md: ');
+      expect(read('docs/specs/web/00-contract.md/theirs.txt')).toBe('keep me');
+      const [copy] = everything().copies;
+      expect(failure).toContain(copy);
+      expect(read(`.git/${copy}/files/docs/specs/web/00-contract.md`)).toBe(
+        original,
+      );
+      expect(read('docs/specs/api/00-contract.md')).toContain('spec-api-0000');
+    });
+  });
+
+  it.each(['assume-unchanged', 'skip-worktree'])(
+    'refuses files with %s set, before anything moves',
+    async (flag) => {
+      await addAgents();
+      for (const path of ['docs/specs/api/00-contract.md', 'AGENTS.md']) {
+        git('update-index', `--${flag}`, path);
+        appendFileSync(join(root, path), '\nMine\n');
+        const before = snapshot();
+        expect((await plan('flat')).problems.join()).toContain(
+          `overlook changes to ${path} (${flag})`,
+        );
+        expect(await relayout('flat')).toEqual({ success: false });
+        expect(snapshot()).toEqual(before);
+        git('update-index', `--no-${flag}`, path);
+        git('checkout', '--', path);
+      }
+    },
+  );
+
+  it('refuses when a file it writes is outside the repository, or Git is busy', async () => {
+    await addAgents();
+    const outside = mkdtempSync(join(tmpdir(), 'megamono-outside-'));
+    try {
+      const target = join(outside, 'AGENTS.md');
+      writeFileSync(target, read('AGENTS.md'));
+      rmSync(join(root, 'AGENTS.md'));
+      symlinkSync(target, join(root, 'AGENTS.md'));
+      commit();
+      expect((await plan('flat')).problems.join()).toContain(
+        'AGENTS.md is a symlink to a file outside this Git repository',
+      );
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+    const flat = { ...(await plan('flat')), problems: [] };
+    write('.git/index.lock', '');
+    const before = snapshot();
+    await expect(applyDocsRelayout(root, await config(), flat)).rejects.toThrow(
+      /^Nothing has moved[^]*Another Git command/,
+    );
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('lists the symlinks a move breaks', async () => {
+    symlinkSync('docs/specs/web/00-contract.md', join(root, 'contract.md'));
+    symlinkSync('specs/api', join(root, 'docs/api'));
+    symlinkSync('src/a.ts', join(root, 'code.ts'));
+    commit();
+    const notes = (await plan('flat')).notes.join('\n');
+    expect(notes).toContain(
+      'contract.md (docs/specs/web/00-contract.md becomes docs/specs/web-00-contract.md)',
+    );
+    expect(notes).toContain('docs/api (docs/specs/api/ goes away)');
+    expect(notes).not.toContain('code.ts');
+  });
+
+  it('only promises the AGENTS.md update when it will happen', async () => {
+    const promise = 'the Megamono rules in AGENTS.md are updated';
+    const outlook = async () => {
+      const flat = await plan('flat');
+      return [flat.agentsRules, renderRelayoutPlan(flat)] as const;
+    };
+    expect((await outlook())[0]).toBe('absent');
+    expect((await outlook())[1]).not.toContain('AGENTS.md');
+
+    await addAgents();
+    const source = read('AGENTS.md');
+    expect((await outlook())[0]).toBe('updated');
+    expect((await outlook())[1]).toContain(promise);
+
+    write('.gitignore', 'AGENTS.md\n');
+    git('rm', '-q', '--cached', 'AGENTS.md');
+    expect((await outlook())[1]).toContain(
+      "Git ignores AGENTS.md, so it's updated but not staged.",
+    );
+
+    write('AGENTS.md', source.replace('### Documents', '### Our documents'));
+    expect((await outlook())[0]).toBe('edited');
+    expect((await outlook())[1]).not.toContain(promise);
+    expect((await outlook())[1]).toContain('were edited by hand');
+
+    write('AGENTS.md', source);
+    const registry = readArtifactRegistryFromDisk(root);
+    writeArtifactRegistryToDisk(root, {
+      ...registry,
+      artifacts: registry.artifacts.map((artifact) => ({
+        ...artifact,
+        state: 'ejected' as const,
+      })),
+    });
+    expect((await outlook())[0]).toBe('ejected');
+    expect((await outlook())[1]).not.toContain(promise);
+
+    rmSync(join(root, 'AGENTS.md'));
+    expect((await outlook())[0]).toBe('absent');
+  });
+
   it('moves specs that were adopted in place or filed under the wrong project', async () => {
     write('docs/specs/0012-routing.md', record('spec-web-0012', 'a'));
     write('docs/specs/api/07-web.md', record('spec-web-0007', 'b'));
@@ -403,14 +675,23 @@ describe('docs relayout', { timeout: 60_000 }, () => {
   it('works from a workspace inside a larger repository', async () => {
     const outer = root;
     const nestedRoot = join(outer, 'sub');
-    const content = snapshot();
+    mkdirSync(nestedRoot);
     for (const name of readdirSync(outer))
-      if (name !== '.git') rmSync(join(outer, name), { recursive: true });
-    for (const [path, text] of Object.entries(content))
-      if (!path.endsWith('/')) write(`sub/${path}`, text);
+      if (name !== '.git' && name !== 'sub')
+        renameSync(join(outer, name), join(nestedRoot, name));
     write('README.md', '[Web](sub/docs/specs/web/00-contract.md)\n');
     commit();
     const before = snapshot();
+    root = nestedRoot;
+    await expect(
+      applyDocsRelayout(root, await config(), await plan('flat'), {
+        afterStep: (name) => {
+          if (name === 'stage') throw new Error('stopped');
+        },
+      }),
+    ).rejects.toThrow('everything is back as it was');
+    root = outer;
+    expect(snapshot()).toEqual(before);
     root = nestedRoot;
     expect(await relayout('flat')).toEqual({ success: true });
     root = outer;

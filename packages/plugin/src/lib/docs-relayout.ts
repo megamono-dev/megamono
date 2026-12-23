@@ -1,7 +1,10 @@
 import { execFile } from 'node:child_process';
 import {
+  access,
+  constants,
   lstat,
   mkdir,
+  mkdtemp,
   readdir,
   readFile,
   realpath,
@@ -9,10 +12,14 @@ import {
   rmdir,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join, posix } from 'node:path';
+import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { isMap, parseDocument } from 'yaml';
-import { refreshAgentsRules } from './agents/refresh';
+import {
+  agentsRulesOutlook,
+  refreshAgentsRules,
+  type AgentsRulesOutlook,
+} from './agents/refresh';
 import { AGENTS_PATH } from './agents/types';
 import type { MegamonoConfig } from './config';
 import { hasErrors } from './diagnostics';
@@ -35,6 +42,15 @@ import {
   type DocsLayout,
 } from './docs-layout';
 import { rewriteDocumentLinks, type LinkChange } from './docs-links';
+import {
+  isInside,
+  readPathState,
+  recordFiles,
+  restoreFiles,
+  restoreGitIndex,
+  type FileRecord,
+  type PathState,
+} from './file-record';
 
 const execFileAsync = promisify(execFile);
 
@@ -59,6 +75,8 @@ export interface RelayoutPlan {
   readonly edits: readonly RelayoutEdit[];
   /** The new text of the Megamono configuration, when `docs.layout` changes. */
   readonly config?: { readonly path: string; readonly content: string };
+  /** What happens to the Megamono rules in AGENTS.md, which name the paths. */
+  readonly agentsRules: AgentsRulesOutlook;
   /** Old paths written outside links. They're listed for you, not changed. */
   readonly mentions: readonly string[];
   readonly notes: readonly string[];
@@ -199,9 +217,38 @@ function destinationProblems(moves: readonly RelayoutMove[]): string[] {
 export async function planDocsRelayout(
   workspaceRoot: string,
   config: MegamonoConfig,
+  options: RelayoutOptions,
+): Promise<RelayoutPlan> {
+  const plan = await planMovesAndLinks(workspaceRoot, config, options);
+  const repository = await findRepository(workspaceRoot);
+  if (!repository || relayoutIsEmpty(plan)) return plan;
+  const { ignored, problems } = await inspectTargets(
+    repository,
+    plan,
+    config.docs.root,
+  );
+  const notes = [...plan.notes];
+  if (plan.agentsRules === 'edited' || plan.agentsRules === 'ejected')
+    notes.push(
+      `The Megamono rules in ${AGENTS_PATH} ${plan.agentsRules === 'edited' ? 'were edited by hand' : 'are ejected'}, so they stay as they are. Update the paths they name yourself.`,
+    );
+  if (ignored.length > 0)
+    notes.push(
+      `Git ignores ${ignored.join(', ')}, so ${ignored.length === 1 ? "it's" : "they're"} updated but not staged.`,
+    );
+  return {
+    ...plan,
+    notes,
+    problems: [...new Set([...plan.problems, ...problems])],
+  };
+}
+
+async function planMovesAndLinks(
+  workspaceRoot: string,
+  config: MegamonoConfig,
   { to, configPath = 'megamono.json' }: RelayoutOptions,
 ): Promise<RelayoutPlan> {
-  const docsRoot = posix.normalize(config.docs.root).replace(/\/$/, '');
+  const docsRoot = normalDocsRoot(config.docs.root);
   const from = resolveDocsLayout(config);
   const { documents, diagnostics } = await validateRepositoryDocs(
     workspaceRoot,
@@ -233,7 +280,7 @@ export async function planDocsRelayout(
   }
 
   const source = await readFile(join(workspaceRoot, configPath), 'utf8');
-  const configEdit =
+  const configEdit: Pick<RelayoutPlan, 'config'> =
     from === to
       ? {}
       : {
@@ -243,7 +290,13 @@ export async function planDocsRelayout(
           },
         };
   const notes: string[] = [];
-  const base = { from, to, moves, ...configEdit };
+  const agentsRules = agentsRulesOutlook(
+    workspaceRoot,
+    posix.normalize(configPath) === 'megamono.json'
+      ? configEdit.config?.content
+      : undefined,
+  );
+  const base = { from, to, moves, ...configEdit, agentsRules };
   if (moves.length === 0)
     return { ...base, edits: [], mentions: [], notes, problems };
 
@@ -277,6 +330,7 @@ export async function planDocsRelayout(
         `${move.from} isn't tracked by Git. Add and commit it first, or move it by hand.`,
       );
   notes.push(...relayoutNotes(prefix, files, moves, to, docsRoot));
+  notes.push(...(await symlinkNotes(workspaceRoot, prefix, files, moves)));
   notes.push(...publicReviewNotes(documents, links.edits, moves, docsRoot));
   return { ...base, ...links, notes, problems: [...new Set(problems)] };
 }
@@ -311,6 +365,42 @@ function relayoutNotes(
       );
   }
   return notes;
+}
+
+/** Tracked symlinks that stop working. The move only updates Markdown links. */
+async function symlinkNotes(
+  workspaceRoot: string,
+  prefix: string,
+  files: readonly string[],
+  moves: readonly RelayoutMove[],
+): Promise<string[]> {
+  const destinations = new Map(
+    moves.map(({ from, to }) => [`${prefix}${from}`, `${prefix}${to}`]),
+  );
+  const emptied = emptiedFolders(files, destinations);
+  const top = await realpath(
+    (await git(workspaceRoot, ['rev-parse', '--show-toplevel'])).trimEnd(),
+  );
+  const broken: string[] = [];
+  for (const file of files) {
+    const path = join(top, file);
+    const entry = await lstat(path).catch(() => undefined);
+    if (!entry?.isSymbolicLink()) continue;
+    // One that's already broken isn't this move's doing.
+    const target = await realpath(path).catch(() => undefined);
+    if (target === undefined) continue;
+    const pointsTo = relative(top, target).replaceAll('\\', '/');
+    const destination = destinations.get(pointsTo);
+    if (destination)
+      broken.push(`${file} (${pointsTo} becomes ${destination})`);
+    else if (emptied.has(pointsTo))
+      broken.push(`${file} (${pointsTo}/ goes away)`);
+  }
+  return broken.length > 0
+    ? [
+        `These symlinks will stop working, because what they point to moves: ${broken.join(', ')}. Point them at the new place after the move.`,
+      ]
+    : [];
 }
 
 function publicReviewNotes(
@@ -477,6 +567,222 @@ async function planLinkEdits({
   };
 }
 
+function normalDocsRoot(docsRoot: string): string {
+  return posix.normalize(docsRoot).replace(/\/$/, '');
+}
+
+interface Repository {
+  /** The workspace, with symlinks resolved like the paths below. */
+  readonly root: string;
+  readonly top: string;
+  readonly gitDirectory: string;
+  readonly index: string;
+}
+
+/** Finds the Git repository around the workspace, or undefined without one. */
+async function findRepository(
+  workspaceRoot: string,
+): Promise<Repository | undefined> {
+  const root = await realpath(workspaceRoot);
+  try {
+    const ask = async (...args: string[]) =>
+      resolve(root, (await git(root, ['rev-parse', ...args])).trimEnd());
+    return {
+      root,
+      top: await realpath(await ask('--show-toplevel')),
+      gitDirectory: await ask('--absolute-git-dir'),
+      index: await ask('--git-path', 'index'),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Follows symlinks to the file a write would change, which may not exist yet. */
+async function resolveTarget(path: string): Promise<string | undefined> {
+  const state = await readPathState(path);
+  if (state.kind !== 'missing')
+    return realpath(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ELOOP') return undefined;
+      throw error;
+    });
+  const parent = await resolveTarget(dirname(path));
+  return parent && join(parent, basename(path));
+}
+
+async function nearestFolder(path: string): Promise<string> {
+  let folder = dirname(path);
+  while (!(await pathExists(folder))) folder = dirname(folder);
+  return folder;
+}
+
+function gitMessage(error: unknown): string {
+  const { stderr, message } = error as Error & { readonly stderr?: string };
+  return (stderr?.trim() || message).replace(/^(?:fatal|error): /, '');
+}
+
+interface RelayoutTargets {
+  /** Every absolute path the move can change, create or remove. */
+  readonly touched: readonly string[];
+  /** Absolute paths to stage, if they exist after the move. */
+  readonly staged: readonly string[];
+  /** Files that are written, and that Git ignores. Shown to people. */
+  readonly ignored: readonly string[];
+  /** What would make writing or staging fail. */
+  readonly problems: readonly string[];
+}
+
+/** Works out every path a plan writes, and whether each can be staged. */
+async function inspectTargets(
+  { root, top, index }: Repository,
+  plan: RelayoutPlan,
+  configuredDocsRoot: string,
+): Promise<RelayoutTargets> {
+  const docsRoot = normalDocsRoot(configuredDocsRoot);
+  const problems: string[] = [];
+  const inRepository = (path: string) =>
+    relative(top, path).replaceAll('\\', '/');
+  const created = new Set(plan.moves.map(({ to }) => to));
+  const moved = plan.moves.flatMap(({ from, to }) => [
+    join(root, from),
+    join(root, to),
+  ]);
+  // These exist and Git tracks them, so none is a symlink or behind one.
+  const edited = plan.edits.map(({ path }) => join(root, path));
+  const sources = [
+    ...plan.moves.map(({ from }) => from),
+    ...plan.edits.map(({ path }) => path).filter((path) => !created.has(path)),
+  ].map((path) => ({ name: path, path: join(root, path) }));
+
+  // Any of these can be a symlink, or be behind one.
+  const generated: { readonly name: string; readonly path: string }[] = [];
+  const links: string[] = [];
+  for (const name of [
+    ...(plan.config ? [plan.config.path] : []),
+    `${docsRoot}/INDEX.md`,
+    `${docsRoot}/archives/INDEX.md`,
+    '.megamono/artifacts.json',
+    ...(plan.agentsRules === 'updated' ? [AGENTS_PATH] : []),
+  ]) {
+    const path = await resolveTarget(join(root, name));
+    if (path === undefined)
+      problems.push(
+        `${name} is a symlink to something that doesn't exist. Fix or remove it first.`,
+      );
+    else if (!isInside(top, path))
+      problems.push(
+        `${name} is a symlink to a file outside this Git repository, so one commit can't hold the change. Replace it with a file first.`,
+      );
+    else {
+      generated.push({ name, path });
+      if (path !== join(root, name) && isInside(top, join(root, name)))
+        links.push(join(root, name));
+    }
+  }
+
+  const flags = new Map(
+    (await git(root, ['ls-files', '-v', '-z', '--full-name', ':/']))
+      .split('\0')
+      .filter(Boolean)
+      .map((line) => [line.slice(2), line[0]]),
+  );
+  for (const { name, path } of [...sources, ...generated]) {
+    const flag = flags.get(inRepository(path));
+    if (!flag) continue;
+    const hidden = [
+      ...(flag === flag.toLowerCase() ? ['assume-unchanged'] : []),
+      ...(flag.toUpperCase() === 'S' ? ['skip-worktree'] : []),
+    ];
+    if (hidden.length > 0)
+      problems.push(
+        `Git is set to overlook changes to ${name} (${hidden.join(' and ')}), so the move can't be staged. Run ${hidden.map((option) => `git update-index --no-${option} "${name}"`).join(' and ')}, then commit or undo any changes in it.`,
+      );
+  }
+
+  const ignored = new Set<string>();
+  for (const { path } of generated) {
+    const name = inRepository(path);
+    if (flags.has(name)) continue;
+    try {
+      // It takes names, not patterns, except that a colon first is special.
+      await git(top, ['check-ignore', '-q', '--', `./${name}`]);
+      ignored.add(name);
+    } catch (error) {
+      // Exit code 1 means that it isn't ignored.
+      if ((error as { code?: unknown }).code !== 1)
+        problems.push(gitMessage(error));
+    }
+  }
+  const isIgnored = ({ path }: { readonly path: string }) =>
+    ignored.has(inRepository(path));
+
+  const stageable = generated.filter((target) => !isIgnored(target));
+  const existing: string[] = [];
+  for (const { name, path } of [...sources, ...generated]) {
+    const { kind } = await readPathState(path);
+    if (kind !== 'file' && kind !== 'missing')
+      problems.push(`${name} isn't a file.`);
+    else if (kind === 'file' && !ignored.has(inRepository(path)))
+      existing.push(inRepository(path));
+  }
+  if (problems.length === 0 && existing.length > 0)
+    try {
+      await gitOnFiles(top, ['add', '--dry-run'], existing);
+    } catch (error) {
+      problems.push(`Git can't stage these files: ${gitMessage(error)}`);
+    }
+
+  if (await pathExists(`${index}.lock`))
+    problems.push(
+      `Another Git command is using this repository. Let it finish, or remove ${index}.lock if nothing is running.`,
+    );
+  const writable = new Set([dirname(index)]);
+  for (const path of moved) writable.add(await nearestFolder(path));
+  for (const { path } of [
+    ...plan.edits.map((edit) => ({
+      path: join(
+        root,
+        plan.moves.find(({ to }) => to === edit.path)?.from ?? edit.path,
+      ),
+    })),
+    ...generated,
+  ])
+    writable.add((await pathExists(path)) ? path : await nearestFolder(path));
+  for (const path of writable)
+    if (
+      !(await access(path, constants.W_OK).then(
+        () => true,
+        () => false,
+      ))
+    )
+      problems.push(
+        `${inRepository(path) || '.'} is read-only. Make it writable first.`,
+      );
+
+  const present: string[] = [];
+  for (const target of generated)
+    if (
+      isIgnored(target) &&
+      // The registry is only updated, never created.
+      (target.name !== '.megamono/artifacts.json' ||
+        (await pathExists(target.path)))
+    )
+      present.push(target.name);
+  return {
+    touched: [
+      ...new Set([
+        ...moved,
+        ...edited,
+        ...links,
+        ...generated.map(({ path }) => path),
+      ]),
+    ],
+    staged: [...new Set([...edited, ...stageable.map(({ path }) => path)])],
+    ignored: present,
+    problems,
+  };
+}
+
 export function relayoutIsEmpty(plan: RelayoutPlan): boolean {
   return plan.moves.length === 0 && !plan.config;
 }
@@ -516,60 +822,88 @@ async function removeEmptyFolders(
   }
 }
 
+export interface ApplyRelayoutOptions {
+  /** Called after each step. If it throws, everything goes back. */
+  readonly afterStep?: (step: string) => void | Promise<void>;
+}
+
 /**
- * Applies a plan and stages the result, so one commit holds the whole move. If
- * a step fails, every file goes back to how it was committed.
+ * Applies a plan and stages the result, so one commit holds the whole move.
+ * Everything it can change is recorded first. If a step fails, it all goes back
+ * from that record, whether or not Git knows the file.
  */
 export async function applyDocsRelayout(
   workspaceRoot: string,
   config: MegamonoConfig,
   plan: RelayoutPlan,
+  { afterStep }: ApplyRelayoutOptions = {},
 ): Promise<{ readonly renames: number }> {
-  if (plan.problems.length > 0)
-    throw new Error(
-      `Nothing has moved. Fix these first:\n${plan.problems.map((problem) => `- ${problem}`).join('\n')}`,
-    );
-  let dirty: readonly string[];
-  try {
-    dirty = await uncommittedChanges(workspaceRoot);
-  } catch {
+  const refuseProblems = (problems: readonly string[]) => {
+    if (problems.length > 0)
+      throw new Error(
+        `Nothing has moved. Fix these first:\n${problems.map((problem) => `- ${problem}`).join('\n')}`,
+      );
+  };
+  refuseProblems(plan.problems);
+  const repository = await findRepository(workspaceRoot);
+  if (!repository)
     throw new Error(
       'Nothing has moved. The files move with git mv, so this needs a Git repository.',
     );
-  }
+  const { root, top, gitDirectory, index } = repository;
+  const dirty = await uncommittedChanges(root);
   if (dirty.length > 0)
     throw new Error(
       `Nothing has moved, because these files have uncommitted changes:\n${dirty.slice(0, 20).join('\n')}${dirty.length > 20 ? `\nand ${dirty.length - 20} more` : ''}\nCommit them first, so the move is one change you can review or undo.`,
     );
+  // The plan may be older than the files.
+  const targets = await inspectTargets(repository, plan, config.docs.root);
+  refuseProblems(targets.problems);
 
-  const root = await realpath(workspaceRoot);
-  const docsRoot = posix.normalize(config.docs.root).replace(/\/$/, '');
-  const generated = [
-    `${docsRoot}/INDEX.md`,
-    `${docsRoot}/archives/INDEX.md`,
-    '.megamono/artifacts.json',
-    AGENTS_PATH,
-  ];
-  const created = new Set(plan.moves.map(({ to }) => to));
-  const edited = [
-    ...plan.edits.map(({ path }) => path),
-    ...(plan.config ? [plan.config.path] : []),
-  ];
+  const moves = plan.moves.map(({ from, to }) => ({
+    from: join(root, from),
+    to: join(root, to),
+  }));
+  let copy: string | undefined;
+  let record: FileRecord;
+  let indexBefore: PathState;
   try {
-    for (const { from, to } of plan.moves) {
-      await mkdir(dirname(join(root, to)), { recursive: true });
-      // Without --force, git mv refuses to replace a file.
-      await gitOnFiles(root, ['mv'], [from, to]);
-    }
-    for (const { path, content } of plan.edits)
-      await writeFile(join(root, path), content, 'utf8');
-    if (plan.config)
-      await writeFile(
-        join(root, plan.config.path),
-        plan.config.content,
-        'utf8',
+    // Inside .git, so it can't be committed or show up as a change.
+    copy = await mkdtemp(join(gitDirectory, 'megamono-relayout-'));
+    record = await recordFiles(top, targets.touched, join(copy, 'files'));
+    indexBefore = await readPathState(index);
+    if (indexBefore.kind === 'file')
+      await writeFile(join(copy, 'git-index'), indexBefore.bytes);
+  } catch (error) {
+    if (copy) await rm(copy, { recursive: true, force: true });
+    throw new Error(
+      `Nothing has moved, because the files couldn't be copied first: ${(error as Error).message}`,
+      { cause: error },
+    );
+  }
+
+  let renames = 0;
+  const step = async (name: string, action: () => unknown) => {
+    await action();
+    await afterStep?.(name);
+  };
+  try {
+    for (const { from, to } of plan.moves)
+      await step(`move ${from}`, async () => {
+        await mkdir(dirname(join(root, to)), { recursive: true });
+        // Without --force, git mv refuses to replace a file.
+        await gitOnFiles(root, ['mv'], [from, to]);
+      });
+    for (const { path, content } of [
+      ...plan.edits,
+      ...(plan.config ? [plan.config] : []),
+    ])
+      await step(`write ${path}`, () =>
+        writeFile(join(root, path), content, 'utf8'),
       );
-    await removeEmptyFolders(root, plan.moves);
+    await step('remove empty folders', () =>
+      removeEmptyFolders(root, plan.moves),
+    );
     const next: MegamonoConfig = {
       ...config,
       docs: { ...config.docs, layout: plan.to },
@@ -582,77 +916,76 @@ export async function applyDocsRelayout(
           .map(({ path, message }) => `${path ?? ''}: ${message}`)
           .join('\n'),
       );
-    await generateDocsIndexes(root, next, validation.documents);
-    // The rules name the layout's paths.
-    refreshAgentsRules(root);
-    const changed = [];
-    for (const path of [...edited, ...generated])
-      if (await pathExists(join(root, path))) changed.push(path);
-    await gitOnFiles(root, ['add'], changed);
+    await step('write the indexes', () =>
+      generateDocsIndexes(root, next, validation.documents),
+    );
+    if (plan.agentsRules === 'updated')
+      await step(`write ${AGENTS_PATH}`, () => refreshAgentsRules(root));
+    await step('stage', async () => {
+      const changed = [];
+      for (const path of targets.staged)
+        if (await pathExists(path)) changed.push(relative(top, path));
+      await gitOnFiles(top, ['add'], changed);
+    });
+    await step('count renames', async () => {
+      const status = await git(root, [
+        'diff',
+        '--cached',
+        '--find-renames',
+        '-l0',
+        '--diff-filter=R',
+        '--name-only',
+        '-z',
+      ]);
+      renames = status.split('\0').filter(Boolean).length;
+    });
   } catch (error) {
-    await restoreCommitted(root, plan.moves, created, [
-      ...edited,
-      ...generated,
-    ]);
     throw new Error(
-      `The move failed, so everything is back as it was: ${(error as Error).message}`,
+      await rollBack({
+        reason: (error as Error).message,
+        record,
+        moves,
+        index,
+        indexBefore,
+        copy,
+      }),
       { cause: error },
     );
   }
-  const status = await git(root, [
-    'diff',
-    '--cached',
-    '--find-renames',
-    '-l0',
-    '--diff-filter=R',
-    '--name-only',
-    '-z',
-  ]);
-  return { renames: status.split('\0').filter(Boolean).length };
+  await rm(copy, { recursive: true, force: true }).catch(() => undefined);
+  return { renames };
 }
 
-/** Puts back only the files this run touched. The tree was clean before it. */
-async function restoreCommitted(
-  root: string,
-  moves: readonly RelayoutMove[],
-  created: ReadonlySet<string>,
-  touched: readonly string[],
-): Promise<void> {
-  const committed = new Set(
-    (await git(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']))
-      .split('\0')
-      .filter(Boolean),
+/** Puts everything back, checks it against the record, and says how it went. */
+async function rollBack({
+  reason,
+  record,
+  moves,
+  index,
+  indexBefore,
+  copy,
+}: {
+  readonly reason: string;
+  readonly record: FileRecord;
+  readonly moves: readonly { readonly from: string; readonly to: string }[];
+  readonly index: string;
+  readonly indexBefore: PathState;
+  readonly copy: string;
+}): Promise<string> {
+  const left = (await restoreFiles(record, moves)).map(
+    ({ path, reason: why }) => {
+      const before = record.states.get(path)?.kind;
+      return `- ${relative(record.root, path)}${before === 'missing' ? " (it wasn't there before)" : ''}: ${why}`;
+    },
   );
-  for (const { from, to } of moves) {
-    // A move that never happened leaves its file where it was.
-    if (await pathExists(join(root, from))) continue;
-    await mkdir(dirname(join(root, from)), { recursive: true });
-    await gitOnFiles(root, ['mv'], [to, from]);
+  const indexProblem = await restoreGitIndex(index, indexBefore);
+  if (indexProblem)
+    left.push(`- Git's index, saved as git-index: ${indexProblem}`);
+  if (left.length === 0) {
+    await rm(copy, { recursive: true, force: true }).catch(() => undefined);
+    return `The move failed, so everything is back as it was: ${reason}`;
   }
-  const paths = [
-    ...moves.map(({ from }) => from),
-    ...touched.filter((path) => !created.has(path)),
-  ];
-  const restore = paths.filter((path) => committed.has(path));
-  if (restore.length > 0)
-    await gitOnFiles(
-      root,
-      ['restore', '--source=HEAD', '--staged', '--worktree'],
-      restore,
-    );
-  for (const path of paths)
-    if (!committed.has(path) && !created.has(path)) {
-      await rm(join(root, path), { force: true });
-      await gitOnFiles(
-        root,
-        ['rm', '--cached', '--ignore-unmatch', '-q'],
-        [path],
-      );
-    }
-  await removeEmptyFolders(
-    root,
-    moves.map(({ id, from, to }) => ({ id, from: to, to: from })),
-  );
+  return `The move failed: ${reason}\n\nThese aren't back as they were:\n${left.join('\n')}\n\nA copy from before the move is in ${copy}. Everything else is back.`;
 }
 
 export interface DocsLayoutDecision {
