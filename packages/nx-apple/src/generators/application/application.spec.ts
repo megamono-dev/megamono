@@ -1,4 +1,4 @@
-import { readJson, type Tree } from '@nx/devkit';
+import { readJson, writeJson, type Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { appleApplicationGenerator } from './application';
 
@@ -152,6 +152,7 @@ describe('appleApplicationGenerator', () => {
       projectType: 'application',
       sourceRoot: 'apps/apple/App',
       tags: [
+        'app:apple',
         'platform:apple',
         'scope:acme-tools',
         'type:app',
@@ -185,6 +186,21 @@ describe('appleApplicationGenerator', () => {
       'directory is not empty',
     );
     expect(tree.read('apps/apple/owned.txt', 'utf8')).toBe('keep');
+  });
+
+  it('keeps an app made before app tags existed', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    await appleApplicationGenerator(tree, options);
+    const path = 'apps/apple/project.json';
+    const project = readJson(tree, path);
+    expect(project.tags).toContain('app:apple');
+    writeJson(tree, path, {
+      ...project,
+      tags: project.tags.filter((tag: string) => tag !== 'app:apple'),
+    });
+    const before = generatedFiles(tree);
+    await appleApplicationGenerator(tree, options);
+    expect(generatedFiles(tree)).toEqual(before);
   });
 
   it('normalizes a numeric deployment target produced by the Nx CLI', async () => {

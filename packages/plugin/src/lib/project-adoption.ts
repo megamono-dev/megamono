@@ -2,6 +2,7 @@ import type { ProjectConfiguration, Tree } from '@nx/devkit';
 import { isSafeWorkspaceRelativePath } from './config';
 import { extensionEvidence } from './extension-evidence';
 import { isTauriProject } from './tauri-platform';
+import type { AppFiles } from './app-type';
 
 export const PROJECT_ADOPTION_TYPES = [
   'app',
@@ -54,6 +55,19 @@ function readJsonObject(tree: Tree, path: string): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/** The `app:<type>` rule reads a pending tree the way it reads the disk. */
+export function treeFiles(tree: Tree): AppFiles {
+  return {
+    read: (path) => {
+      const content = tree.read(path, 'utf8');
+      if (content === null && tree.isFile(path))
+        throw new Error(`${path} can't be read.`);
+      return content ?? undefined;
+    },
+    list: (directory) => tree.children(directory),
+  };
 }
 
 function projectTag(

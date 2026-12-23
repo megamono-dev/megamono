@@ -6,6 +6,7 @@ import {
   updateJson,
   type Tree,
 } from '@nx/devkit';
+import { appTypeTag } from '../lib/app-type';
 import { commandTarget, ownedComposer } from '../lib/laravel';
 
 export interface ApplicationOptions {
@@ -83,6 +84,7 @@ export function registerLaravelProject(
     sourceRoot: `${plan.root}/app`,
     projectType: 'application',
     tags: [
+      appTypeTag(plan.native?.platform ?? 'web'),
       'platform:php',
       `scope:${options.scope ?? 'shared'}`,
       'type:app',

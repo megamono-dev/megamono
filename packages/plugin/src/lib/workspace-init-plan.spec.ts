@@ -12,6 +12,67 @@ import {
 import { RUNTIME_POLICY } from './workspace-runtime';
 
 describe('workspace init survey and plan', () => {
+  it('says which apps get no app tag, why and how to set one', () => {
+    const tree = createTreeWithEmptyWorkspace();
+    for (const [name, root] of [
+      ['store', 'apps/store'],
+      ['web', 'apps/web'],
+    ]) {
+      addProjectConfiguration(tree, name, {
+        root,
+        projectType: 'application',
+        targets: {},
+      });
+      tree.write(`${root}/next.config.js`, 'module.exports = {};');
+    }
+    const lines = renderWorkspaceInitSurvey(surveyWorkspaceInit(tree))
+      .split('\n')
+      .filter((line) => line.includes('no `app:` tag'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(
+      /^- store .*isn't named `site` or `web`\. To set one, .*project\.json/,
+    );
+  });
+
+  it("leaves Megamono's own projects out of the app tag advice", () => {
+    const tree = createTreeWithEmptyWorkspace();
+    for (const name of ['megamono', 'megamono-docs', 'tool'])
+      addProjectConfiguration(tree, name, {
+        root: `tools/${name}`,
+        projectType: 'application',
+        targets: {},
+      });
+    expect(
+      surveyWorkspaceInit(tree)
+        .projects.filter((project) => project.appTypeMissing)
+        .map(({ name }) => name),
+    ).toEqual(['tool']);
+  });
+
+  it('says when the default platform rules out the type an app shows', () => {
+    const tree = createTreeWithEmptyWorkspace();
+    // Without a package.json, only the default can set this app's platform.
+    addProjectConfiguration(tree, 'api', {
+      root: 'apps/api',
+      projectType: 'application',
+      targets: {},
+    });
+    tree.write(
+      'apps/api/src/main.ts',
+      "import { NestFactory } from '@nestjs/core';\nNestFactory.create(AppModule);",
+    );
+    const lines = (defaultPlatform: string) =>
+      renderWorkspaceInitSurvey(surveyWorkspaceInit(tree, { defaultPlatform }))
+        .split('\n')
+        .filter((line) => line.includes('no `app:` tag'));
+    expect(lines('node')).toEqual([]);
+    expect(lines('web')).toEqual([
+      expect.stringMatching(
+        /^- api .*`app:api`, which doesn't fit `platform:web`/,
+      ),
+    ]);
+  });
+
   it.each(['docs', 'handbook'])(
     'recognizes %s design assets without proposing lifecycle migration',
     (docsRoot) => {

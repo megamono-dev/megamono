@@ -78,6 +78,18 @@ describe('Render Blueprint inference', () => {
     const parsed = parseRenderBlueprint(blueprint);
     const projects = projectsFromRenderBlueprint(parsed, 'render.yaml', root);
 
+    // Neither a Next app called "api" nor a Render worker has a clear type.
+    expect(projects['apps/api']?.tags).toBeUndefined();
+    expect(projects['apps/firehose']?.tags).toBeUndefined();
+    await mkdir(resolve(root, 'apps/firehose/src'));
+    await writeFile(
+      resolve(root, 'apps/firehose/src/main.ts'),
+      "import { NestFactory } from '@nestjs/core';\nNestFactory.create(App);",
+    );
+    expect(
+      projectsFromRenderBlueprint(parsed, 'render.yaml', root)['apps/firehose']
+        ?.tags,
+    ).toEqual(['app:api']);
     expect(projects['apps/api']).toMatchObject({
       name: 'api',
       root: 'apps/api',

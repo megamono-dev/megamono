@@ -21,6 +21,7 @@ import {
   resolve,
 } from 'node:path';
 import { promisify } from 'node:util';
+import { inferAppTypeTags, workspaceFiles } from './app-type';
 
 import {
   APPLE_PLATFORM_PROFILES,
@@ -969,6 +970,11 @@ export function projectsFromAppleManifests(
             projectType: record.application ? 'application' : 'library',
             tags: record.application
               ? [
+                  ...inferAppTypeTags(
+                    workspaceFiles(workspaceRoot),
+                    record.root,
+                    { name },
+                  ),
                   'platform:apple',
                   `scope:${options.scope ?? 'shared'}`,
                   'type:app',

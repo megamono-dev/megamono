@@ -38,6 +38,30 @@ function projectFrom(
 }
 
 describe('projectsFromWranglerConfigs', () => {
+  it('tags a Worker as one unless its files or a tag say otherwise', async () => {
+    const workspaceRoot = await mkdtemp(resolve(tmpdir(), 'nx-app-type-'));
+    const appTags = async (name: string, files: Record<string, string>) => {
+      const root = `apps/${name}`;
+      const config = { name, main: 'src/index.ts' };
+      await mkdir(resolve(workspaceRoot, root), { recursive: true });
+      for (const [path, content] of Object.entries({
+        'wrangler.jsonc': JSON.stringify(config),
+        ...files,
+      }))
+        await writeFile(resolve(workspaceRoot, root, path), content);
+      return projectFrom(
+        [record(root, config)],
+        workspaceRoot,
+        root,
+      ).tags?.filter((tag) => tag.startsWith('app:'));
+    };
+    expect(await appTags('edge', {})).toEqual(['app:worker']);
+    expect(await appTags('web', { 'next.config.ts': '' })).toEqual([]);
+    expect(
+      await appTags('tagged', { 'project.json': '{"tags":["app:api"]}' }),
+    ).toEqual([]);
+  });
+
   it('recognizes version metadata at the top level and in environments', async () => {
     const workspaceRoot = await mkdtemp(
       resolve(tmpdir(), 'nx-version-metadata-'),

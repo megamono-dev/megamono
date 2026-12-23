@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { promisify } from 'node:util';
 import matter = require('gray-matter');
+import { inferAppTypeTags, workspaceFiles } from './app-type';
 import { readMegamonoConfig } from './config';
 import { repositoryDocumentSchema } from './docs';
 import {
@@ -355,7 +356,10 @@ export async function assertNoPartialRepositoryImport(
   }
 }
 
-function projectConfiguration(analysis: RepositoryImportAnalysis) {
+function projectConfiguration(
+  analysis: RepositoryImportAnalysis,
+  workspaceRoot: string,
+) {
   if (analysis.monorepo)
     return {
       name: analysis.name,
@@ -379,6 +383,12 @@ function projectConfiguration(analysis: RepositoryImportAnalysis) {
       },
     ]),
   );
+  const tags = [
+    'platform:node',
+    'scope:shared',
+    'type:app',
+    'visibility:internal',
+  ];
   return {
     name: analysis.name,
     $schema: posix.relative(
@@ -389,7 +399,13 @@ function projectConfiguration(analysis: RepositoryImportAnalysis) {
     sourceRoot: analysis.sourceFiles.some((path) => path.startsWith('src/'))
       ? `${analysis.destination}/src`
       : analysis.destination,
-    tags: ['platform:node', 'scope:shared', 'type:app', 'visibility:internal'],
+    tags: [
+      ...inferAppTypeTags(workspaceFiles(workspaceRoot), analysis.destination, {
+        name: analysis.name,
+        tags,
+      }),
+      ...tags,
+    ],
     targets,
   };
 }
@@ -1052,7 +1068,7 @@ export async function executeRepositoryImport(
     await integrateDocumentationTopics(workspaceRoot, analysis);
     await writeJson(
       join(workspaceRoot, analysis.destination, 'project.json'),
-      projectConfiguration(analysis),
+      projectConfiguration(analysis, workspaceRoot),
     );
     await mkdir(dirname(join(workspaceRoot, docsRoot, decision.path)), {
       recursive: true,

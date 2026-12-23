@@ -65,9 +65,11 @@ import {
   resolveWorkspaceDocsContract,
   surveyWorkspaceInit,
 } from '../../lib/workspace-init-plan';
+import { inferAppTypeTags } from '../../lib/app-type';
 import {
   classifyProjectForAdoption,
   readProjectAdoptionResolutions,
+  treeFiles,
 } from '../../lib/project-adoption';
 import {
   assessWorkspaceInitHostReadiness,
@@ -2191,6 +2193,11 @@ export async function workspaceInitGenerator(
       if (![...tags].some((tag) => tag.startsWith('visibility:'))) {
         tags.add('visibility:internal');
       }
+      for (const tag of inferAppTypeTags(treeFiles(tree), project.root, {
+        name,
+        tags: [...tags],
+      }))
+        tags.add(tag);
     }
     if (modules.has('lint')) {
       updateProjectConfiguration(tree, name, {

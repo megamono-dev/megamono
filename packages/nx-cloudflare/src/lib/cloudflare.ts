@@ -9,6 +9,7 @@ import {
 } from '@nx/devkit';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
+import { inferAppTypeTags, workspaceFiles } from './app-type';
 import {
   collectWranglerConfigs,
   type CloudflareDiagnostic,
@@ -602,6 +603,11 @@ export function projectsFromWranglerConfigs(
             sourceRoot: normalizePath(`${item.record.root}/src`),
             projectType: 'application',
             tags: [
+              ...inferAppTypeTags(
+                workspaceFiles(workspaceRoot),
+                item.record.root,
+                { name: item.projectName },
+              ),
               'platform:worker',
               `scope:${options.scope ?? 'shared'}`,
               'type:app',

@@ -24,6 +24,7 @@ describe('workerGenerator', () => {
     ).toMatchObject({
       name: 'events',
       tags: [
+        'app:worker',
         'platform:worker',
         'scope:platform',
         'type:app',
@@ -76,6 +77,25 @@ describe('workerGenerator', () => {
     await expect(
       workerGenerator(tree, { name: 'site', pages: true }),
     ).rejects.toBeInstanceOf(CloudflareGeneratorError);
+  });
+
+  it('keeps a Worker made before app tags existed', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    await workerGenerator(tree, { name: 'events' });
+    const path = 'apps/events/project.json';
+    const project = JSON.parse(tree.read(path, 'utf8') ?? '{}');
+    expect(project.tags).toContain('app:worker');
+    const older = `${JSON.stringify(
+      {
+        ...project,
+        tags: project.tags.filter((tag: string) => tag !== 'app:worker'),
+      },
+      null,
+      2,
+    )}\n`;
+    tree.write(path, older);
+    expect(await workerGenerator(tree, { name: 'events' })).toBeUndefined();
+    expect(tree.read(path, 'utf8')).toBe(older);
   });
 
   function declarePlugin(version: string) {

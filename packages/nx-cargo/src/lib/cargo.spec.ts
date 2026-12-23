@@ -112,6 +112,7 @@ describe('projectsFromCargoMetadata', () => {
       name: 'desktop',
       projectType: 'application',
       tags: [
+        'app:desktop',
         'platform:rust',
         'scope:shared',
         'type:app',
@@ -119,6 +120,29 @@ describe('projectsFromCargoMetadata', () => {
       ],
       metadata: { technologies: ['rust', 'tauri'] },
     });
+  });
+
+  it('leaves the app type to a tag set by hand, and off a plain binary', async () => {
+    const { root, record } = await cargoFixture();
+    await writeFile(
+      resolve(root, 'apps/desktop/project.json'),
+      '{"tags":["app:web"]}',
+    );
+    const daemonRoot = resolve(root, 'apps/daemon');
+    await mkdir(daemonRoot, { recursive: true });
+    const daemon = cargoPackage(daemonRoot, 'daemon', ['bin']);
+    const [[, { projects }]] = projectsFromCargoMetadata([record], root);
+    const [[, tools]] = projectsFromCargoMetadata(
+      [{ manifest: 'Cargo.toml', metadata: metadata(root, [daemon]) }],
+      root,
+    );
+    for (const project of [
+      projects['apps/desktop'],
+      tools.projects['apps/daemon'],
+    ]) {
+      expect(project.tags).toContain('type:app');
+      expect(project.tags?.join()).not.toContain('app:desktop');
+    }
   });
 
   it('always scopes commands to one package and supports renamed targets and flags', async () => {

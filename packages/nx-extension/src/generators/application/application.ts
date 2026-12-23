@@ -11,6 +11,7 @@ import {
   type Tree,
 } from '@nx/devkit';
 import type { ExtensionApplicationSchema } from './schema';
+import { appTypeTag, withAppTypeTag } from '../../lib/app-type';
 import { wxtCommand, wxtTargets } from '../../lib/wxt-targets';
 import { join } from 'node:path';
 import { satisfies } from 'semver';
@@ -34,16 +35,19 @@ function slug(value: string, label: string): string {
 }
 
 function tags(options: ExtensionApplicationSchema, scope: string): string[] {
-  return [
-    ...(options.tags
-      ?.split(',')
-      .map((tag) => tag.trim())
-      .filter(Boolean) ?? []),
-    'platform:extension',
-    `scope:${scope}`,
-    'type:app',
-    'visibility:internal',
-  ]
+  return withAppTypeTag(
+    [
+      ...(options.tags
+        ?.split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean) ?? []),
+      'platform:extension',
+      `scope:${scope}`,
+      'type:app',
+      'visibility:internal',
+    ],
+    'extension',
+  )
     .filter((tag, index, values) => values.indexOf(tag) === index)
     .sort();
 }
@@ -170,10 +174,12 @@ export async function extensionApplicationGenerator(
         'Existing extension manifest-version targets differ; review the application-owned configuration rather than regenerating it.',
       );
     const existingTags = new Set(existing.tags ?? []);
+    // Extensions from before `app:` tags, or retagged by hand, still match.
+    const added = appTypeTag('extension');
     if (
       existing.root === directory &&
       existing.projectType === 'application' &&
-      projectTags.every((tag) => existingTags.has(tag))
+      projectTags.every((tag) => tag === added || existingTags.has(tag))
     ) {
       return () => undefined;
     }

@@ -1,7 +1,11 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { readJson, readProjectConfiguration } from '@nx/devkit';
 import generator from './generators/application';
-import { nativePlatform, nativeTargets } from './index';
+import { createNodes, nativePlatform, nativeTargets } from './index';
+import { createNodes as createLaravelNodes } from '@megamono/nx-laravel';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 describe('NativePHP projects', () => {
   it.each(['desktop', 'mobile'] as const)(
@@ -21,6 +25,9 @@ describe('NativePHP projects', () => {
         appId: `com.example.${platform}`,
       });
       const project = readProjectConfiguration(tree, platform);
+      expect(project.tags?.filter((tag) => tag.startsWith('app:'))).toEqual([
+        `app:${platform}`,
+      ]);
       expect(project.targets?.['native-install']).toMatchObject({
         cache: false,
         options: { args: ['artisan', 'native:install'], runtime: 'herd' },
@@ -32,6 +39,43 @@ describe('NativePHP projects', () => {
       ]);
     },
   );
+  it('agrees with the Laravel plugin on the type of an adopted app', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-nativephp-type-'));
+    try {
+      for (const platform of ['desktop', 'mobile']) {
+        const app = `apps/${platform}`;
+        await mkdir(join(root, app, 'routes'), { recursive: true });
+        await writeFile(join(root, app, 'artisan'), '');
+        await writeFile(join(root, app, 'routes/web.php'), '');
+        await writeFile(
+          join(root, app, 'composer.json'),
+          JSON.stringify({
+            require: {
+              'laravel/framework': '^13',
+              [`nativephp/${platform}`]: '*',
+            },
+          }),
+        );
+        for (const nodes of [createNodes, createLaravelNodes]) {
+          const infer = nodes[1] as unknown as (
+            file: string,
+            options: object,
+            context: { workspaceRoot: string },
+          ) => Promise<{ projects: Record<string, { tags?: string[] }> }>;
+          const { projects } = await infer(
+            `${app}/composer.json`,
+            {},
+            { workspaceRoot: root },
+          );
+          expect(
+            projects[app].tags?.filter((tag) => tag.startsWith('app:')),
+          ).toEqual([`app:${platform}`]);
+        }
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('rejects invalid application IDs and mutually exclusive runtime packages', async () => {
     const tree = createTreeWithEmptyWorkspace(),
       before = tree.listChanges();

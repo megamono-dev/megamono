@@ -1,11 +1,13 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { describe, expect, it } from 'vitest';
-import { appGenerator, AppGeneratorError } from './app';
+import { describe, expect, it, vi } from 'vitest';
+import { APP_TYPES, appGenerator, AppGeneratorError } from './app';
 import {
   addProjectConfiguration,
+  logger,
   readJson,
   readProjectConfiguration,
   updateJson,
+  updateProjectConfiguration,
   writeJson,
 } from '@nx/devkit';
 import { parse } from 'yaml';
@@ -954,15 +956,55 @@ describe('app generator', () => {
       options: { command: 'node scripts/next-server.cjs dev', cwd: 'apps/web' },
     });
 
+    const app = readProjectConfiguration(tree, 'fixture-web');
+    expect(app.tags).toContain('app:web');
+    expect(
+      readProjectConfiguration(tree, 'fixture-web-e2e').tags,
+    ).not.toContain('app:web');
+
+    const again = () =>
+      appGenerator(tree, {
+        type: 'web',
+        scope: 'fixture',
+        workspaceName: 'Fixture',
+        interactive: false,
+        yes: true,
+      });
     const first = snapshot(tree);
-    await appGenerator(tree, {
-      type: 'web',
-      scope: 'fixture',
-      workspaceName: 'Fixture',
-      interactive: false,
-      yes: true,
-    });
+    await again();
     expect(snapshot(tree)).toBe(first);
+
+    // Without the tag, or with one set by hand, it's still the same app.
+    const retag = (type?: string) =>
+      updateProjectConfiguration(tree, 'fixture-web', {
+        ...app,
+        tags: [
+          ...(app.tags ?? []).filter((tag) => tag !== 'app:web'),
+          ...(type ? [type] : []),
+        ],
+      });
+    for (const type of [undefined, 'app:site', 'app:storefront']) {
+      retag(type);
+      const before = snapshot(tree);
+      await again();
+      expect(snapshot(tree)).toBe(before);
+    }
+  });
+
+  it.each(APP_TYPES)('plans one app:%s tag', async (type) => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    try {
+      await appGenerator(workspace(), {
+        type,
+        interactive: false,
+        yes: true,
+        dryRun: true,
+      });
+      const plan = info.mock.calls.flat().join('\n');
+      expect(plan.match(/\bapp:[a-z]+/g)).toEqual([`app:${type}`]);
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it('gives a new Chakra theme peer ownership and bundler typechecking', async () => {
@@ -1112,6 +1154,13 @@ describe('app generator', () => {
     expect(tree.read('apps/api-e2e/jest.config.cjs', 'utf8')).toContain(
       "displayName: 'fixture-api-e2e'",
     );
+    expect(readProjectConfiguration(tree, 'fixture-api').tags).toContain(
+      'app:api',
+    );
+    for (const root of ['apps/api-e2e', 'packages/nest-home'])
+      expect(tree.read(`${root}/package.json`, 'utf8')).not.toContain(
+        'app:api',
+      );
     expect(tree.read('apps/api/src/main.ts', 'utf8')).toContain(
       'process.env.PORT || 45449',
     );

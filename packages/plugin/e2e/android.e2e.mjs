@@ -108,6 +108,7 @@ try {
   assert.equal(graph.targets.build.cache, false);
   assert.equal(graph.targets.build.parallelism, false);
   assert.deepEqual(graph.tags, [
+    'app:android',
     'platform:android',
     'scope:fixture',
     'type:app',
