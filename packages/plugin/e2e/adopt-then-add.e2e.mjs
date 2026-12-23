@@ -120,7 +120,12 @@ function followSteps(message, repo) {
 /** Add a feature to the web app, then carry out the plan's own steps. */
 function addFeature({ repo, text, git, megamono, nxRun }) {
   const status = () => git('status', '--porcelain', '-uall').trim();
-  const add = ['add', 'feature', 'billing', '--app=acme-web', '--with=data'];
+  // Without --app, it names the apps to choose from.
+  const app = /apps here are.*?([\w-]+-web)\b/.exec(
+    fails(...megamono('add', 'feature', 'billing')),
+  )?.[1];
+  assert.ok(app);
+  const add = ['add', 'feature', 'billing', `--app=${app}`, '--with=data'];
   const listed = passes(...megamono(...add, '--dry-run'));
   assert.equal(status(), '', 'a dry run writes nothing');
   assert.match(listed, /CREATE.* libs\/billing\/package\.json/);
@@ -155,11 +160,12 @@ function addFeature({ repo, text, git, megamono, nxRun }) {
   );
   const sync = /Run `(.+? sync)`/.exec(steps)?.[1];
   if (sync) passes('sh', ['-c', sync], repo);
-  const projects = 'acme-web,acme-billing,acme-billing-data';
+  const projects = JSON.parse(/^projects: (\[.+\])$/m.exec(steps)[1]);
+  assert.equal(projects.length, 3);
   passes(
     ...nxRun(
       ...['run-many', '-t', 'lint', 'typecheck', 'test', 'build'],
-      ...['-p', projects, '--parallel=1'],
+      ...['-p', projects.join(','), '--parallel=1'],
     ),
   );
   passes(...nxRun('run', 'megamono:check'));
@@ -168,7 +174,7 @@ function addFeature({ repo, text, git, megamono, nxRun }) {
   writeFileSync(wrong, `${line}\n\nexport const wrong = ${name};\n`);
   assert.match(
     fails(...nxRun('run', 'megamono:check')),
-    /acme-billing-data: type:data may not depend on type:feature/,
+    /billing-data: type:data may not depend on type:feature/,
   );
   rmSync(wrong);
   git('add', '-A');

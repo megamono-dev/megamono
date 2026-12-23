@@ -71,6 +71,8 @@ beforeEach(() => {
     toFake: ['Date'],
   });
   vi.stubEnv('NX_DRY_RUN', '');
+  // Check picks the ci profile from this, and that one needs a lockfile.
+  vi.stubEnv('CI', '');
   vi.mocked(isHostedWorkspaceTree).mockReturnValue(false);
   vi.spyOn(logger, 'info').mockImplementation((text) => {
     printed.push(String(text));
@@ -144,16 +146,25 @@ async function workspace(
     'apps/api/src/app/app.module.ts',
     'export class AppModule {}\n',
   );
-  await workspaceInitGenerator(virtual, {
-    only: options.only ?? 'docs,agents,lint,skills,health,inference',
-    defaultScope: 'acme',
-    yes: true,
-  });
+  const setup = () =>
+    workspaceInitGenerator(virtual, {
+      only: options.only ?? 'docs,agents,lint,skills,health,inference',
+      defaultScope: 'acme',
+      yes: true,
+    });
+  await setup();
   const config = readJson(virtual, 'megamono.json');
   writeJson(virtual, 'megamono.json', {
     ...config,
     docs: { ...config.docs, layout: options.layout },
   });
+  // The rules in AGENTS.md give the docs paths for the layout.
+  await setup();
+  if (options.layout === undefined) {
+    const { docs, ...rest } = readJson(virtual, 'megamono.json');
+    delete docs.layout;
+    writeJson(virtual, 'megamono.json', { ...rest, docs });
+  }
   options.prepare?.(virtual);
   printed = [];
   copies.of = () => onDisk(virtual);
@@ -193,7 +204,7 @@ function graphOf(
   } as ProjectGraph;
 }
 
-/** What `megamono:check` reports as an error. */
+/** What `megamono:check` reports as an error, or as out of date in AGENTS.md. */
 async function checkErrors(
   repo: Workspace,
   edges?: readonly (readonly [string, string])[],
@@ -203,7 +214,10 @@ async function checkErrors(
     { root: onDisk(repo.tree), projectGraph: graphOf(repo, edges) },
   );
   return diagnostics
-    .filter(({ severity }) => severity === 'error')
+    .filter(
+      ({ severity, code }) =>
+        severity === 'error' || code.startsWith('agents-'),
+    )
     .map(({ code, message }) => `${code}: ${message}`);
 }
 
