@@ -103,7 +103,7 @@ describe('extension application generator', () => {
     expect(callback()).toBeUndefined();
     expect(
       readJson(tree, 'apps/browser/package.json').devDependencies,
-    ).toMatchObject({ typescript: '~5.9.3', vite: '8.2.2', esbuild: '0.28.2' });
+    ).toMatchObject({ typescript: '~5.9.3', vite: '8.3.7', esbuild: '0.28.2' });
     expect(readJson(tree, 'package.json').devDependencies).toEqual({
       typescript: '~5.9.3',
       esbuild: '0.25.0',

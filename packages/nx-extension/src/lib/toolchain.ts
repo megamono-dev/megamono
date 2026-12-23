@@ -6,7 +6,7 @@ import { satisfies, subset, validRange } from 'semver';
 
 export const EXTENSION_TOOLCHAIN = {
   wxt: '0.21.4',
-  vite: '8.2.2',
+  vite: '8.3.7',
   esbuild: '0.28.2',
   vitest: '4.1.11',
   // Vite's optional YAML peer can otherwise resolve an incompatible hoisted

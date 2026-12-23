@@ -14,6 +14,7 @@ import { parse } from 'yaml';
 import { runInNewContext } from 'node:vm';
 import { ModuleKind, transpileModule } from 'typescript';
 import * as nodePath from 'node:path';
+import compatibility from '../../../compatibility.json';
 
 function workspace() {
   const tree = createTreeWithEmptyWorkspace();
@@ -109,9 +110,13 @@ describe('app generator', () => {
     ])
       expect(api.dependencies).toHaveProperty(name);
     expect(api.dependencies).not.toHaveProperty('axios');
+    // Only the generated e2e tests use axios, so no production closure has it.
     expect(
-      readJson(tree, 'apps/api-e2e/package.json').devDependencies,
-    ).toHaveProperty('axios');
+      readJson(tree, 'apps/api-e2e/package.json').devDependencies.axios,
+    ).toBe(compatibility.scaffoldPackages.axios);
+    expect(readJson(tree, 'package.json').dependencies).not.toHaveProperty(
+      'axios',
+    );
     expect(
       readJson(tree, 'packages/nest-home/package.json').dependencies,
     ).toHaveProperty('@nestjs/common');
@@ -122,6 +127,39 @@ describe('app generator', () => {
       executor: '@megamono/plugin:audit-production',
       cache: false,
     });
+  });
+
+  it('gives a second API app its own axios and keeps one the workspace already has', async () => {
+    const generate = (
+      tree: ReturnType<typeof workspace>,
+      name: string,
+      port: number,
+    ) =>
+      appGenerator(tree, {
+        type: 'api',
+        name,
+        scope: 'acme',
+        port,
+        yes: true,
+        interactive: false,
+      });
+    const tree = workspace();
+    await generate(tree, 'one', 4302);
+    await generate(tree, 'two', 4303);
+    for (const name of ['one', 'two'])
+      expect(
+        readJson(tree, `apps/${name}-e2e/package.json`).devDependencies.axios,
+      ).toBe(compatibility.scaffoldPackages.axios);
+
+    const existing = workspace();
+    updateJson(existing, 'package.json', (value) => ({
+      ...value,
+      dependencies: { ...value.dependencies, axios: '1.22.0' },
+    }));
+    await generate(existing, 'api', 4302);
+    expect(readJson(existing, 'package.json').dependencies.axios).toBe(
+      '1.22.0',
+    );
   });
 
   it('gives every generated project inferred, project-relative lint', async () => {

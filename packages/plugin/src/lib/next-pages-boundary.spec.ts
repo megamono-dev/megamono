@@ -365,6 +365,155 @@ it('resolves immutable local module names without rejecting public browser asset
   expect(violations()?.[0]).toContain('@fixture/producer');
 });
 
+describe('an import that resolves to a declaration file', () => {
+  const page = (specifier: string) =>
+    file(
+      'apps/site/src/pages/index.tsx',
+      `import { css } from '${specifier}'; export default function Page() { return css() }`,
+    );
+  const declaration = 'export declare const css: () => string;';
+
+  // Panda CSS writes styled-system/css/index.d.ts beside index.mjs.
+  it.each(['js', 'mjs', 'cjs', 'jsx'])(
+    'follows the .%s file beside a .d.ts',
+    (extension) => {
+      const runtime = `apps/site/styled-system/css/index.${extension}`;
+      page('../../styled-system/css');
+      file('apps/site/styled-system/css/index.d.ts', declaration);
+      file(runtime, "export const css = () => '';");
+      const result = checkNextPagesBoundary(
+        root,
+        join(root, 'apps/site'),
+        graph,
+      );
+      expect(result?.violations).toEqual([]);
+      expect([...(result?.browserFiles ?? [])]).toContain(join(root, runtime));
+    },
+  );
+
+  it.each([
+    ['js', "import fs from 'node:fs';", 'node:fs'],
+    ['mjs', "import fs from 'node:fs';", 'node:fs'],
+    ['cjs', "const fs = require('node:fs');", 'node:fs'],
+    ['jsx', "import fs from 'node:fs';", 'node:fs'],
+    [
+      'mjs',
+      "import { enqueue } from '@fixture/producer';",
+      '@fixture/producer',
+    ],
+  ])(
+    'refuses a Node-only module reached through the .%s file: %s',
+    (extension, source, name) => {
+      page('../../styled-system/css');
+      file('apps/site/styled-system/css/index.d.ts', declaration);
+      file(
+        `apps/site/styled-system/css/index.${extension}`,
+        `${source} export const css = () => '';`,
+      );
+      expect(violations()).toHaveLength(1);
+      expect(violations()?.[0]).toContain(`css/index.${extension}`);
+      expect(violations()?.[0]).toContain(name);
+    },
+  );
+
+  // Turbopack and webpack try extensions in different orders, so either can run.
+  it.each([
+    ['mjs', 'jsx'],
+    ['jsx', 'mjs'],
+    ['js', 'jsx'],
+    ['jsx', 'js'],
+  ])('refuses a Node-only .%s file beside a clean .%s', (unsafe, clean) => {
+    page('../styles');
+    file('apps/site/src/styles.d.ts', declaration);
+    file(`apps/site/src/styles.${clean}`, "export const css = () => '';");
+    file(
+      `apps/site/src/styles.${unsafe}`,
+      "import { enqueue } from '@fixture/producer'; export const css = enqueue;",
+    );
+    expect(violations()).toEqual([
+      `apps/site/src/styles.${unsafe}: Browser code may not import platform:node through @fixture/producer; use a browser export or a server data function.`,
+    ]);
+  });
+
+  it('checks every runtime file once, including ones that import each other', () => {
+    const extensions = ['js', 'mjs', 'jsx', 'cjs'];
+    page('../styles');
+    file('apps/site/src/styles.d.ts', declaration);
+    for (const extension of extensions)
+      file(
+        `apps/site/src/styles.${extension}`,
+        "import { other } from './other'; export const css = () => other;",
+      );
+    file('apps/site/src/other.d.ts', 'export declare const other: string;');
+    for (const extension of ['mjs', 'jsx'])
+      file(
+        `apps/site/src/other.${extension}`,
+        "import { css } from './styles'; export const other = String(css);",
+      );
+    const result = checkNextPagesBoundary(root, join(root, 'apps/site'), graph);
+    expect(result?.violations).toEqual([]);
+    expect([...(result?.browserFiles ?? [])]).toEqual(
+      expect.arrayContaining(
+        [
+          ...extensions.map((extension) => `styles.${extension}`),
+          'other.mjs',
+          'other.jsx',
+        ].map((name) => join(root, 'apps/site/src', name)),
+      ),
+    );
+
+    file(
+      'apps/site/src/other.jsx',
+      "import { css } from './styles'; import fs from 'node:fs'; export const other = fs;",
+    );
+    expect(violations()).toEqual([
+      'apps/site/src/other.jsx: Browser code may not import node:fs.',
+    ]);
+  });
+
+  it("follows Panda CSS's own layout", () => {
+    page('../../styled-system/css');
+    const system = 'apps/site/styled-system';
+    file(`${system}/css/index.d.ts`, "export * from './css';");
+    file(`${system}/css/index.mjs`, "export * from './css.mjs';");
+    file(`${system}/css/css.d.ts`, declaration);
+    file(
+      `${system}/css/css.mjs`,
+      "import { memo } from '../helpers.mjs'; export const css = memo(() => '');",
+    );
+    file(`${system}/helpers.mjs`, 'export const memo = (fn) => fn;');
+    expect(violations()).toEqual([]);
+
+    file(
+      `${system}/helpers.mjs`,
+      "import fs from 'node:fs'; export const memo = () => fs;",
+    );
+    expect(violations()).toEqual([
+      `${system}/helpers.mjs: Browser code may not import node:fs.`,
+    ]);
+  });
+
+  it.each([
+    ['no runtime file', '../styles', ['styles.d.ts']],
+    [
+      'a different extension than the import names',
+      '../styles.js',
+      ['styles.d.ts', 'styles.mjs'],
+    ],
+    [
+      'only a .js file beside a .d.mts',
+      '../styles.mjs',
+      ['styles.d.mts', 'styles.js'],
+    ],
+  ])('still reports %s', (_, specifier, names) => {
+    page(specifier);
+    for (const name of names) file(`apps/site/src/${name}`, declaration);
+    expect(violations()).toEqual([
+      `apps/site/src/pages/index.tsx: Cannot resolve browser import ${specifier} to verify its platform boundary.`,
+    ]);
+  });
+});
+
 it.each(['mdx', 'custom-extensions'])(
   'retains the aggregate boundary for unsupported routing: %s',
   async (variant) => {

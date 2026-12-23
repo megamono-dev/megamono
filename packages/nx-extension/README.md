@@ -220,7 +220,7 @@ unbounded or catalog/workspace alias declarations require explicit review rather
 than silently widening the repository toolchain. Existing app toolchains are not
 rewritten on rerun.
 
-The scaffold pins WXT `0.21.4`, Vite `8.2.2`, esbuild `0.28.2`, Vitest `4.1.11`, and YAML `2.9.1`
+The scaffold pins WXT `0.21.4`, Vite `8.3.7`, esbuild `0.28.2`, Vitest `4.1.11`, and YAML `2.9.1`
 at the extension package. Root bundler dependencies remain untouched. Generation
 requires Node 22.12 or later in 22.x, or 24 and up, matching the combined toolchain requirements.
 After installation the generator checks the selected packages' versions, Node
