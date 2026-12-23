@@ -830,6 +830,94 @@ const actions = {
       );
     });
 
+    describe('with a damaged copy', () => {
+      const ignoreAgents = () => {
+        write('.gitignore', '.megamono/artifacts.json\nAGENTS.md\n');
+        git('rm', '-q', '--cached', 'AGENTS.md');
+        commit();
+      };
+      const empty = () => '';
+      const truncate = (bytes: string) => bytes.slice(0, -5);
+      const change = (bytes: string) => bytes.replace(/[a-z]/, 'X');
+
+      it.each<
+        [string, string, ((bytes: string) => string) | undefined, string]
+      >([
+        ['an emptied file', 'files/AGENTS.md', empty, 'is damaged'],
+        ['a truncated file', 'files/AGENTS.md', truncate, 'is damaged'],
+        ['a changed file', 'files/AGENTS.md', change, 'is damaged'],
+        ['a missing file', 'files/AGENTS.md', undefined, 'is missing'],
+        ['a damaged index', 'git-index', truncate, 'is damaged'],
+        ['a missing index', 'git-index', undefined, 'is missing'],
+        ['a cut record', 'record.json', truncate, 'record.json is missing'],
+        [
+          'a changed record',
+          'record.json',
+          (bytes) => bytes.replace('docs/specs/api', 'docs/specs/apx'),
+          'record.json is missing, damaged',
+        ],
+      ])('changes nothing with %s', async (_what, name, damage, message) => {
+        ignoreAgents();
+        const before = everything();
+        await start('count renames', 'kill').ended;
+        const [copy] = copies();
+        const path = join(root, '.git', copy, name);
+        const good = readFileSync(path);
+        const bad = damage?.(good.toString('latin1'));
+        if (bad === undefined) rmSync(path);
+        else writeFileSync(path, bad, 'latin1');
+
+        const left = everything();
+        const refused = await run({ recover: true });
+        expect(refused.success).toBe(false);
+        expect(refused.output).toContain(
+          message.startsWith(name) ? message : `- ${name} ${message}`,
+        );
+        expect(refused.output).toContain('othing was changed');
+        expect(refused.output).toContain(join('.git', copy));
+        expect(refused.output).not.toMatch(/ENOENT|staged/);
+        expect(everything()).toEqual(left);
+        expect(existsSync(path)).toBe(bad !== undefined);
+
+        // With the right file in its place, it works.
+        writeFileSync(path, good);
+        expect((await run({ recover: true })).success).toBe(true);
+        expect(everything()).toEqual(before);
+      });
+
+      it('still rolls back a failed step', async () => {
+        ignoreAgents();
+        const before = everything();
+        await expect(
+          applyDocsRelayout(root, await config(), await plan('flat'), {
+            afterStep: (name) => {
+              if (name !== 'stage') return;
+              const [copy] = copies();
+              write(`.git/${copy}/files/AGENTS.md`, '');
+              rmSync(join(root, '.git', copy, 'git-index'));
+              throw new Error('stopped');
+            },
+          }),
+        ).rejects.toThrow('everything is back as it was: stopped');
+        expect(everything()).toEqual(before);
+      });
+
+      it('says so when a rollback needs it', async () => {
+        await expect(
+          applyDocsRelayout(root, await config(), await plan('flat'), {
+            afterStep: (name) => {
+              if (name !== 'stage') return;
+              write('docs/specs/web/00-contract.md/theirs.txt', 'keep me');
+              write(`.git/${copies()[0]}/files/README.md`, '');
+              throw new Error('stopped');
+            },
+          }),
+        ).rejects.toThrow(
+          /isn't complete either:\n- files\/README.md is damaged/,
+        );
+      });
+    });
+
     it('leaves a run in another terminal alone', async () => {
       const other = start('move docs/specs/api', 'wait');
       await other.waiting;

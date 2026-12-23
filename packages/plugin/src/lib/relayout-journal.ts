@@ -1,26 +1,24 @@
 import { logger } from '@nx/devkit';
 import { execFile } from 'node:child_process';
-import {
-  mkdtemp,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import type { DocsLayout } from './docs-layout';
 import {
   changedSince,
+  damagedFiles,
+  flushFolder,
+  flushFolders,
+  hashBytes,
   loadRecord,
   readPathState,
   recordFiles,
   restoreFiles,
   restoreGitIndex,
+  savedHashes,
   serializeStates,
+  writeFlushed,
   writeRecorded,
   type FileRecord,
   type PathState,
@@ -55,14 +53,45 @@ interface Journal {
   readonly recover: string;
   readonly moves: readonly Rename[];
   readonly states: ReturnType<typeof serializeStates>;
-  readonly indexMode?: number;
+  readonly index?: { readonly mode: number; readonly hash: string };
+}
+
+/** The journal as it's saved, so damage to the record itself shows too. */
+interface SavedJournal {
+  readonly hash: string;
+  readonly journal: Journal;
+}
+
+const RECORD = 'record.json';
+const SAVED_INDEX = 'git-index';
+
+async function readJournal(copy: string): Promise<Journal | undefined> {
+  const saved = await readJson<Partial<SavedJournal>>(join(copy, RECORD));
+  return saved?.journal?.version === 1 &&
+    saved.hash === hashBytes(JSON.stringify(saved.journal))
+    ? saved.journal
+    : undefined;
+}
+
+/** Names each saved file, Git's index included, that can't be trusted. */
+function checkCopy(
+  copy: string,
+  { states, index }: Journal,
+): Promise<readonly string[]> {
+  return damagedFiles(
+    copy,
+    new Map([
+      ...savedHashes(states),
+      ...(index ? [[SAVED_INDEX, index.hash] as const] : []),
+    ]),
+  );
 }
 
 export interface RelayoutRun {
   readonly record: FileRecord;
   readonly moves: readonly Rename[];
   readonly indexBefore: PathState;
-  readonly recover: string;
+  readonly journal: Journal;
   readonly write: (path: string, content: string) => Promise<void>;
 }
 
@@ -126,7 +155,7 @@ async function readJson<T>(path: string): Promise<T | undefined> {
 
 /** Written whole or not at all. */
 async function writeJson(path: string, value: unknown): Promise<void> {
-  await writeFile(`${path}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
+  await writeFlushed(`${path}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
   await rename(`${path}.tmp`, path);
 }
 
@@ -156,7 +185,7 @@ export async function findPreviousRun(
   if (!copy) return undefined;
   const owner = await readJson<Owner>(join(copy, 'running'));
   const running = owner ? await isRunning(owner) : false;
-  const journal = await readJson<Journal>(join(copy, 'record.json'));
+  const journal = await readJournal(copy);
   // The run may have ended while this was reading.
   if (!(await copiesIn(gitDirectory)).includes(copy))
     return findPreviousRun(gitDirectory);
@@ -168,7 +197,7 @@ export async function findPreviousRun(
       ? 'running'
       : running === undefined
         ? 'unknown'
-        : journal?.version === 1
+        : journal
           ? 'interrupted'
           : 'unreadable',
   };
@@ -186,7 +215,7 @@ export function previousRunMessage({
   if (state === 'unknown')
     return `Nothing has moved. Another relayout${to} may still be running, as process ${owner?.pid} on ${owner?.host}, and this can't tell. If you know it has ended, delete ${join(copy, 'running')} and run this again.`;
   if (state === 'unreadable')
-    return `Nothing has moved. An earlier relayout left a copy of your files in ${copy}, and this version can't read it. Compare it with your files, then delete that folder.`;
+    return `Nothing was changed. An earlier relayout was interrupted and left a copy of your files in ${copy}, but its ${RECORD} is missing, damaged or from another version, so this can't put them back for you. The old files are in ${join(copy, 'files')}. Compare them with yours, then delete the folder.`;
   return [
     `Nothing has moved, because an earlier relayout${to} was interrupted${journal ? ` (it started ${journal.date})` : ''}. Some files may have moved and some links may not match them, so don't commit them as they are.`,
     `The files from before it are in ${copy}.`,
@@ -233,7 +262,7 @@ export async function startRun(
     const drafted = await recordFiles(top, paths, draft);
     const indexBefore = await readPathState(index);
     if (indexBefore.kind === 'file')
-      await writeFile(join(draft, 'git-index'), indexBefore.bytes);
+      await writeFlushed(join(draft, SAVED_INDEX), indexBefore.bytes);
     const journal: Journal = {
       version: 1,
       to,
@@ -244,13 +273,29 @@ export async function startRun(
         to: relative(top, destination),
       })),
       states: serializeStates(drafted),
-      ...(indexBefore.kind === 'file' ? { indexMode: indexBefore.mode } : {}),
+      ...(indexBefore.kind === 'file'
+        ? {
+            index: {
+              mode: indexBefore.mode,
+              hash: hashBytes(indexBefore.bytes),
+            },
+          }
+        : {}),
     };
-    await writeJson(join(draft, 'record.json'), journal);
+    const saved: SavedJournal = {
+      hash: hashBytes(JSON.stringify(journal)),
+      journal,
+    };
+    await writeJson(join(draft, RECORD), saved);
+    await flushFolders(draft);
+    const damaged = await checkCopy(draft, journal);
+    if (damaged.length > 0)
+      throw new Error(`in the copy, ${damaged.join(', ')}`);
     // From here on, a run that stops can be recovered.
     const copy = join(gitDirectory, COPY + draft.slice(-6));
     await rename(draft, copy);
     folder = copy;
+    await flushFolder(gitDirectory);
     // Two runs that start together both see the other here, or one does.
     if ((await copiesIn(gitDirectory)).length > 1)
       throw new Error('another relayout started at the same time');
@@ -259,7 +304,7 @@ export async function startRun(
       record,
       moves,
       indexBefore,
-      recover,
+      journal,
       write: (path, content) => writeRecorded(record, path, content),
     };
   } catch (error) {
@@ -286,6 +331,9 @@ export async function discardRun(copy: string): Promise<void> {
   await rm(draft, { recursive: true, force: true }).catch(() => undefined);
 }
 
+const listed = (lines: readonly string[]) =>
+  lines.map((line) => `- ${line}`).join('\n');
+
 function describe(
   { root, states }: FileRecord,
   { path, reason }: { readonly path: string; readonly reason: string },
@@ -294,10 +342,13 @@ function describe(
   return `- ${relative(root, path)}${before === 'missing' ? " (it wasn't there before)" : ''}: ${reason}`;
 }
 
-/** Puts everything back after a failed step, and says how it went. */
+/**
+ * Puts everything back after a failed step, and says how it went. It uses what
+ * the run still holds in memory, so a damaged copy can't spoil it.
+ */
 export async function undoRun(
   { index }: Repository,
-  { record, moves, indexBefore, recover }: RelayoutRun,
+  { record, moves, indexBefore, journal }: RelayoutRun,
   reason: string,
 ): Promise<string> {
   const left = (await restoreFiles(record, moves)).map((path) =>
@@ -311,7 +362,12 @@ export async function undoRun(
     return `The move failed, so everything is back as it was: ${reason}`;
   }
   await release(record.copy);
-  return `The move failed: ${reason}\n\nThese aren't back as they were:\n${left.join('\n')}\n\nEverything else is back. A copy from before the move is in ${record.copy}. Once nothing is in the way, put the rest back with:\n  ${recover}`;
+  const damaged = await checkCopy(record.copy, journal);
+  return `The move failed: ${reason}\n\nThese aren't back as they were:\n${left.join('\n')}\n\nEverything else is back. ${
+    damaged.length > 0
+      ? `The copy from before the move, in ${record.copy}, isn't complete either:\n${listed(damaged)}`
+      : `A copy from before the move is in ${record.copy}. Once nothing is in the way, put the rest back with:\n  ${journal.recover}`
+  }`;
 }
 
 type IndexEntries = ReadonlyMap<string, readonly string[]>;
@@ -356,9 +412,9 @@ interface IndexPlan {
  */
 async function planIndex(
   { top, index }: Repository,
-  { record, moves, indexBefore }: Omit<RelayoutRun, 'write' | 'recover'>,
+  { record, moves, indexBefore }: Omit<RelayoutRun, 'write' | 'journal'>,
 ): Promise<IndexPlan> {
-  const saved = join(record.copy, 'git-index');
+  const saved = join(record.copy, SAVED_INDEX);
   const before = await indexEntries(top, saved);
   const now = await indexEntries(top);
   const name = (path: string) => relative(top, path).replaceAll('\\', '/');
@@ -441,15 +497,20 @@ export async function recoverRun(
   await claim(copy);
   const signals = watchSignals();
   try {
+    const damaged = await checkCopy(copy, journal);
+    if (damaged.length > 0)
+      throw new Error(
+        `Nothing has been put back, and nothing was changed, because the copy in ${copy} isn't complete:\n${listed(damaged)}\n\nIf you have one of those files from Git or a backup, put it in that folder and run this again. Otherwise compare the other files there with yours by hand, and keep the folder until you're done.`,
+      );
     const record = await loadRecord(top, copy, journal.states);
     const moves = journal.moves.map(({ from, to }) => ({
       from: join(top, from),
       to: join(top, to),
     }));
-    const saved = await readPathState(join(copy, 'git-index'));
+    const saved = await readPathState(join(copy, SAVED_INDEX));
     const indexBefore: PathState =
       saved.kind === 'file'
-        ? { ...saved, mode: journal.indexMode ?? saved.mode }
+        ? { ...saved, mode: journal.index?.mode ?? saved.mode }
         : saved;
     const changed = await changedSince(record, moves);
     const plan = await planIndex(repository, { record, moves, indexBefore });

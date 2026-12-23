@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import {
   chmod,
   lstat,
   mkdir,
+  open,
   readdir,
   readFile,
   readlink,
@@ -78,6 +80,70 @@ function sameState(left: PathState, right: PathState): boolean {
   return left.kind === 'missing' && right.kind === 'missing';
 }
 
+/** Writes a file and waits until it's on the disk, not only in memory. */
+export async function writeFlushed(
+  path: string,
+  content: Buffer | string,
+  mode = 0o600,
+): Promise<void> {
+  const file = await open(path, 'w', 0o600);
+  try {
+    await file.writeFile(content);
+    // Unlike open, chmod isn't limited by the umask.
+    await file.chmod(mode);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+
+/** Waits until the names in a folder are on the disk. */
+export async function flushFolder(folder: string): Promise<void> {
+  // Windows can't open a folder, and some file systems can't flush one.
+  const handle = await open(folder, 'r').catch(() => undefined);
+  await handle?.sync().catch(() => undefined);
+  await handle?.close();
+}
+
+export async function flushFolders(folder: string): Promise<void> {
+  for (const entry of await readdir(folder, { withFileTypes: true }))
+    if (entry.isDirectory()) await flushFolders(join(folder, entry.name));
+  await flushFolder(folder);
+}
+
+export function hashBytes(bytes: Buffer | string): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/**
+ * Names each file in a copy that is missing, or isn't what was saved. `hashes`
+ * goes by path inside the copy.
+ */
+export async function damagedFiles(
+  copy: string,
+  hashes: ReadonlyMap<string, string>,
+): Promise<readonly string[]> {
+  const damaged: string[] = [];
+  for (const [path, hash] of hashes) {
+    const state = await readPathState(join(copy, path)).catch(() => undefined);
+    if (state?.kind === 'missing') damaged.push(`${path} is missing`);
+    else if (state?.kind !== 'file' || hashBytes(state.bytes) !== hash)
+      damaged.push(`${path} is damaged`);
+  }
+  return damaged;
+}
+
+/** What `damagedFiles` needs to check the old files. */
+export function savedHashes(
+  saved: readonly SavedPath[],
+): ReadonlyMap<string, string> {
+  return new Map(
+    saved.flatMap(({ path, kind, hash }) =>
+      kind === 'file' ? [[join('files', path), hash ?? '']] : [],
+    ),
+  );
+}
+
 /**
  * Records every path, and the folders above it, before anything is written. It
  * keeps the exact bytes, permissions and link targets, and which paths didn't
@@ -103,11 +169,7 @@ export async function recordFiles(
     const saved = join(copy, 'files', relative(root, path));
     await mkdir(dirname(saved), { recursive: true });
     if (state.kind === 'link') await symlink(state.target, saved);
-    else {
-      await writeFile(saved, state.bytes, { mode: 0o600 });
-      // Unlike writeFile, chmod isn't limited by the umask.
-      await chmod(saved, state.mode);
-    }
+    else await writeFlushed(saved, state.bytes, state.mode);
   }
   return { root, states, copy };
 }
@@ -117,6 +179,7 @@ interface SavedPath {
   readonly kind: PathState['kind'];
   readonly mode?: number;
   readonly target?: string;
+  readonly hash?: string;
 }
 
 /** The record without file contents, as JSON. Those are in the copy. */
@@ -129,10 +192,14 @@ export function serializeStates({
     kind: state.kind,
     ...('mode' in state ? { mode: state.mode } : {}),
     ...(state.kind === 'link' ? { target: state.target } : {}),
+    ...(state.kind === 'file' ? { hash: hashBytes(state.bytes) } : {}),
   }));
 }
 
-/** Reads a record back, with the contents from its copy. */
+/**
+ * Reads a record back, with the contents from its copy. Check the copy with
+ * `damagedFiles` first.
+ */
 export async function loadRecord(
   root: string,
   copy: string,
