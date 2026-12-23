@@ -200,10 +200,22 @@ What those three do with the affected code, from reading it:
 domutils 4.1.2 also fixes GHSA-67qx-9g9r-35qr (high), in `getFeed()`. This
 repository's audit run didn't report it, so the table above leaves it out.
 
-This section covers domutils, css-what and postcss-selector-parser. The same
-audits report other advisories, mostly through Nx 23.2.1's own dependencies. The
-browser extension generator also has its own Vite 8.2.2 pin, which the Vite
-upgrade above didn't cover.
+The same audits report other advisories, mostly through Nx 23.2.1's own
+dependencies. Two came from versions Megamono can choose, and both are fixed:
+
+- **Browser extension:** its generator has its own Vite pin, which the Vite
+  upgrade above didn't cover. It moves from 8.2.2 to 8.3.7, the version
+  Megamono's other generators already use. That clears seven advisories, one of them critical
+  (GHSA-p4f5-76q4-ffq7). WXT 0.21.4 accepts any Vite 8.
+- **API:** Nx's Node generator puts `axios` in the root production dependencies
+  with the range `^1.6.0`, and pnpm reuses the 1.18.1 that Nx itself pins. Only
+  the generated end-to-end tests import it. New API workspaces now declare 1.21.1
+  in the end-to-end project's development dependencies, and nowhere else. That
+  takes the production audit from 11 high and 5 moderate to none. 1.21.1 is the
+  first release that also requires a fixed follow-redirects.
+
+The API and extension workspaces still have axios 1.18.1 as a development
+dependency, because Nx 23.2.1 depends on that exact version.
 
 ## Result
 

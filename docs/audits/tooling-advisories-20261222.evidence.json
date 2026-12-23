@@ -525,7 +525,8 @@
     "newWorkspaces": {
       "recordedAt": "2026-12-23",
       "sourceParentRevision": "0262c3fa44bdad80cfac5e44e9e7844188bd234c",
-      "method": "Each kind created by the packed create-megamono with pnpm, installed, and audited with pnpm audit and pnpm audit --prod. Only the Panda CSS pin differs before and after.",
+      "afterParentRevision": "5ed2fbd90eafbbac6618e73e2b4780c8669d0bcc",
+      "method": "Each kind created by the packed create-megamono with pnpm, installed, and audited with pnpm audit and pnpm audit --prod. The before results and unchangedPins are from sourceParentRevision. The after results are from afterParentRevision with all of this change's pins. The plain web workspace was created again there and its totals didn't change.",
       "scope": "covered lists domutils, css-what, postcss-selector-parser, css-select and svgo. reported and production count every advisory.",
       "panda": {
         "before": {
@@ -585,25 +586,9 @@
           "covered": []
         }
       },
-      "unchangedPins": {
-        "packages-pnpm": {
-          "reported": {
-            "info": 0,
-            "low": 1,
-            "moderate": 10,
-            "high": 14,
-            "critical": 0
-          },
-          "production": {
-            "info": 0,
-            "low": 0,
-            "moderate": 0,
-            "high": 0,
-            "critical": 0
-          },
-          "covered": []
-        },
-        "api": {
+      "api": {
+        "before": {
+          "axios": "1.18.1 at the root, production",
           "reported": {
             "info": 0,
             "low": 1,
@@ -675,6 +660,212 @@
             }
           ]
         },
+        "after": {
+          "axios": "1.21.1 in the e2e project, development",
+          "publishedAt": "2026-11-09T16:17:55.565Z",
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 21,
+            "high": 23,
+            "critical": 1
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": [
+            {
+              "package": "css-what@7.0.0",
+              "advisory": "GHSA-2xp8-p559-r942",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "css-what@7.0.0",
+              "advisory": "GHSA-4x64-245j-54h4",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "css-what@7.0.0",
+              "advisory": "GHSA-9j36-46c5-8qff",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-42h4-gpjh-8xhf",
+              "severity": "high",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-5pwf-qwq7-cwxj",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-67qx-9g9r-35qr",
+              "severity": "high",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-f3vc-4w2g-4762",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-pvqx-4ghw-x6gp",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-qx47-vpjg-465w",
+              "severity": "moderate",
+              "dependency": "development"
+            }
+          ]
+        }
+      },
+      "extension": {
+        "before": {
+          "vite": "8.2.2",
+          "reported": {
+            "info": 0,
+            "low": 2,
+            "moderate": 20,
+            "high": 17,
+            "critical": 1
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": [
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-42h4-gpjh-8xhf",
+              "severity": "high",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-5pwf-qwq7-cwxj",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-67qx-9g9r-35qr",
+              "severity": "high",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-f3vc-4w2g-4762",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-pvqx-4ghw-x6gp",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-qx47-vpjg-465w",
+              "severity": "moderate",
+              "dependency": "development"
+            }
+          ]
+        },
+        "after": {
+          "vite": "8.3.7",
+          "publishedAt": "2026-11-09T10:25:29.212Z",
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 16,
+            "high": 16,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": [
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-42h4-gpjh-8xhf",
+              "severity": "high",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-5pwf-qwq7-cwxj",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-67qx-9g9r-35qr",
+              "severity": "high",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-f3vc-4w2g-4762",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-pvqx-4ghw-x6gp",
+              "severity": "moderate",
+              "dependency": "development"
+            },
+            {
+              "package": "domutils@3.2.2",
+              "advisory": "GHSA-qx47-vpjg-465w",
+              "severity": "moderate",
+              "dependency": "development"
+            }
+          ]
+        }
+      },
+      "unchangedPins": {
+        "packages-pnpm": {
+          "reported": {
+            "info": 0,
+            "low": 1,
+            "moderate": 10,
+            "high": 14,
+            "critical": 0
+          },
+          "production": {
+            "info": 0,
+            "low": 0,
+            "moderate": 0,
+            "high": 0,
+            "critical": 0
+          },
+          "covered": []
+        },
         "mobile": {
           "reported": {
             "info": 0,
@@ -744,60 +935,6 @@
               "advisory": "GHSA-qx47-vpjg-465w",
               "severity": "moderate",
               "dependency": "production"
-            }
-          ]
-        },
-        "extension": {
-          "reported": {
-            "info": 0,
-            "low": 2,
-            "moderate": 20,
-            "high": 17,
-            "critical": 1
-          },
-          "production": {
-            "info": 0,
-            "low": 0,
-            "moderate": 0,
-            "high": 0,
-            "critical": 0
-          },
-          "covered": [
-            {
-              "package": "domutils@3.2.2",
-              "advisory": "GHSA-42h4-gpjh-8xhf",
-              "severity": "high",
-              "dependency": "development"
-            },
-            {
-              "package": "domutils@3.2.2",
-              "advisory": "GHSA-5pwf-qwq7-cwxj",
-              "severity": "moderate",
-              "dependency": "development"
-            },
-            {
-              "package": "domutils@3.2.2",
-              "advisory": "GHSA-67qx-9g9r-35qr",
-              "severity": "high",
-              "dependency": "development"
-            },
-            {
-              "package": "domutils@3.2.2",
-              "advisory": "GHSA-f3vc-4w2g-4762",
-              "severity": "moderate",
-              "dependency": "development"
-            },
-            {
-              "package": "domutils@3.2.2",
-              "advisory": "GHSA-pvqx-4ghw-x6gp",
-              "severity": "moderate",
-              "dependency": "development"
-            },
-            {
-              "package": "domutils@3.2.2",
-              "advisory": "GHSA-qx47-vpjg-465w",
-              "severity": "moderate",
-              "dependency": "development"
             }
           ]
         },
