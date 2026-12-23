@@ -101,6 +101,8 @@ try {
     '--legacy-peer-deps',
   ]);
   git('init', '-q', '-b', 'work');
+  // CI has no default of its own, and workspace-init asks for one.
+  git('config', '--local', 'init.defaultBranch', 'main');
   // The worker generator wants its own exact version here, not a tarball.
   const manifest = JSON.parse(text('package.json'));
   manifest.devDependencies['@megamono/nx-cloudflare'] = JSON.parse(
