@@ -337,6 +337,26 @@ export {
   type ProjectPreflightTool,
 } from './lib/project-preflight';
 export {
+  DOCS_LAYOUTS,
+  docsLayoutPattern,
+  documentProject,
+  initialDocsLayout,
+  projectDocumentDirectory,
+  projectDocumentName,
+  projectDocumentPath,
+  resolveDocsLayout,
+  type DocsLayout,
+  type ProjectDocumentLocation,
+  type ProjectDocumentType,
+} from './lib/docs-layout';
+export {
+  applyDocsRelayout,
+  docsLayoutDecisions,
+  planDocsRelayout,
+  type DocsLayoutDecision,
+  type RelayoutPlan,
+} from './lib/docs-relayout';
+export {
   findExpiredReports,
   planDocumentArchive,
   type ArchivePlan,

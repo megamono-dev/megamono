@@ -22,7 +22,7 @@ A repository chooses nested or flat docs, the validator enforces the choice, and
 
 Each step is one ticket and one pull request. When a ticket lands, run the `plan-sync` skill and tick only that ticket's step.
 
-- [ ] **MM-083 · Nested or flat docs.** The `docs.layout` setting and its schema, validation in both modes, `docs-spec` and `docs-plan` writing the right paths, and the `megamono-docs:relayout` target.
+- [x] **MM-083 · Nested or flat docs.** The `docs.layout` setting and its schema, validation in both modes, `docs-spec` and `docs-plan` writing the right paths, and the `megamono-docs:relayout` target.
 
 ## Verification
 

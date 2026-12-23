@@ -6,12 +6,18 @@ import {
   hashArtifactBytes,
   readArtifactRegistryFromDisk,
   writeArtifactRegistryToDisk,
+  type ManagedArtifactRegistry,
 } from '../managed-artifacts';
 import { isWorkspaceProjectRoot } from '../resolved-projects';
 import { readAgentsContext, workspaceFilesOnDisk } from './context';
-import { applyAgentsSections, renderAgentsSections } from './sections';
+import {
+  applyAgentsSections,
+  renderAgentsSections,
+  type AgentsSectionId,
+} from './sections';
 import { AGENTS_PATH } from './types';
 
+const RULES_ONLY: readonly AgentsSectionId[] = ['agents.instructions'];
 const REFRESH_WARNING = `Nx couldn't resolve the project graph after setup, so the repository map in ${AGENTS_PATH} may be incomplete. Fix the graph, then run workspace-init --only=agents again.`;
 
 /**
@@ -24,12 +30,8 @@ export async function refreshAgentsSections(
   loadGraph: () => Promise<ProjectGraph> = () =>
     createProjectGraphAsync({ exitOnError: false }),
 ): Promise<boolean> {
-  const files = workspaceFilesOnDisk(workspaceRoot);
-  const original = files.read(AGENTS_PATH);
-  const registry = readArtifactRegistryFromDisk(workspaceRoot);
-  const registered = (id: string) =>
-    registry.artifacts.some((artifact) => artifact.id === id);
-  if (original === null) return false;
+  if (workspaceFilesOnDisk(workspaceRoot).read(AGENTS_PATH) === null)
+    return false;
   let graph: ProjectGraph;
   try {
     graph = await loadGraph();
@@ -42,31 +44,109 @@ export async function refreshAgentsSections(
       .filter(([, { data }]) => isWorkspaceProjectRoot(data.root))
       .map(([name, { data }]) => [name, data]),
   );
+  const { registry, original, source } = renderRegisteredSections(
+    workspaceRoot,
+    projects,
+  );
+  if (source === null || source === original) return false;
+  writeFileSync(join(workspaceRoot, AGENTS_PATH), source, 'utf8');
+  writeArtifactRegistryToDisk(workspaceRoot, registry);
+  return true;
+}
+
+/**
+ * Render only the rules again, after a setting they print has changed. They
+ * don't use the projects, so this needs no graph and leaves the map alone.
+ * Returns undefined when nothing changes, and writes nothing.
+ */
+export function renderAgentsRules(
+  workspaceRoot: string,
+):
+  | { readonly source: string; readonly registry: ManagedArtifactRegistry }
+  | undefined {
+  const { original, source, registry } = renderRegisteredSections(
+    workspaceRoot,
+    new Map(),
+    RULES_ONLY,
+  );
+  return source === null || source === original
+    ? undefined
+    : { source, registry };
+}
+
+export type AgentsRulesOutlook =
+  'updated' | 'current' | 'edited' | 'ejected' | 'absent';
+
+/**
+ * What `renderAgentsRules` would do once `config` is the text of
+ * megamono.json.
+ */
+export function agentsRulesOutlook(
+  workspaceRoot: string,
+  config?: string,
+): AgentsRulesOutlook {
+  const disk = workspaceFilesOnDisk(workspaceRoot);
+  const { registry, original, source, warnings } = renderRegisteredSections(
+    workspaceRoot,
+    new Map(),
+    RULES_ONLY,
+    {
+      ...disk,
+      read: (path) =>
+        path === 'megamono.json' && config !== undefined
+          ? config
+          : disk.read(path),
+    },
+  );
+  const entry = registry.artifacts.find(({ id }) => id === RULES_ONLY[0]);
+  if (original === null || !entry) return 'absent';
+  if (entry.state === 'ejected') return 'ejected';
+  if (source !== original) return 'updated';
+  return warnings.length > 0 ? 'edited' : 'current';
+}
+
+/** Render the registered sections into the text of AGENTS.md, without writing. */
+function renderRegisteredSections(
+  workspaceRoot: string,
+  projects: Parameters<typeof readAgentsContext>[1],
+  only?: readonly AgentsSectionId[],
+  files = workspaceFilesOnDisk(workspaceRoot),
+) {
+  const original = files.read(AGENTS_PATH);
+  const registry = readArtifactRegistryFromDisk(workspaceRoot);
+  if (original === null)
+    return { registry, original, source: original, warnings: [] };
   const sections = renderAgentsSections(
     readAgentsContext(files, projects),
-  ).filter(({ id }) => registered(id));
-  const { source, written } = applyAgentsSections(
+  ).filter(
+    ({ id }) =>
+      registry.artifacts.some((artifact) => artifact.id === id) &&
+      (only?.includes(id) ?? true),
+  );
+  const { source, written, warnings } = applyAgentsSections(
     original,
     sections,
     registry.artifacts,
   );
-  if (source === original) return false;
-  writeFileSync(join(workspaceRoot, AGENTS_PATH), source, 'utf8');
-  const hashes = new Map(
+  const hashes = new Map<string, string>(
     sections
       .filter(({ id }) => written.has(id))
-      .map(({ id, body }) => [id as string, hashArtifactBytes(body)]),
+      .map(({ id, body }) => [id, hashArtifactBytes(body)]),
   );
-  writeArtifactRegistryToDisk(workspaceRoot, {
-    ...registry,
-    artifacts: registry.artifacts.map((artifact) => {
-      const hash = hashes.get(artifact.id);
-      return hash
-        ? { ...artifact, templateHash: hash, installedHash: hash }
-        : artifact;
-    }),
-  });
-  return true;
+  return {
+    original,
+    source,
+    warnings,
+    registry: {
+      ...registry,
+      artifacts: registry.artifacts.map((artifact) => {
+        const hash = hashes.get(artifact.id);
+        return hash
+          ? { ...artifact, templateHash: hash, installedHash: hash }
+          : artifact;
+      }),
+    },
+  };
 }
 
 /**

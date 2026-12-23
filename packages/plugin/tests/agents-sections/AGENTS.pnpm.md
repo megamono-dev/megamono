@@ -30,6 +30,7 @@ Replace this paragraph with what someone new to this repository needs to know: w
 ### Documents
 
 - Write them with the `docs-*` generators, where the `docs-placement` skill says.
+- Specs go at `docs/specs/<project>-NN-<slug>.md` and plans at `docs/plans/<project>-<date>-<slug>.md`.
 - Never edit an accepted spec or decision to match the code. Run the `drift-check` skill and report.
 - After adding or retitling one, run `pnpm exec nx run megamono-docs:index`.
 

@@ -1,3 +1,4 @@
+import { docsLayoutPattern } from '../docs-layout';
 import { code } from './text';
 import {
   INSTRUCTIONS_END,
@@ -121,6 +122,11 @@ export const RULE_PARTS: readonly RulePart[] = [
         id: 'docs-generators',
         text: (context) =>
           `Write them with the \`docs-*\` generators${hasSkills(context) ? ', where the `docs-placement` skill says' : ''}.`,
+      },
+      {
+        id: 'docs-layout',
+        text: ({ docsLayout, docsRoot }) =>
+          `Specs go at ${code(docsLayoutPattern(docsLayout, 'spec', docsRoot))} and plans at ${code(docsLayoutPattern(docsLayout, 'plan', docsRoot))}.`,
       },
       {
         id: 'accepted-docs',

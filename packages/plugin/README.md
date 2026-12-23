@@ -1258,6 +1258,57 @@ explicitly selecting `node` or `jsdom` may import Node built-ins (for example,
 Web Crypto polyfills). Production files and unqualified/browser tests do not
 receive that allowance. Cross-project imports still follow the application platform.
 
+### Choose nested or flat docs
+
+`docs.layout` in `megamono.json` says where specs and plans live. Leave it out and
+docs are nested.
+
+| Layout   | Specs                               | Plans                                   |
+| -------- | ----------------------------------- | --------------------------------------- |
+| `nested` | `docs/specs/<project>/NN-<slug>.md` | `docs/plans/<project>/<date>-<slug>.md` |
+| `flat`   | `docs/specs/<project>-NN-<slug>.md` | `docs/plans/<project>-<date>-<slug>.md` |
+
+A new repository with one product scope starts flat, and one with two or more
+starts nested. `megamono-docs:validate` and `megamono:check` report a spec or plan
+in the wrong place as `docs-project-location`.
+
+To switch, look at the plan first, then apply it:
+
+```sh
+npm exec nx -- run megamono-docs:relayout --to=flat
+npm exec nx -- run megamono-docs:relayout --to=flat --yes
+```
+
+The first command changes nothing. The second moves each file with `git mv`,
+updates the Markdown links that point at it, sets `docs.layout`, regenerates the
+indexes, updates the Megamono rules in `AGENTS.md` and stages the result. To go
+back, run it with `--to=nested`.
+
+It needs a clean Git tree and never replaces a file. Links in code blocks stay as
+they are. The plan lists any old path it finds outside a link, and any symlink
+that will stop working. A file Git ignores is updated but not staged.
+
+If a step fails, every file goes back to how it was, including files Git doesn't
+track. If one can't go back, the message names it and says where its copy is.
+Ctrl-C does the same before it exits.
+
+If the process is killed instead, the next `relayout` stops and tells you. Put
+everything back with:
+
+```sh
+npm exec nx -- run megamono-docs:relayout --recover
+```
+
+It checks first. If you changed any of the same files since, it names them and
+changes nothing.
+
+If your repository was set up before this target existed, add it to
+`docs/project.json`:
+
+```json
+"relayout": { "executor": "@megamono/plugin:docs-relayout", "cache": false }
+```
+
 ### Create repository records
 
 ```sh

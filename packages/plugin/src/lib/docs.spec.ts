@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DEFAULT_MEGAMONO_CONFIG } from './config';
 import {
   generateDocsIndexes,
@@ -100,6 +100,78 @@ describe('repository documentation', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    // [layout, path of spec-test-0001, is it in the right place?]
+    [undefined, 'specs/test/01-fixture.md', true],
+    [undefined, 'specs/test/guides/01-fixture.md', true],
+    [undefined, 'specs/01-fixture.md', false],
+    [undefined, 'specs/other/01-fixture.md', false],
+    ['nested', 'specs/test/01-fixture.md', true],
+    ['nested', 'specs/test-01-fixture.md', false],
+    ['flat', 'specs/test-01-fixture.md', true],
+    ['flat', 'specs/test/01-fixture.md', false],
+    ['flat', 'specs/test/test-01-fixture.md', false],
+    ['flat', 'specs/01-fixture.md', false],
+  ] as const)(
+    'with layout %s, checks where %s is',
+    async (layout, path, valid) => {
+      const root = await fixture();
+      try {
+        await rm(join(root, 'docs/specs/test'), { recursive: true });
+        await mkdir(dirname(join(root, 'docs', path)), { recursive: true });
+        await writeFile(join(root, 'docs', path), spec);
+        const { diagnostics } = await validateRepositoryDocs(root, {
+          ...DEFAULT_MEGAMONO_CONFIG,
+          docs: { ...DEFAULT_MEGAMONO_CONFIG.docs, layout },
+        });
+        expect(diagnostics).toEqual(
+          valid
+            ? []
+            : [
+                expect.objectContaining({
+                  severity: 'error',
+                  code: 'docs-project-location',
+                  path,
+                }),
+              ],
+        );
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([undefined, 'nested', 'flat'] as const)(
+    'with layout %s, requires the project in an ID to be in projects',
+    async (layout) => {
+      const root = await fixture();
+      try {
+        await rm(join(root, 'docs/specs/test'), { recursive: true });
+        const path =
+          layout === 'flat'
+            ? 'docs/specs/test-01-fixture.md'
+            : 'docs/specs/test/01-fixture.md';
+        await mkdir(dirname(join(root, path)), { recursive: true });
+        await writeFile(
+          join(root, path),
+          spec.replace('projects: [test]', 'projects: [other]'),
+        );
+        const { diagnostics } = await validateRepositoryDocs(root, {
+          ...DEFAULT_MEGAMONO_CONFIG,
+          docs: { ...DEFAULT_MEGAMONO_CONFIG.docs, layout },
+        });
+        expect(diagnostics).toEqual([
+          expect.objectContaining({
+            code: 'docs-project-location',
+            message: expect.stringContaining('Add "test" to projects'),
+          }),
+        ]);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('validates metadata and generates byte-stable indexes', async () => {
     const root = await fixture();

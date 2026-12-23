@@ -1,5 +1,9 @@
 import type { GeneratorCallback, Tree } from '@nx/devkit';
 import {
+  projectDocumentDirectory,
+  projectDocumentPath,
+} from '../../lib/docs-layout';
+import {
   docsIndexCallback,
   listMarkdownPaths,
   normalizeSlug,
@@ -82,14 +86,39 @@ export async function docsSpecGenerator(
   const projects = (options.projects ?? [common.project]).map((project) =>
     normalizeSlug(project, 'project'),
   );
+  // The project in a spec's ID always belongs in its projects list.
+  if (!projects.includes(common.project)) projects.unshift(common.project);
   if (new Set(projects).size !== projects.length) {
     throw new Error('projects must not contain duplicates.');
   }
   const architecture = normalizeArchitecture(projects, options);
   const slug = normalizeSlug(rawTitle, 'title');
-  const directory = `${common.docsRoot}/specs/${common.project}`;
-  const existingPath = listMarkdownPaths(tree, directory).find((path) =>
-    new RegExp(`/\\d+-${slug}\\.md$`).test(path),
+  const pathFor = (name: string) =>
+    projectDocumentPath({
+      layout: common.layout,
+      type: 'spec',
+      project: common.project,
+      name,
+      docsRoot: common.docsRoot,
+    });
+  const directory = projectDocumentDirectory(
+    common.layout,
+    'spec',
+    common.project,
+    common.docsRoot,
+  );
+  // Both layouts end a name in NN-<slug>.md. What comes before it is the
+  // project's folder or prefix.
+  const pathPrefix = pathFor('');
+  const existingPath = listMarkdownPaths(tree, directory).find(
+    (path) =>
+      path.startsWith(pathPrefix) &&
+      new RegExp(`^(?:.*/)?\\d+-${slug}\\.md$`).test(
+        path.slice(pathPrefix.length),
+      ) &&
+      // A flat prefix can also match a longer project name: web- and web-2-.
+      (common.layout === 'nested' ||
+        readRecordId(tree, path)?.startsWith(`spec-${common.project}-`)),
   );
   let number: number;
   if (existingPath) {
@@ -118,7 +147,7 @@ export async function docsSpecGenerator(
   const idNumber = String(number).padStart(4, '0');
   await writeRecord(tree, {
     id: `spec-${common.project}-${idNumber}`,
-    path: existingPath ?? `${directory}/${displayNumber}-${slug}.md`,
+    path: existingPath ?? pathFor(`${displayNumber}-${slug}.md`),
     title: `${displayNumber} — ${common.title}`,
     data: {
       id: `spec-${common.project}-${idNumber}`,

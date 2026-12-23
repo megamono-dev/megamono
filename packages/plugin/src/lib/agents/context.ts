@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { GENERATOR_AVAILABILITY } from '../availability';
 import { megamonoConfigSchema } from '../config';
+import { resolveDocsLayout } from '../docs-layout';
 import { packageManagerAdapter } from '../package-manager';
 import {
   compareText,
@@ -212,6 +213,7 @@ export function readAgentsContext(
     nx: packageManagerAdapter(config.conventions.packageManager).agentNx,
     modules,
     docsRoot,
+    docsLayout: resolveDocsLayout(config),
     projects: [...projects].map(([name, project]) => ({
       name,
       root: project.root || '.',

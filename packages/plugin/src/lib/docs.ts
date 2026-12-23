@@ -11,6 +11,15 @@ import {
   type MegamonoConfig,
 } from './config';
 import type { Diagnostic } from './diagnostics';
+import {
+  documentProjects,
+  isProjectDocumentType,
+  misplacedDocumentMessage,
+  PROJECT_DOCUMENT_DIRECTORIES,
+  RESERVED_DOCUMENT_NAMES,
+  resolveDocsLayout,
+  undeclaredProjectMessage,
+} from './docs-layout';
 import { refreshDerivedArtifactHashes } from './managed-artifacts';
 
 const DOCUMENT_DIRECTORIES = new Set([
@@ -21,7 +30,7 @@ const DOCUMENT_DIRECTORIES = new Set([
   'research',
   'reports',
 ]);
-const EXCLUDED_NAMES = new Set(['README.md', 'OVERVIEW.md', 'INDEX.md']);
+export const DOCS_PROJECT_LOCATION = 'docs-project-location';
 const externalReferencePattern = /^[a-z][a-z0-9-]*:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const slugPattern = '[a-z0-9]+(?:-[a-z0-9]+)*';
 const projectPattern = `(?:${slugPattern}|@${slugPattern}/${slugPattern})`;
@@ -173,7 +182,7 @@ async function walkMarkdown(directory: string): Promise<string[]> {
     if (
       entry.isFile() &&
       entry.name.endsWith('.md') &&
-      !EXCLUDED_NAMES.has(entry.name)
+      !RESERVED_DOCUMENT_NAMES.has(entry.name)
     ) {
       paths.push(path);
     }
@@ -528,6 +537,33 @@ function validateTypeSpecificFields(
   }
 }
 
+/** The `docs-project-location` rule, for specs and plans in either layout. */
+function documentLocationDiagnostics(
+  documents: readonly RepositoryDocument[],
+  config: MegamonoConfig,
+  docsRoot: string,
+): readonly Diagnostic[] {
+  const layout = resolveDocsLayout(config);
+  const projects = documentProjects(documents);
+  return documents.flatMap((document) =>
+    [
+      misplacedDocumentMessage(document, layout, docsRoot, projects),
+      undeclaredProjectMessage(document.data),
+    ].flatMap((message) =>
+      message
+        ? [
+            {
+              severity: 'error' as const,
+              code: DOCS_PROJECT_LOCATION,
+              message,
+              path: document.relativePath,
+            },
+          ]
+        : [],
+    ),
+  );
+}
+
 export async function validateRepositoryDocs(
   workspaceRoot: string,
   config: MegamonoConfig,
@@ -636,6 +672,10 @@ export async function validateRepositoryDocs(
     validateTypeSpecificFields(document, diagnostics);
     documents.push(document);
   }
+
+  diagnostics.push(
+    ...documentLocationDiagnostics(documents, config, normalizePath(docsRoot)),
+  );
 
   const documentsById = new Map<string, RepositoryDocument>();
   const externalSystems = new Set(
@@ -807,13 +847,15 @@ async function writeIfChanged(
   return true;
 }
 
-export async function generateDocsIndexes(
+export const DOCS_INDEX_ARTIFACTS = ['docs.index', 'docs.archive-index'];
+
+/** The text of both indexes, by absolute path. */
+export async function renderDocsIndexes(
   workspaceRoot: string,
   config: MegamonoConfig,
   documents: readonly RepositoryDocument[],
   docsRoot = config.docs.root,
-  write = true,
-): Promise<readonly string[]> {
+): Promise<readonly { readonly path: string; readonly content: string }[]> {
   if (!isSafeWorkspaceRelativePath(docsRoot)) {
     throw new Error(
       'Documentation root must be a safe workspace-relative path.',
@@ -822,7 +864,6 @@ export async function generateDocsIndexes(
   const absoluteDocsRoot = resolve(workspaceRoot, docsRoot);
   const hotPath = join(absoluteDocsRoot, 'INDEX.md');
   const archivePath = join(absoluteDocsRoot, 'archives', 'INDEX.md');
-  const changed: string[] = [];
   const hot = documents.filter((document) => !document.archived);
   const archived = documents.filter((document) => document.archived);
   const designHandoff = await stat(
@@ -841,22 +882,34 @@ export async function generateDocsIndexes(
     renderIndex('Archived documentation index', archived, archivePath),
     { parser: 'markdown' },
   );
-  if (await writeIfChanged(hotPath, hotContent, write)) {
-    changed.push(normalizePath(relative(workspaceRoot, hotPath)));
-  }
-  if (await writeIfChanged(archivePath, archiveContent, write)) {
-    changed.push(normalizePath(relative(workspaceRoot, archivePath)));
-  }
-  if (write) {
-    refreshDerivedArtifactHashes(workspaceRoot, [
-      'docs.index',
-      'docs.archive-index',
-    ]);
-  }
+  return [
+    { path: hotPath, content: hotContent },
+    { path: archivePath, content: archiveContent },
+  ];
+}
+
+export async function generateDocsIndexes(
+  workspaceRoot: string,
+  config: MegamonoConfig,
+  documents: readonly RepositoryDocument[],
+  docsRoot = config.docs.root,
+  write = true,
+): Promise<readonly string[]> {
+  const changed: string[] = [];
+  for (const { path, content } of await renderDocsIndexes(
+    workspaceRoot,
+    config,
+    documents,
+    docsRoot,
+  ))
+    if (await writeIfChanged(path, content, write))
+      changed.push(normalizePath(relative(workspaceRoot, path)));
+  if (write) refreshDerivedArtifactHashes(workspaceRoot, DOCS_INDEX_ARTIFACTS);
   return changed;
 }
 
 export function getDocumentDirectory(type: RepositoryDocumentType): string {
+  if (isProjectDocumentType(type)) return PROJECT_DOCUMENT_DIRECTORIES[type];
   return type === 'research' ? 'research' : `${type}s`;
 }
 
