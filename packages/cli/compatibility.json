@@ -146,7 +146,7 @@
     "@emotion/react": "11.14.0",
     "tailwindcss": "4.3.3",
     "@tailwindcss/postcss": "4.3.3",
-    "@pandacss/dev": "1.12.1",
+    "@pandacss/dev": "1.12.3",
     "@stylexjs/stylex": "0.19.1",
     "@stylexjs/babel-plugin": "0.19.1",
     "@stylexjs/postcss-plugin": "0.19.1",
