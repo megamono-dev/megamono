@@ -95,6 +95,33 @@ export function hasBrowserExport(
   return select(value, false) === true;
 }
 
+/**
+ * Every file that could run for a declaration file. `.d.mts` and `.d.cts` each
+ * have one. A `.d.ts` can sit beside several, and the bundler decides which one
+ * runs: Turbopack prefers `.jsx`, webpack prefers `.js`. There are none if a
+ * relative import names an extension that isn't there.
+ */
+function runtimeFiles(
+  declaration: string,
+  specifier: string,
+): readonly string[] {
+  const extensions = declaration.endsWith('.d.mts')
+    ? ['.mjs']
+    : declaration.endsWith('.d.cts')
+      ? ['.cjs']
+      : ['.js', '.mjs', '.jsx', '.cjs'];
+  const found = extensions.filter((extension) =>
+    existsSync(declaration.replace(/\.d\.[cm]?ts$/, extension)),
+  );
+  const named = specifier.startsWith('.')
+    ? /\.(?:[cm]?js|jsx)$/.exec(specifier)?.[0]
+    : undefined;
+  if (named && !found.includes(named)) return [];
+  return found.map((extension) =>
+    declaration.replace(/\.d\.[cm]?ts$/, extension),
+  );
+}
+
 export interface NextPagesBoundary {
   readonly violations: readonly string[];
   readonly browserFiles: ReadonlySet<string>;
@@ -248,7 +275,7 @@ export function checkNextPagesBoundary(
         ts.sys,
         resolutionCache,
       ).resolvedModule;
-      let target = resolved?.resolvedFileName;
+      const target = resolved?.resolvedFileName;
       const resolvedOwner =
         resolved &&
         projects.find((project) =>
@@ -266,14 +293,12 @@ export function checkNextPagesBoundary(
         );
         continue;
       }
-      if (target && /\.d\.[cm]?ts$/.test(target)) {
-        const runtime = target
-          .replace(/\.d\.ts$/, '.js')
-          .replace(/\.d\.mts$/, '.mjs')
-          .replace(/\.d\.cts$/, '.cjs');
-        target = existsSync(runtime) ? runtime : undefined;
-      }
-      if (!target) {
+      const targets = !target
+        ? []
+        : /\.d\.[cm]?ts$/.test(target)
+          ? runtimeFiles(target, specifier)
+          : [target];
+      if (!targets.length) {
         if (
           !nodeRuntime &&
           specifier.startsWith('.') &&
@@ -286,19 +311,18 @@ export function checkNextPagesBoundary(
           );
         continue;
       }
-      const targetPath = target;
-      const owner = projects.find((project) =>
-        inside(project.root, targetPath),
-      );
-      if (!owner || target.split(/[\\/]/).includes('node_modules')) continue;
-      if (!nodeRuntime && owner.platform === 'node') {
-        report(
-          `Browser code may not import platform:node through ${specifier}.`,
-        );
-        continue;
+      for (const path of targets) {
+        const owner = projects.find((project) => inside(project.root, path));
+        if (!owner || path.split(/[\\/]/).includes('node_modules')) continue;
+        if (!nodeRuntime && owner.platform === 'node') {
+          report(
+            `Browser code may not import platform:node through ${specifier}.`,
+          );
+          continue;
+        }
+        if (codeFile.test(path) && !ignoredFile.test(path))
+          pending.push({ path, server: nodeRuntime });
       }
-      if (codeFile.test(target) && !ignoredFile.test(target))
-        pending.push({ path: target, server: nodeRuntime });
     }
   }
   return { violations: [...violations], browserFiles, serverFiles };
