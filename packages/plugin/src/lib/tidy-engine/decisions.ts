@@ -172,6 +172,15 @@ const missingTag: TidyGuide = {
   },
 };
 
+const featureSpec: TidyGuide = {
+  group: 'docs',
+  label: 'feature spec',
+  decide: () => ({
+    next: "Name the spec that replaced it in the README, or decide whether the library is still needed. Tidy won't change either one.",
+    skill: 'drift-check',
+  }),
+};
+
 /** By finding code. These come before the health check's own guide below. */
 export const CODE_GUIDES: Readonly<Record<string, TidyGuide>> = {
   'module-boundaries': boundary,
@@ -197,6 +206,8 @@ export const CODE_GUIDES: Readonly<Record<string, TidyGuide>> = {
       skill: 'plan-sync',
     }),
   },
+  'feature-spec-missing': featureSpec,
+  'feature-spec-retired': featureSpec,
   // Choosing a layout is a person's call, so these only name the command.
   'docs-layout-mismatch': {
     group: 'docs',

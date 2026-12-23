@@ -60,15 +60,13 @@ function publishedGenerators(): AgentGenerator[] {
     });
 }
 
-/** A generator that writes documents has nowhere to put them without `docs`. */
+/** Without `docs`, a generator that writes documents has nowhere to put them. */
 function resolvesWith(
   generator: AgentGenerator,
   modules: ReadonlySet<AdoptedModule>,
 ): boolean {
   return (
-    !generator.name.startsWith('docs-') ||
-    generator.name === 'docs-init' ||
-    modules.has('docs')
+    !/^(?:docs-(?!init$)|feature$)/.test(generator.name) || modules.has('docs')
   );
 }
 
@@ -156,7 +154,10 @@ export function readAcceptedSpecs(
 }
 
 /** Megamono's own target holders. The rules and Verify name their targets. */
-function isMegamonoProject(project: AgentProject, docsRoot: string): boolean {
+export function isMegamonoProject(
+  project: Pick<AgentProject, 'name' | 'root'>,
+  docsRoot: string,
+): boolean {
   return (
     (project.name === 'megamono' && project.root === '.megamono') ||
     (project.name === 'megamono-docs' && project.root === docsRoot)

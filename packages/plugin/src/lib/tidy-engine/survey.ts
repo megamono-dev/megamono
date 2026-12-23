@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { collectCheckFindings } from '../../executors/check/check';
@@ -6,6 +6,7 @@ import { AGENTS_FINDINGS } from '../agents/freshness';
 import type { Diagnostic } from '../diagnostics';
 import { DOCS_PROJECT_LOCATION, validateRepositoryDocs } from '../docs';
 import { docsLayoutDecisions } from '../docs-relayout';
+import { featureSpecId } from '../feature-docs';
 import {
   HealthConfigurationError,
   healthUsesDocs,
@@ -163,6 +164,34 @@ function layoutFindings(survey: TidySurvey): readonly TidyFinding[] {
   }));
 }
 
+/** Feature libraries whose README names a spec that's gone or no longer applies. */
+function featureFindings(survey: TidySurvey): readonly TidyFinding[] {
+  if (!survey.documentsReadable || !healthUsesDocs(survey.config)) return [];
+  return Object.values(survey.graph.nodes).flatMap(({ name, data }) => {
+    if (!data.tags?.includes('type:feature')) return [];
+    const path = `${data.root}/README.md`;
+    const readme = join(survey.root, path);
+    const id = existsSync(readme)
+      ? featureSpecId(readFileSync(readme, 'utf8'))
+      : undefined;
+    if (!id) return [];
+    const spec = survey.documents.find((document) => document.data.id === id);
+    const status = spec?.data.status;
+    if (status === 'draft' || status === 'accepted') return [];
+    return [
+      {
+        source: 'survey' as const,
+        code: spec ? 'feature-spec-retired' : 'feature-spec-missing',
+        message: spec
+          ? `${name} was built for ${id}, which is ${status}`
+          : `${name} names ${id} as its spec, and there's no document with that ID`,
+        project: name,
+        path,
+      },
+    ];
+  });
+}
+
 /**
  * Check and health overlap: both report undeclared dependencies, edited or missing
  * managed files, and an AGENTS.md that is out of date. Each problem is listed once.
@@ -199,6 +228,7 @@ export function surveyFindings(survey: TidySurvey): readonly TidyFinding[] {
   return [
     ...checked,
     ...layout,
+    ...featureFindings(survey),
     // The check always reports a stale AGENTS.md too, with the same codes.
     ...health.filter(
       ({ code, path, evidence }) =>

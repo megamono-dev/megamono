@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "name": "drift-check",
   "pluginVersion": "0.0.1",
-  "templateHash": "sha256:a87f5cad6dc602ef381581275f0380d70deef2c47d1e8126dfb6fddb94f98f26",
+  "templateHash": "sha256:dea94b7aae001f03014211dca6060a923677daab79a6cd00210db6aa37330a62",
   "files": ["SKILL.md", "references/triggers.md"]
 }

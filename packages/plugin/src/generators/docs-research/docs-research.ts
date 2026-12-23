@@ -26,7 +26,7 @@ export async function docsResearchGenerator(
       type: 'research',
       status: 'active',
       visibility: 'internal',
-      projects: [common.project],
+      projects: [common.projectName],
       topics: common.topics,
       summary: common.title,
       date: common.isoDate,

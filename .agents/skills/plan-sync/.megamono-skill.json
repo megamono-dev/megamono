@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "name": "plan-sync",
   "pluginVersion": "0.0.1",
-  "templateHash": "sha256:11924f7beddf05deb05548308a8775aaaf889f8e7b5dbc39adf22eeff5aee18e",
+  "templateHash": "sha256:0e514ac5b2d65b19984f0fea54e6b0bb33c273b64f58cac87c7addbdc50ef191",
   "files": ["SKILL.md", "references/triggers.md"]
 }

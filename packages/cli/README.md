@@ -68,6 +68,7 @@ adoption changes. Pin CLI and plugin versions together when evaluating a release
 | Survey the workspace                              | `megamono adopt`                                         |
 | Preview an application                            | `megamono add app web --dry-run`                         |
 | Preview a shared library                          | `megamono add library shared --dry-run`                  |
+| Preview a feature with its spec and plan          | `megamono add feature billing --app=acme-api --dry-run`  |
 | Run structural, package-source and health checks  | `megamono health --profile=ci`                           |
 | Preview fixes for what health finds               | `megamono tidy`                                          |
 | Inspect runtime dependencies in an existing build | `megamono verify runtime api --outputPath=dist/apps/api` |
@@ -364,6 +365,7 @@ megamono add docs
 megamono add ci --dry-run
 megamono add app web --styling=stylex
 megamono add app api --name=admin-api --interactive=false --yes
+megamono add feature billing --app=acme-api
 megamono add database events --adapter=drizzle
 megamono add database primary --adapter=prisma --interactive=false --yes
 ```

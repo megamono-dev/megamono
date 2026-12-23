@@ -34,6 +34,7 @@ export const DOCS_PROJECT_LOCATION = 'docs-project-location';
 const externalReferencePattern = /^[a-z][a-z0-9-]*:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const slugPattern = '[a-z0-9]+(?:-[a-z0-9]+)*';
 const projectPattern = `(?:${slugPattern}|@${slugPattern}/${slugPattern})`;
+const projectNamePattern = new RegExp(`^${projectPattern}$`);
 const execFileAsync = promisify(execFile);
 const IGNORED_PACKAGE_DIRECTORIES = new Set([
   '.content-collections',
@@ -54,8 +55,8 @@ const dateTimeSchema = z.preprocess(
 
 export const architectureDependencySchema = z
   .object({
-    from: z.string().regex(new RegExp(`^${projectPattern}$`)),
-    to: z.string().regex(new RegExp(`^${projectPattern}$`)),
+    from: z.string().regex(projectNamePattern),
+    to: z.string().regex(projectNamePattern),
   })
   .strict();
 
@@ -78,9 +79,7 @@ export const repositoryDocumentSchema = z
     status: z.string().min(1),
     visibility: z.enum(['internal', 'public']),
     visibility_reviewed_at: dateTimeSchema.optional(),
-    projects: z
-      .array(z.string().regex(new RegExp(`^${projectPattern}$`)))
-      .min(1),
+    projects: z.array(z.string().regex(projectNamePattern)).min(1),
     topics: z.array(z.string().regex(new RegExp(`^${slugPattern}$`))),
     summary: z.string().min(1),
     date: dateSchema,
@@ -120,6 +119,11 @@ export interface RepositoryDocument {
   readonly content: string;
   readonly source?: string;
   readonly data: z.infer<typeof repositoryDocumentSchema>;
+}
+
+/** Whether `projects` can hold a name: `web` or `@acme/web`. */
+export function isDocumentProjectName(name: string): boolean {
+  return projectNamePattern.test(name);
 }
 
 interface ContentPackageManifest {

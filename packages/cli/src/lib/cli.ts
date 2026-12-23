@@ -258,6 +258,7 @@ Commands:
   init                 Adopt Megamono in an existing Nx workspace
   adopt                Survey first, then selectively adopt with --write
   add app [type]       Add a convention-aligned application
+  add feature <name>   Add a library with its spec and plan, already linked
   add database [name]  Add a named Prisma or Drizzle database project
   add integration      Materialize package-authored Playstack wiring
   add springbar        Preview optional local development configuration
@@ -312,6 +313,7 @@ organization account.`;
 
 const ADD_HELP = `Usage: megamono add app [type] [options]
        megamono add library <name> [--platform=neutral|web|node|mobile|worker] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]
+       megamono add feature <name> --app=<project> [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]
        megamono add database [name] [options]
        megamono add integration --packages=<names> [options]
        megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]
@@ -324,6 +326,7 @@ Examples:
   megamono add app android --applicationId=com.example.app --yes
   megamono add library browser-auth --platform=web --yes
   megamono add library client --publishable --access=public --skipInstall --yes
+  megamono add feature billing --app=acme-api
   megamono add database events --adapter=drizzle
   megamono add database primary --adapter=prisma --interactive=false --yes
   megamono add integration --packages=@playstack/rate-limit --api=apps/api --dry-run
@@ -392,6 +395,38 @@ Options:
   --yes                Confirm a fully resolved non-interactive plan
 
 Fresh projects default to libs/<adapter>/<name>. Existing Prisma layouts are adopted in place unless an explicit relocation operation is requested.`;
+
+const FEATURE_HELP = `Usage: megamono add feature <name> --app=<project> [options]
+
+Creates a feature library, a draft spec and a backlog plan in one change. The
+spec lists the library and the app, the plan points to the spec, and the
+library's README points to both. It never edits the app: the plan names the
+import to add.
+
+Options:
+  --app=<project>      The app that will use it. Sets the scope, the platform
+                       and the spec's projects
+  --scope=<scope>      Use this scope instead of the app's
+  --platform=neutral|web|node|mobile|worker
+                       Use this platform instead of the app's
+  --with=ui,data       Also create a ui library, a data library or both
+  --no-docs            Create only the libraries
+  --title=<title>      The spec's title. Defaults to the name in sentence case
+  --skipInstall        Don't install dependencies afterwards
+  --dry-run            List every file without writing anything
+
+Without --app, pass both --scope and --platform. That's for a feature that
+several apps will use, and its spec lists only the libraries.
+
+It writes without asking, so it needs a branch of your own with nothing
+uncommitted. If a library, the spec or the plan already exists, or a file is in the
+way, it says so and writes nothing.
+
+Examples:
+  megamono add feature billing --app=acme-api --dry-run
+  megamono add feature billing --app=acme-api
+  megamono add feature checkout --app=acme-web --with=ui,data --title="Checkout and refunds"
+  megamono add feature search --scope=shared --platform=neutral`;
 
 const INIT_HELP = `Usage: megamono init [generator options]
 
@@ -489,6 +524,7 @@ function helpForTopic(topic: string | undefined): string {
     adopt: ADOPT_HELP,
     add: ADD_HELP,
     database: DATABASE_HELP,
+    feature: FEATURE_HELP,
     health: HEALTH_HELP,
     tidy: TIDY_HELP,
     verify: VERIFY_HELP,
@@ -2694,6 +2730,37 @@ async function runAdd(
       ).exitCode,
     };
   }
+  if (subject === 'feature') {
+    const positional =
+      args[1] && !args[1].startsWith('-') ? args[1] : undefined;
+    const parsed = parseAddOptions(args.slice(positional ? 2 : 1));
+    const explicitName = explicitOption(parsed.args, '--name');
+    if (!positional && !explicitName)
+      throw new CliError(
+        'A feature needs a name. Usage: megamono add feature <name> --app=<project> [options]',
+        2,
+      );
+    if (positional && explicitName)
+      throw new CliError('Specify the feature name only once.', 2);
+    if (!parsed.dryRun)
+      await assertWorkspaceMutationPreflight(
+        io,
+        workspace,
+        'Feature addition',
+        rerun,
+      );
+    const [command, commandArgs] = nxInvocation(
+      workspace.packageManager,
+      [...(positional ? [`--name=${positional}`] : []), ...parsed.args],
+      'feature',
+      workspace.root,
+    );
+    const generated = await io.runCommand(command, commandArgs, {
+      cwd: workspace.root,
+    });
+    suggestFeedback(io, command, commandArgs, generated);
+    return { exitCode: generated.exitCode };
+  }
   if (subject === 'database') {
     const hasPositionalName = Boolean(args[1] && !args[1]?.startsWith('-'));
     const parsed = parseAddOptions(args.slice(hasPositionalName ? 2 : 1));
@@ -3824,6 +3891,13 @@ export async function runMegamonoCli(
         (args[2] === '--help' || args[2] === '-h')
       ) {
         io.stdout(DATABASE_HELP);
+        return { exitCode: 0 };
+      }
+      if (
+        args[1] === 'feature' &&
+        (args.includes('--help') || args.includes('-h'))
+      ) {
+        io.stdout(FEATURE_HELP);
         return { exitCode: 0 };
       }
       return await runAdd(args.slice(1), io);

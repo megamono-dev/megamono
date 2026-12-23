@@ -1,6 +1,6 @@
 /**
- * An existing Nx repo adopts Megamono, then adds an app: survey, init, add app,
- * check. It starts from Nx's own starters and runs the commands that Megamono
+ * An existing Nx repo adopts Megamono, then adds an app and a feature: survey,
+ * init, add app, add feature, check. It starts from Nx's own starters and runs the commands that Megamono
  * prints, so a wrong instruction fails here.
  *
  * node packages/plugin/e2e/adopt-then-add.e2e.mjs [lane...]
@@ -115,6 +115,81 @@ function followSteps(message, repo) {
       }
     }
   }
+}
+
+/** Add a feature to the web app, then carry out the plan's own steps. */
+function addFeature({ repo, text, git, megamono, nxRun }) {
+  const status = () => git('status', '--porcelain', '-uall').trim();
+  // Without --app, it names the apps to choose from.
+  const app = /apps here are.*?([\w-]+-web)\b/.exec(
+    fails(...megamono('add', 'feature', 'billing')),
+  )?.[1];
+  assert.ok(app);
+  const add = ['add', 'feature', 'billing', `--app=${app}`, '--with=data'];
+  const listed = passes(...megamono(...add, '--dry-run'));
+  assert.equal(status(), '', 'a dry run writes nothing');
+  assert.match(listed, /CREATE.* libs\/billing\/package\.json/);
+  // One file where a library's folder goes, and a title too long for a file name.
+  mkdirSync(join(repo, 'libs'), { recursive: true });
+  writeFileSync(join(repo, 'libs/billing-data'), 'Ours\n');
+  git('add', '-A');
+  git('commit', '-qm', 'Add a file');
+  const blocked = fails(...megamono(...add, `--title=${'x'.repeat(270)}`));
+  assert.match(blocked, /libs\/billing-data is in the way/);
+  assert.match(blocked, /the limit is 255/);
+  assert.equal(status(), '', 'nothing is half written');
+  git('rm', '-q', 'libs/billing-data');
+  git('commit', '-qm', 'Remove the file');
+  passes(...megamono(...add));
+  const created = status();
+  const record = (folder) =>
+    new RegExp(`docs/${folder}/\\S*billing\\.md`).exec(created)?.[0];
+  const plan = record('plans');
+  assert.ok(record('specs') && plan, created);
+  passes(...nxRun('run', 'megamono-docs:validate'));
+  passes(...nxRun('run', 'megamono:check'));
+  git('add', '-A');
+  git('commit', '-qm', 'Add billing');
+  assert.match(fails(...megamono(...add)), /Nothing was written/);
+  assert.equal(status(), '', 'a second run changes nothing');
+
+  const steps = text(plan);
+  const [, dependency, version, manifest, install] =
+    /Add `"(.+?)": "(.+?)"` to `dependencies` in `(.+?)`, then run `(.+?)`/.exec(
+      steps,
+    ) ?? [];
+  const [, line, name] = /`(import \{ (\w+) \} from .+?;)`/.exec(steps) ?? [];
+  assert.ok(install && line, steps);
+  const own = JSON.parse(text(manifest));
+  own.dependencies = { ...own.dependencies, [dependency]: version };
+  writeFileSync(join(repo, manifest), `${JSON.stringify(own, null, 2)}\n`);
+  passes('sh', ['-c', install], repo);
+  mkdirSync(join(repo, 'apps/web/src/lib'), { recursive: true });
+  writeFileSync(
+    join(repo, 'apps/web/src/lib/billing.ts'),
+    `${line}\n\nexport const billing = ${name}();\n`,
+  );
+  const sync = /Run `(.+? sync)`/.exec(steps)?.[1];
+  if (sync) passes('sh', ['-c', sync], repo);
+  const projects = JSON.parse(/^projects: (\[.+\])$/m.exec(steps)[1]);
+  assert.equal(projects.length, 3);
+  passes(
+    ...nxRun(
+      ...['run-many', '-t', 'lint', 'typecheck', 'test', 'build'],
+      ...['-p', projects.join(','), '--parallel=1'],
+    ),
+  );
+  passes(...nxRun('run', 'megamono:check'));
+
+  const wrong = join(repo, 'libs/billing-data/src/lib/wrong.ts');
+  writeFileSync(wrong, `${line}\n\nexport const wrong = ${name};\n`);
+  assert.match(
+    fails(...nxRun('run', 'megamono:check')),
+    /billing-data: type:data may not depend on type:feature/,
+  );
+  rmSync(wrong);
+  git('add', '-A');
+  git('commit', '-qm', 'Wire billing into web');
 }
 
 function lane(name) {
@@ -305,9 +380,12 @@ function lane(name) {
   passes(...nxRun('run', 'megamono:check'));
   passes(...nxRun('run-many', '-t', 'lint', '--parallel=1'));
 
-  // The generator accepts the install's own files, and nothing else.
   git('add', '-A');
   git('commit', '-qm', 'Add worker');
+  addFeature({ repo, text, git, megamono, nxRun });
+  step('added a feature');
+
+  // The generator accepts the install's own files, and nothing else.
   writeFileSync(join(repo, 'packages/own/src/index.ts'), 'export {};\n');
   writeFileSync(join(repo, 'package.json'), `${text('package.json')}\n`);
   const [command, args] = nxRun(

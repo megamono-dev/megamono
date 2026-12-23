@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import Ajv from 'ajv';
 import matter = require('gray-matter');
 import { repositoryDocumentSchema } from '../lib/docs';
+import { projectDocumentPath } from '../lib/docs-layout';
 import { docsAuditGenerator } from './docs-audit/docs-audit';
 import { docsDecisionGenerator } from './docs-decision/docs-decision';
 import { docsPlanGenerator } from './docs-plan/docs-plan';
@@ -273,6 +274,137 @@ describe('documentation generators', () => {
       date: '2026-08-23',
     });
     expectValid('docs/plans/web-20260823-ship.md');
+  });
+
+  it.each(['nested', 'flat'] as const)(
+    'with layout %s, lists a scoped project as Nx names it',
+    async (layout) => {
+      setLayout(layout);
+      const project = '@acme/web';
+      const date = '2026-08-23';
+      const separator = layout === 'nested' ? '/' : '-';
+      await docsSpecGenerator(tree, {
+        project,
+        projects: ['api', '@acme/ui'],
+        title: 'Contract',
+        // The slug of a listed project still works in an edge.
+        allowedDependencies: [
+          { from: '@acme/web', to: 'acme-ui' },
+          { from: 'api', to: '@acme/ui' },
+        ],
+        date,
+      });
+      await docsPlanGenerator(tree, { project, title: 'Ship', date });
+      const spec = `docs/specs/acme-web${separator}00-contract.md`;
+      const plan = `docs/plans/acme-web${separator}20260823-ship.md`;
+      expectValid(spec);
+      expectValid(plan);
+      expect(matter(tree.read(spec, 'utf8') ?? '').data).toMatchObject({
+        id: 'spec-acme-web-0000',
+        projects: ['@acme/web', 'api', '@acme/ui'],
+        architecture: {
+          allowed_dependencies: [
+            { from: '@acme/web', to: '@acme/ui' },
+            { from: 'api', to: '@acme/ui' },
+          ],
+        },
+      });
+      expect(matter(tree.read(plan, 'utf8') ?? '').data).toMatchObject({
+        id: 'plan-acme-web-20260823-ship',
+        projects: ['@acme/web'],
+      });
+    },
+  );
+
+  it('lists a scoped project the same way in every other record', async () => {
+    const options = { project: '@acme/web', date: '2026-08-23' };
+    await docsSpecGenerator(tree, { ...options, title: 'Contract' });
+    await docsDecisionGenerator(tree, { ...options, title: 'Decide' });
+    await docsResearchGenerator(tree, { ...options, title: 'Explore' });
+    await docsAuditGenerator(tree, {
+      ...options,
+      target: 'web',
+      spec: 'spec-acme-web-0000',
+    });
+    const written = tree
+      .listChanges()
+      .map(({ path }) => path)
+      .filter((path) =>
+        /^docs\/(?:decisions|research|audits)\/.+\.md$/.test(path),
+      );
+    expect(written).toHaveLength(3);
+    for (const path of written) {
+      expectValid(path);
+      expect(matter(tree.read(path, 'utf8') ?? '').data.projects).toEqual([
+        '@acme/web',
+      ]);
+    }
+  });
+
+  it.each(['nested', 'flat'] as const)(
+    'with layout %s, never gives an archived number or ID to a new record',
+    async (layout) => {
+      setLayout(layout);
+      const date = '2026-08-23';
+      const at = (type: 'spec' | 'plan', name: string, archived = false) =>
+        projectDocumentPath({
+          layout,
+          type,
+          project: 'web',
+          name,
+          archived,
+          docsRoot: 'docs',
+        });
+      const spec = (title: string, project = 'web') =>
+        docsSpecGenerator(tree, { project, title, date });
+      await spec('Contract');
+      await spec('Routing');
+      tree.rename(
+        at('spec', '01-routing.md'),
+        at('spec', '01-routing.md', true),
+      );
+      await spec('Caching');
+      expect(
+        matter(tree.read(at('spec', '02-caching.md'), 'utf8') ?? '').data.id,
+      ).toBe('spec-web-0002');
+      // The same title starts a new spec, and doesn't bring the old one back.
+      await spec('Routing');
+      expect(tree.exists(at('spec', '03-routing.md'))).toBe(true);
+      // Another project with a longer name has its own numbers.
+      await spec('Contract', 'web-2');
+      expect(
+        tree
+          .listChanges()
+          .some(({ content }) => String(content).includes('spec-web-2-0000')),
+      ).toBe(true);
+
+      const plan = (title: string) =>
+        docsPlanGenerator(tree, { project: 'web', title, date });
+      await plan('Ship');
+      const archived = at('plan', '20260823-ship.md', true);
+      tree.rename(at('plan', '20260823-ship.md'), archived);
+      await expect(plan('Ship')).rejects.toThrow(
+        `plan-web-20260823-ship already exists at ${archived}`,
+      );
+      await plan('Ship again');
+      expectValid(at('plan', '20260823-ship-again.md'));
+    },
+  );
+
+  it('refuses a record whose path cannot be written', async () => {
+    const long = 'a'.repeat(270);
+    tree.write('docs/plans/api', 'Not a folder.\n');
+    const before = tree.listChanges();
+    await expect(
+      docsSpecGenerator(tree, { project: 'web', title: long }),
+    ).rejects.toThrow('the limit is 255');
+    await expect(
+      docsPlanGenerator(tree, { project: 'web', title: long }),
+    ).rejects.toThrow('the limit is 255');
+    await expect(
+      docsPlanGenerator(tree, { project: 'api', title: 'Ship' }),
+    ).rejects.toThrow("docs/plans/api is in the way, and it isn't a folder");
+    expect(tree.listChanges()).toEqual(before);
   });
 
   it('rejects contradictory architecture dependency options', async () => {

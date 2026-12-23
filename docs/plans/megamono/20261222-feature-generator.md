@@ -22,7 +22,7 @@ external_references: []
 
 Each step is one ticket and one pull request. When a ticket lands, run the `plan-sync` skill and tick only that ticket's step.
 
-- [ ] **MM-094 · Feature generator.** `megamono add feature` and its docs page under Generators. After MM-051, so new projects show up in the map, and MM-083, so it writes the configured docs layout.
+- [x] **MM-094 · Feature generator.** `megamono add feature` and its docs page under Generators. After MM-051, so new projects show up in the map, and MM-083, so it writes the configured docs layout.
 
 ## Verification
 

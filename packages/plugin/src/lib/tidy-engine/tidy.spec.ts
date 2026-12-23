@@ -28,6 +28,7 @@ import {
   type DocsLayout,
   type ProjectDocumentType,
 } from '../docs-layout';
+import { featureDocsSection } from '../feature-docs';
 import { renderHealthIssueBody } from '../health-issue';
 import {
   hashArtifactBytes,
@@ -1478,6 +1479,47 @@ describe.each(['nested', 'flat'] as const)('%s docs', (layout) => {
     ]);
     expect(existsSync(join(fixture.root, stray))).toBe(true);
     expect(applied.changes.some(({ action }) => action === 'move')).toBe(false);
+  });
+});
+
+describe('a feature library and its spec', () => {
+  const library = (name: string): Project => ({
+    name: `shop-${name}`,
+    root: `libs/${name}`,
+    tags: ['type:feature', 'scope:shop', 'platform:web'],
+  });
+  const readme = (id: string) =>
+    `# Library\r\n\r\n${featureDocsSection({ spec: id, plan: 'plan-web-20261201-fixture' }).replaceAll('\n', '\r\n')}`;
+
+  it("asks about a spec that's missing or retired, and never fixes it", async () => {
+    const names = ['cart', 'gone', 'old', 'plain', 'draft'];
+    const fixture = workspace({
+      projects: [WEB, ...names.map(library)],
+      files: {
+        'libs/cart/README.md': readme('spec-web-0001'),
+        'libs/gone/README.md': readme('spec-web-0009'),
+        'libs/old/README.md': readme('spec-web-0002'),
+        // Not every library has a spec.
+        'libs/plain/README.md': '# Library\n\nMentions `spec-web-0009`.\n',
+        'libs/draft/README.md': readme('spec-web-0003'),
+        [at('nested', 'spec', '02-old.md', true)]: spec('spec-web-0002', {
+          status: 'retired',
+        }),
+        [at('nested', 'spec', '03-draft.md')]: spec('spec-web-0003', {
+          status: 'draft',
+        }),
+      },
+    });
+    const { report: found } = await planned(fixture, { only: ['docs'] });
+    const items = found.items.filter(({ code }) =>
+      code?.startsWith('feature-spec-'),
+    );
+    expect(
+      items.map(({ code, project, safe }) => ({ code, project, safe })),
+    ).toEqual([
+      { code: 'feature-spec-missing', project: 'shop-gone', safe: false },
+      { code: 'feature-spec-retired', project: 'shop-old', safe: false },
+    ]);
   });
 });
 

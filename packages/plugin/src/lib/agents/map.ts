@@ -281,6 +281,12 @@ export const STRUCTURE_ROWS: readonly StructureRow[] = [
     needs: ['@nx/js', '@nx/eslint'],
   },
   {
+    label: 'A feature with its spec and plan',
+    generator: 'feature',
+    options: ['name', 'app'],
+    needs: ['@nx/js', '@nx/eslint'],
+  },
+  {
     label: 'A database',
     generator: 'database',
     options: ['name', 'adapter', 'scope'],

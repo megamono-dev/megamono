@@ -71,6 +71,26 @@ describe('library generator', () => {
       'scope:internal',
     );
   });
+  it('stops before it plans when a file is in the way or a name is too long', async () => {
+    const tree = workspace();
+    tree.write('libs/taken', 'Not a folder.\n');
+    const before = tree.listChanges();
+    for (const [name, message] of [
+      ['taken', "libs/taken is in the way, and it isn't a folder"],
+      ['a'.repeat(250), 'the limit is 255'],
+    ])
+      for (const dryRun of [true, false])
+        await expect(
+          libraryGenerator(tree, {
+            name,
+            scope: 'fixture',
+            yes: true,
+            skipInstall: true,
+            dryRun,
+          }),
+        ).rejects.toThrow(message);
+    expect(tree.listChanges()).toEqual(before);
+  });
   it('configures browser React UI libraries without adding React to plain web helpers', async () => {
     const tree = workspace();
     writeJson(tree, 'package.json', {
