@@ -143,7 +143,23 @@ describe('Xcode executor arguments', () => {
       ),
     ).toContain('Profile');
   });
+  it('puts extra arguments just before the action, each as one argument', () => {
+    const extra = ['-only-testing:Example Tests/One', '-test-iterations', '2'];
+    const plain = appleXcodeArguments(options, 'platform=macOS');
+    expect(
+      appleXcodeArguments(
+        { ...options, xcodebuildArgs: extra },
+        'platform=macOS',
+      ),
+    ).toEqual([...plain.slice(0, -1), ...extra, 'build']);
+    expect(
+      appleXcodeArguments({ ...options, xcodebuildArgs: [] }, 'platform=macOS'),
+    ).toEqual(plain);
+  });
   it.each([
+    { xcodebuildArgs: '-quiet' },
+    { xcodebuildArgs: [''] },
+    { xcodebuildArgs: [3] },
     { container: '../Outside.xcodeproj' },
     { derivedDataPath: '/tmp/outside' },
     { action: 'archive', archivePath: '../Outside.xcarchive' },
