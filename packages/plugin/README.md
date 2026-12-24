@@ -1409,12 +1409,18 @@ because running it through Nx would write to `.nx`.
 
 - **One set of checks:** `workspace-init`, `megamono:verify-dependencies` and
   doctor all call `src/lib/toolchain-checks.ts` for Node and the package manager.
-  Init accepts any pnpm of the right major. The other two need the exact version
-  in `packageManager`, because CI installs that one.
+  Init carries on with any pnpm of the right major, and warns about what the other
+  two report as a problem: another pnpm than `packageManager` names, a
+  `packageManager` with no exact version, and an `engines.node` that isn't a range.
 - **Time limits:** a tool that doesn't answer in 10 seconds becomes a warning, and
-  the other checks carry on.
+  the other checks carry on. A whole check gets 60 seconds.
 - **No downloads:** Corepack, Go and rustup can fetch a missing version when you
   ask for theirs. Doctor turns that off and warns that the version isn't there yet.
+- **Your code doesn't run, with one exception:** doctor reads `Package.swift` as text,
+  and skips a Rust toolchain that `rust-toolchain.toml` names by its folder. But
+  Yarn runs the release in `yarnPath` when doctor asks for its version.
+- **On Windows,** doctor can't ask for the version of a tool that's a `.cmd` or
+  `.bat` file, such as npm, pnpm and Yarn. It says so instead of comparing them.
 - **Your own Nx plugins:** doctor reads the project graph with Megamono's plugins
   only. The others can run config files such as `vite.config.ts`, and they only add
   targets, which doctor doesn't need.
@@ -1436,7 +1442,8 @@ An Nx plugin brings its own checks by exporting `doctorChecks` from its package:
    turns downloads off. Return a result for each thing you check, or a note when
    the check can't apply on this system.
 4. Put a version or path from a file into a command only through `plainVersion` or
-   `shellPath`.
+   `shellPath`, and give each system the command that the tool's own documentation
+   has for it.
 5. Export it: `export const doctorChecks: readonly DoctorCheck[] = [goCheck];`
 
 Doctor uses it once the repository lists the plugin in `nx.json`. A check with the

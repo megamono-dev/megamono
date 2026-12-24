@@ -16,7 +16,8 @@ export interface WorkspaceProjects {
   readonly dependencies: Readonly<Record<string, readonly string[]>>;
 }
 
-type PluginEntry = string | { readonly plugin?: unknown };
+type PluginEntry =
+  string | { readonly plugin?: unknown; readonly [setting: string]: unknown };
 interface NxJson {
   readonly extends?: string;
   readonly plugins?: readonly PluginEntry[];

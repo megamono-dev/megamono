@@ -60,6 +60,8 @@ const git = (...args) =>
     'user.email=fixture@example.com',
     '-c',
     'commit.gpgsign=false',
+    '-c',
+    'core.fsmonitor=false',
     ...args,
   ]);
 const put = (path, value, folder = root) => {
@@ -272,6 +274,11 @@ Socket.prototype.connect = function (...args) {
     'apps/phone/Package.swift',
     '// swift-tools-version: 6.0\nimport PackageDescription\n',
   );
+  // Nx only knows this one from the Apple plugin.
+  put(
+    'packages/kit/Package.swift',
+    '// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: "Kit", dependencies: [.package(path: "../../apps/phone")])\n',
+  );
   put('apps/sync/project.json', app('sync', 'rust'));
   put(
     'apps/sync/Cargo.toml',
@@ -313,7 +320,17 @@ Socket.prototype.connect = function (...args) {
   const developer = join(base, 'developer');
   mkdirSync(developer);
   tool('xcode-select', `echo ${developer}`);
-  tool('swift', says('Apple Swift version 6.2'));
+  // SwiftPM runs Package.swift, and Git runs what core.fsmonitor names.
+  const evaluated = join(base, 'project-code-ran');
+  tool(
+    'swift',
+    `[ "$1" = package ] && echo swift >> "${evaluated}"\n${says('Apple Swift version 6.2')}`,
+  );
+  const monitor = join(base, 'fsmonitor.sh');
+  writeFileSync(monitor, `#!/bin/sh\necho git >> "${evaluated}"\n`, {
+    mode: 0o755,
+  });
+  git('config', 'core.fsmonitor', monitor);
   tool('cargo', says('cargo 1.95.0 (abc 2026-01-01)'));
   tool('rustc', says('rustc 1.95.0 (abc 2026-01-01)'));
   tool('rustup', 'echo stable');
@@ -374,6 +391,12 @@ Socket.prototype.connect = function (...args) {
   const embed = report(['--project=embed']);
   assert.deepEqual(ids(embed), ['node', 'npm', 'go', 'uv']);
   assert.equal(report(['--project=nope']).exit, 2);
+  const kit = report(['--project=Kit']);
+  assert.deepEqual(
+    kit.results.find(({ id }) => id === 'swift')?.neededBy ??
+      kit.notes.find(({ id }) => id === 'xcode').neededBy,
+    ['phone', 'Kit'],
+  );
 
   assert.deepEqual(snapshot(root), before, 'doctor changed the repository');
   assert.ok(!existsSync(attempts), 'doctor used the network');
@@ -386,6 +409,7 @@ Socket.prototype.connect = function (...args) {
   rmSync(join(bin, 'cargo'));
   rmSync(join(bin, 'rustc'));
   assert.deepEqual(find(report(), 'cargo').neededBy, ['sync']);
+  assert.ok(!existsSync(evaluated), 'doctor ran code from the repository');
 
   // With only some plugins, and without the Apple project.
   withPlugins(['@megamono/nx-cargo']);
