@@ -1,8 +1,10 @@
+import { readlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import type { MegamonoConfig } from './config';
 import {
   brokenTool,
+  shellText,
   type DoctorContext,
   type DoctorFinding,
   type DoctorFix,
@@ -12,12 +14,70 @@ type Services = MegamonoConfig['services'];
 
 const DOCKER_FORMAT = '{{.Endpoints.docker.Host}}';
 
-function startDocker(context: DoctorContext, host: string): DoctorFix {
-  if (host.includes('/.orbstack/')) return { commands: ['open -a OrbStack'] };
-  if (host.includes('/.colima/')) return { commands: ['colima start'] };
-  return context.platform === 'darwin'
-    ? { commands: ['open -a Docker'] }
-    : { commands: ['sudo systemctl start docker'] };
+/** Where Docker says how to install it. It documents no single command. */
+const INSTALL_DOCKER: Partial<Record<NodeJS.Platform, string>> = {
+  darwin: 'https://docs.docker.com/desktop/setup/install/mac-install/',
+  win32: 'https://docs.docker.com/desktop/setup/install/windows-install/',
+};
+
+/**
+ * The command for the app behind Docker's address, from that app's own pages:
+ * - https://docs.docker.com/desktop/features/desktop-cli/
+ * - https://docs.docker.com/desktop/setup/install/linux/ubuntu/
+ * - https://docs.docker.com/engine/daemon/start/ and /engine/security/rootless/
+ * - https://docs.orbstack.dev/headless
+ * - https://colima.run/docs/commands/
+ * - https://docs.rancherdesktop.io/references/rdctl-command-reference/
+ */
+export function startDocker(
+  platform: NodeJS.Platform,
+  host: string,
+  readLink: (path: string) => string = (path) => readlinkSync(path, 'utf8'),
+): DoctorFix {
+  let socket = host.replace(/^unix:\/\//, '');
+  try {
+    // These apps can put a link to their own socket at the usual address.
+    if (socket.startsWith('/'))
+      socket = posix.resolve(posix.dirname(socket), readLink(socket));
+  } catch {
+    // It isn't a link, or it's gone while the app is closed.
+  }
+  if (socket.includes('/.orbstack/')) return { commands: ['orb start'] };
+  if (socket.includes('/.rd/')) return { commands: ['rdctl start'] };
+  // Before 0.4, Colima's only socket was in its own folder.
+  const colima = /\/\.?colima\/(?:([^/]+)\/)?docker\.sock$/.exec(socket);
+  if (colima) {
+    const [, profile = 'default'] = colima;
+    return {
+      commands: [
+        profile === 'default'
+          ? 'colima start'
+          : `colima start ${shellText(profile, platform)}`,
+      ],
+    };
+  }
+  const usual = ['', '/var/run/docker.sock', '/run/docker.sock'].includes(
+    socket,
+  );
+  if (platform === 'linux') {
+    if (socket.includes('/.docker/desktop/'))
+      return { commands: ['systemctl --user start docker-desktop'] };
+    if (/^\/run\/user\/\d+\/docker\.sock$/.test(socket))
+      return { commands: ['systemctl --user start docker'] };
+    if (usual) return { commands: ['sudo systemctl start docker'] };
+  } else if (
+    (platform === 'darwin' && (usual || socket.includes('/.docker/'))) ||
+    (platform === 'win32' &&
+      (usual || /\/docker(?:_engine|Desktop)/.test(host)))
+  )
+    return {
+      commands: ['docker desktop start'],
+      note: 'If Docker has no such command, open Docker Desktop yourself. If another app runs Docker here, start that one.',
+    };
+  return {
+    commands: [],
+    note: 'Start the app that runs Docker here. For Docker itself, see https://docs.docker.com/engine/daemon/start/',
+  };
 }
 
 async function docker(
@@ -41,17 +101,10 @@ async function docker(
     return {
       ...base,
       message: `Docker, for ${needs}`,
-      fix:
-        context.platform === 'darwin' && context.which('brew')
-          ? {
-              commands: ['brew install --cask docker-desktop'],
-              alternative: 'https://docs.docker.com/get-started/get-docker/',
-              note: 'Then open Docker once to start it.',
-            }
-          : {
-              commands: [],
-              note: 'Install it from https://docs.docker.com/engine/install/',
-            },
+      fix: {
+        commands: [],
+        note: `Install it from ${INSTALL_DOCKER[context.platform] ?? 'https://docs.docker.com/engine/install/'}`,
+      },
     };
   const host =
     process.env.DOCKER_HOST ||
@@ -77,10 +130,15 @@ async function docker(
     };
   }
   if (server.status === 'timeout') return brokenTool('docker', server, []);
-  if (server.status === 'failed' && /permission denied/i.test(server.output))
+  if (
+    context.platform === 'linux' &&
+    server.status === 'failed' &&
+    /permission denied/i.test(server.output)
+  )
     return {
       ...base,
       message: `Permission to use Docker, for ${needs}`,
+      // From https://docs.docker.com/engine/install/linux-postinstall/.
       fix: {
         commands: ['sudo usermod -aG docker $USER'],
         note: 'Then log out and in again.',
@@ -89,7 +147,7 @@ async function docker(
   return {
     ...base,
     message: `Docker is installed but isn't running, for ${needs}`,
-    fix: startDocker(context, host),
+    fix: startDocker(context.platform, host),
   };
 }
 

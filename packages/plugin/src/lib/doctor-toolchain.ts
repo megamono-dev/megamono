@@ -4,7 +4,14 @@
  * only in packages/plugin/src/lib/doctor-toolchain.ts, then run
  * `node tools/sync-shared-files.mjs`.
  */
-import { minVersion, parse, satisfies, valid } from 'semver';
+import {
+  intersects,
+  minVersion,
+  parse,
+  Range,
+  satisfies,
+  validRange,
+} from 'semver';
 import type {
   DoctorContext,
   DoctorFinding,
@@ -13,10 +20,12 @@ import type {
 } from './doctor-types.js';
 import {
   minimumNodeRange,
+  nodePinRefusal,
   packageManagerActivation,
   pinAccepts,
   readNodeDeclarations,
   type NodeDeclarations,
+  type NodePin,
   type RuntimePolicy,
 } from './runtime-policy.js';
 import {
@@ -30,6 +39,7 @@ import {
   type PackageManagerSelection,
   type ToolchainManifest,
 } from './toolchain-checks.js';
+import { withoutHome } from './run-tool.js';
 
 const LOCKFILES = {
   npm: ['package-lock.json', 'npm-shrinkwrap.json'],
@@ -47,6 +57,7 @@ export interface ToolchainOptions {
   readonly node: string;
   /** The program it runs from, which says what manages its versions. */
   readonly nodePath: string;
+  readonly platform?: NodeJS.Platform;
 }
 
 function readManifest(
@@ -73,44 +84,83 @@ export function repositoryPackageManager({
   );
 }
 
-/** The version to switch to: the repository's pin, or else a safe one it allows. */
-function nodeTarget(
-  { pins }: NodeDeclarations,
+/** The supported versions that `engines.node` allows, the best one first. */
+function supportedVersions(
   range: string | undefined,
   policy: RuntimePolicy,
-  insecurePins: ReadonlySet<string>,
-): { readonly version: string; readonly pin?: string } {
-  const pin = pins.find(
-    ({ path, value }) =>
-      !insecurePins.has(path) &&
-      /^[\w./*-]+$/.test(value.trim()) &&
-      (!range || !valid(value) || satisfies(valid(value) ?? value, range)),
-  );
-  if (pin)
-    return { version: pin.value.trim().replace(/^v/, ''), pin: pin.path };
+  preferred: string | undefined,
+): string[] {
   const { recommended, lines } = policy.node;
-  const candidates = [
+  return [
+    preferred,
     recommended,
     ...Object.values(lines)
       .map(({ minimumSecure }) => minimumSecure)
       .reverse(),
-  ];
-  return {
-    version:
-      candidates.find((version) => !range || satisfies(version, range)) ??
-      (range && minVersion(range)?.version) ??
-      recommended,
-  };
+    // A range can start above the versions the policy names.
+    ...(range
+      ? new Range(range).set.map(
+          (comparators) => minVersion(comparators.join(' '))?.version,
+        )
+      : []),
+  ].filter(
+    (version): version is string =>
+      version !== undefined &&
+      (!range || satisfies(version, range)) &&
+      !nodePinRefusal(version, policy),
+  );
+}
+
+/** Whether `engines.node` allows some version that a pin can mean. */
+function pinFits(
+  { value }: NodePin,
+  range: string | undefined,
+  supported: readonly string[],
+  policy: RuntimePolicy,
+): boolean {
+  if (!range) return true;
+  const pinned = validRange(value.trim().replace(/^[=v]+/, ''));
+  return pinned
+    ? intersects(pinned, range)
+    : supported.some((version) => pinAccepts(value, version, policy));
+}
+
+interface NodeTarget {
+  readonly version: string;
+  /** The file that pins it. */
+  readonly pin?: string;
+  /** One exact version, for managers that don't read the pin's kind of value. */
+  readonly exact: string;
+}
+
+/** The version to switch to: the repository's pin, or else one it allows. */
+function nodeTarget(
+  { pins }: NodeDeclarations,
+  supported: readonly string[],
+  fits: (pin: NodePin) => boolean,
+): NodeTarget | undefined {
+  const pin = pins.find(
+    (entry) => /^[\w./*-]+$/.test(entry.value.trim()) && fits(entry),
+  );
+  const version = pin?.value.trim().replace(/^v/, '') ?? supported[0];
+  const exact = parse(version)?.version ?? supported[0] ?? version;
+  return version
+    ? { version, exact, ...(pin ? { pin: pin.path } : {}) }
+    : undefined;
 }
 
 /** Each version manager's own command, from its documentation. */
 function switchNode(
-  { version, pin }: { readonly version: string; readonly pin?: string },
-  { nodePath, context }: ToolchainOptions,
+  { version, pin, exact }: NodeTarget,
+  { nodePath, context, platform = process.platform }: ToolchainOptions,
 ): DoctorFix {
   const nvmrc = pin === '.nvmrc';
   const byManager: Readonly<Record<string, DoctorFix>> = {
-    nvm: { commands: [nvmrc ? 'nvm install' : `nvm install ${version}`] },
+    // nvm for Windows is another program, and doesn't read .nvmrc.
+    nvm:
+      platform === 'win32'
+        ? { commands: [`nvm install ${exact}`, `nvm use ${exact}`] }
+        : { commands: [nvmrc ? 'nvm install' : `nvm install ${version}`] },
     fnm: {
       commands: [
         nvmrc || pin === '.node-version'
@@ -138,7 +188,7 @@ function switchNode(
   };
   const path = nodePath.replaceAll('\\', '/');
   const active = [
-    ['nvm', /\/\.?nvm\//],
+    ['nvm', /\/\.?nvm(?:4w)?\//],
     ['fnm', /\/\.?fnm(?:_multishells)?\//],
     ['volta', /\/\.?volta\//i],
     ['mise', /\/mise\//],
@@ -147,7 +197,7 @@ function switchNode(
   const manager =
     active.find(([, pattern]) => pattern.test(path))?.[0] ??
     // Node came from somewhere else, but one of these can still switch it.
-    (process.env.NVM_DIR
+    (process.env.NVM_DIR || process.env.NVM_HOME
       ? 'nvm'
       : ['fnm', 'volta', 'mise'].find((name) => context.which(name)));
   return manager
@@ -173,12 +223,7 @@ function nodeResults(options: ToolchainOptions): DoctorFinding[] {
       code === 'node-pin-insecure' && path ? [path] : [],
     ),
   );
-  const target = nodeTarget(
-    declarations,
-    declaredNodeRange(engines.node),
-    policy,
-    insecure,
-  );
+  const range = declaredNodeRange(engines.node);
   const base = {
     id: 'node',
     category: 'node' as const,
@@ -198,14 +243,41 @@ function nodeResults(options: ToolchainOptions): DoctorFinding[] {
   const pin = declarations.pins.find(({ path }) => !insecure.has(path));
   const offPin =
     pin && pinAccepts(pin.value, version, policy) === false ? pin : undefined;
-  const fix = switchNode(target, options);
+  const supported = supportedVersions(range, policy, running?.safeVersion);
+  const fits = (entry: NodePin) => pinFits(entry, range, supported, policy);
+  const target = nodeTarget(
+    {
+      ...declarations,
+      pins: declarations.pins.filter(({ path }) => !insecure.has(path)),
+    },
+    supported,
+    fits,
+  );
+  const fix: DoctorFix =
+    offPin && !fits(offPin)
+      ? {
+          commands: [],
+          note: `engines.node in package.json asks for ${range}. Change one of them.`,
+        }
+      : target
+        ? switchNode(target, options)
+        : {
+            commands: [],
+            note: `engines.node in package.json (${range}) has no supported version. Change it, for example to ${minimumNodeRange(policy)}.`,
+          };
+  // The policy names a version without knowing what package.json allows.
+  const runningMessage = running?.message.replace(
+    ` Use Node ${running.safeVersion}.`,
+    target ? ` Use Node ${target.version}.` : '',
+  );
+  const needed = target ? { needed: target.version } : {};
   const result: DoctorResult =
     running?.severity === 'error'
       ? {
           ...base,
+          ...needed,
           status: 'wrong-version',
-          message: running.message,
-          needed: target.version,
+          message: runningMessage ?? running.message,
           fix,
         }
       : mismatch
@@ -219,9 +291,9 @@ function nodeResults(options: ToolchainOptions): DoctorFinding[] {
         : running
           ? {
               ...base,
+              ...needed,
               status: 'warning',
-              message: running.message,
-              needed: target.version,
+              message: runningMessage ?? running.message,
               fix,
             }
           : offPin
@@ -291,15 +363,13 @@ function activate(
   version: string,
   which: DoctorContext['which'],
 ): DoctorFix {
+  const commands = packageManagerActivation(name, version).split(' && ');
   if (name === 'npm' || name === 'bun' || which('corepack'))
-    return { commands: [packageManagerActivation(name, version)] };
+    return { commands };
   // The yarn package on npm stops at version 1. Corepack installs the others.
   if (name === 'yarn' && !version.startsWith('1.'))
     return {
-      commands: [
-        'npm install --global corepack',
-        packageManagerActivation(name, version),
-      ],
+      commands: ['npm install --global corepack', ...commands],
     };
   return { commands: [`npm install --global ${name}@${version}`] };
 }
@@ -443,7 +513,7 @@ async function managerResults(
     path && !/corepack/i.test(path)
       ? {
           ...install,
-          note: `If ${name} --version still says ${active} afterwards, remove this copy: ${path}`,
+          note: `If ${name} --version still says ${active} afterwards, remove this copy: ${withoutHome(path)}`,
         }
       : install;
   if (mismatch)

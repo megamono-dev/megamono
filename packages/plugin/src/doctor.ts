@@ -44,6 +44,10 @@ async function main(): Promise<void> {
   else if (report.error) console.error(report.error.message);
   else console.log(renderDoctorReport(report));
   process.exitCode = doctorExitCode(report);
+  // A check that never finished can keep this process open.
+  process.stdout.write('', () =>
+    process.stderr.write('', () => process.exit()),
+  );
 }
 
 if (require.main === module) void main();

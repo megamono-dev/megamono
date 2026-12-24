@@ -76,6 +76,11 @@ function phpNeed(
     : undefined;
 }
 
+/** From https://herd.laravel.com/docs/macos/technology/php-versions. */
+function missingInHerd(version: string): string {
+  return `If Herd doesn't have ${version} yet, run this first: herd php:install ${version}`;
+}
+
 function installPhp(context: DoctorContext, needs: readonly Need[]): DoctorFix {
   const version = PHP_VERSIONS.find((candidate) =>
     needs.every(({ range }) => context.satisfies(`${candidate}.99`, range)),
@@ -85,10 +90,24 @@ function installPhp(context: DoctorContext, needs: readonly Need[]): DoctorFix {
       commands: [],
       note: `No single PHP version fits every project: ${needs.map(({ project, constraint }) => `${project.name} needs ${constraint}`).join(', ')}.`,
     };
-  if (/\/Herd\//.test(context.which('php') ?? ''))
+  // It's in Herd/bin on macOS, and in .config\herd\bin on Windows.
+  if (/[\\/]herd[\\/]/i.test(context.which('php') ?? ''))
     return {
       commands: [`herd use ${version}`],
-      note: `If Herd doesn't have ${version} yet, install it under PHP in Herd's settings.`,
+      note: missingInHerd(version),
+    };
+  // From https://laravel.com/docs/installation.
+  if (context.platform === 'win32')
+    return {
+      commands: [
+        `Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://php.new/install/windows/${version}'))`,
+      ],
+      note: 'Run it in PowerShell as an administrator. It installs PHP and Composer. Then open a new terminal.',
+    };
+  if (context.platform !== 'darwin' && context.platform !== 'linux')
+    return {
+      commands: [],
+      note: `Install PHP ${version} from https://www.php.net/downloads.php`,
     };
   const system = context.platform === 'darwin' ? 'mac' : 'linux';
   return {
@@ -183,12 +202,10 @@ async function systemPhp(
         id: 'composer',
         status: 'missing',
         message: 'composer',
-        fix: context.which('brew')
-          ? { commands: ['brew install composer'] }
-          : {
-              commands: [],
-              note: 'Install it from https://getcomposer.org/download/',
-            },
+        fix: {
+          commands: [],
+          note: 'Install it from https://getcomposer.org/download/',
+        },
       },
     ];
   const composerVersion =
@@ -207,6 +224,28 @@ async function systemPhp(
         }
       : brokenTool('composer', composer, names),
   ];
+}
+
+/** Herd isolates the site in the current folder. */
+function isolate(
+  { platform }: DoctorContext,
+  { root }: DoctorProject,
+  version: string,
+): DoctorFix {
+  const folder = shellPath(root, platform);
+  const command = `herd isolate ${version}`;
+  if (!folder)
+    return {
+      commands: [],
+      note: `Run this in the project's folder: ${command}. ${missingInHerd(version)}`,
+    };
+  return {
+    commands:
+      platform === 'win32'
+        ? [`cd ${folder}`, command]
+        : [`(cd ${folder} && ${command})`],
+    note: missingInHerd(version),
+  };
 }
 
 /** Herd can give each site its own PHP, so ask it for every project. */
@@ -279,12 +318,7 @@ async function herdPhp(
         found: version,
         needed: need.constraint,
         fix: target
-          ? {
-              commands: [
-                `(cd ${shellPath(project.root)} && herd isolate ${target})`,
-              ],
-              note: `If Herd doesn't have ${target} yet, install it under PHP in Herd's settings.`,
-            }
+          ? isolate(context, project, target)
           : {
               commands: [],
               note: `Install a PHP version that fits ${need.constraint} in Herd's settings.`,
@@ -320,10 +354,21 @@ export const phpCheck: DoctorCheck = {
 };
 
 /** From https://laravel.com/docs/installation. */
-const LARAVEL_FIX: DoctorFix = {
-  commands: ['curl -fsSL https://laravel.com/install.sh | sh'],
-  note: 'Then open a new terminal. If laravel --version still names something else, see https://laravel.com/docs/installation',
-};
+function installLaravel({ platform }: DoctorContext): DoctorFix {
+  if (!['darwin', 'linux', 'win32'].includes(platform))
+    return {
+      commands: [],
+      note: 'Install it from https://laravel.com/docs/installation',
+    };
+  return {
+    commands: [
+      platform === 'win32'
+        ? 'powershell -ExecutionPolicy Bypass -c "irm https://laravel.com/install.ps1 | iex"'
+        : 'curl -fsSL https://laravel.com/install.sh | sh',
+    ],
+    note: 'Then open a new terminal. If laravel --version still names something else, see https://laravel.com/docs/installation',
+  };
+}
 
 /** Laravel's Rust and Go apps need the `laravel` CLI. PHP apps don't. */
 function laravelCli(flavor: 'rust' | 'go'): DoctorCheck {
@@ -350,7 +395,7 @@ function laravelCli(flavor: 'rust' | 'go'): DoctorCheck {
             ...base,
             status: 'missing',
             message: 'The laravel CLI',
-            fix: LARAVEL_FIX,
+            fix: installLaravel(context),
           },
         ];
       if (tool.status === 'timeout')
@@ -367,7 +412,7 @@ function laravelCli(flavor: 'rust' | 'go'): DoctorCheck {
             status: 'wrong-version',
             message:
               'The laravel command here is another program, not the Laravel CLI',
-            fix: LARAVEL_FIX,
+            fix: installLaravel(context),
           },
         ];
       const pinned = projects.flatMap((project) => {
@@ -400,7 +445,7 @@ function laravelCli(flavor: 'rust' | 'go'): DoctorCheck {
           found: version,
           needed: wanted,
           neededBy: pinned.map(({ name }) => name),
-          ...(older ? { fix: LARAVEL_FIX } : {}),
+          ...(older ? { fix: installLaravel(context) } : {}),
         },
       ];
     },

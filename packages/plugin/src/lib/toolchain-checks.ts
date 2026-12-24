@@ -89,7 +89,7 @@ export interface ToolchainState {
 export type DeclarationIssueCode =
   /** The running Node is outside `engines.node`. */
   | 'node-range-mismatch'
-  /** `engines.node` isn't a version range. Init has always ignored that. */
+  /** `engines.node` isn't a version range. */
   | 'node-range-unreadable'
   /** Another major than `packageManager` names. It may rewrite the lockfile. */
   | 'package-manager-major-mismatch'
@@ -221,6 +221,38 @@ export function checkToolchain(
       ...managerIssues(state),
     ],
   };
+}
+
+export interface DeclarationWarning {
+  readonly code: DeclarationIssueCode;
+  readonly severity: 'warning';
+  readonly message: string;
+}
+
+/**
+ * What init says about the issues that don't stop it. `verify dependencies` and
+ * doctor report the same ones as something to fix, because CI installs the
+ * exact pnpm that package.json names. Init only needs the same major.
+ */
+export function declarationWarnings(
+  issues: readonly DeclarationIssue[],
+  /** `create-megamono` writes packageManager itself, for the pinned Node. */
+  options: { readonly bootstrap?: boolean } = {},
+): DeclarationWarning[] {
+  const fails = 'megamono verify dependencies fails until they match.';
+  return issues.flatMap(({ code, active, declared, range }) => {
+    if (options.bootstrap && code.startsWith('package-manager-')) return [];
+    const message = {
+      'node-range-unreadable': `engines.node in package.json is "${declared}", which isn't a version range, so Node wasn't checked against it.`,
+      'package-manager-version-mismatch': `Active pnpm ${active} isn't the ${declared} that package.json names. ${fails}`,
+      'package-manager-range-mismatch': `Active pnpm ${active} is outside engines.pnpm ${range}. ${fails}`,
+      'package-manager-unpinned': `package.json doesn't name an exact pnpm version (${declared}). megamono verify dependencies fails until it does.`,
+      // These two stop init, which has its own words for them.
+      'node-range-mismatch': undefined,
+      'package-manager-major-mismatch': undefined,
+    }[code];
+    return message ? [{ code, severity: 'warning' as const, message }] : [];
+  });
 }
 
 /** The version on a line of its own, after any warnings. */

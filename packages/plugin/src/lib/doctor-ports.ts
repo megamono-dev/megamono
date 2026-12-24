@@ -34,6 +34,17 @@ export async function portState(port: number): Promise<PortState> {
   return states[0] === 'free' ? 'free' : 'unknown';
 }
 
+/**
+ * From https://man7.org/linux/man-pages/man8/ss.8.html, macOS's own `man lsof`
+ * and https://learn.microsoft.com/powershell/module/nettcpip/get-nettcpconnection.
+ */
+function whatHasPort(port: number, platform: NodeJS.Platform): string {
+  if (platform === 'linux') return `ss -ltnp 'sport = :${port}'`;
+  if (platform === 'win32')
+    return `powershell -c "Get-NetTCPConnection -State Listen -LocalPort ${port}"`;
+  return `lsof -nP -iTCP:${port} -sTCP:LISTEN`;
+}
+
 export async function portFindings(
   ports: ReadonlyMap<number, readonly string[]>,
   platform: NodeJS.Platform,
@@ -57,11 +68,7 @@ export async function portFindings(
             status: 'warning',
             message: `Port ${port} for ${apps} is in use`,
             fix: {
-              commands: [
-                platform === 'linux'
-                  ? `ss -ltnp 'sport = :${port}'`
-                  : `lsof -nP -iTCP:${port} -sTCP:LISTEN`,
-              ],
+              commands: [whatHasPort(port, platform)],
               note: "This shows what has it. If it's the app itself, there's nothing to do.",
             },
           };

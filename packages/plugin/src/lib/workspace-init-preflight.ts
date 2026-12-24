@@ -26,9 +26,11 @@ import {
 import {
   activePackageManager,
   checkToolchain,
+  declarationWarnings,
   selectPackageManager,
   type DeclarationIssue,
   type DeclarationIssueCode,
+  type DeclarationWarning,
   type PackageManagerProblem,
   type ToolchainCheck,
   type ToolchainManifest,
@@ -498,9 +500,10 @@ export function assessWorkspaceInitHostReadiness(
     selectedPackageManager,
     ready: issues.length === 0,
     issues,
-    notes: runtime
-      .filter(({ severity }) => severity !== 'error')
-      .map(({ message }) => message),
+    notes: [
+      ...runtime.filter(({ severity }) => severity !== 'error'),
+      ...declarationWarnings(host.declared, options),
+    ].map(({ message }) => message),
     activation,
   };
 }
@@ -513,7 +516,7 @@ export function assertWorkspaceInitPreflight(
     readonly packageManager?: PackageManager;
     readonly ci?: boolean;
   } = {},
-): readonly RuntimeFinding[] {
+): readonly (RuntimeFinding | DeclarationWarning)[] {
   const manifestSource = tree.read('package.json', 'utf8');
   if (!manifestSource) {
     throw new WorkspaceInitError('preflight', 'package.json is missing.');
@@ -606,5 +609,5 @@ export function assertWorkspaceInitPreflight(
 
   if (!options.bootstrap)
     assertWorkspaceMutationGitPreflight(state, 'Initialization');
-  return runtime;
+  return [...runtime, ...declarationWarnings(host.declared, options)];
 }

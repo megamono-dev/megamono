@@ -17,7 +17,7 @@ import {
   type DoctorProject,
 } from './doctor-types.js';
 
-const XCODE = '/Applications/Xcode.app/Contents/Developer';
+const XCODE = '/Applications/Xcode.app';
 
 /** Where each system's SDK is, and how the three project formats name it. */
 const SDKS = [
@@ -83,6 +83,7 @@ function sdkVersion(developer: string, { folder }: Sdk): string | undefined {
   return undefined;
 }
 
+/** From `man xcode-select`, and Apple's TN2339. */
 function selectXcode(): DoctorFix {
   const command = `sudo xcode-select --switch ${XCODE}`;
   return existsSync(XCODE)
@@ -160,7 +161,8 @@ export const appleCheck: DoctorCheck = {
             ...xcodeBase,
             status: 'missing',
             message: "Xcode's license hasn't been accepted, so nothing builds",
-            fix: { commands: ['sudo xcodebuild -license accept'] },
+            // From `man xcodebuild`.
+            fix: { commands: ['sudo xcodebuild -license'] },
           },
         ];
       if (!version)

@@ -122,6 +122,8 @@ export interface DoctorCheck {
    * list the project, so doctor looks for these instead.
    */
   readonly manifests: readonly string[];
+  /** Whether a manifest is broken, so that Nx left its project out. */
+  readonly broken?: (source: string) => boolean;
   run(
     context: DoctorContext,
     projects: readonly DoctorProject[],
@@ -196,9 +198,24 @@ export function plainVersion(value: string | undefined): string | undefined {
     : undefined;
 }
 
+/**
+ * Quotes text for a command a person will paste. On Windows that can be cmd or
+ * PowerShell, which only share double quotes, and both expand some characters
+ * inside them. Text with one of those gives undefined.
+ */
+export function shellText(
+  text: string,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (/^[\w@./-]+$/.test(text)) return text;
+  if (platform !== 'win32') return `'${text.replaceAll("'", `'\\''`)}'`;
+  return /[$`%"]/.test(text) ? undefined : `"${text}"`;
+}
+
 /** A path for a command a person will paste. */
-export function shellPath(path: string): string {
-  return /^[\w@./-]+$/.test(path) && !path.startsWith('-')
-    ? path
-    : `'${path.replaceAll("'", `'\\''`)}'`;
+export function shellPath(
+  path: string,
+  platform: NodeJS.Platform,
+): string | undefined {
+  return shellText(path.startsWith('-') ? `./${path}` : path, platform);
 }

@@ -47,6 +47,9 @@ export function readNxPlugins(root: string): readonly PluginEntry[] {
   }
 }
 
+/** Lists the Apple projects without running their Package.swift. */
+export const appleProjects = join(__dirname, 'doctor-apple-projects.js');
+
 /**
  * Only Megamono's own plugins, next to what Nx always loads. The others run a
  * project's config files, such as vite.config.ts, to add targets. Doctor needs
@@ -56,9 +59,15 @@ export function doctorPlugins(
   plugins: readonly PluginEntry[],
   skip: readonly string[] = [],
 ): readonly PluginEntry[] {
-  return plugins.filter((entry) => {
+  return plugins.flatMap((entry) => {
     const name = pluginName(entry);
-    return /^@megamono\/nx-[\w-]+$/.test(name) && !skip.includes(name);
+    if (!/^@megamono\/nx-[\w-]+$/.test(name) || skip.includes(name)) return [];
+    if (name !== '@megamono/nx-apple') return [entry];
+    return [
+      typeof entry === 'string'
+        ? appleProjects
+        : { ...entry, plugin: appleProjects },
+    ];
   });
 }
 

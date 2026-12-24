@@ -23,18 +23,15 @@ function goDirective(
   )?.[1];
 }
 
-/** From https://go.dev/doc/install. */
+/** Go documents an installer for each system, and no command that works on all. */
 function installGo(context: DoctorContext): DoctorFix {
-  if (!context.which('brew'))
-    return {
-      commands: [],
-      note: 'Install it from https://go.dev/doc/install',
-    };
-  const upgrade = /\/Cellar\//.test(context.which('go') ?? '');
-  return {
-    commands: [`brew ${upgrade ? 'upgrade' : 'install'} go`],
-    alternative: 'https://go.dev/doc/install',
-  };
+  // Homebrew updates its own copy: https://docs.brew.sh/Manpage.
+  return /\/Cellar\//.test(context.which('go') ?? '')
+    ? {
+        commands: ['brew upgrade go'],
+        alternative: 'https://go.dev/doc/install',
+      }
+    : { commands: [], note: 'Install it from https://go.dev/doc/install' };
 }
 
 /**
@@ -118,16 +115,21 @@ export const goCheck: DoctorCheck = {
       : { ...base, id: 'go', status: 'ok', message: `Go ${found}`, found };
     return [
       result,
-      ...absent.map(({ version, project }): DoctorResult => ({
-        id: `go:${project.name}`,
-        category: 'toolchain',
-        status: 'warning',
-        message: `Go ${version} isn't downloaded yet. The first go command in ${project.root} downloads it`,
-        found,
-        needed: version,
-        neededBy: [project.name],
-        fix: { commands: [`go -C ${shellPath(project.root)} version`] },
-      })),
+      ...absent.map(({ version, project }): DoctorResult => {
+        const folder = shellPath(project.root, context.platform);
+        return {
+          id: `go:${project.name}`,
+          category: 'toolchain',
+          status: 'warning',
+          message: `Go ${version} isn't downloaded yet. The first go command in ${project.root} downloads it`,
+          found,
+          needed: version,
+          neededBy: [project.name],
+          fix: folder
+            ? { commands: [`go -C ${folder} version`] }
+            : { commands: [], note: 'Run go version in that folder.' },
+        };
+      }),
     ];
   },
 };

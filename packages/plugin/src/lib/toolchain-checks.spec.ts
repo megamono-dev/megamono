@@ -5,14 +5,21 @@ import { join } from 'node:path';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runDoctor } from './doctor';
+import { findTool } from './run-tool.js';
 import {
   activePackageManager,
+  checkToolchain,
+  declarationWarnings,
   declaredNodeRange,
   managerVersionIn,
   selectPackageManager,
 } from './toolchain-checks.js';
 import { verifyWorkspaceDependencies } from './workspace-dependency-verification';
-import { assertWorkspaceInitPreflight } from './workspace-init-preflight';
+import {
+  assertWorkspaceInitPreflight,
+  assessWorkspaceInitHostReadiness,
+} from './workspace-init-preflight';
+import { RUNTIME_POLICY } from './workspace-runtime';
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -34,8 +41,9 @@ describe('one answer from init, verify and doctor', () => {
       readonly node: string;
       readonly pnpm: string;
       readonly manifest: Record<string, unknown>;
-      /** What init refuses, what verify finds, and what doctor says needs fixing. */
-      readonly init: RegExp | null;
+      /** What init refuses, or else what it warns about before it carries on. */
+      readonly init: RegExp | readonly string[];
+      /** What verify finds, and what doctor says needs fixing. */
       readonly verify: readonly string[];
       readonly doctor: readonly string[];
     },
@@ -46,7 +54,7 @@ describe('one answer from init, verify and doctor', () => {
         node: '26.15.1',
         pnpm: '11.4.2',
         manifest: { packageManager: 'pnpm@11.4.2', engines: { node: '>=22' } },
-        init: null,
+        init: [],
         verify: [],
         doctor: [],
       },
@@ -71,19 +79,18 @@ describe('one answer from init, verify and doctor', () => {
           packageManager: 'pnpm@11.4.2',
           engines: { node: '>=24 <25' },
         },
-        init: null,
+        init: [],
         verify: [],
         doctor: [],
       },
     ],
     [
-      // Init has always ignored a range it can't read.
       "engines.node isn't a range",
       {
         node: '26.15.1',
         pnpm: '11.4.2',
         manifest: { packageManager: 'pnpm@11.4.2', engines: { node: 'new' } },
-        init: null,
+        init: ['node-range-unreadable'],
         verify: ['active-node-mismatch'],
         doctor: ['node-range'],
       },
@@ -94,7 +101,7 @@ describe('one answer from init, verify and doctor', () => {
         node: '26.15.1',
         pnpm: '11.4.2',
         manifest: { packageManager: 'pnpm@11.4.2+sha512.abc123' },
-        init: null,
+        init: [],
         verify: [],
         doctor: [],
       },
@@ -111,13 +118,13 @@ describe('one answer from init, verify and doctor', () => {
       },
     ],
     [
-      // Init needs a major that writes the same lockfile. CI needs the version.
+      // Init only needs a major that writes the same lockfile, so it carries on.
       'pnpm is another version of the same major',
       {
         node: '26.15.1',
         pnpm: '11.0.0',
         manifest: { packageManager: 'pnpm@11.4.2' },
-        init: null,
+        init: ['package-manager-version-mismatch'],
         verify: ['active-pnpm-mismatch'],
         doctor: ['pnpm'],
       },
@@ -128,8 +135,19 @@ describe('one answer from init, verify and doctor', () => {
         node: '26.15.1',
         pnpm: '11.4.2',
         manifest: { packageManager: 'pnpm@11' },
-        init: null,
+        init: ['package-manager-unpinned'],
         verify: ['package-manager-unpinned'],
+        doctor: ['pnpm'],
+      },
+    ],
+    [
+      'package.json names a pnpm that engines.pnpm rules out',
+      {
+        node: '26.15.1',
+        pnpm: '11.4.2',
+        manifest: { packageManager: 'pnpm@11.4.2', engines: { pnpm: '>=12' } },
+        init: ['package-manager-range-mismatch'],
+        verify: ['active-pnpm-mismatch'],
         doctor: ['pnpm'],
       },
     ],
@@ -153,24 +171,31 @@ describe('one answer from init, verify and doctor', () => {
       writeFileSync(join(root, path), content);
       tree.write(path, content);
     }
-    const init = () =>
-      assertWorkspaceInitPreflight(
-        tree,
-        {
-          platform: 'linux',
-          node,
-          pnpm,
-          git: {
-            available: true,
-            clean: true,
-            branch: 'work',
-            defaultBranch: 'main',
-          },
-        },
-        {},
+    const host = {
+      platform: 'linux' as const,
+      node,
+      pnpm,
+      git: {
+        available: true,
+        clean: true,
+        branch: 'work',
+        defaultBranch: 'main',
+      },
+    };
+    const init = () => assertWorkspaceInitPreflight(tree, host);
+    const survey = assessWorkspaceInitHostReadiness(tree, host);
+    if (state.init instanceof RegExp) {
+      expect(init).toThrow(state.init);
+      expect(survey.ready).toBe(false);
+    } else {
+      const warnings = init().filter(({ severity }) => severity === 'warning');
+      expect(warnings.map(({ code }) => code)).toEqual(state.init);
+      // The survey lists the same ones, and still says it's ready.
+      expect(survey).toMatchObject({ ready: true, issues: [] });
+      expect(survey.notes).toEqual(
+        expect.arrayContaining(warnings.map(({ message }) => message)),
       );
-    if (state.init) expect(init).toThrow(state.init);
-    else expect(init).not.toThrow();
+    }
 
     const report = await verifyWorkspaceDependencies({
       workspaceRoot: root,
@@ -204,6 +229,33 @@ describe('one answer from init, verify and doctor', () => {
 });
 
 describe('the shared parts', () => {
+  it('does not warn a new workspace about the package manager it is given', () => {
+    const { declared } = checkToolchain(
+      {
+        node: '26.15.1',
+        packageManager: { name: 'pnpm', version: '11.0.0' },
+        manifest: { packageManager: 'pnpm@11.4.2', engines: { node: 'new' } },
+      },
+      RUNTIME_POLICY,
+    );
+    expect(declarationWarnings(declared).map(({ code }) => code)).toEqual([
+      'node-range-unreadable',
+      'package-manager-version-mismatch',
+    ]);
+    expect(
+      declarationWarnings(declared, { bootstrap: true }).map(
+        ({ code }) => code,
+      ),
+    ).toEqual(['node-range-unreadable']);
+  });
+
+  it('finds a program by its Windows extensions', () => {
+    const bin = folder();
+    writeFileSync(join(bin, 'tool.exe'), '', { mode: 0o755 });
+    expect(findTool('tool', bin, 'win32')).toMatch(/tool\.exe$/);
+    expect(findTool('tool', bin, 'linux')).toBeUndefined();
+  });
+
   it('takes the last version on its own line', () => {
     expect(managerVersionIn('WARN 9.9.9 is old\n11.4.2\n')).toBe('11.4.2');
     expect(managerVersionIn('v1.2.3-rc.1')).toBe('1.2.3-rc.1');

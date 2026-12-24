@@ -4,8 +4,21 @@
  */
 import { spawn } from 'node:child_process';
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, extname, isAbsolute, join, sep } from 'node:path';
 import type { ToolOutput } from './doctor-types.js';
+
+/** `core.fsmonitor` names a program, or starts one that writes to `.git`. */
+function withoutGitMonitor(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const count = Number(env.GIT_CONFIG_COUNT) || 0;
+  return {
+    GIT_CONFIG_COUNT: String(count + 1),
+    [`GIT_CONFIG_KEY_${count}`]: 'core.fsmonitor',
+    [`GIT_CONFIG_VALUE_${count}`]: 'false',
+  };
+}
 
 /**
  * Stops a version check from downloading what it's checking for. Corepack, Go
@@ -32,6 +45,7 @@ export const OFFLINE_ENVIRONMENT: Readonly<Record<string, string>> = {
   COMPOSER_DISABLE_NETWORK: '1',
   GIT_TERMINAL_PROMPT: '0',
   GIT_OPTIONAL_LOCKS: '0',
+  ...withoutGitMonitor(process.env),
 };
 
 export interface RunToolOptions {
@@ -110,13 +124,24 @@ export function runTool(
 export function findTool(
   command: string,
   path = process.env.PATH ?? '',
+  platform: NodeJS.Platform = process.platform,
 ): string | undefined {
+  // Windows adds the extension. A bare name there is a script for other shells.
+  const names =
+    platform === 'win32' && !extname(command)
+      ? [
+          ...(process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD')
+            .split(';')
+            .map((extension) => `${command}${extension.toLowerCase()}`),
+          command,
+        ]
+      : [command];
   const files = isAbsolute(command)
-    ? [command]
+    ? names
     : path
         .split(delimiter)
         .filter((directory) => isAbsolute(directory))
-        .map((directory) => join(directory, command));
+        .flatMap((directory) => names.map((name) => join(directory, name)));
   for (const file of files) {
     try {
       accessSync(file, constants.X_OK);
@@ -126,4 +151,17 @@ export function findTool(
     }
   }
   return undefined;
+}
+
+/** A path to print, without the name of the person whose home folder it's in. */
+export function withoutHome(path: string): string {
+  let home = homedir();
+  try {
+    home = realpathSync(home);
+  } catch {
+    // Compare it as it is.
+  }
+  return path.startsWith(`${home}${sep}`)
+    ? `~${path.slice(home.length)}`
+    : path;
 }

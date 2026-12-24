@@ -13,7 +13,7 @@ import { appleCheck } from './doctor-check-apple.js';
 import { goCheck } from './doctor-check-go';
 import { laravelChecks, phpCheck } from './doctor-check-php.js';
 import { pythonCheck } from './doctor-check-python';
-import { rustCheck } from './doctor-check-rust.js';
+import { ownRustToolchain, rustCheck } from './doctor-check-rust.js';
 import {
   loadWorkspaceProjects,
   pluginName,
@@ -23,6 +23,7 @@ import {
 import { portFindings } from './doctor-ports';
 import {
   doctorReport,
+  isDoctorFinding,
   NOT_ADOPTED_NOTE,
   type DoctorReport,
 } from './doctor-report.js';
@@ -36,7 +37,6 @@ import type {
   DoctorContext,
   DoctorFinding,
   DoctorProject,
-  DoctorResult,
 } from './doctor-types.js';
 import {
   ENV_CONTRACT,
@@ -62,12 +62,8 @@ const BUILT_IN_CHECKS: readonly DoctorCheck[] = [
   ...laravelChecks,
 ];
 
-/** The plugins that find projects by running or reading a toolchain's files. */
-const PLUGIN_PLATFORMS: Readonly<Record<string, string>> = {
-  '@megamono/nx-apple': 'apple',
-  '@megamono/nx-cargo': 'rust',
-  '@megamono/nx-laravel': 'php',
-};
+/** The plugin that asks a toolchain for its projects. The others read files. */
+const CARGO_PLUGIN = '@megamono/nx-cargo';
 
 const MAX_FILE = 5 * 1024 * 1024;
 
@@ -79,6 +75,7 @@ export interface DoctorOptions {
   readonly node?: string;
   readonly nodePath?: string;
   readonly toolTimeout?: number;
+  readonly checkTimeout?: number;
   readonly loadProjects?: typeof loadWorkspaceProjects;
 }
 
@@ -125,7 +122,7 @@ function repositoryFiles(root: string): string[] {
       {
         cwd: root,
         encoding: 'utf8',
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+        env: { ...process.env, ...OFFLINE_ENVIRONMENT },
         maxBuffer: 256 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'ignore'],
         timeout: 20_000,
@@ -230,6 +227,31 @@ function availableChecks(root: string): readonly DoctorCheck[] {
     }
   }
   return [...checks.values()];
+}
+
+class CheckTimeout extends Error {}
+
+/** Another package's check can return anything, or never finish. */
+async function runCheck(
+  check: DoctorCheck,
+  context: DoctorContext,
+  projects: readonly DoctorProject[],
+  timeout: number,
+): Promise<readonly DoctorFinding[]> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const findings: unknown = await Promise.race([
+      check.run(context, projects),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new CheckTimeout()), timeout);
+      }),
+    ]);
+    if (!Array.isArray(findings) || !findings.every(isDoctorFinding))
+      throw new TypeError('A check has to return a list of findings.');
+    return findings;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** A project and everything it depends on. */
@@ -338,14 +360,14 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   const nxCommand = (...args: string[]) =>
     packageManagerExec(manager, 'nx', args).display;
 
-  // With no Xcode tools selected, `swift` opens an installer instead of failing.
-  const noSwift =
-    platform === 'darwin' &&
-    (await context.run('xcode-select', ['-p'])).status !== 'ok';
+  const registered = readNxPlugins(root).map(pluginName);
+  // That plugin runs cargo at the root, and doctor doesn't run the repository's.
+  const withoutCargo =
+    registered.includes(CARGO_PLUGIN) && ownRustToolchain(context);
   const graph = await (options.loadProjects ?? loadWorkspaceProjects)(root, {
-    skip: noSwift ? ['@megamono/nx-apple'] : [],
+    skip: withoutCargo ? [CARGO_PLUGIN] : [],
   });
-  let complete = graph !== undefined;
+  let complete = graph !== undefined && !withoutCargo;
   let files: readonly string[] | undefined;
   const listFiles = () => (files ??= repositoryFiles(root));
   const workspace: WorkspaceProjects = graph ?? {
@@ -370,38 +392,64 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
       ? workspace.projects
       : withDependencies(workspace, project);
 
-  const registered = readNxPlugins(root).map(pluginName);
-  const checks = availableChecks(root);
-  const toolchains = checks.map((check): Promise<readonly DoctorFinding[]> => {
-    let selected = projects.filter((candidate) =>
-      tagged(candidate, check.platform),
-    );
-    // Without cargo or swift, the plugin finds none of its projects.
+  /** Crates that Nx left out, because cargo is missing or can't read them. */
+  const missedCrates = (check: DoctorCheck): DoctorProject[] => {
     if (
-      selected.length === 0 &&
-      project === undefined &&
-      !workspace.projects.some((entry) => tagged(entry, check.platform)) &&
-      registered.some((name) => PLUGIN_PLATFORMS[name] === check.platform)
+      check.platform !== 'rust' ||
+      project !== undefined ||
+      !registered.includes(CARGO_PLUGIN)
     )
-      selected = projectsFromManifests(check, listFiles());
-    if (check.applies)
-      selected = selected.filter((entry) => check.applies?.(entry, context));
-    if (selected.length === 0) return Promise.resolve([]);
-    return Promise.resolve()
-      .then(() => check.run(context, selected))
-      .catch((): DoctorResult[] => {
+      return [];
+    // A Tauri app's crate is in its src-tauri folder.
+    const known = new Set(
+      workspace.projects.flatMap(({ root }) => [
+        root,
+        posix.join(root, 'src-tauri'),
+      ]),
+    );
+    const missed = projectsFromManifests(check, listFiles()).filter(
+      (entry) => !known.has(entry.root),
+    );
+    return withoutCargo ||
+      !workspace.projects.some((entry) => tagged(entry, check.platform))
+      ? missed
+      : missed.filter(({ root }) =>
+          check.manifests.some((file) => {
+            const source = context.read(posix.join(root, file));
+            return source !== undefined && check.broken?.(source);
+          }),
+        );
+  };
+  const checkTimeout = options.checkTimeout ?? 60_000;
+  const toolchains = availableChecks(root).map(
+    async (check): Promise<readonly DoctorFinding[]> => {
+      let selected: readonly DoctorProject[] = [];
+      try {
+        selected = [
+          ...projects.filter((entry) => tagged(entry, check.platform)),
+          ...missedCrates(check),
+        ].filter((entry) => check.applies?.(entry, context) ?? true);
+        return selected.length === 0
+          ? []
+          : await runCheck(check, context, selected, checkTimeout);
+      } catch (error) {
         complete = false;
+        const seconds = Math.ceil(checkTimeout / 1000);
         return [
           {
             id: check.id,
             category: 'toolchain',
             status: 'warning',
-            message: `The ${check.id} check stopped before it finished`,
+            message:
+              error instanceof CheckTimeout
+                ? `The ${check.id} check didn't finish within ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`
+                : `The ${check.id} check stopped before it finished`,
             neededBy: selected.map(({ name }) => name),
           },
         ];
-      });
-  });
+      }
+    },
+  );
 
   let config: MegamonoConfig = DEFAULT_MEGAMONO_CONFIG;
   const settings: DoctorFinding[] = [];
@@ -474,6 +522,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
       policy: RUNTIME_POLICY,
       node: options.node ?? process.version,
       nodePath: options.nodePath ?? process.execPath,
+      platform,
     }),
     settings,
     ...toolchains,

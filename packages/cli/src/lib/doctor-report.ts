@@ -53,6 +53,22 @@ export function isDoctorResult(
   return 'status' in finding;
 }
 
+/** Whether a value from another package's check can go in the report. */
+export function isDoctorFinding(value: unknown): value is DoctorFinding {
+  if (typeof value !== 'object' || value === null) return false;
+  const { id, message, neededBy, status, category, fix } =
+    value as Partial<DoctorResult>;
+  return (
+    [id, message].every((text) => typeof text === 'string' && text !== '') &&
+    Array.isArray(neededBy) &&
+    (!('status' in value) ||
+      (typeof status === 'string' &&
+        Object.hasOwn(LABELS, status) &&
+        typeof category === 'string' &&
+        (fix === undefined || Array.isArray(fix?.commands))))
+  );
+}
+
 export function doctorReport(
   findings: readonly DoctorFinding[],
   options: {
@@ -116,7 +132,7 @@ function list(names: readonly string[], limit = 6): string {
     : names.join(', ');
 }
 
-function resultLines(result: DoctorResult): string[] {
+function resultLines(result: DoctorResult, platform: string): string[] {
   const { status, category, message, neededBy, fix } = result;
   // These name their project in the message.
   const named = ['env', 'port'].includes(category);
@@ -128,12 +144,18 @@ function resultLines(result: DoctorResult): string[] {
     }`,
   ];
   if (status === 'ok' || !fix) return lines;
-  const command = fix.commands.join(' && ');
-  if (command)
+  // The PowerShell that comes with Windows has no &&.
+  const commands =
+    platform === 'win32' || fix.commands.length === 0
+      ? fix.commands
+      : [fix.commands.join(' && ')];
+  commands.forEach((command, index) =>
     lines.push(
-      `${INDENT}→ ${command}${fix.alternative ? `   (or: ${fix.alternative})` : ''}`,
-    );
-  if (fix.note) lines.push(`${INDENT}${command ? '  ' : '→ '}${fix.note}`);
+      `${INDENT}→ ${command}${fix.alternative && index === commands.length - 1 ? `   (or: ${fix.alternative})` : ''}`,
+    ),
+  );
+  if (fix.note)
+    lines.push(`${INDENT}${commands.length > 0 ? '  ' : '→ '}${fix.note}`);
   return lines;
 }
 
@@ -142,7 +164,7 @@ export function renderDoctorReport(report: DoctorReport): string {
   const lines = [
     `megamono doctor${project ? ` --project=${project}` : ''}`,
     '',
-    ...results.flatMap(resultLines),
+    ...results.flatMap((result) => resultLines(result, report.platform)),
     ...notes.map(
       ({ message, neededBy }) =>
         `  ${'note'.padEnd(9)}${message}${neededBy.length > 0 ? `: ${list(neededBy)}` : ''}`,

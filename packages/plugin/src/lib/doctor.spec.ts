@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
@@ -22,6 +23,7 @@ import {
   renderDoctorReport,
   type DoctorReport,
 } from './doctor-report.js';
+import { startDocker } from './doctor-services';
 import type { DoctorProject } from './doctor-types.js';
 
 const SECRET = 'do-not-print-this-value';
@@ -388,6 +390,106 @@ describe('fixes', () => {
     },
   );
 
+  it.each([
+    // Range, running Node, and the version to switch to.
+    ['>=22 <24', 'v24.24.0', '22.24.0'],
+    ['>=22 <24', 'v23.11.1', '22.24.0'],
+    ['>=24.30 <25 || ^23', 'v23.11.1', '24.30.0'],
+    ['>=23 <24', 'v24.24.0', undefined],
+    ['>=23 <24', 'v23.11.1', undefined],
+  ])(
+    'suggests only a supported Node in %s when %s runs',
+    async (range, running, target) => {
+      const report = await doctor({
+        node: running,
+        files: {
+          '.nvmrc': '',
+          'package.json': {
+            packageManager: 'pnpm@11.4.2',
+            engines: { node: range },
+          },
+        },
+      });
+      const { fix, message, status } = result(report, 'node') ?? {};
+      expect(status).not.toBe('ok');
+      if (target) {
+        expect(fix?.note).toBe(
+          `Install Node ${target} from https://nodejs.org/en/download`,
+        );
+        if (status === 'warning')
+          expect(message).toContain(`Use Node ${target}.`);
+      } else {
+        expect(fix).toEqual({
+          commands: [],
+          note: `engines.node in package.json (${range}) has no supported version. Change it, for example to >=22.`,
+        });
+        expect(message).not.toMatch(/Use Node/);
+      }
+    },
+  );
+
+  it('says so when the pin and engines.node rule each other out', async () => {
+    const report = await doctor({
+      files: {
+        '.nvmrc': '24\n',
+        'package.json': {
+          packageManager: 'pnpm@11.4.2',
+          engines: { node: '>=26' },
+        },
+      },
+    });
+    expect(result(report, 'node')).toMatchObject({
+      status: 'warning',
+      fix: {
+        commands: [],
+        note: 'engines.node in package.json asks for >=26. Change one of them.',
+      },
+    });
+  });
+
+  it('switches Node with nvm for Windows', async () => {
+    const report = await doctor({
+      platform: 'win32',
+      node: 'v24.24.0',
+      nodePath: 'C:\\Users\\me\\AppData\\Local\\nvm\\v24.24.0\\node.exe',
+      files: {
+        'package.json': {
+          packageManager: 'pnpm@11.4.2',
+          engines: { node: '>=26' },
+        },
+      },
+    });
+    // It doesn't read .nvmrc.
+    expect(result(report, 'node')?.fix?.commands).toEqual([
+      'nvm install 26.15.1',
+      'nvm use 26.15.1',
+    ]);
+  });
+
+  it('names no home folder when another copy of pnpm comes first', async () => {
+    const bin = folder('home');
+    vi.stubEnv('HOME', bin);
+    const report = await doctor({ tools: { pnpm: undefined } });
+    expect(report.results).toBeDefined();
+    write(bin, { 'package.json': {} });
+    writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\necho 10.0.0\n', {
+      mode: 0o755,
+    });
+    vi.stubEnv('PATH', bin);
+    const { results } = await runDoctor({
+      root: report.root,
+      platform: 'darwin',
+      node: 'v26.15.1',
+      nodePath: '/usr/bin/node',
+      loadProjects: () => Promise.resolve({ projects: [], dependencies: {} }),
+    });
+    const note = results.find(({ id }) => id === 'pnpm')?.fix?.note;
+    expect(note).toBe(
+      'If pnpm --version still says 10.0.0 afterwards, remove this copy: ~/pnpm',
+    );
+    expect(JSON.stringify(results)).not.toContain(bin);
+  });
+
   it('names the download page when no version manager is there', async () => {
     const report = await doctor({
       node: 'v20.20.2',
@@ -429,7 +531,8 @@ describe('fixes', () => {
       { 'yarn.lock': '' },
       [
         'npm install --global corepack',
-        'corepack enable && corepack prepare yarn@4.12.0 --activate',
+        'corepack enable',
+        'corepack prepare yarn@4.12.0 --activate',
       ],
     ],
     [
@@ -475,7 +578,8 @@ describe('fixes', () => {
       message: 'pnpm 11.4.2',
       fix: {
         commands: [
-          'corepack enable && corepack prepare pnpm@11.4.2 --activate',
+          'corepack enable',
+          'corepack prepare pnpm@11.4.2 --activate',
         ],
       },
     });
@@ -598,6 +702,15 @@ describe('fixes', () => {
       status: 'wrong-version',
       fix: { commands: ['(cd apps/api && herd isolate 8.5)'] },
     });
+    const windows = await doctor({
+      projects: [herd],
+      tools,
+      platform: 'win32',
+    });
+    expect(result(windows, 'php:api')?.fix?.commands).toEqual([
+      'cd apps/api',
+      'herd isolate 8.5',
+    ]);
     const linux = await doctor({ projects: [herd], tools, platform: 'linux' });
     expect(linux.notes.map(({ id }) => id)).toContain('herd');
     expect(doctorExitCode(linux)).toBe(0);
@@ -691,7 +804,208 @@ describe('fixes', () => {
   });
 });
 
+describe('commands for each system', () => {
+  const laravel = {
+    'apps/sync/megamono-laravel.json': { flavor: 'rust', cliVersion: '1.4.0' },
+  };
+  const absent = {
+    cargo: undefined,
+    rustc: undefined,
+    php: undefined,
+    composer: undefined,
+    go: undefined,
+    uv: undefined,
+    laravel: undefined,
+  };
+  const unix = {
+    cargo: ["curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"],
+    'laravel:rust': ['curl -fsSL https://laravel.com/install.sh | sh'],
+    uv: ['curl -LsSf https://astral.sh/uv/install.sh | sh'],
+  };
+  const php = (system: string) => [
+    `/bin/bash -c "$(curl -fsSL https://php.new/install/${system}/8.5)"`,
+  ];
+
+  it.each([
+    ['darwin', { ...unix, php: php('mac') }],
+    ['linux', { ...unix, php: php('linux') }],
+    [
+      'win32',
+      {
+        cargo: [],
+        'laravel:rust': [
+          'powershell -ExecutionPolicy Bypass -c "irm https://laravel.com/install.ps1 | iex"',
+        ],
+        uv: [
+          'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
+        ],
+        php: [
+          "Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://php.new/install/windows/8.5'))",
+        ],
+      },
+    ],
+    // Nobody documents a command for these, so doctor links to the page.
+    ['freebsd', { cargo: unix.cargo, php: [], uv: [], 'laravel:rust': [] }],
+  ] as const)('installs with what %s documents', async (platform, wanted) => {
+    const report = await doctor({
+      projects: ALL.filter((entry) => entry !== PHONE),
+      files: laravel,
+      tools: absent,
+      platform,
+    });
+    for (const [id, commands] of Object.entries(wanted)) {
+      const fix = result(report, id)?.fix;
+      expect(fix?.commands, id).toEqual(commands);
+      if (commands.length === 0) expect(fix?.note, id).toMatch(/https:\/\//);
+    }
+    // Go documents an installer and no command.
+    expect(result(report, 'go')?.fix).toEqual({
+      commands: [],
+      note: 'Install it from https://go.dev/doc/install',
+    });
+  });
+
+  it('uses quotes that every Windows shell reads', async () => {
+    const files = { 'apps/edge/go.mod': 'module acme/edge\n\ngo 1.99.0\n' };
+    const report = await doctor({
+      projects: [
+        { ...EDGE, root: 'apps/my edge' },
+        { ...EDGE, name: 'odd', root: 'apps/$(odd)' },
+        EMBED,
+      ],
+      files: {
+        'apps/my edge/go.mod': files['apps/edge/go.mod'],
+        'apps/$(odd)/go.mod': files['apps/edge/go.mod'],
+      },
+      platform: 'win32',
+      tools: {
+        go: 'case "$*" in version) echo "go version go1.27.3 windows/amd64";; *) echo auto; echo /none;; esac',
+        uv: '[ "$1" = --version ] && echo "uv 0.9.1" || exit 2',
+      },
+    });
+    expect(result(report, 'python:>=3.12')?.fix?.commands).toEqual([
+      'uv python install ">=3.12"',
+    ]);
+    expect(result(report, 'go:edge')?.fix?.commands).toEqual([
+      'go -C "apps/my edge" version',
+    ]);
+    // PowerShell would run this one, even inside quotes.
+    expect(result(report, 'go:odd')?.fix).toEqual({
+      commands: [],
+      note: 'Run go version in that folder.',
+    });
+  });
+
+  it('puts each command on its own line on Windows', async () => {
+    const report = await doctor({
+      platform: 'win32',
+      tools: { pnpm: undefined, corepack: 'exit 0' },
+    });
+    // Windows PowerShell 5 has no &&.
+    expect(report.text).not.toContain('&&');
+    expect(report.text).toContain(
+      '           → corepack enable\n           → corepack prepare pnpm@11.4.2 --activate',
+    );
+  });
+
+  it('does not run a Python from the repository', async () => {
+    const report = await doctor({
+      projects: [EMBED],
+      tools: {
+        uv: 'case "$*" in --version) echo "uv 0.9.1";; *--system*) echo /usr/bin/python3;; *) exit 2;; esac',
+      },
+    });
+    expect(result(report, 'python:>=3.12')?.status).toBe('ok');
+  });
+
+  it('does not run a Rust toolchain from the repository', async () => {
+    const report = await doctor({
+      projects: [SYNC],
+      files: {
+        'apps/sync/rust-toolchain.toml': '[toolchain]\npath = "tools/rust"\n',
+      },
+      tools: {
+        cargo:
+          'case "$PWD" in */apps/sync) echo ran > "$0.ran";; esac; echo "cargo 1.99.0"',
+        rustc:
+          'case "$PWD" in */apps/sync) echo ran > "$0.ran";; esac; echo "rustc 1.99.0"',
+      },
+    });
+    expect(readdirSync(process.env.PATH ?? '').join()).not.toContain('.ran');
+    expect(result(report, 'rustc:apps/sync')).toMatchObject({
+      status: 'warning',
+      message:
+        "apps/sync/rust-toolchain.toml uses a toolchain in a folder, which doctor doesn't run, so its version wasn't checked",
+    });
+  });
+});
+
 describe('what doctor could not check', () => {
+  const plugin = (run: string) => ({
+    'nx.json': { plugins: ['@acme/nx-go'] },
+    'node_modules/@acme/nx-go/index.js': `exports.doctorChecks = [{ id: 'go', platform: 'go', manifests: [], run: ${run} }];`,
+  });
+
+  it.each([
+    ['never settles', '() => new Promise(() => {})'],
+    ['returns nothing', 'async () => {}'],
+    ['returns a broken result', "async () => [{ id: 'go' }, null]"],
+    ['throws', "() => { throw new Error('no'); }"],
+  ])('reports a plugin check that %s, and the rest', async (_, run) => {
+    const report = await doctor({
+      projects: [EDGE, EMBED],
+      files: plugin(run),
+      checkTimeout: 200,
+    });
+    expect(report.complete).toBe(false);
+    expect(result(report, 'go')).toMatchObject({
+      status: 'warning',
+      message: expect.stringMatching(
+        /^The go check (?:stopped before it finished|didn't finish within 1 second)$/,
+      ),
+      neededBy: ['edge'],
+    });
+    expect(result(report, 'uv')?.status).toBe('ok');
+  });
+
+  it.each([
+    ['[package]\nname = "acme-sync\nrust-version = "1.90"\n', 'broken'],
+    ['[package\nrust-version = "1.90"\n', 'broken'],
+    ['[package]\nrust-version = "1.90\n', 'broken'],
+    ['[package]\nname = "a"\nrust-version = 1.90\n', 'version'],
+    ['[package]\nname = "a"\nrust-version = "new; touch pwned"\n', 'version'],
+  ])('reports a Rust version it cannot read in %j', async (source, kind) => {
+    const report = await doctor({
+      projects: [SYNC],
+      files: { 'apps/sync/Cargo.toml': source },
+    });
+    expect(result(report, 'rust-version:apps/sync/Cargo.toml')).toMatchObject({
+      status: 'warning',
+      neededBy: ['acme-sync'],
+      message:
+        kind === 'broken'
+          ? "apps/sync/Cargo.toml isn't valid TOML, so the Rust version it needs wasn't checked"
+          : "rust-version in apps/sync/Cargo.toml isn't a version, so it wasn't checked",
+    });
+    expect(result(report, 'rustc')?.status).toBe('ok');
+  });
+
+  it('reports a broken crate that Nx left out', async () => {
+    const report = await doctor({
+      projects: [SYNC],
+      files: {
+        'nx.json': { plugins: ['@megamono/nx-cargo'] },
+        'crates/bad/Cargo.toml': '[package\nname = "bad"\n',
+      },
+      tools: {
+        git: 'printf "apps/sync/Cargo.toml\\0crates/bad/Cargo.toml\\0"',
+      },
+    });
+    expect(
+      result(report, 'rust-version:crates/bad/Cargo.toml')?.neededBy,
+    ).toEqual(['crates/bad']);
+  });
+
   it('says so when megamono.json or a plugin check is broken', async () => {
     const report = await doctor({
       projects: [EDGE],
@@ -750,13 +1064,150 @@ describe('services and ports', () => {
     const stopped = await doctor({
       files: services('none'),
       platform: 'linux',
-      tools: { docker: docker('echo "Cannot connect" >&2; exit 1') },
+      // No address: this machine's own socket could be a link.
+      tools: {
+        docker: '[ "$1" = context ] || { echo "Cannot connect" >&2; exit 1; }',
+      },
     });
     expect(result(stopped, 'docker')).toMatchObject({
       status: 'missing',
       fix: { commands: ['sudo systemctl start docker'] },
     });
     expect(ids(await doctor())).not.toContain('docker');
+  });
+
+  it.each([
+    [
+      'darwin',
+      'unix:///Users/me/.docker/run/docker.sock',
+      'docker desktop start',
+    ],
+    ['darwin', 'unix:///Users/me/.orbstack/run/docker.sock', 'orb start'],
+    ['darwin', 'unix:///Users/me/.colima/default/docker.sock', 'colima start'],
+    ['darwin', 'unix:///Users/me/.colima/docker.sock', 'colima start'],
+    [
+      'darwin',
+      'unix:///Users/me/.colima/work/docker.sock',
+      'colima start work',
+    ],
+    [
+      'linux',
+      'unix:///home/me/.config/colima/x86/docker.sock',
+      'colima start x86',
+    ],
+    ['darwin', 'unix:///Users/me/.rd/docker.sock', 'rdctl start'],
+    ['linux', 'unix:///home/me/.rd/docker.sock', 'rdctl start'],
+    [
+      'linux',
+      'unix:///home/me/.docker/desktop/docker.sock',
+      'systemctl --user start docker-desktop',
+    ],
+    [
+      'linux',
+      'unix:///run/user/1000/docker.sock',
+      'systemctl --user start docker',
+    ],
+    [
+      'win32',
+      'npipe:////./pipe/dockerDesktopLinuxEngine',
+      'docker desktop start',
+    ],
+    ['win32', 'npipe:////./pipe/docker_engine', 'docker desktop start'],
+    // Something else, such as Podman.
+    ['linux', 'unix:///run/user/1000/podman/podman.sock', undefined],
+    ['darwin', 'unix:///Users/me/other/api.sock', undefined],
+  ] as const)('starts Docker on %s at %s', async (platform, host, command) => {
+    const report = await doctor({
+      files: services('none'),
+      platform,
+      tools: {
+        docker: `[ "$1" = context ] && echo ${host} || { echo "Cannot connect" >&2; exit 1; }`,
+      },
+    });
+    const fix = result(report, 'docker')?.fix;
+    expect(fix?.commands).toEqual(command ? [command] : []);
+    if (!command) expect(fix?.note).toMatch(/^Start /);
+    expect(JSON.stringify(report.results)).not.toContain('/me/');
+  });
+
+  it('knows what the usual address means on each system', () => {
+    const notLinked = () => {
+      throw new Error('EINVAL');
+    };
+    expect(
+      startDocker('darwin', 'unix:///var/run/docker.sock', notLinked).commands,
+    ).toEqual(['docker desktop start']);
+    expect(
+      startDocker('linux', 'unix:///var/run/docker.sock', notLinked).commands,
+    ).toEqual(['sudo systemctl start docker']);
+    expect(
+      startDocker(
+        'linux',
+        'unix:///var/run/docker.sock',
+        () => '/home/me/.docker/desktop/docker.sock',
+      ).commands,
+    ).toEqual(['systemctl --user start docker-desktop']);
+  });
+
+  it('follows the link that another app puts at the usual address', async () => {
+    const link = join(folder('socket'), 'docker.sock');
+    symlinkSync('/Users/me/.rd/docker.sock', link);
+    const report = await doctor({
+      files: services('none'),
+      tools: {
+        docker: `[ "$1" = context ] && echo unix://${link} || exit 1`,
+      },
+    });
+    expect(result(report, 'docker')?.fix?.commands).toEqual(['rdctl start']);
+  });
+
+  it.each([
+    ['darwin', 'https://docs.docker.com/desktop/setup/install/mac-install/'],
+    ['win32', 'https://docs.docker.com/desktop/setup/install/windows-install/'],
+    ['linux', 'https://docs.docker.com/engine/install/'],
+  ] as const)('links to how Docker installs on %s', async (platform, page) => {
+    const report = await doctor({
+      files: services('none'),
+      platform,
+      tools: { docker: undefined, brew: 'exit 0' },
+    });
+    expect(result(report, 'docker')?.fix).toEqual({
+      commands: [],
+      note: `Install it from ${page}`,
+    });
+  });
+
+  it('says how to see what has a port, on each system', async () => {
+    const server = createServer();
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as { port: number };
+    const path = process.env.PATH;
+    try {
+      const command = async (platform: NodeJS.Platform) => {
+        const report = await doctor({
+          files: { 'megamono.json': { ...CONFIG, ports: { web: port } } },
+          platform,
+        });
+        return result(report, `port:${port}`)?.fix?.commands[0] ?? '';
+      };
+      expect(await command('linux')).toBe(`ss -ltnp 'sport = :${port}'`);
+      expect(await command('darwin')).toBe(
+        `lsof -nP -iTCP:${port} -sTCP:LISTEN`,
+      );
+      expect(await command('win32')).toBe(
+        `powershell -c "Get-NetTCPConnection -State Listen -LocalPort ${port}"`,
+      );
+      // Run this system's own, to see that it finds the server.
+      const own = await command(process.platform);
+      expect(
+        execFileSync('/bin/sh', ['-c', own], {
+          encoding: 'utf8',
+          env: { PATH: `${path}:/usr/sbin:/sbin` },
+        }),
+      ).toContain(`127.0.0.1:${port}`);
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
   });
 
   it('does not contact Docker on another machine', async () => {
