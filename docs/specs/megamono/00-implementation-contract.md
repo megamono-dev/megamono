@@ -200,6 +200,8 @@ An existing Prisma layout moves only through the explicit `--relocate` workflow.
 
 Every add command is interactive by default, accepts `--dry-run`, and accepts `--interactive=false --yes` for a fully explicit automation path. `--dry-run` performs discovery and prints the same ordered plan used by execution without installing dependencies, writing files, or warming workspace caches. `--yes` confirms a resolved plan but never supplies an ambiguous project name, occupied path, port, or missing app type. Required local or upstream plugins appear in the preview; an accepted execution installs exact compatibility-pinned packages before local generator delegation and records a recovery command if later work fails.
 
+`megamono add feature` is the exception: it writes its change set without `--yes`, and `--dry-run` previews it (spec-megamono-0026).
+
 The CLI consumes these init-only option families before delegation:
 
 - `--playstack` runs package-owned `playstack init` after Megamono initialization succeeds.
