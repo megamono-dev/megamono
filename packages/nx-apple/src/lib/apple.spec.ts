@@ -11,6 +11,7 @@ import {
   projectsFromAppleManifests,
   swiftPackageDumpArguments,
   type AppleManifestRecord,
+  type ApplePluginOptions,
   type SwiftPackageDumpRunner,
 } from './apple';
 
@@ -504,6 +505,199 @@ describe('projects and dependencies', () => {
         },
       ],
     });
+  });
+});
+
+describe('extra xcodebuild arguments', () => {
+  const xcode: AppleManifestRecord = {
+    manifest: 'apps/apple/Studio.xcodeproj/project.pbxproj',
+    root: 'apps/apple',
+    kind: 'project',
+    name: 'Studio',
+    localPaths: [],
+    application: true,
+    schemes: ['studio-mac', 'studio-ios'],
+    swiftLint: false,
+    selected: true,
+  };
+  const configured: AppleManifestRecord = {
+    ...xcode,
+    appleConfiguration: {
+      schemaVersion: 1,
+      platforms: ['ios', 'macos'],
+      targetLayout: 'separate',
+      deviceFamily: 'universal',
+      deploymentTargets: { ios: '17.0', macos: '14.0' },
+      schemes: { ios: 'studio-ios', macos: 'studio-mac' },
+    },
+  };
+  const swift: AppleManifestRecord = {
+    ...xcode,
+    manifest: 'packages/Core/Package.swift',
+    root: 'packages/Core',
+    kind: 'package',
+    name: 'Core',
+    application: false,
+    schemes: [],
+  };
+  const workers = ['-parallel-testing-worker-count', '3'];
+  const infer = (record: AppleManifestRecord, options: ApplePluginOptions) => {
+    const [[, { projects }]] = projectsFromAppleManifests(
+      [record],
+      '/workspace',
+      options,
+    );
+    return projects[record.root];
+  };
+  const problems = (project: ProjectConfiguration) =>
+    project.metadata?.['megamono:preflight'].diagnostics;
+  // Options come from nx.json, so they can have any shape.
+  const untyped = (options: object) => options as ApplePluginOptions;
+
+  const base: ApplePluginOptions = {
+    scheme: 'studio-mac',
+    targets: {
+      'test-ios': { action: 'test', scheme: 'studio-ios' },
+      'archive-ios': { action: 'archive', scheme: 'studio-ios' },
+    },
+  };
+
+  it('leaves every command as it was without them', () => {
+    expect(infer(xcode, base).targets?.test.options?.command).toBe(
+      "'xcodebuild' '-project' 'apps/apple/Studio.xcodeproj' '-scheme' 'studio-mac' '-configuration' 'Debug' '-destination' 'platform=macOS' '-derivedDataPath' '.nx/apple/Studio' 'test'",
+    );
+    for (const record of [xcode, configured, swift])
+      expect(
+        infer(record, {
+          ...base,
+          xcodebuildArgs: { build: [], test: [], archive: [] },
+        }),
+      ).toEqual(infer(record, base));
+  });
+
+  it('puts them just before the action, in that action only', () => {
+    const plain = infer(xcode, base).targets;
+    const targets = infer(xcode, {
+      ...base,
+      xcodebuildArgs: { test: workers },
+    }).targets;
+    expect(targets?.test.options?.command).toBe(
+      "'xcodebuild' '-project' 'apps/apple/Studio.xcodeproj' '-scheme' 'studio-mac' '-configuration' 'Debug' '-destination' 'platform=macOS' '-derivedDataPath' '.nx/apple/Studio' '-parallel-testing-worker-count' '3' 'test'",
+    );
+    expect({ ...targets, test: null }).toEqual({ ...plain, test: null });
+  });
+
+  it('keeps a named target and the default targets apart', () => {
+    const plain = infer(xcode, base).targets;
+    const targets = infer(xcode, {
+      ...base,
+      targets: {
+        ...base.targets,
+        'archive-ios': {
+          action: 'archive',
+          scheme: 'studio-ios',
+          xcodebuildArgs: ['-skipPackageUpdates'],
+        },
+      },
+    }).targets;
+    expect(targets?.['archive-ios'].options?.command).toMatch(
+      /'-archivePath' '\S+' '-skipPackageUpdates' 'archive'$/,
+    );
+    expect({ ...targets, 'archive-ios': null }).toEqual({
+      ...plain,
+      'archive-ios': null,
+    });
+  });
+
+  it('quotes each entry as one argument', () => {
+    const command = infer(xcode, {
+      ...base,
+      xcodebuildArgs: { build: ["-only-testing:It's one", '$(whoami)'] },
+    }).targets?.build.options?.command;
+    expect(command).toContain(
+      "'-only-testing:It'\\''s one' '$(whoami)' 'build'",
+    );
+  });
+
+  it('passes them to the executor for apps with known platforms', () => {
+    const targets = infer(configured, {
+      ...base,
+      xcodebuildArgs: { test: workers },
+      targets: {
+        'test-quick': {
+          action: 'test',
+          scheme: 'studio-ios',
+          xcodebuildArgs: ['-quiet'],
+        },
+        'test-plain': { action: 'test', scheme: 'studio-ios' },
+      },
+    }).targets;
+    for (const name of ['test', 'test-ios', 'test-macos'])
+      expect(targets?.[name].options.xcodebuildArgs).toEqual(workers);
+    expect(targets?.['test-quick'].options.xcodebuildArgs).toEqual(['-quiet']);
+    for (const name of ['test-plain', 'build', 'archive-macos'])
+      expect(targets?.[name].options).not.toHaveProperty('xcodebuildArgs');
+  });
+
+  it.each([
+    [{ test: '-quiet' }, 'xcodebuildArgs.test must be a list'],
+    [{ test: ['-test-iterations', 2] }, 'xcodebuildArgs.test must be a list'],
+    [{ build: [''] }, 'xcodebuildArgs.build must be a list'],
+    [{ deploy: ['-quiet'] }, 'no action named deploy'],
+    [['-quiet'], 'must map build, test or archive'],
+    [null, 'must map build, test or archive'],
+  ])('reports %j and leaves out the default targets', (args, message) => {
+    for (const record of [xcode, configured]) {
+      const project = infer(record, untyped({ ...base, xcodebuildArgs: args }));
+      expect(Object.keys(project.targets ?? {}).sort()).toEqual([
+        'archive-ios',
+        'test-ios',
+      ]);
+      expect(problems(project)).toEqual([
+        {
+          severity: 'error',
+          code: 'apple-target',
+          message: expect.stringContaining(message),
+          path: record.manifest,
+        },
+      ]);
+    }
+    const kit = infer(swift, untyped({ xcodebuildArgs: args }));
+    expect(Object.keys(kit.targets ?? {})).toEqual(['build', 'test']);
+    expect(problems(kit)).toEqual([]);
+  });
+
+  it('reports a named target that has a bad list or runs Fastlane', () => {
+    const project = infer(
+      xcode,
+      untyped({
+        scheme: 'studio-mac',
+        targets: {
+          beta: {
+            action: 'deploy',
+            scheme: 'studio-ios',
+            fastlaneLane: 'beta',
+            xcodebuildArgs: ['-quiet'],
+          },
+          'test-ios': {
+            action: 'test',
+            scheme: 'studio-ios',
+            xcodebuildArgs: '-quiet',
+          },
+        },
+      }),
+    );
+    expect(Object.keys(project.targets ?? {})).toEqual([
+      'build',
+      'test',
+      'archive',
+    ]);
+    expect(
+      problems(project).map(({ message }: { message: string }) => message),
+    ).toEqual([
+      expect.stringContaining('beta runs Fastlane'),
+      expect.stringContaining('test-ios needs xcodebuildArgs to be a list'),
+    ]);
   });
 });
 

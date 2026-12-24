@@ -148,6 +148,38 @@ Repositories with several shared schemes can map each one to an independently na
 }
 ```
 
+#### Extra xcodebuild arguments
+
+`xcodebuildArgs` passes any other flag to `xcodebuild`. Set it by action (`build`, `test` or `archive`) for the default targets, and as a list on a named target. This one limits how many copies of the test host run at once:
+
+```json
+{
+  "plugin": "@megamono/nx-apple",
+  "options": {
+    "scheme": "MyApp",
+    "xcodebuildArgs": {
+      "test": ["-parallel-testing-worker-count", "3"]
+    },
+    "targets": {
+      "test-ios": {
+        "action": "test",
+        "scheme": "MyApp iOS",
+        "destination": "platform=iOS Simulator,name=iPhone 17",
+        "xcodebuildArgs": ["-parallel-testing-worker-count", "2"]
+      }
+    }
+  }
+}
+```
+
+- Write each argument as its own entry. Entries aren't split on spaces.
+- They go just before the action, and changing them changes the target's cache key.
+- Named targets don't inherit the arguments for the default targets.
+- Swift packages don't use them, and a named `deploy` target can't, because it runs Fastlane.
+- Use `scheme`, `configuration`, `destination` and `derivedDataPath` for those settings instead of repeating their flags here. Nx caches the output folder from `derivedDataPath`.
+
+A value of the wrong shape leaves out the targets it affects, and `megamono:check` reports it as `apple-target`.
+
 ### Application generator
 
 The `application` generator creates SwiftUI app targets, XCTest targets, and shared schemes that the plugin immediately infers as one Nx project:
