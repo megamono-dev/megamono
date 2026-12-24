@@ -345,6 +345,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   const graph = await (options.loadProjects ?? loadWorkspaceProjects)(root, {
     skip: noSwift ? ['@megamono/nx-apple'] : [],
   });
+  let complete = graph !== undefined;
   let files: readonly string[] | undefined;
   const listFiles = () => (files ??= repositoryFiles(root));
   const workspace: WorkspaceProjects = graph ?? {
@@ -386,15 +387,20 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     if (check.applies)
       selected = selected.filter((entry) => check.applies?.(entry, context));
     if (selected.length === 0) return Promise.resolve([]);
-    return check.run(context, selected).catch((): DoctorResult[] => [
-      {
-        id: check.id,
-        category: 'toolchain',
-        status: 'warning',
-        message: `The ${check.id} check stopped before it finished`,
-        neededBy: selected.map(({ name }) => name),
-      },
-    ]);
+    return Promise.resolve()
+      .then(() => check.run(context, selected))
+      .catch((): DoctorResult[] => {
+        complete = false;
+        return [
+          {
+            id: check.id,
+            category: 'toolchain',
+            status: 'warning',
+            message: `The ${check.id} check stopped before it finished`,
+            neededBy: selected.map(({ name }) => name),
+          },
+        ];
+      });
   });
 
   let config: MegamonoConfig = DEFAULT_MEGAMONO_CONFIG;
@@ -403,6 +409,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     try {
       config = await readMegamonoConfig(root);
     } catch {
+      complete = false;
       settings.push({
         id: 'megamono.json',
         category: 'package',
@@ -422,6 +429,10 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     { exists, read: (path) => context.read(path) ?? null },
     { packageManager: manager },
   );
+  const renamedNote = renamed?.message
+    .replace(`${renamed.from} was renamed to ${renamed.to}.`, '')
+    .replace(/Replace it with: .*$/s, '')
+    .trim();
   if (renamed)
     settings.push({
       id: `package:${renamed.from}`,
@@ -431,7 +442,8 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
       neededBy: [],
       fix: {
         commands: renamed.commands,
-        ...(renamed.commands.length === 0 ? { note: renamed.message } : {}),
+        // What the commands can't do, such as an entry to delete by hand.
+        ...(renamedNote ? { note: renamedNote } : {}),
       },
     });
   if (!graph)
@@ -473,7 +485,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     ),
   ]);
   return doctorReport(findings.flat(), {
-    complete: graph !== undefined,
+    complete,
     platform,
     ...(project === undefined ? {} : { project }),
   });

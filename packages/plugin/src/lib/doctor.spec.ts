@@ -691,6 +691,43 @@ describe('fixes', () => {
   });
 });
 
+describe('what doctor could not check', () => {
+  it('says so when megamono.json or a plugin check is broken', async () => {
+    const report = await doctor({
+      projects: [EDGE],
+      files: {
+        'megamono.json': `{ "version": 1, "${SECRET}`,
+        'nx.json': { plugins: ['@acme/nx-go'] },
+        'node_modules/@acme/nx-go/index.js':
+          "exports.doctorChecks = [{ id: 'go', platform: 'go', manifests: [], run() { throw new Error('no'); } }];",
+      },
+    });
+    expect(report.complete).toBe(false);
+    expect(result(report, 'megamono.json')).toMatchObject({
+      status: 'warning',
+      fix: { commands: ['pnpm exec nx run megamono:check'] },
+    });
+    expect(result(report, 'go')?.message).toBe(
+      'The go check stopped before it finished',
+    );
+    expect(report.text).not.toContain(SECRET);
+    expect(doctorExitCode(report)).toBe(0);
+  });
+
+  it('keeps the step for nx.json that has no command', async () => {
+    const report = await doctor({
+      files: {
+        'nx.json': {
+          plugins: ['@megamono/nx-phpnative', '@megamono/nx-nativephp'],
+        },
+      },
+    });
+    expect(result(report, 'package:@megamono/nx-phpnative')?.fix?.note).toMatch(
+      /^nx\.json already registers .* by hand\.$/,
+    );
+  });
+});
+
 describe('services and ports', () => {
   const services = (runner: string) => ({
     'megamono.json': {
