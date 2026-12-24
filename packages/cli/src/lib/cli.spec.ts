@@ -1,7 +1,14 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   runMegamonoCli,
@@ -563,6 +570,7 @@ describe('@megamono/cli', () => {
     ['adopt', 'Usage: megamono adopt'],
     ['health', 'Usage: megamono health'],
     ['tidy', 'Usage: megamono tidy'],
+    ['doctor', 'Usage: megamono doctor'],
     ['verify', 'Usage: megamono verify runtime'],
   ])('renders command-specific help for %s', async (topic, usage) => {
     const root = await workspace('npm');
@@ -2004,6 +2012,128 @@ describe('@megamono/cli', () => {
       expect((await runMegamonoCli(['tidy'], old.value)).exitCode).toBe(3);
       expect(old.stderr.join('')).toContain("doesn't have tidy yet");
       expect([...harness.invocations, ...old.invocations]).toEqual([]);
+    });
+  });
+
+  describe('doctor', () => {
+    async function withDoctor() {
+      const root = await workspace('pnpm');
+      const entry = join(root, 'node_modules/@megamono/plugin/dist/doctor.js');
+      await mkdir(dirname(entry), { recursive: true });
+      await writeFile(entry, '');
+      return { root, entry: await realpath(entry) };
+    }
+
+    it('starts the local plugin without Nx, and passes on its exit code', async () => {
+      const { root, entry } = await withDoctor();
+      const folder = join(root, 'apps/web');
+      await mkdir(folder, { recursive: true });
+      const harness = io(folder, () => ({ exitCode: 1 }));
+      expect(
+        await runMegamonoCli(
+          ['doctor', '--json', '--project', 'web'],
+          harness.value,
+        ),
+      ).toEqual({ exitCode: 1 });
+      expect(harness.invocations).toMatchObject([
+        {
+          command: process.execPath,
+          args: [entry, `--root=${root}`, '--json', '--project=web'],
+          cwd: root,
+        },
+      ]);
+      expect(harness.stdout).toEqual([]);
+    });
+
+    it.each([
+      [['--fix'], "megamono doctor doesn't take --fix."],
+      [['--project'], '--project takes the name of a project.'],
+      [['--project='], '--project takes the name of a project.'],
+      [['--project=a', '--project=b'], '--project can only be given once.'],
+    ])('exits 2 for %j, in JSON too', async (args, message) => {
+      const { root } = await withDoctor();
+      const plain = io(root);
+      expect(
+        (await runMegamonoCli(['doctor', ...args], plain.value)).exitCode,
+      ).toBe(2);
+      expect(plain.stderr.join('')).toContain(message);
+      const json = io(root);
+      expect(
+        (await runMegamonoCli(['doctor', '--json', ...args], json.value))
+          .exitCode,
+      ).toBe(2);
+      expect(JSON.parse(json.stdout.join(''))).toMatchObject({
+        type: 'megamono.doctor',
+        status: 'failed',
+        error: { code: 'invalid-options', message },
+      });
+      expect([...plain.invocations, ...json.invocations]).toEqual([]);
+    });
+
+    async function report(root: string) {
+      const harness = io(root);
+      const { exitCode } = await runMegamonoCli(
+        ['doctor', '--json'],
+        harness.value,
+      );
+      expect(harness.invocations).toEqual([]);
+      return { exitCode, ...JSON.parse(harness.stdout.join('')) };
+    }
+
+    it.each(['npm', 'pnpm', 'yarn', 'bun'] as const)(
+      'says to install the dependencies with %s first',
+      async (manager) => {
+        const root = await workspace(manager);
+        await rm(join(root, 'node_modules'), { recursive: true });
+        const result = await report(root);
+        expect(result.exitCode).toBe(1);
+        expect(result.complete).toBe(false);
+        expect(result.results.map(({ id }: { id: string }) => id)).toEqual([
+          'node',
+          manager,
+          'dependencies',
+        ]);
+        expect(result.results.at(-1).fix.commands).toEqual([
+          `${manager} install`,
+        ]);
+      },
+    );
+
+    it('says how to adopt Megamono, or Nx, in a repository without them', async () => {
+      const root = await workspace('npm', ['nx']);
+      await rm(join(root, 'megamono.json'));
+      expect((await report(root)).notes).toContainEqual(
+        expect.objectContaining({
+          id: 'not-adopted',
+          message: expect.stringContaining('megamono adopt'),
+        }),
+      );
+      await rm(join(root, 'nx.json'));
+      expect((await report(root)).notes).toContainEqual(
+        expect.objectContaining({
+          message: expect.stringContaining('npx nx@latest init'),
+        }),
+      );
+    });
+
+    it('names the update when the installed plugin has no doctor', async () => {
+      const result = await report(await workspace('pnpm'));
+      expect(result).toMatchObject({
+        exitCode: 3,
+        error: {
+          code: 'preflight',
+          message: expect.stringContaining('pnpm add'),
+        },
+      });
+    });
+
+    it('exits 3 where there is nothing to check', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'megamono-cli-'));
+      fixtures.push(root);
+      expect(await report(root)).toMatchObject({
+        exitCode: 3,
+        error: { message: expect.stringContaining('no package.json') },
+      });
     });
   });
 

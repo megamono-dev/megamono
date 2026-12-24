@@ -1,0 +1,212 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import {
+  doctorExitCode,
+  doctorReport,
+  NOT_ADOPTED_NOTE,
+  renderDoctorReport,
+  type DoctorReport,
+} from './doctor-report.js';
+import {
+  repositoryPackageManager,
+  toolchainFindings,
+} from './doctor-toolchain.js';
+import type { DoctorFinding } from './doctor-types.js';
+import { localPackageManifest } from './local-package.js';
+import type { PackageManager } from './package-manager.js';
+import { findTool, OFFLINE_ENVIRONMENT, runTool } from './run-tool.js';
+import { RUNTIME_POLICY } from './runtime-data.js';
+
+export const DOCTOR_HELP = `Usage: megamono doctor [options]
+
+Checks that this machine has what the repository's projects need: Node, the
+package manager, each platform's toolchain, the services, ports and env names in
+their settings. For anything that's missing or the wrong version, it prints the
+command that fixes it.
+
+It only reads. It installs nothing, changes no files and doesn't use the network,
+and it never prints an env value.
+
+Options:
+  --project=<name>     Check only what this project and its dependencies need
+  --json               Print only the report, as JSON
+
+Exit codes:
+  0  Nothing needs fixing. Warnings don't change this
+  1  Something needs fixing
+  2  An option isn't valid
+  3  Doctor couldn't start, for example because there's no package.json
+
+Examples:
+  megamono doctor
+  megamono doctor --project=web
+  megamono doctor --json`;
+
+export interface DoctorArguments {
+  readonly json: boolean;
+  readonly project?: string;
+}
+
+/** The options, or what's wrong with them. */
+export function doctorArguments(
+  args: readonly string[],
+): DoctorArguments | { readonly invalid: string } {
+  let project: string | undefined;
+  let json = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument === '--json') json = true;
+    else if (argument === '--project' || argument.startsWith('--project=')) {
+      const value =
+        argument === '--project'
+          ? args[++index]
+          : argument.slice('--project='.length);
+      if (!value || value.startsWith('-'))
+        return { invalid: '--project takes the name of a project.' };
+      if (project !== undefined)
+        return { invalid: '--project can only be given once.' };
+      project = value;
+    } else return { invalid: `megamono doctor doesn't take ${argument}.` };
+  }
+  return { json, ...(project === undefined ? {} : { project }) };
+}
+
+/** Print a report the way `--json` asks for, and give its exit code. */
+export function printDoctorReport(
+  report: DoctorReport,
+  json: boolean,
+  io: { stdout(text: string): void; stderr(text: string): void },
+): number {
+  if (json) io.stdout(JSON.stringify(report, null, 2));
+  else if (report.error) io.stderr(report.error.message);
+  else io.stdout(renderDoctorReport(report));
+  return doctorExitCode(report);
+}
+
+export function doctorFailure(
+  code: 'invalid-options' | 'preflight',
+  message: string,
+  project?: string,
+): DoctorReport {
+  return doctorReport([], {
+    complete: false,
+    ...(project === undefined ? {} : { project }),
+    error: { code, message },
+  });
+}
+
+/**
+ * The Nx workspace that contains a folder. Without one, the outermost folder
+ * with a package.json in the same Git repository, which is where Nx would go.
+ */
+export function doctorRoot(start: string): string | undefined {
+  let fallback: string | undefined;
+  let inRepository = true;
+  for (let folder = resolve(start); ; folder = dirname(folder)) {
+    if (existsSync(join(folder, 'package.json'))) {
+      if (existsSync(join(folder, 'nx.json'))) return folder;
+      if (inRepository) fallback = folder;
+    }
+    // A worktree has a .git file, and the main checkout has a .git folder.
+    if (existsSync(join(folder, '.git'))) inRepository = false;
+    if (dirname(folder) === folder) return fallback;
+  }
+}
+
+/** The plugin's entry point: a path, or why there isn't one. */
+export function doctorEntry(
+  root: string,
+): { readonly path: string } | { readonly missing: 'plugin' | 'doctor' } {
+  let manifest: string;
+  try {
+    manifest = localPackageManifest(root, '@megamono/plugin');
+  } catch {
+    return { missing: 'plugin' };
+  }
+  const path = join(dirname(manifest), 'dist/doctor.js');
+  return existsSync(path) ? { path } : { missing: 'doctor' };
+}
+
+/**
+ * What can be said before the repository's own plugin is installed: Node, the
+ * package manager, and what to do next.
+ */
+export async function doctorWithoutPlugin(
+  root: string,
+  {
+    installPlugin,
+    project,
+  }: {
+    readonly installPlugin: (manager: PackageManager) => string;
+    readonly project?: string;
+  },
+): Promise<DoctorReport> {
+  const read = (path: string) => {
+    try {
+      return readFileSync(join(root, path), 'utf8');
+    } catch {
+      return undefined;
+    }
+  };
+  const exists = (path: string) => existsSync(join(root, path));
+  const context = {
+    read,
+    which: (command: string) => findTool(command),
+    run: (command: string, args: readonly string[]) =>
+      runTool(command, args, { cwd: root, env: OFFLINE_ENVIRONMENT }),
+  };
+  const findings: DoctorFinding[] = [
+    ...(await toolchainFindings({
+      context,
+      exists,
+      policy: RUNTIME_POLICY,
+      node: process.version,
+      nodePath: process.execPath,
+    })),
+  ];
+  const manager = repositoryPackageManager({ context, exists }).selected;
+  if (declaresPlugin(read('package.json')))
+    findings.push({
+      id: 'dependencies',
+      category: 'dependencies',
+      status: 'missing',
+      message:
+        "The repository's dependencies. Doctor needs them to check its projects",
+      neededBy: [],
+      fix: manager
+        ? { commands: [`${manager} install`] }
+        : { commands: [], note: 'Install them with your package manager.' },
+    });
+  else if (exists('megamono.json'))
+    findings.push({
+      id: 'dependencies',
+      category: 'dependencies',
+      status: 'missing',
+      message:
+        "@megamono/plugin. This repository has a megamono.json, but package.json doesn't list the plugin",
+      neededBy: [],
+      fix: { commands: [installPlugin(manager ?? 'npm')] },
+    });
+  else if (exists('nx.json')) findings.push(NOT_ADOPTED_NOTE);
+  else
+    findings.push({
+      ...NOT_ADOPTED_NOTE,
+      message:
+        "This repository doesn't use Nx, which Megamono works with, so its projects weren't checked. To add Nx, run: npx nx@latest init",
+    });
+  return doctorReport(findings, {
+    complete: false,
+    ...(project === undefined ? {} : { project }),
+  });
+}
+
+function declaresPlugin(manifest: string | undefined): boolean {
+  try {
+    const fields = JSON.parse(manifest ?? '{}') as Record<string, unknown>;
+    return ['dependencies', 'devDependencies'].some((field) =>
+      Object.hasOwn((fields[field] ?? {}) as object, '@megamono/plugin'),
+    );
+  } catch {
+    return false;
+  }
+}

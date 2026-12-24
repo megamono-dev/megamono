@@ -20,6 +20,7 @@ Replace this paragraph with what someone new to this repository needs to know: w
 ### Before you finish
 
 - Run the commands under Verify in the map, in order.
+- If a task fails because a tool, service or env name is missing, run `megamono doctor` first.
 - After structural work, run `megamono tidy`. Add `--yes` only if its plan is what you expect.
 
 ### When a check disagrees

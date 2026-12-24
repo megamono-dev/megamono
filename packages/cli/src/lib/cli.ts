@@ -25,9 +25,13 @@ import { subset, validRange } from 'semver';
 import {
   minimumNodeIssue,
   packageManagerActivation,
-  packageManagerMatches,
-  runtimePolicyIssue,
 } from './runtime-policy.js';
+import {
+  activePackageManager,
+  checkToolchain,
+  selectPackageManager,
+  type ToolchainManifest,
+} from './toolchain-checks.js';
 import { RUNTIME_POLICY } from './runtime-data.js';
 import { surveyOutput } from './survey-output.js';
 import { webSurfaceEvidence } from './web-surface.js';
@@ -42,6 +46,15 @@ import {
   diagnoseArtifacts,
 } from './artifact-diagnostics.js';
 import {
+  DOCTOR_HELP,
+  doctorArguments,
+  doctorEntry,
+  doctorFailure,
+  doctorRoot,
+  doctorWithoutPlugin,
+  printDoctorReport,
+} from './doctor.js';
+import {
   createFeedbackPayload,
   FEEDBACK_HELP,
   feedbackCommand,
@@ -49,7 +62,6 @@ import {
   sanitizeFeedbackText,
 } from './feedback.js';
 import {
-  isPackageManager,
   packageManagerAdapter,
   type PackageManager,
 } from './package-manager.js';
@@ -268,6 +280,7 @@ Commands:
   account list|use     List or switch personal and organization accounts
   health               Run megamono:check, then the five health checks
   tidy                 Show how to fix what health finds; --yes applies safe fixes
+  doctor               Check this machine for what the projects need
   verify <kind>        Verify runtime, dependency, or container portability
   diagnostics packages Compare installed, Yalc, source-build and PATH CLI artifacts
   feedback             Create or submit a redacted artifact report
@@ -527,6 +540,7 @@ function helpForTopic(topic: string | undefined): string {
     feature: FEATURE_HELP,
     health: HEALTH_HELP,
     tidy: TIDY_HELP,
+    doctor: DOCTOR_HELP,
     verify: VERIFY_HELP,
     diagnostics: ARTIFACT_HELP,
     feedback: FEEDBACK_HELP,
@@ -700,49 +714,42 @@ async function findWorkspaceRoot(start: string): Promise<string> {
   );
 }
 
-async function detectPackageManager(root: string): Promise<PackageManager> {
-  const manifest = JSON.parse(
+async function readManifest(root: string): Promise<ToolchainManifest> {
+  return JSON.parse(
     await readFile(join(root, 'package.json'), 'utf8'),
-  ) as { packageManager?: unknown };
-  const declaredValue =
-    typeof manifest.packageManager === 'string'
-      ? manifest.packageManager.split('@')[0]
-      : undefined;
-  if (declaredValue && !isPackageManager(declaredValue)) {
-    throw new CliError(
-      `package.json declares unsupported package manager ${manifest.packageManager}.`,
-      3,
-    );
+  ) as ToolchainManifest;
+}
+
+function lockedManagers(root: string): readonly PackageManager[] {
+  return (['npm', 'pnpm', 'yarn', 'bun'] as const).filter((manager) =>
+    packageManagerAdapter(manager).lockfiles.some((lockfile) =>
+      existsSync(join(root, lockfile)),
+    ),
+  );
+}
+
+async function detectPackageManager(root: string): Promise<PackageManager> {
+  const { selected, problems } = selectPackageManager(
+    await readManifest(root),
+    lockedManagers(root),
+  );
+  for (const problem of problems) {
+    if (problem.code === 'unsupported')
+      throw new CliError(
+        `package.json declares unsupported package manager ${problem.declaration}.`,
+        3,
+      );
+    if (problem.code === 'conflict')
+      throw new CliError(
+        `Conflicting root package-manager lockfiles are not supported: ${problem.locked.join(', ')}. Nested project lockfiles are ignored.`,
+        3,
+      );
+    if (problem.code === 'disagreement')
+      throw new CliError(
+        `package.json declares ${problem.declaration}, but the root lockfile belongs to ${problem.locked}.`,
+        3,
+      );
   }
-  const declared = declaredValue as PackageManager | undefined;
-  const managers: PackageManager[] = [];
-  for (const manager of ['npm', 'pnpm', 'yarn', 'bun'] as const) {
-    if (
-      (
-        await Promise.all(
-          packageManagerAdapter(manager).lockfiles.map((lockfile) =>
-            exists(join(root, lockfile)),
-          ),
-        )
-      ).some(Boolean)
-    ) {
-      managers.push(manager);
-    }
-  }
-  if (managers.length > 1) {
-    throw new CliError(
-      `Conflicting root package-manager lockfiles are not supported: ${managers.join(', ')}. Nested project lockfiles are ignored.`,
-      3,
-    );
-  }
-  const locked = managers[0];
-  if (declared && locked && declared !== locked) {
-    throw new CliError(
-      `package.json declares ${manifest.packageManager}, but the root lockfile belongs to ${locked}.`,
-      3,
-    );
-  }
-  const selected = locked ?? declared;
   if (!selected) {
     throw new CliError(
       'Declare packageManager in package.json or commit one root lockfile: package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock, or bun.lockb.',
@@ -752,20 +759,14 @@ async function detectPackageManager(root: string): Promise<PackageManager> {
   return selected;
 }
 
-async function collectActiveToolchainState(
-  manager: PackageManager,
-): Promise<ActiveToolchainState> {
-  let managerVersion: string | undefined;
-  try {
-    managerVersion = (
-      await executeFile(manager, ['--version'], { encoding: 'utf8' })
-    ).stdout.trim();
-  } catch {
-    // The structured preflight below reports the missing executable.
-  }
+async function collectActiveToolchainState({
+  root,
+  packageManager,
+}: Workspace): Promise<ActiveToolchainState> {
+  const version = await activePackageManager(packageManager, root);
   return {
     node: process.version,
-    ...(managerVersion ? { [manager]: managerVersion } : {}),
+    ...(version ? { [packageManager]: version } : {}),
   };
 }
 
@@ -777,12 +778,13 @@ async function assertActiveToolchainPreflight(
 ): Promise<void> {
   const state = io.activeToolchainState
     ? await io.activeToolchainState()
-    : await collectActiveToolchainState(workspace.packageManager);
-  const active = state[workspace.packageManager];
-  const findings = runtimePolicyIssue(
+    : await collectActiveToolchainState(workspace);
+  const { packageManager } = workspace;
+  const { policy: findings, declared } = checkToolchain(
     {
       node: state.node,
-      packageManager: { name: workspace.packageManager, version: active },
+      packageManager: { name: packageManager, version: state[packageManager] },
+      manifest: await readManifest(workspace.root),
       ci: options.ci,
     },
     RUNTIME_POLICY,
@@ -791,26 +793,17 @@ async function assertActiveToolchainPreflight(
   if (failure) throw new CliError(failure.message, 3);
   if (!options.pluginReports)
     for (const { message } of findings) io.stderr(message);
-  const manifest = JSON.parse(
-    await readFile(join(workspace.root, 'package.json'), 'utf8'),
-  ) as { packageManager?: unknown };
-  const declared =
-    typeof manifest.packageManager === 'string'
-      ? manifest.packageManager
-      : undefined;
-  const [declaredName, declaredValue] = declared?.split('@') ?? [];
-  if (
-    declaredName === workspace.packageManager &&
-    active &&
-    declaredValue &&
-    !packageManagerMatches(active, declaredValue)
-  ) {
-    const corepack = ['pnpm', 'yarn'].includes(workspace.packageManager)
+  // The plugin checks engines.node, and pnpm's exact version is for CI.
+  const mismatch = declared.find(
+    ({ code }) => code === 'package-manager-major-mismatch',
+  );
+  if (mismatch) {
+    const corepack = ['pnpm', 'yarn'].includes(packageManager)
       ? ' If Corepack is unavailable (including stock Node 26), install it with npm install --global corepack.'
       : '';
-    const activation = `${corepack} Run: ${packageManagerActivation(workspace.packageManager, declaredValue)}`;
+    const activation = `${corepack} Run: ${packageManagerActivation(packageManager, mismatch.declared.slice(packageManager.length + 1))}`;
     throw new CliError(
-      `Active ${workspace.packageManager} ${active} does not match the workspace-declared ${declared} major.${activation}`,
+      `Active ${packageManager} ${mismatch.active} does not match the workspace-declared ${mismatch.declared} major.${activation}`,
       3,
     );
   }
@@ -3469,6 +3462,69 @@ async function runTidy(
   }
 }
 
+/**
+ * The repository's plugin does the work, because it can read the project graph.
+ * Node starts it directly: Nx would write to `.nx`, and doctor changes nothing.
+ */
+async function runDoctor(
+  args: readonly string[],
+  io: MegamonoCliIo,
+): Promise<MegamonoCliResult> {
+  const options = doctorArguments(args);
+  if ('invalid' in options) {
+    if (args.includes('--json'))
+      printDoctorReport(
+        doctorFailure('invalid-options', options.invalid),
+        true,
+        io,
+      );
+    throw new CliError(`${options.invalid}\n\n${DOCTOR_HELP}`, 2);
+  }
+  const { json, project } = options;
+  const refuse = (message: string) => ({
+    exitCode: printDoctorReport(
+      doctorFailure('preflight', message, project),
+      json,
+      io,
+    ),
+  });
+  const root = doctorRoot(io.cwd);
+  if (!root)
+    return refuse(
+      'There is no package.json in this folder or above it, so there is nothing to check. Run doctor inside a repository.',
+    );
+  const installPlugin = (manager: PackageManager) =>
+    pluginInstallInstruction(root, manager, 'registry');
+  const entry = doctorEntry(root);
+  if ('path' in entry) {
+    const result = await io.runCommand(
+      process.execPath,
+      [
+        entry.path,
+        `--root=${root}`,
+        ...(json ? ['--json'] : []),
+        ...(project === undefined ? [] : [`--project=${project}`]),
+      ],
+      { cwd: root },
+    );
+    return { exitCode: result.exitCode };
+  }
+  if (entry.missing === 'doctor')
+    return refuse(
+      `The installed @megamono/plugin doesn't have doctor yet. To update it, run: ${installPlugin(await detectPackageManager(root))}.`,
+    );
+  return {
+    exitCode: printDoctorReport(
+      await doctorWithoutPlugin(root, {
+        installPlugin,
+        ...(project === undefined ? {} : { project }),
+      }),
+      json,
+      io,
+    ),
+  };
+}
+
 function alignmentOptions(args: readonly string[]) {
   const forwarded: string[] = [];
   let manifest: string | undefined;
@@ -3921,6 +3977,13 @@ export async function runMegamonoCli(
         return { exitCode: 0 };
       }
       return await runTidy(args.slice(1), io);
+    }
+    if (args[0] === 'doctor') {
+      if (args.includes('--help') || args.includes('-h')) {
+        io.stdout(DOCTOR_HELP);
+        return { exitCode: 0 };
+      }
+      return await runDoctor(args.slice(1), io);
     }
     if (args[0] === 'verify') {
       if (args[1] === '--help' || args[1] === '-h') {

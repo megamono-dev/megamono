@@ -44,6 +44,7 @@
     "./schemas/artifacts.schema.json": "./schemas/artifacts.schema.json",
     "./schemas/playstack-integration.schema.json": "./schemas/playstack-integration.schema.json",
     "./schemas/tidy-plan.schema.json": "./schemas/tidy-plan.schema.json",
+    "./schemas/doctor-report.schema.json": "./schemas/doctor-report.schema.json",
     "./eslint": {
       "types": "./dist/eslint/plugin.d.ts",
       "import": "./dist/eslint.cjs",
@@ -109,7 +110,10 @@
           {
             "projects": [
               "@megamono/cli",
-              "nx-cloudflare"
+              "nx-apple",
+              "nx-cargo",
+              "nx-cloudflare",
+              "nx-laravel"
             ],
             "target": "build"
           }
@@ -119,7 +123,8 @@
             "node packages/plugin/e2e/governance.e2e.mjs",
             "node packages/plugin/e2e/tidy.e2e.mjs",
             "node packages/plugin/e2e/agents.e2e.mjs",
-            "node packages/plugin/e2e/adopt-then-add.e2e.mjs"
+            "node packages/plugin/e2e/adopt-then-add.e2e.mjs",
+            "node packages/plugin/e2e/doctor.e2e.mjs"
           ],
           "parallel": false
         }

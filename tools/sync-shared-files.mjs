@@ -30,6 +30,36 @@ export const sharedFiles = [
       'agents-map.ts',
     ),
   },
+  {
+    canonical: 'packages/plugin/src/lib/doctor-types.ts',
+    copies: inPackages(
+      ['cli', 'nx-apple', 'nx-cargo', 'nx-laravel'],
+      'doctor-types.ts',
+    ),
+  },
+  // Doctor falls back to these for a plugin that's missing or older.
+  {
+    canonical: 'packages/plugin/src/lib/doctor-check-apple.ts',
+    copies: inPackages(['nx-apple'], 'doctor-check-apple.ts'),
+  },
+  {
+    canonical: 'packages/plugin/src/lib/doctor-check-rust.ts',
+    copies: inPackages(['nx-cargo'], 'doctor-check-rust.ts'),
+  },
+  {
+    canonical: 'packages/plugin/src/lib/doctor-check-php.ts',
+    copies: inPackages(['nx-laravel'], 'doctor-check-php.ts'),
+  },
+  // What the CLI needs before a repository's own plugin is installed.
+  ...[
+    'doctor-report.ts',
+    'doctor-toolchain.ts',
+    'run-tool.ts',
+    'toolchain-checks.ts',
+  ].map((file) => ({
+    canonical: `packages/plugin/src/lib/${file}`,
+    copies: inPackages(['cli'], file),
+  })),
 ];
 
 export async function syncSharedFiles(root, check = false) {

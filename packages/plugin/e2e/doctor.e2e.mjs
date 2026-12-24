@@ -1,0 +1,437 @@
+/**
+ * `megamono doctor` from packed packages, with fake toolchains on PATH: in an
+ * adopted repository, a subfolder, a worktree, with fewer plugins, and where
+ * nobody uses Megamono. Nothing may change, and nothing may use the network.
+ */
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { resolveConsumerNpmCli } from '../../../tools/consumer-npm.mjs';
+
+const workspace = resolve(import.meta.dirname, '../../..');
+const require = createRequire(join(workspace, 'package.json'));
+const base = realpathSync(mkdtempSync(join(tmpdir(), 'megamono-doctor-e2e-')));
+const root = join(base, 'repo');
+const home = join(base, 'home');
+const temporary = join(base, 'tmp');
+const bin = join(base, 'bin');
+const npmCli = resolveConsumerNpmCli();
+const SECRET = 'do-not-print-this-value';
+const installEnv = {
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('NX_')),
+  ),
+  CI: 'false',
+  NX_DAEMON: 'false',
+  npm_config_cache: process.env.MEGAMONO_NPM_CACHE ?? join(base, 'npm-cache'),
+};
+const execute = (file, args, cwd = root) =>
+  execFileSync(file, args, {
+    cwd,
+    env: installEnv,
+    encoding: 'utf8',
+    timeout: 900_000,
+    maxBuffer: 16_000_000,
+    stdio: 'pipe',
+  });
+const npm = (args, cwd = root) =>
+  execute(process.execPath, [npmCli, ...args], cwd);
+const git = (...args) =>
+  execute('git', [
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.com',
+    '-c',
+    'commit.gpgsign=false',
+    ...args,
+  ]);
+const put = (path, value, folder = root) => {
+  mkdirSync(dirname(join(folder, path)), { recursive: true });
+  writeFileSync(
+    join(folder, path),
+    typeof value === 'string' ? value : `${JSON.stringify(value, null, 2)}\n`,
+  );
+};
+
+/** Every file, folder and link outside node_modules, including .git and .nx. */
+function snapshot(folder) {
+  const entries = {};
+  const visit = (path) => {
+    for (const name of readdirSync(join(folder, path)).sort()) {
+      const entry = join(path, name);
+      const { mode, mtimeMs, size } = lstatSync(join(folder, entry));
+      entries[entry] = `${mode} ${mtimeMs} ${size}`;
+      if (
+        name !== 'node_modules' &&
+        lstatSync(join(folder, entry)).isDirectory()
+      )
+        visit(entry);
+    }
+  };
+  visit('');
+  return entries;
+}
+
+/** The system's own way to run a program with no network, when there is one. */
+function withoutNetwork() {
+  if (process.platform === 'darwin')
+    return ['sandbox-exec', '-p', '(version 1)(allow default)(deny network*)'];
+  const { uid, gid } = { uid: process.getuid(), gid: process.getgid() };
+  const command = [
+    ...['sudo', '-n', '--preserve-env', 'unshare', '--net', '--', 'setpriv'],
+    ...[`--reuid=${uid}`, `--regid=${gid}`, '--clear-groups', '--'],
+  ];
+  if (spawnSync(command[0], [...command.slice(1), 'true']).status === 0)
+    return command;
+  // Developers may not have sudo. The guard below still records every attempt.
+  assert.ok(!process.env.GITHUB_ACTIONS, 'CI must run this without a network');
+  return [];
+}
+const isolated = withoutNetwork();
+
+const attempts = join(base, 'network-attempts');
+const guard = join(base, 'guard.cjs');
+function doctor(args = [], cwd = root, extra = {}) {
+  const env = {
+    PATH: bin,
+    HOME: home,
+    TMPDIR: temporary,
+    NODE_OPTIONS: `--require=${guard}`,
+    ...extra,
+  };
+  // sudo resets PATH and more, so set everything after it.
+  const command = [
+    ...isolated,
+    '/usr/bin/env',
+    '-i',
+    ...Object.entries(env).map(([name, value]) => `${name}=${value}`),
+    process.execPath,
+    cli,
+    'doctor',
+    ...args,
+  ];
+  const { status, stdout, stderr } = spawnSync(command[0], command.slice(1), {
+    cwd,
+    encoding: 'utf8',
+    timeout: 300_000,
+  });
+  assert.ok(!`${stdout}${stderr}`.includes(SECRET), 'a value was printed');
+  return { status, stdout, stderr, output: `${stdout}\n${stderr}` };
+}
+function report(args = [], cwd = root, extra = {}) {
+  const { status, stdout, output } = doctor(['--json', ...args], cwd, extra);
+  assert.ok(stdout.startsWith('{'), output);
+  return { exit: status, ...JSON.parse(stdout) };
+}
+const ids = ({ results }) => results.map(({ id }) => id);
+const find = ({ results }, id) => results.find((result) => result.id === id);
+/** What a tool says to `--version`. It fails at anything else. */
+const says = (text) =>
+  `case "$*" in *version*) echo "${text}";; *) exit 1;; esac`;
+function tool(name, body) {
+  writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+}
+let cli;
+
+try {
+  for (const folder of [root, home, temporary, bin]) mkdirSync(folder);
+  writeFileSync(
+    guard,
+    `const { appendFileSync } = require('node:fs');
+const { Socket, isIP } = require('node:net');
+const connect = Socket.prototype.connect;
+Socket.prototype.connect = function (...args) {
+  const [options] = Array.isArray(args[0]) ? args[0] : args;
+  const host = options?.host;
+  if (host && !/^(127\\.|::1$|localhost$)/.test(host))
+    appendFileSync(${JSON.stringify(attempts)}, host + '\\n');
+  return connect.apply(this, args);
+};
+`,
+  );
+
+  const packed = Object.fromEntries(
+    ['plugin', 'cli', 'nx-apple', 'nx-cargo', 'nx-laravel'].map((name) => [
+      `@megamono/${name}`,
+      `file:${join(
+        base,
+        JSON.parse(
+          npm(
+            ['pack', '--ignore-scripts', '--json', '--pack-destination', base],
+            join(workspace, 'packages', name),
+          ),
+        )[0].filename,
+      )}`,
+    ]),
+  );
+  const npmVersion = npm(['--version']).trim();
+  put('package.json', {
+    name: '@fixture/source',
+    private: true,
+    packageManager: `npm@${npmVersion}`,
+    engines: { node: '>=22' },
+    devDependencies: {
+      ...packed,
+      ...Object.fromEntries(
+        ['nx', '@nx/devkit', '@nx/js', 'typescript'].map((name) => [
+          name,
+          require(`${name}/package.json`).version,
+        ]),
+      ),
+    },
+  });
+  put('.gitignore', 'node_modules\n.nx\n.env*\n');
+  put('nx.json', {});
+  put('tsconfig.base.json', { compilerOptions: { baseUrl: '.', paths: {} } });
+  npm([
+    'install',
+    '--ignore-scripts',
+    '--no-audit',
+    '--no-fund',
+    '--legacy-peer-deps',
+  ]);
+  cli = join(root, 'node_modules/@megamono/cli/dist/bin.js');
+  git('init', '-q', '-b', 'main');
+
+  const installed = createRequire(join(root, 'package.json'));
+  assert.deepEqual(
+    ['nx-apple', 'nx-cargo', 'nx-laravel'].map((name) =>
+      installed(`@megamono/${name}`).doctorChecks.map(({ id }) => id),
+    ),
+    [['apple'], ['rust'], ['php', 'laravel-rust', 'laravel-go']],
+  );
+
+  const node = process.version.slice(1);
+  symlinkSync(
+    execFileSync('/bin/sh', ['-c', 'command -v git'], {
+      encoding: 'utf8',
+    }).trim(),
+    join(bin, 'git'),
+  );
+  tool('npm', `echo ${npmVersion}`);
+
+  // Before anyone adopts Megamono.
+  const early = doctor();
+  assert.equal(early.status, 0, early.output);
+  assert.match(early.output, /doesn't use Megamono yet\. megamono adopt shows/);
+
+  execute(process.execPath, [
+    join(root, 'node_modules/nx', json('node_modules/nx/package.json').bin.nx),
+    'g',
+    '@megamono/plugin:workspace-init',
+    '--only=docs,agents,lint,skills,health',
+    '--bootstrap',
+    '--yes',
+    '--interactive=false',
+  ]);
+  put('.nvmrc', `${node}\n`);
+  // A new workspace needs nothing.
+  const fresh = doctor();
+  assert.equal(fresh.status, 0, fresh.output);
+  assert.match(fresh.output, /Nothing needs fixing/);
+  console.log(fresh.stdout);
+
+  const app = (name, platform) => ({
+    name,
+    projectType: 'application',
+    tags: [
+      'type:app',
+      'scope:shop',
+      `platform:${platform}`,
+      'visibility:internal',
+    ],
+  });
+  put('apps/web/project.json', app('web', 'web'));
+  put('apps/web/env.contract.json', {
+    files: ['.env.local'],
+    variables: {
+      DATABASE_URL: { required: true, secret: true },
+      SESSION_KEY: { required: true, secret: true },
+    },
+  });
+  put('apps/web/.env.local', `SESSION_KEY=${SECRET}\n`);
+  put('apps/phone/project.json', app('phone', 'apple'));
+  put(
+    'apps/phone/Package.swift',
+    '// swift-tools-version: 6.0\nimport PackageDescription\n',
+  );
+  put('apps/sync/project.json', app('sync', 'rust'));
+  put(
+    'apps/sync/Cargo.toml',
+    '[package]\nname = "sync"\nversion = "0.1.0"\nrust-version = "1.99"\n',
+  );
+  put('apps/api/project.json', app('api', 'php'));
+  put('apps/api/composer.json', {
+    name: 'shop/api',
+    require: { php: '^8.4' },
+  });
+  put('apps/edge/project.json', app('edge', 'go'));
+  put('apps/edge/go.mod', 'module shop/edge\n\ngo 1.25.0\n');
+  put('apps/embed/project.json', {
+    ...app('embed', 'python'),
+    implicitDependencies: ['edge'],
+  });
+  put(
+    'apps/embed/pyproject.toml',
+    '[project]\nname = "embed"\nrequires-python = ">=3.12"\n',
+  );
+  // Nx runs a repository's own plugins. Doctor must not.
+  const ran = join(base, 'local-plugin-ran');
+  put(
+    'tools/local-plugin.js',
+    `require('node:fs').writeFileSync(${JSON.stringify(ran)}, '');\nmodule.exports = {};\n`,
+  );
+  const plugins = [
+    '@megamono/nx-apple',
+    '@megamono/nx-cargo',
+    '@megamono/nx-laravel',
+    './tools/local-plugin.js',
+  ];
+  const withPlugins = (names) =>
+    put('nx.json', { ...json('nx.json'), plugins: names });
+  withPlugins(plugins);
+  git('add', '-A');
+  git('commit', '-qm', 'start');
+
+  const developer = join(base, 'developer');
+  mkdirSync(developer);
+  tool('xcode-select', `echo ${developer}`);
+  tool('swift', says('Apple Swift version 6.2'));
+  tool('cargo', says('cargo 1.95.0 (abc 2026-01-01)'));
+  tool('rustc', says('rustc 1.95.0 (abc 2026-01-01)'));
+  tool('rustup', 'echo stable');
+  tool('php', says('PHP 8.4.1 (cli)'));
+  tool('composer', says('Composer version 2.9.0'));
+  tool('go', says('go version go1.27.3 linux/amd64'));
+  tool('brew', 'exit 1');
+
+  // Read-only, for Git and Nx too.
+  chmodSync(root, 0o755);
+  execute('chmod', ['-R', 'a-w', root], base);
+  const before = snapshot(root);
+  const text = doctor();
+  const full = report();
+  assert.equal(text.status, 1, text.output);
+  console.log(text.stdout);
+  assert.equal(full.exit, 1);
+  assert.equal(full.complete, true, text.output);
+  const apple = process.platform === 'darwin' ? ['swift'] : [];
+  assert.deepEqual(
+    ids(full).filter((id) => !id.startsWith('port:')),
+    [
+      'node',
+      'npm',
+      ...apple,
+      ...['cargo', 'rustc', 'php', 'composer', 'go', 'uv', 'env:apps/web'],
+    ],
+  );
+  assert.equal(
+    full.notes.some(({ id }) => id === 'xcode'),
+    process.platform !== 'darwin',
+  );
+  for (const [id, line, fix] of [
+    ['uv', 'missing  uv  needed by: embed', 'brew install uv'],
+    ['rustc', 'version  rustc 1.95.0 < 1.99  needed by: sync', 'rustup update'],
+    [
+      'env:apps/web',
+      'missing  env  apps/web: DATABASE_URL',
+      'add it to apps/web/.env.local (see env.contract.json)',
+    ],
+  ]) {
+    assert.ok(text.stdout.includes(`  ${line}\n           → ${fix}`), id);
+    const { commands, note } = find(full, id).fix;
+    assert.equal(commands[0] ?? note, fix);
+  }
+  // Both outputs say the same.
+  for (const { message, fix } of full.results) {
+    assert.ok(text.stdout.includes(message), message);
+    for (const command of fix?.commands ?? [])
+      assert.ok(text.stdout.includes(command), command);
+  }
+  assert.match(text.stdout, /\n3 to fix\. Run megamono doctor again/);
+  assert.equal(full.summary.toFix, 3);
+
+  // A subfolder is the same repository.
+  assert.deepEqual(report([], join(root, 'apps/web')), full);
+  // One project, with what it depends on.
+  const embed = report(['--project=embed']);
+  assert.deepEqual(ids(embed), ['node', 'npm', 'go', 'uv']);
+  assert.equal(report(['--project=nope']).exit, 2);
+
+  assert.deepEqual(snapshot(root), before, 'doctor changed the repository');
+  assert.ok(!existsSync(attempts), 'doctor used the network');
+  assert.ok(!existsSync(ran), "doctor ran the repository's own plugin");
+  assert.deepEqual(readdirSync(home), [], 'doctor wrote to the home folder');
+  assert.deepEqual(readdirSync(temporary), [], 'doctor left files behind');
+  execute('chmod', ['-R', 'u+w', root], base);
+
+  // Without cargo, Nx can't list crates, and doctor still says what's missing.
+  rmSync(join(bin, 'cargo'));
+  rmSync(join(bin, 'rustc'));
+  assert.deepEqual(find(report(), 'cargo').neededBy, ['sync']);
+
+  // With only some plugins, and without the Apple project.
+  withPlugins(['@megamono/nx-cargo']);
+  rmSync(join(root, 'apps/phone'), { recursive: true });
+  const fewer = report();
+  assert.deepEqual(find(fewer, 'php').status, 'ok');
+  assert.ok(!/xcode|swift/i.test(JSON.stringify(fewer)));
+
+  // A new worktree has no dependencies yet, then gives the same answer.
+  git('checkout', '-q', '.');
+  const tree = join(base, 'worktree');
+  git('worktree', 'add', '-q', tree);
+  const bare = report([], tree);
+  assert.equal(bare.exit, 1);
+  assert.deepEqual(find(bare, 'dependencies').fix.commands, ['npm install']);
+  cpSync(join(root, 'node_modules'), join(tree, 'node_modules'), {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
+  cpSync(join(root, 'apps/web/.env.local'), join(tree, 'apps/web/.env.local'));
+  assert.deepEqual(report([], tree), report());
+
+  assert.deepEqual(readdirSync(home), [], 'doctor wrote to the home folder');
+  assert.deepEqual(readdirSync(temporary), [], 'doctor left files behind');
+
+  // The repository's rules point here first.
+  assert.match(
+    readFileSync(join(root, 'AGENTS.md'), 'utf8'),
+    /megamono doctor/,
+  );
+
+  // A repository without Nx, and a folder with nothing in it.
+  const plain = join(base, 'plain');
+  put('package.json', { name: 'plain' }, plain);
+  put('package-lock.json', {}, plain);
+  assert.match(doctor([], plain).output, /npx nx@latest init/);
+  assert.equal(report([], home).exit, 3);
+  console.log('Doctor e2e passed.');
+} finally {
+  if (process.env.MEGAMONO_KEEP_E2E) console.log(base);
+  else {
+    spawnSync('chmod', ['-R', 'u+w', base]);
+    rmSync(base, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+function json(path) {
+  return JSON.parse(readFileSync(join(root, path), 'utf8'));
+}

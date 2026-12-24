@@ -1,7 +1,8 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
-import { satisfies, valid } from 'semver';
 import { parse } from 'yaml';
+import { checkToolchain } from './toolchain-checks';
+import { RUNTIME_POLICY } from './workspace-runtime';
 
 const IGNORED_DIRECTORIES = new Set([
   '.git',
@@ -187,14 +188,25 @@ export async function verifyWorkspaceDependencies(options: {
     throw new Error('Workspace dependency verification requires package.json.');
   const manager = root.manifest.packageManager ?? null;
   const findings: WorkspaceDependencyFinding[] = [];
-  if (manager?.startsWith('pnpm@')) {
-    const requested = manager.slice('pnpm@'.length);
-    if (!valid(requested))
+  const pnpm = manager?.startsWith('pnpm@') ? manager : undefined;
+  // The same checks as the init preflight and `megamono doctor`.
+  const toolchain = checkToolchain(
+    {
+      ...(options.activeNode ? { node: options.activeNode } : {}),
+      ...(pnpm
+        ? { packageManager: { name: 'pnpm', version: options.activePnpm } }
+        : {}),
+      manifest: root.manifest,
+    },
+    RUNTIME_POLICY,
+  ).declared;
+  if (pnpm) {
+    if (toolchain.some(({ code }) => code === 'package-manager-unpinned'))
       findings.push({
         code: 'package-manager-unpinned',
         severity: 'error',
         manifest: 'package.json',
-        message: `packageManager must pin an exact pnpm version; received ${manager}.`,
+        message: `packageManager must pin an exact pnpm version; received ${pnpm}.`,
       });
     if (!(await exists(join(options.workspaceRoot, 'pnpm-lock.yaml'))))
       findings.push({
@@ -205,28 +217,26 @@ export async function verifyWorkspaceDependencies(options: {
       });
     const pnpmRange = root.manifest.engines?.pnpm;
     if (
-      options.activePnpm &&
-      ((valid(requested) && options.activePnpm !== requested) ||
-        (pnpmRange && !satisfies(options.activePnpm, pnpmRange)))
+      toolchain.some(
+        ({ code }) =>
+          code === 'package-manager-version-mismatch' ||
+          code === 'package-manager-range-mismatch',
+      )
     )
       findings.push({
         code: 'active-pnpm-mismatch',
         severity: 'error',
         manifest: 'package.json',
-        message: `Active pnpm ${options.activePnpm} does not satisfy the committed ${manager}${pnpmRange ? ` and engines.pnpm ${pnpmRange}` : ''}.`,
+        message: `Active pnpm ${options.activePnpm} does not satisfy the committed ${pnpm}${pnpmRange ? ` and engines.pnpm ${pnpmRange}` : ''}.`,
       });
   }
-  const nodeRange = root.manifest.engines?.node;
-  if (
-    options.activeNode &&
-    nodeRange &&
-    !satisfies(options.activeNode, nodeRange)
-  )
+  const node = toolchain.find(({ code }) => code.startsWith('node-range-'));
+  if (node && options.activeNode)
     findings.push({
       code: 'active-node-mismatch',
       severity: 'error',
       manifest: 'package.json',
-      message: `Active Node ${options.activeNode} does not satisfy engines.node ${nodeRange}.`,
+      message: `Active Node ${options.activeNode} does not satisfy engines.node ${node.declared}.`,
     });
 
   const owners = new Map<string, string[]>();

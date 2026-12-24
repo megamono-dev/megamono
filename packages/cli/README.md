@@ -71,6 +71,7 @@ adoption changes. Pin CLI and plugin versions together when evaluating a release
 | Preview a feature with its spec and plan          | `megamono add feature billing --app=acme-api --dry-run`  |
 | Run structural, package-source and health checks  | `megamono health --profile=ci`                           |
 | Preview fixes for what health finds               | `megamono tidy`                                          |
+| Check this machine for what the projects need     | `megamono doctor`                                        |
 | Inspect runtime dependencies in an existing build | `megamono verify runtime api --outputPath=dist/apps/api` |
 | Compare installed package artifacts               | `megamono diagnostics packages --json`                   |
 | Generate a sharing-safe local feedback report     | `megamono feedback --json`                               |
@@ -208,8 +209,38 @@ the plan is the only thing on stdout, in the shape of
 | 2         | An option isn't valid                                                                 |
 | 3         | Tidy didn't start or apply anything, such as on uncommitted changes or during a merge |
 
-`megamono help adopt`, `megamono help health`, `megamono help tidy`, and
-`megamono help verify` print the options for that command rather than repeating root help.
+`megamono doctor` says what a repository needs that this machine doesn't have,
+and the command that fixes each one:
+
+```sh
+megamono doctor
+megamono doctor --project=web
+megamono doctor --json
+```
+
+It checks Node and the package manager in every repository. The rest depends on
+the projects: Xcode, Rust, PHP, Go, Python, the services and ports in
+`megamono.json`, and the names in each `env.contract.json`. `--project` limits it
+to one project and what that project depends on.
+
+Doctor only reads. It installs nothing, starts nothing, doesn't change the
+repository and doesn't use the network. It never prints an env value. The tools it
+asks for their versions can still keep records of their own outside the
+repository, as Go does. It works before you install dependencies and before you
+adopt Megamono, but then it can only check Node and the package manager.
+
+| Exit code | Meaning                                                           |
+| --------- | ----------------------------------------------------------------- |
+| 0         | Nothing needs fixing. Warnings don't change this                  |
+| 1         | Something is missing or has the wrong version                     |
+| 2         | An option isn't valid                                             |
+| 3         | Doctor couldn't start, such as in a folder with no `package.json` |
+
+With `--json`, the report is the only thing on stdout, in the shape of
+`@megamono/plugin/schemas/doctor-report.schema.json`.
+
+`megamono help adopt`, `megamono help health`, `megamono help tidy`,
+`megamono help doctor`, and `megamono help verify` print the options for that command rather than repeating root help.
 `megamono --version --json` additionally reports the package version, source
 revision, dirty state, and content-derived build ID. The same identity is
 available from `create-megamono --version --json`.

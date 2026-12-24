@@ -182,6 +182,18 @@ function pinnedVersion(
   return `${Number(match[1])}.${part(match[2])}.${part(match[3])}`;
 }
 
+/** Whether a pin allows this version, or undefined when it can't be read. */
+export function pinAccepts(
+  pin: string,
+  version: string,
+  policy: RuntimePolicy,
+): boolean | undefined {
+  const value = pin.trim();
+  if (/^(?:node|latest|current|stable)$/i.test(value)) return true;
+  const range = ltsMajor(value, policy.node) ?? value.replace(/^[=v]+/, '');
+  return validRange(range) ? satisfies(version, range) : undefined;
+}
+
 function nodeProblem(
   version: string,
   policy: NodeRuntimePolicy,

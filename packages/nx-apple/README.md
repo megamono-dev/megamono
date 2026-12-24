@@ -81,6 +81,9 @@ Examples use npm; retain your workspace's established package manager.
 See [requirements and compatibility](https://megamono.com/docs/workflows/requirements)
 for supported Node/Nx versions and platform tools, and the
 [package guide](https://megamono.com/docs/platforms/apple) for the full workflow.
+The package exports `doctorChecks`, so `megamono doctor` checks Xcode, its SDKs and Swift for
+these projects, and prints the command that fixes each problem.
+
 For problems, [report an issue](https://github.com/megamono-dev/megamono/issues).
 
 MIT licensed. See [LICENSE](./LICENSE).
