@@ -34,8 +34,8 @@ const atAnyDepth = (path: string): AgentSkillDirectory => ({
  * from the tool's own documentation.
  */
 export const AGENT_TOOLS: readonly AgentTool[] = [
-  { name: 'Codex', skillDirectories: [atRoot('.agents/skills')] },
-  { name: 'Claude Code', skillDirectories: [atRoot('.claude/skills')] },
+  { name: 'Codex', skillDirectories: [atAnyDepth('.agents/skills')] },
+  { name: 'Claude Code', skillDirectories: [atAnyDepth('.claude/skills')] },
   {
     name: 'Grok Build',
     surface: 'App',
@@ -71,7 +71,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   {
     name: 'GitHub Copilot',
     skillDirectories: [
-      atRoot('.github/skills'),
+      atAnyDepth('.github/skills'),
       atRoot('.claude/skills'),
       atRoot('.agents/skills'),
     ],

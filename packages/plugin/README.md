@@ -1560,7 +1560,8 @@ docs are nested.
 
 A new repository with one product scope starts flat, and one with two or more
 starts nested. `megamono-docs:validate` and `megamono:check` report a spec or plan
-in the wrong place as `docs-project-location`.
+in the wrong place as `docs-project-location`. That's a warning until you set
+`docs.layout`, and an error after.
 
 To switch, look at the plan first, then apply it:
 
