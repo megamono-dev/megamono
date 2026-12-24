@@ -28,6 +28,7 @@ references:
     spec-megamono-0016,
     spec-megamono-0017,
     spec-megamono-0030,
+    spec-megamono-0026,
   ]
 external_references: [playstack:08-data-and-prisma, playstack:45-cli]
 ---
