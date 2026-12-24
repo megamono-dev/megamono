@@ -216,6 +216,7 @@ async function checkToolchain(
         ...base,
         id: `rustc${suffix}`,
         status: 'warning',
+        unchecked: true,
         message: `${pin.path} uses a toolchain in a folder, which doctor doesn't run, so its version wasn't checked`,
       },
     ];
@@ -342,6 +343,7 @@ function unreadableVersions(
       id: `rust-version:${path}`,
       category: 'toolchain',
       status: 'warning',
+      unchecked: true,
       message: toml
         ? `rust-version in ${path} isn't a version, so it wasn't checked`
         : `${path} isn't valid TOML, so the Rust version it needs wasn't checked`,

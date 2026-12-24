@@ -3,6 +3,7 @@
  * packages/plugin/src/lib/run-tool.ts, then run `node tools/sync-shared-files.mjs`.
  */
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, extname, isAbsolute, join, sep } from 'node:path';
@@ -19,6 +20,21 @@ function withoutGitMonitor(
     [`GIT_CONFIG_VALUE_${count}`]: 'false',
   };
 }
+
+/**
+ * Yarn and pnpm load files from the repository even for `--version`: the
+ * release in `yarnPath`, Yarn's plugins and pnpm's hooks. Any of them can write.
+ */
+export const NO_PROJECT_CODE: Readonly<Record<string, string>> = {
+  YARN_IGNORE_PATH: '1',
+  // Plugins have no switch of their own, so Yarn looks for a file nobody has.
+  YARN_RC_FILENAME: `.yarnrc-${randomUUID()}.yml`,
+  // The setting that turns this off is in the file that Yarn now skips.
+  YARN_ENABLE_TELEMETRY: '0',
+  // pnpm 11 reads the first, and earlier versions the second.
+  pnpm_config_ignore_pnpmfile: 'true',
+  npm_config_ignore_pnpmfile: 'true',
+};
 
 /**
  * Stops a version check from downloading what it's checking for. Corepack, Go
@@ -45,6 +61,9 @@ export const OFFLINE_ENVIRONMENT: Readonly<Record<string, string>> = {
   COMPOSER_DISABLE_NETWORK: '1',
   GIT_TERMINAL_PROMPT: '0',
   GIT_OPTIONAL_LOCKS: '0',
+  // pnpm and Yarn turn this on, and it leaves files in the temporary folder.
+  NODE_DISABLE_COMPILE_CACHE: '1',
+  ...NO_PROJECT_CODE,
   ...withoutGitMonitor(process.env),
 };
 

@@ -937,6 +937,7 @@ describe('commands for each system', () => {
       message:
         "apps/sync/rust-toolchain.toml uses a toolchain in a folder, which doctor doesn't run, so its version wasn't checked",
     });
+    expect(report.complete).toBe(false);
   });
 });
 
@@ -988,6 +989,7 @@ describe('what doctor could not check', () => {
           : "rust-version in apps/sync/Cargo.toml isn't a version, so it wasn't checked",
     });
     expect(result(report, 'rustc')?.status).toBe('ok');
+    expect(report.complete).toBe(false);
   });
 
   it('reports a broken crate that Nx left out', async () => {
@@ -1004,6 +1006,7 @@ describe('what doctor could not check', () => {
     expect(
       result(report, 'rust-version:crates/bad/Cargo.toml')?.neededBy,
     ).toEqual(['crates/bad']);
+    expect(report.complete).toBe(false);
   });
 
   it('says so when megamono.json or a plugin check is broken', async () => {

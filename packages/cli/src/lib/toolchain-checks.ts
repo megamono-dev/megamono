@@ -5,8 +5,23 @@
  * packages/plugin/src/lib/toolchain-checks.ts, then run
  * `node tools/sync-shared-files.mjs`.
  */
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { coerce, satisfies, valid, validRange } from 'semver';
-import { runTool } from './run-tool.js';
+import type { ToolOutput } from './doctor-types.js';
+import {
+  findTool,
+  NO_PROJECT_CODE,
+  runTool,
+  type RunToolOptions,
+} from './run-tool.js';
 import {
   cappedRangeFix,
   packageManagerMatches,
@@ -265,17 +280,132 @@ export function managerVersionIn(output: string): string | undefined {
     .at(-1);
 }
 
+function readText(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** The release that a Yarn settings file names, from the nearest one. */
+function yarnRelease(
+  root: string,
+  file: string,
+  setting: RegExp,
+): string | undefined {
+  const folders = [resolve(root)];
+  while (dirname(folders[0]) !== folders[0])
+    folders.unshift(dirname(folders[0]));
+  for (const folder of [...folders.reverse(), homedir()]) {
+    const release = setting.exec(readText(join(folder, file)) ?? '')?.[2];
+    if (release) return resolve(folder, release);
+  }
+  return undefined;
+}
+
+export type VersionAnswer =
+  | ToolOutput
+  /** Only running the repository's own code would tell. */
+  | { readonly status: 'unread'; readonly reason: string };
+
+/** `yarn set version` puts the version in the name of the file. */
+function releaseVersion(release: string): VersionAnswer {
+  const name = basename(release);
+  const output = /(\d+\.\d+\.\d+(?:-[\w.]+?)?)\.[cm]?js$/.exec(name)?.[1];
+  if (!existsSync(release))
+    return {
+      status: 'unread',
+      reason: `yarnPath runs ${name}, which isn't there`,
+    };
+  return output
+    ? { status: 'ok', output }
+    : {
+        status: 'unread',
+        reason: `yarnPath runs ${name}, and that name has no version`,
+      };
+}
+
 /**
- * Ask a package manager for its version, from the workspace root, because pnpm
- * and Corepack pick theirs from package.json, and may download it first. Returns
- * undefined when it isn't installed or doesn't answer in time.
+ * pnpm installs `configDependencies` before it prints its version. So ask it in
+ * an empty folder, with only what chooses the version.
+ */
+function pnpmFolder(root: string): string | undefined {
+  const declared = [
+    'pnpm-workspace.yaml',
+    'package.json',
+    'pnpm-lock.yaml',
+  ].some((file) => readText(join(root, file))?.includes('configDependencies'));
+  if (!declared) return undefined;
+  let manifest: Record<string, unknown> = {};
+  try {
+    manifest = Object(JSON.parse(readText(join(root, 'package.json')) ?? '{}'));
+  } catch {
+    // Then nothing in it chooses a version.
+  }
+  const { packageManager, devEngines, volta } = manifest;
+  const folder = mkdtempSync(join(tmpdir(), 'megamono-pnpm-'));
+  writeFileSync(
+    join(folder, 'package.json'),
+    JSON.stringify({ private: true, packageManager, devEngines, volta }),
+  );
+  const asdf = readText(join(root, '.tool-versions'));
+  if (asdf) writeFileSync(join(folder, '.tool-versions'), asdf);
+  return folder;
+}
+
+/**
+ * Ask a package manager for its version without running anything from the
+ * repository. It answers for the workspace root, because pnpm and Corepack pick
+ * theirs from package.json.
+ */
+export async function askVersion(
+  name: string,
+  root: string,
+  options: Omit<RunToolOptions, 'cwd'> = {},
+): Promise<VersionAnswer> {
+  const release =
+    name === 'yarn' &&
+    yarnRelease(
+      root,
+      '.yarnrc.yml',
+      /^(["']?)yarnPath\1[ \t]*:[ \t]*["']?([^"'\r\n#]+?)["']?[ \t]*(?:#.*)?\r?$/m,
+    );
+  if (release)
+    return findTool(name) ? releaseVersion(release) : { status: 'missing' };
+  const folder = name === 'pnpm' ? pnpmFolder(root) : undefined;
+  try {
+    const outcome = await runTool(name, ['--version'], {
+      ...options,
+      cwd: folder ?? root,
+      env: { ...options.env, ...NO_PROJECT_CODE },
+    });
+    // Only Yarn 1 reads this file, and it starts the release that it names.
+    const classic =
+      name === 'yarn' &&
+      outcome.status === 'ok' &&
+      managerVersionIn(outcome.output)?.startsWith('1.') &&
+      yarnRelease(
+        root,
+        '.yarnrc',
+        /^("?)yarn-path\1[ \t]+"?([^"\r\n]+?)"?[ \t]*\r?$/m,
+      );
+    return classic ? releaseVersion(classic) : outcome;
+  } finally {
+    if (folder) rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The version of a package manager. Corepack may download it first. Undefined
+ * when it isn't installed, doesn't answer in time or can't be read.
  */
 export async function activePackageManager(
   name: string,
   root: string,
   timeout = 60_000,
 ): Promise<string | undefined> {
-  const outcome = await runTool(name, ['--version'], { cwd: root, timeout });
+  const outcome = await askVersion(name, root, { timeout });
   return outcome.status === 'ok'
     ? (managerVersionIn(outcome.output) ?? (outcome.output || undefined))
     : undefined;

@@ -517,6 +517,8 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     projects.some(({ name }) => databases.includes(name));
   const findings = await Promise.all([
     toolchainFindings({
+      root,
+      ...(options.toolTimeout ? { timeout: options.toolTimeout } : {}),
       context,
       exists,
       policy: RUNTIME_POLICY,

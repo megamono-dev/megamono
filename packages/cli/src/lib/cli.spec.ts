@@ -2201,6 +2201,39 @@ describe('@megamono/cli', () => {
     ]);
   });
 
+  it('verifies dependencies without running Yarn from the repository', async () => {
+    const root = await workspace('yarn');
+    const bin = await mkdtemp(join(tmpdir(), 'megamono-cli-bin-'));
+    fixtures.push(bin);
+    await writeFile(
+      join(bin, 'yarn'),
+      `#!/bin/sh
+[ -f "\${YARN_RC_FILENAME:-.yarnrc.yml}" ] && echo plugin >> ran
+[ -z "$YARN_IGNORE_PATH" ] && echo yarnPath >> ran
+echo 1.0.0
+`,
+      { mode: 0o755 },
+    );
+    await writeFile(join(root, '.yarnrc.yml'), 'yarnPath: yarn-0.9.0.cjs\n');
+    await writeFile(join(root, 'yarn-0.9.0.cjs'), '');
+    vi.stubEnv('PATH', bin);
+    try {
+      const harness = io(root);
+      const { exitCode } = await runMegamonoCli(['verify', 'dependencies'], {
+        ...harness.value,
+        activeToolchainState: undefined,
+      });
+      expect(exitCode).toBe(3);
+      // The name of the file says which version it is.
+      expect(harness.stderr.join('\n')).toMatch(
+        /yarn 0\.9\.0 is older than Megamono supports/,
+      );
+      expect(existsSync(join(root, 'ran'))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('forwards a named adoption profile to the workspace-local plugin', async () => {
     const root = await workspace('pnpm');
     const harness = io(root);

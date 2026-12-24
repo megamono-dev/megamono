@@ -88,7 +88,7 @@ export function doctorReport(
     schemaVersion: 1,
     type: 'megamono.doctor',
     status: options.error ? 'failed' : toFix > 0 ? 'needs-fixes' : 'ok',
-    complete: options.complete,
+    complete: options.complete && !results.some(({ unchecked }) => unchecked),
     platform: options.platform ?? process.platform,
     project: options.project ?? null,
     summary: {

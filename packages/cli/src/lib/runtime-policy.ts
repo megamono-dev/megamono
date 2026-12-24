@@ -238,6 +238,34 @@ function nodeProblem(
   return undefined;
 }
 
+/** The supported versions that `engines.node` allows, the best one first. */
+export function supportedNodeVersions(
+  range: string | undefined,
+  policy: RuntimePolicy,
+  preferred?: string,
+  today = currentDay(),
+): string[] {
+  const { recommended, lines } = policy.node;
+  return [
+    preferred,
+    recommended,
+    ...Object.values(lines)
+      .map(({ minimumSecure }) => minimumSecure)
+      .reverse(),
+    // A range can start above the versions the policy names.
+    ...(range
+      ? new Range(range).set.map(
+          (comparators) => minVersion(comparators.join(' '))?.version,
+        )
+      : []),
+  ].filter(
+    (version): version is string =>
+      version !== undefined &&
+      (!range || satisfies(version, range)) &&
+      !nodeProblem(version, policy.node, today),
+  );
+}
+
 function displayVersion(version: string): string {
   return version.trim().replace(/^[=v]+/, '');
 }
@@ -321,37 +349,62 @@ export function runtimePolicyIssue(
 
   if (state.declarations) {
     const { pins, range } = state.declarations;
+    const readable =
+      range !== undefined && validRange(range) ? range : undefined;
+    const capped = readable && cappedRangeFix(readable);
+    const allowed = capped && capped.writtenByMegamono ? capped.to : readable;
+    const suggest = (preferred: string, words: (to: string) => string) => {
+      const [to] = supportedNodeVersions(allowed, policy, preferred, today);
+      return {
+        advice: to
+          ? words(to)
+          : `engines.node (${range}) allows no supported version, so change that first.`,
+        safeVersion: to ?? preferred,
+      };
+    };
     for (const pin of pins) {
       const version = pinnedVersion(pin.value, node);
       if (!version) {
+        const { advice, safeVersion } = suggest(
+          node.recommended,
+          (to) => `Use a version such as ${to}.`,
+        );
         findings.push({
           code: 'node-pin-unknown',
           severity: 'warning',
           path: pin.path,
-          message: `${pin.path} pins Node to "${pin.value}", which Megamono can't read, so it can't tell whether it's safe. Use a version such as ${node.recommended}. ${dataNote}`,
-          safeVersion: node.recommended,
+          message: `${pin.path} pins Node to "${pin.value}", which Megamono can't read, so it can't tell whether it's safe. ${advice} ${dataNote}`,
+          safeVersion,
         });
         continue;
       }
       const problem = nodeProblem(version, node, today);
       if (!problem) continue;
+      const { advice, safeVersion } = suggest(
+        problem.safeVersion,
+        (to) => `Change it to ${to}.`,
+      );
       findings.push({
         code: 'node-pin-insecure',
         severity: state.ci ? 'error' : 'warning',
         path: pin.path,
-        message: `${pin.path} pins Node ${displayVersion(pin.value)}, which ${problem.reason}. Change it to ${problem.safeVersion}. ${dataNote}`,
-        safeVersion: problem.safeVersion,
+        message: `${pin.path} pins Node ${displayVersion(pin.value)}, which ${problem.reason}. ${advice} ${dataNote}`,
+        safeVersion,
       });
     }
-    if (pins.length === 0)
+    if (pins.length === 0) {
+      const { advice, safeVersion } = suggest(
+        node.recommended,
+        (to) => `Add .nvmrc with ${to}.`,
+      );
       findings.push({
         code: 'node-pin-missing',
         severity: 'information',
-        message: `Nothing in this repository pins a Node version. Add .nvmrc with ${node.recommended}.`,
-        safeVersion: node.recommended,
+        message: `Nothing in this repository pins a Node version. ${advice}`,
+        safeVersion,
       });
-    const lowest =
-      range !== undefined && validRange(range) ? minVersion(range) : null;
+    }
+    const lowest = readable ? minVersion(readable) : null;
     const problem = lowest && nodeProblem(lowest.version, node, today);
     // A minimum such as >=22 always admits early patches, so only the line matters.
     if (problem && problem.kind !== 'vulnerable')

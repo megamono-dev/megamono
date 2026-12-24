@@ -49,6 +49,8 @@ export interface DoctorResult {
   /** Env names that are missing, for `env` results. Never their values. */
   readonly names?: readonly string[];
   readonly fix?: DoctorFix;
+  /** Something here could not be checked, so the report isn't complete. */
+  readonly unchecked?: true;
 }
 
 /** Something to know that isn't a result, such as a check this system can't run. */

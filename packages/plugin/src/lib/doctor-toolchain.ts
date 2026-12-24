@@ -4,14 +4,7 @@
  * only in packages/plugin/src/lib/doctor-toolchain.ts, then run
  * `node tools/sync-shared-files.mjs`.
  */
-import {
-  intersects,
-  minVersion,
-  parse,
-  Range,
-  satisfies,
-  validRange,
-} from 'semver';
+import { intersects, parse, validRange } from 'semver';
 import type {
   DoctorContext,
   DoctorFinding,
@@ -20,15 +13,16 @@ import type {
 } from './doctor-types.js';
 import {
   minimumNodeRange,
-  nodePinRefusal,
   packageManagerActivation,
   pinAccepts,
   readNodeDeclarations,
+  supportedNodeVersions,
   type NodeDeclarations,
   type NodePin,
   type RuntimePolicy,
 } from './runtime-policy.js';
 import {
+  askVersion,
   checkToolchain,
   declaredNodeRange,
   managerVersionIn,
@@ -39,7 +33,7 @@ import {
   type PackageManagerSelection,
   type ToolchainManifest,
 } from './toolchain-checks.js';
-import { withoutHome } from './run-tool.js';
+import { OFFLINE_ENVIRONMENT, withoutHome } from './run-tool.js';
 
 const LOCKFILES = {
   npm: ['package-lock.json', 'npm-shrinkwrap.json'],
@@ -50,7 +44,10 @@ const LOCKFILES = {
 type Manager = keyof typeof LOCKFILES;
 
 export interface ToolchainOptions {
-  readonly context: Pick<DoctorContext, 'read' | 'run' | 'which'>;
+  readonly root: string;
+  /** How long a package manager may take to answer. */
+  readonly timeout?: number;
+  readonly context: Pick<DoctorContext, 'read' | 'which'>;
   readonly exists: (path: string) => boolean;
   readonly policy: RuntimePolicy;
   /** The running Node. */
@@ -81,33 +78,6 @@ export function repositoryPackageManager({
     (Object.keys(LOCKFILES) as Manager[]).filter((name) =>
       LOCKFILES[name].some(exists),
     ),
-  );
-}
-
-/** The supported versions that `engines.node` allows, the best one first. */
-function supportedVersions(
-  range: string | undefined,
-  policy: RuntimePolicy,
-  preferred: string | undefined,
-): string[] {
-  const { recommended, lines } = policy.node;
-  return [
-    preferred,
-    recommended,
-    ...Object.values(lines)
-      .map(({ minimumSecure }) => minimumSecure)
-      .reverse(),
-    // A range can start above the versions the policy names.
-    ...(range
-      ? new Range(range).set.map(
-          (comparators) => minVersion(comparators.join(' '))?.version,
-        )
-      : []),
-  ].filter(
-    (version): version is string =>
-      version !== undefined &&
-      (!range || satisfies(version, range)) &&
-      !nodePinRefusal(version, policy),
   );
 }
 
@@ -243,7 +213,7 @@ function nodeResults(options: ToolchainOptions): DoctorFinding[] {
   const pin = declarations.pins.find(({ path }) => !insecure.has(path));
   const offPin =
     pin && pinAccepts(pin.value, version, policy) === false ? pin : undefined;
-  const supported = supportedVersions(range, policy, running?.safeVersion);
+  const supported = supportedNodeVersions(range, policy, running?.safeVersion);
   const fits = (entry: NodePin) => pinFits(entry, range, supported, policy);
   const target = nodeTarget(
     {
@@ -447,7 +417,10 @@ async function managerResults(
   };
   const label = LABEL[name];
   const install = activate(name, wanted ?? 'latest', context.which);
-  const outcome = await context.run(name, ['--version']);
+  const outcome = await askVersion(name, options.root, {
+    env: OFFLINE_ENVIRONMENT,
+    ...(options.timeout ? { timeout: options.timeout } : {}),
+  });
   if (outcome.status === 'missing')
     return [
       {
@@ -461,6 +434,19 @@ async function managerResults(
                 note: 'npm comes with Node. Reinstall Node from https://nodejs.org/en/download',
               }
             : install,
+      },
+    ];
+  if (outcome.status === 'unread')
+    return [
+      {
+        ...base,
+        status: 'warning',
+        unchecked: true,
+        message: `${name} is installed, but its version can't be read. ${outcome.reason}`,
+        fix: {
+          commands: [],
+          note: "Doctor doesn't run that file. Name it after its version, such as yarn-4.12.0.cjs.",
+        },
       },
     ];
   const active =

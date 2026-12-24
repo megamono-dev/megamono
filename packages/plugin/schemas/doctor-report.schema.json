@@ -149,6 +149,10 @@
           },
           "description": "Env names that are missing, for `env` results. Never their values."
         },
+        "unchecked": {
+          "const": true,
+          "description": "Something here could not be checked, so `complete` is false."
+        },
         "fix": {
           "type": "object",
           "additionalProperties": false,

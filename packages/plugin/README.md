@@ -1413,12 +1413,17 @@ because running it through Nx would write to `.nx`.
   two report as a problem: another pnpm than `packageManager` names, a
   `packageManager` with no exact version, and an `engines.node` that isn't a range.
 - **Time limits:** a tool that doesn't answer in 10 seconds becomes a warning, and
-  the other checks carry on. A whole check gets 60 seconds.
+  the other checks carry on. A whole check gets 60 seconds. `complete` is false in the report
+  when something wasn't checked.
 - **No downloads:** Corepack, Go and rustup can fetch a missing version when you
   ask for theirs. Doctor turns that off and warns that the version isn't there yet.
-- **Your code doesn't run, with one exception:** doctor reads `Package.swift` as text,
-  and skips a Rust toolchain that `rust-toolchain.toml` names by its folder. But
-  Yarn runs the release in `yarnPath` when doctor asks for its version.
+- **Your code doesn't run:** doctor reads `Package.swift` as text, and skips a Rust
+  toolchain that `rust-toolchain.toml` names by its folder. Yarn and pnpm load
+  plugins, hooks and `configDependencies` even for `--version`, so doctor turns
+  those off. Init and `megamono verify dependencies` ask for versions the same way.
+- **Yarn's version** comes from the file name when `yarnPath` is set, such as
+  `yarn-4.12.0.cjs`. Doctor says so when the name has no version. Init and
+  `megamono verify dependencies` stop there, because they need to know it.
 - **On Windows,** doctor can't ask for the version of a tool that's a `.cmd` or
   `.bat` file, such as npm, pnpm and Yarn. It says so instead of comparing them.
 - **Your own Nx plugins:** doctor reads the project graph with Megamono's plugins

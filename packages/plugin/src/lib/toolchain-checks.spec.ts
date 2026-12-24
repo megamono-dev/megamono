@@ -1,5 +1,12 @@
 // @vitest-environment node
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
@@ -18,6 +25,7 @@ import { verifyWorkspaceDependencies } from './workspace-dependency-verification
 import {
   assertWorkspaceInitPreflight,
   assessWorkspaceInitHostReadiness,
+  collectWorkspaceInitHostState,
 } from './workspace-init-preflight';
 import { RUNTIME_POLICY } from './workspace-runtime';
 
@@ -225,6 +233,134 @@ describe('one answer from init, verify and doctor', () => {
         .filter(({ status }) => ['missing', 'wrong-version'].includes(status))
         .map(({ id }) => id),
     ).toEqual(state.doctor);
+  });
+});
+
+describe('asking for a version runs nothing from the repository', () => {
+  /** Yarn and pnpm load these files even for `--version`. */
+  const FAKES = {
+    yarn: `[ -f "\${YARN_RC_FILENAME:-.yarnrc.yml}" ] && echo plugin >> ran
+if [ -z "$YARN_IGNORE_PATH" ]; then
+  for file in .yarn/releases/*; do [ -f "$file" ] && echo yarnPath >> ran; done
+fi
+echo "\${YARN_VERSION:-4.12.0}"`,
+    pnpm: `[ -f .pnpmfile.cjs ] && [ -z "$pnpm_config_ignore_pnpmfile" ] && echo pnpmfile >> ran
+while read -r line; do case "$line" in configDependencies*) echo install >> ran;; esac; done 2>/dev/null < pnpm-workspace.yaml
+while read -r line || [ -n "$line" ]; do case "$line" in *pnpm@11.4.2*) echo 11.4.2;; esac; done < package.json`,
+  };
+
+  async function ask(
+    name: keyof typeof FAKES,
+    files: Readonly<Record<string, string>>,
+  ) {
+    const root = folder();
+    const bin = folder();
+    const temporaryFolder = folder();
+    writeFileSync(join(bin, name), `#!/bin/sh\n${FAKES[name]}\n`, {
+      mode: 0o755,
+    });
+    const all = {
+      'package.json': JSON.stringify({
+        packageManager: `${name}@${name === 'yarn' ? '4.12.0' : '11.4.2'}`,
+      }),
+      'nx.json': '{}',
+      [name === 'yarn' ? 'yarn.lock' : 'pnpm-lock.yaml']: '',
+      ...files,
+    };
+    for (const [path, content] of Object.entries(all)) {
+      mkdirSync(join(root, path, '..'), { recursive: true });
+      writeFileSync(join(root, path), content);
+    }
+    vi.stubEnv('PATH', bin);
+    vi.stubEnv('HOME', folder());
+    vi.stubEnv('TMPDIR', temporaryFolder);
+    const init = (await collectWorkspaceInitHostState(root))[name];
+    // The CLI asks this before `megamono verify dependencies`.
+    const verify = await activePackageManager(name, root);
+    const report = await runDoctor({
+      root,
+      node: '26.15.1',
+      nodePath: '/usr/bin/node',
+      platform: 'linux',
+      loadProjects: () => Promise.resolve({ projects: [], dependencies: {} }),
+    });
+    const doctor = report.results.find(({ id }) => id === name);
+    expect(existsSync(join(root, 'ran'))).toBe(false);
+    expect(readdirSync(temporaryFolder)).toEqual([]);
+    return { versions: [init, verify, doctor?.found], doctor, report };
+  }
+
+  it('leaves out Yarn plugins', async () => {
+    const { versions } = await ask('yarn', {
+      '.yarnrc.yml': 'plugins:\n  - ./plugin.cjs\n',
+    });
+    expect(versions).toEqual(['4.12.0', '4.12.0', '4.12.0']);
+  });
+
+  it.each([
+    ['yarnPath: .yarn/releases/yarn-4.6.0.cjs\n', 'yarn-4.6.0.cjs', '4.6.0'],
+    [
+      '"yarnPath": "./.yarn/releases/yarn-4.0.0-rc.50.cjs" # ours\r\n',
+      'yarn-4.0.0-rc.50.cjs',
+      '4.0.0-rc.50',
+    ],
+    [
+      "yarnPath: '.yarn/releases/yarn-1.22.19.js'",
+      'yarn-1.22.19.js',
+      '1.22.19',
+    ],
+  ])('reads the version from the name in %j', async (yarnrc, file, version) => {
+    const { versions } = await ask('yarn', {
+      '.yarnrc.yml': yarnrc,
+      [`.yarn/releases/${file}`]: '',
+    });
+    expect(versions).toEqual([version, version, version]);
+  });
+
+  it("reads Yarn 1's own settings only for Yarn 1", async () => {
+    const files = {
+      '.yarnrc': 'yarn-path ".yarn/releases/yarn-1.22.19.cjs"\n',
+      '.yarn/releases/yarn-1.22.19.cjs': '',
+    };
+    expect((await ask('yarn', files)).versions[0]).toBe('4.12.0');
+    vi.stubEnv('YARN_VERSION', '1.22.22');
+    expect((await ask('yarn', files)).versions).toEqual([
+      '1.22.19',
+      '1.22.19',
+      '1.22.19',
+    ]);
+  });
+
+  it.each([
+    [
+      'yarn-berry.cjs',
+      true,
+      "yarn is installed, but its version can't be read. yarnPath runs yarn-berry.cjs, and that name has no version",
+    ],
+    [
+      'yarn-4.6.0.cjs',
+      false,
+      "yarn is installed, but its version can't be read. yarnPath runs yarn-4.6.0.cjs, which isn't there",
+    ],
+  ])("says so when %s can't tell", async (file, there, message) => {
+    const { versions, doctor, report } = await ask('yarn', {
+      '.yarnrc.yml': `yarnPath: .yarn/releases/${file}\n`,
+      ...(there ? { [`.yarn/releases/${file}`]: '' } : {}),
+    });
+    expect(versions).toEqual([undefined, undefined, undefined]);
+    expect(doctor).toMatchObject({ status: 'warning', message });
+    // Running it is what doctor avoids, so it doesn't suggest that.
+    expect(doctor?.fix?.commands).toEqual([]);
+    expect(report.complete).toBe(false);
+  });
+
+  it('leaves out pnpm hooks and config dependencies', async () => {
+    const { versions } = await ask('pnpm', {
+      '.pnpmfile.cjs': '',
+      'pnpm-workspace.yaml':
+        "packages: []\nconfigDependencies:\n  '@acme/config': 1.0.0+sha512-abc\n",
+    });
+    expect(versions).toEqual(['11.4.2', '11.4.2', '11.4.2']);
   });
 });
 

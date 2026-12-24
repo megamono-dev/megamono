@@ -14,7 +14,7 @@ import {
 import type { DoctorFinding } from './doctor-types.js';
 import { localPackageManifest } from './local-package.js';
 import type { PackageManager } from './package-manager.js';
-import { findTool, OFFLINE_ENVIRONMENT, runTool } from './run-tool.js';
+import { findTool } from './run-tool.js';
 import { RUNTIME_POLICY } from './runtime-data.js';
 
 export const DOCTOR_HELP = `Usage: megamono doctor [options]
@@ -152,11 +152,10 @@ export async function doctorWithoutPlugin(
   const context = {
     read,
     which: (command: string) => findTool(command),
-    run: (command: string, args: readonly string[]) =>
-      runTool(command, args, { cwd: root, env: OFFLINE_ENVIRONMENT }),
   };
   const findings: DoctorFinding[] = [
     ...(await toolchainFindings({
+      root,
       context,
       exists,
       policy: RUNTIME_POLICY,

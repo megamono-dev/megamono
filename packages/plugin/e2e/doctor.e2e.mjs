@@ -32,6 +32,13 @@ const home = join(base, 'home');
 const temporary = join(base, 'tmp');
 const bin = join(base, 'bin');
 const npmCli = resolveConsumerNpmCli();
+// The newest release fixes security problems, so what this machine runs can
+// need fixing from one day to the next. Everything here sees this one instead.
+const { RUNTIME_POLICY } = require(
+  join(workspace, 'packages/plugin/dist/lib/workspace-runtime.js'),
+);
+const node = RUNTIME_POLICY.node.recommended;
+const nodeVersion = join(base, 'node-version.cjs');
 const SECRET = 'do-not-print-this-value';
 const installEnv = {
   ...Object.fromEntries(
@@ -39,6 +46,7 @@ const installEnv = {
   ),
   CI: 'false',
   NX_DAEMON: 'false',
+  NODE_OPTIONS: `--require=${nodeVersion}`,
   npm_config_cache: process.env.MEGAMONO_NPM_CACHE ?? join(base, 'npm-cache'),
 };
 const execute = (file, args, cwd = root) =>
@@ -115,7 +123,7 @@ function doctor(args = [], cwd = root, extra = {}) {
     PATH: bin,
     HOME: home,
     TMPDIR: temporary,
-    NODE_OPTIONS: `--require=${guard}`,
+    NODE_OPTIONS: `--require=${nodeVersion} --require=${guard}`,
     ...extra,
   };
   // sudo resets PATH and more, so set everything after it.
@@ -154,6 +162,10 @@ let cli;
 
 try {
   for (const folder of [root, home, temporary, bin]) mkdirSync(folder);
+  writeFileSync(
+    nodeVersion,
+    `Object.defineProperty(process, 'version', { value: 'v${node}' });\n`,
+  );
   writeFileSync(
     guard,
     `const { appendFileSync } = require('node:fs');
@@ -220,7 +232,6 @@ Socket.prototype.connect = function (...args) {
     [['apple'], ['rust'], ['php', 'laravel-rust', 'laravel-go']],
   );
 
-  const node = process.version.slice(1);
   symlinkSync(
     execFileSync('/bin/sh', ['-c', 'command -v git'], {
       encoding: 'utf8',
@@ -439,6 +450,82 @@ Socket.prototype.connect = function (...args) {
     readFileSync(join(root, 'AGENTS.md'), 'utf8'),
     /megamono doctor/,
   );
+
+  // The real Yarn and pnpm load files from the repository for `--version`.
+  const managers = join(base, 'managers');
+  put('package.json', { private: true }, managers);
+  npm(
+    [
+      'install',
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      '@yarnpkg/cli-dist@4.12.0',
+      'pnpm@11.28.9',
+    ],
+    managers,
+  );
+  symlinkSync(process.execPath, join(bin, 'node'));
+  const hook = `require('node:fs').appendFileSync(${JSON.stringify(evaluated)}, __filename);`;
+  for (const [name, entry, version, files] of [
+    [
+      'yarn',
+      '@yarnpkg/cli-dist/bin/yarn.js',
+      '4.12.0',
+      {
+        'yarn.lock': '',
+        '.yarnrc.yml': 'plugins:\n  - ./plugin.cjs\n',
+        'plugin.cjs': `${hook}\nmodule.exports = { name: 'x', factory: () => ({}) };\n`,
+      },
+    ],
+    [
+      'yarn',
+      '@yarnpkg/cli-dist/bin/yarn.js',
+      '4.6.0',
+      {
+        'yarn.lock': '',
+        '.yarnrc.yml': 'yarnPath: yarn-4.6.0.cjs\n',
+        'yarn-4.6.0.cjs': `${hook}\nconsole.log('4.6.0');\n`,
+      },
+    ],
+    [
+      'pnpm',
+      'pnpm/bin/pnpm.mjs',
+      '11.28.9',
+      {
+        'pnpm-lock.yaml': '',
+        '.pnpmfile.cjs': `${hook}\nmodule.exports = {};\n`,
+      },
+    ],
+    [
+      'pnpm',
+      'pnpm/bin/pnpm.mjs',
+      '11.28.9',
+      {
+        'pnpm-lock.yaml': '',
+        'pnpm-workspace.yaml':
+          "packages: []\nconfigDependencies:\n  '@pnpm/plugin-better-defaults': 0.3.0+sha512-J500v1tfdFlKXkvO0ivkwJlrTiKNa+2Yb6aX01719FPnH2fGuf9we0ObZRB3OoTetWEChLudHglNDYl7Z3+mLQ==\n",
+      },
+    ],
+  ]) {
+    tool(name, `exec node "${join(managers, 'node_modules', entry)}" "$@"`);
+    const owner = mkdtempSync(join(base, `${name}-`));
+    put(
+      'package.json',
+      { name: 'owner', packageManager: `${name}@${version}` },
+      owner,
+    );
+    for (const [path, content] of Object.entries(files))
+      put(path, content, owner);
+    const untouched = snapshot(owner);
+    assert.equal(find(report([], owner), name).found, version);
+    assert.deepEqual(snapshot(owner), untouched, `${name} changed files`);
+    assert.ok(!existsSync(evaluated), `${name} ran code from the repository`);
+    rmSync(join(bin, name));
+  }
+  assert.ok(!existsSync(attempts), 'doctor used the network');
+  assert.deepEqual(readdirSync(home), [], 'doctor wrote to the home folder');
+  assert.deepEqual(readdirSync(temporary), [], 'doctor left files behind');
 
   // A repository without Nx, and a folder with nothing in it.
   const plain = join(base, 'plain');
