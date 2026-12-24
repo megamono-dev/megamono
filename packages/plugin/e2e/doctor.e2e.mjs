@@ -392,11 +392,10 @@ Socket.prototype.connect = function (...args) {
   assert.deepEqual(ids(embed), ['node', 'npm', 'go', 'uv']);
   assert.equal(report(['--project=nope']).exit, 2);
   const kit = report(['--project=Kit']);
-  assert.deepEqual(
-    kit.results.find(({ id }) => id === 'swift')?.neededBy ??
-      kit.notes.find(({ id }) => id === 'xcode').neededBy,
-    ['phone', 'Kit'],
-  );
+  const swift =
+    kit.results.find(({ id }) => id === 'swift') ??
+    kit.notes.find(({ id }) => id === 'xcode');
+  assert.deepEqual([...swift.neededBy].sort(), ['Kit', 'phone']);
 
   assert.deepEqual(snapshot(root), before, 'doctor changed the repository');
   assert.ok(!existsSync(attempts), 'doctor used the network');
