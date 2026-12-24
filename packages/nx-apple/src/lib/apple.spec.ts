@@ -648,7 +648,11 @@ describe('extra xcodebuild arguments', () => {
     [null, 'must map build, test or archive'],
   ])('reports %j and leaves out the default targets', (args, message) => {
     for (const record of [xcode, configured]) {
-      const project = infer(record, untyped({ ...base, xcodebuildArgs: args }));
+      const project = infer(
+        record,
+        untyped({ ...base, fastlaneLane: 'beta', xcodebuildArgs: args }),
+      );
+      // No deploy either: it would run without the archive it depends on.
       expect(Object.keys(project.targets ?? {}).sort()).toEqual([
         'archive-ios',
         'test-ios',

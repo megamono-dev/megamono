@@ -150,7 +150,7 @@ Repositories with several shared schemes can map each one to an independently na
 
 #### Extra xcodebuild arguments
 
-`xcodebuildArgs` passes any other flag to `xcodebuild`. Set it by action (`build`, `test` or `archive`) for the default targets, and as a list on a named target. This one limits how many copies of the test host run at once:
+`xcodebuildArgs` passes any other flag to `xcodebuild`. Set it by action (`build`, `test` or `archive`) for the default targets, and as a list on a named target. This one sets how many test runners run at once:
 
 ```json
 {
@@ -178,7 +178,7 @@ Repositories with several shared schemes can map each one to an independently na
 - Swift packages don't use them, and a named `deploy` target can't, because it runs Fastlane.
 - Use `scheme`, `configuration`, `destination` and `derivedDataPath` for those settings instead of repeating their flags here. Nx caches the output folder from `derivedDataPath`.
 
-A value of the wrong shape leaves out the targets it affects, and `megamono:check` reports it as `apple-target`.
+`megamono:check` reports a value of the wrong shape as `apple-target`. On a named target, that target is left out. In the plugin's own options, the default `build`, `test`, `archive` and `deploy` targets are all left out until it's fixed.
 
 ### Application generator
 

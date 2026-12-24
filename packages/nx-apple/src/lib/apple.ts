@@ -906,7 +906,7 @@ function createXcodeTargets(
     };
   }
   if (lintTarget) targets[options.lintTargetName ?? 'lint'] = lintTarget;
-  if (scheme && options.fastlaneLane) {
+  if (validArgs && scheme && options.fastlaneLane) {
     targets[options.deployTargetName ?? 'deploy'] = {
       executor: 'nx:run-commands',
       cache: false,
