@@ -130,7 +130,7 @@ describe('repository documentation', () => {
             ? []
             : [
                 expect.objectContaining({
-                  severity: 'error',
+                  severity: layout ? 'error' : 'warning',
                   code: 'docs-project-location',
                   path,
                 }),
@@ -163,6 +163,7 @@ describe('repository documentation', () => {
         });
         expect(diagnostics).toEqual([
           expect.objectContaining({
+            severity: layout ? 'error' : 'warning',
             code: 'docs-project-location',
             message: expect.stringContaining('Add "test" to projects'),
           }),

@@ -47,7 +47,7 @@ Two facts make this cheap to change:
 
 ## Enforcement
 
-A new validator rule, `docs-project-location`, is an error in `megamono-docs:validate` and `megamono:check`.
+A new validator rule, `docs-project-location`, applies in `megamono-docs:validate` and `megamono:check`. It's a warning while `docs.layout` is absent, so an upgrade can't fail a build over a layout nobody chose. Once `docs.layout` is set to either value, it's an error.
 
 **Nested:**
 
@@ -93,9 +93,9 @@ The `docs-placement` skill and the spec 0020 rules section read `docs.layout`, a
 
 ## Acceptance criteria
 
-- **Default:** a repo without `docs.layout` validates exactly as today, plus `docs-project-location` for misplaced files.
+- **Default:** a repo without `docs.layout` validates exactly as today, plus a `docs-project-location` warning for misplaced files. Its exit codes don't change.
 - **Generators:** in flat mode they write flat paths and number per project.
-- **Validation:** a nested file in flat mode fails, and so does a flat file in nested mode.
+- **Validation:** with `docs.layout` set, a nested file in flat mode fails, and so does a flat file in nested mode.
 - **Relayout:**
   - in both directions, it moves every file with `git mv`, keeps every ID and reference resolving, and leaves `megamono-docs:validate` passing;
   - a second run plans nothing.

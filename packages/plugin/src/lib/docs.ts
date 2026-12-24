@@ -541,13 +541,20 @@ function validateTypeSpecificFields(
   }
 }
 
-/** The `docs-project-location` rule, for specs and plans in either layout. */
+/**
+ * The `docs-project-location` rule, for specs and plans in either layout. It's a
+ * warning until the repository sets docs.layout, so an upgrade can't fail a
+ * build over a layout nobody chose.
+ */
 function documentLocationDiagnostics(
   documents: readonly RepositoryDocument[],
   config: MegamonoConfig,
   docsRoot: string,
 ): readonly Diagnostic[] {
   const layout = resolveDocsLayout(config);
+  const severity: Diagnostic['severity'] = config.docs.layout
+    ? 'error'
+    : 'warning';
   const projects = documentProjects(documents);
   return documents.flatMap((document) =>
     [
@@ -557,7 +564,7 @@ function documentLocationDiagnostics(
       message
         ? [
             {
-              severity: 'error' as const,
+              severity,
               code: DOCS_PROJECT_LOCATION,
               message,
               path: document.relativePath,

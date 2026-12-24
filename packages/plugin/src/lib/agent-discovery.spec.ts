@@ -111,8 +111,6 @@ const DOCUMENTED: readonly {
     readonly checked: string;
     readonly documentation: string;
   }[];
-  /** Documented as read in parent folders too, which the spec's row leaves out. */
-  readonly nestedButNotInSpec?: readonly string[];
 }[] = [
   {
     tool: 'Codex',
@@ -124,7 +122,6 @@ const DOCUMENTED: readonly {
           'For repositories, Codex scans `.agents/skills` in every directory from your current working directory up to the repository root.',
       },
     ],
-    nestedButNotInSpec: ['.agents/skills'],
   },
   {
     tool: 'Claude Code',
@@ -136,7 +133,6 @@ const DOCUMENTED: readonly {
           'Claude Code loads project skills from `.claude/skills/` in the directory where you start it and in every parent directory up to the repository root',
       },
     ],
-    nestedButNotInSpec: ['.claude/skills'],
   },
   {
     tool: 'Grok Build: App',
@@ -198,7 +194,6 @@ const DOCUMENTED: readonly {
           'Parent `.github/skills/`: Inherited; Monorepo parent directory support.',
       },
     ],
-    nestedButNotInSpec: ['.github/skills'],
   },
 ];
 
@@ -256,45 +251,36 @@ describe('agent tool discovery table', () => {
     expect(DOCUMENTED.map(({ tool }) => tool)).toEqual(tools);
   });
 
-  describe.each(DOCUMENTED)(
-    '$tool',
-    ({ tool, sources, nestedButNotInSpec }) => {
-      const directories = () =>
-        AGENT_TOOLS.find((row) => rowName(row) === tool)?.skillDirectories ??
-        [];
+  describe.each(DOCUMENTED)('$tool', ({ tool, sources }) => {
+    const directories = () =>
+      AGENT_TOOLS.find((row) => rowName(row) === tool)?.skillDirectories ?? [];
 
-      it('matches the spec and the documented directories, and their depth', () => {
-        const inCode = Object.fromEntries(
-          directories().map(({ path, nested }) => [path, nested]),
-        );
-        expect(directoriesIn(specRows().get(tool) ?? '')).toEqual(inCode);
-        expect(
-          directoriesIn(
-            sources.map(({ documentation }) => documentation).join('. '),
-          ),
-        ).toEqual({
-          ...inCode,
-          ...Object.fromEntries(
-            (nestedButNotInSpec ?? []).map((path) => [path, true]),
-          ),
-        });
-      });
+    it('matches the spec and the documented directories, and their depth', () => {
+      const inCode = Object.fromEntries(
+        directories().map(({ path, nested }) => [path, nested]),
+      );
+      expect(directoriesIn(specRows().get(tool) ?? '')).toEqual(inCode);
+      expect(
+        directoriesIn(
+          sources.map(({ documentation }) => documentation).join('. '),
+        ),
+      ).toEqual(inCode);
+    });
 
-      it('finds a clash in each of its directories', () => {
-        for (const { path, nested } of directories()) {
-          for (const base of nested ? ['', 'apps/web/'] : ['']) {
-            rmSync(root, { recursive: true });
-            mkdirSync(root);
-            const first = skill(`${base}${path}/review`, 'review');
-            const second = skill(`${base}${path}/group/other`, 'review');
-            expect(paths(inspectAgentDiscovery(root))).toEqual([
-              [first, second].sort(),
-            ]);
-          }
+    it('finds a clash in each of its directories', () => {
+      for (const { path, nested } of directories()) {
+        for (const base of nested ? ['', 'apps/web/'] : ['']) {
+          rmSync(root, { recursive: true });
+          mkdirSync(root);
+          const first = skill(`${base}${path}/review`, 'review');
+          const second = skill(`${base}${path}/group/other`, 'review');
+          expect(paths(inspectAgentDiscovery(root))).toEqual([
+            [first, second].sort(),
+          ]);
         }
-      });
-    },
-  );
+      }
+    });
+  });
 });
 
 describe('reading the discovery table', () => {
@@ -305,6 +291,9 @@ describe('reading the discovery table', () => {
       ', from the working directory up to the root',
     ],
     ['OpenCode', ', from the working directory up to the root'],
+    ['Codex', ', from the working directory up to the root'],
+    ['Claude Code', ', from the working directory up to the root'],
+    ['GitHub Copilot', ', from the working directory up to the root'],
   ])('notices when %s loses its depth', (tool, phrase) => {
     const row = specRows().get(tool) ?? '';
     expect(row).toContain(phrase);
