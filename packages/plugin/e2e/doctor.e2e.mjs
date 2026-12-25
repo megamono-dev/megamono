@@ -461,13 +461,18 @@ Socket.prototype.connect = function (...args) {
       '--no-audit',
       '--no-fund',
       '@yarnpkg/cli-dist@4.12.0',
+      'yarn@1.22.22',
       'pnpm@11.28.9',
+      'pnpm-10@npm:pnpm@10.34.7',
+      'pnpm-12@npm:pnpm@12.4.2',
     ],
     managers,
   );
   symlinkSync(process.execPath, join(bin, 'node'));
   const hook = `require('node:fs').appendFileSync(${JSON.stringify(evaluated)}, __filename);`;
-  for (const [name, entry, version, files] of [
+  const configDependencies =
+    "configDependencies:\n  '@pnpm/plugin-better-defaults': 0.3.0+sha512-J500v1tfdFlKXkvO0ivkwJlrTiKNa+2Yb6aX01719FPnH2fGuf9we0ObZRB3OoTetWEChLudHglNDYl7Z3+mLQ==\n";
+  for (const [name, entry, version, files, parent = {}] of [
     [
       'yarn',
       '@yarnpkg/cli-dist/bin/yarn.js',
@@ -503,13 +508,44 @@ Socket.prototype.connect = function (...args) {
       '11.28.9',
       {
         'pnpm-lock.yaml': '',
-        'pnpm-workspace.yaml':
-          "packages: []\nconfigDependencies:\n  '@pnpm/plugin-better-defaults': 0.3.0+sha512-J500v1tfdFlKXkvO0ivkwJlrTiKNa+2Yb6aX01719FPnH2fGuf9we0ObZRB3OoTetWEChLudHglNDYl7Z3+mLQ==\n",
+        'pnpm-workspace.yaml': `packages: []\n${configDependencies}`,
       },
     ],
+    // It leaves a cache in the temporary folder unless that is off.
+    ['yarn', 'yarn/bin/yarn.js', '1.22.22', { 'yarn.lock': '' }],
+    // pnpm reads the nearest workspace going up, and installs these there.
+    ...[
+      ['pnpm/bin/pnpm.mjs', '11.28.9'],
+      ['pnpm-10/bin/pnpm.cjs', '10.34.7'],
+      ['pnpm-12/bin/pnpm.mjs', '12.4.2'],
+    ].flatMap(([entry, version]) => [
+      [
+        'pnpm',
+        entry,
+        version,
+        { 'pnpm-lock.yaml': '' },
+        {
+          'package.json': { packageManager: `pnpm@${version}` },
+          'pnpm-workspace.yaml': `packages: ['*']\n${configDependencies}`,
+        },
+      ],
+      // Both can switch to 10.20.0, but only by downloading it.
+      [
+        'pnpm',
+        entry,
+        undefined,
+        {
+          'package.json': { name: 'owner', packageManager: 'pnpm@10.20.0' },
+          'pnpm-lock.yaml': '',
+          'pnpm-workspace.yaml':
+            'packages: []\nmanagePackageManagerVersions: true\n',
+        },
+      ],
+    ]),
   ]) {
     tool(name, `exec node "${join(managers, 'node_modules', entry)}" "$@"`);
-    const owner = mkdtempSync(join(base, `${name}-`));
+    const above = mkdtempSync(join(base, `${name}-`));
+    const owner = join(above, 'owner');
     put(
       'package.json',
       { name: 'owner', packageManager: `${name}@${version}` },
@@ -517,9 +553,15 @@ Socket.prototype.connect = function (...args) {
     );
     for (const [path, content] of Object.entries(files))
       put(path, content, owner);
-    const untouched = snapshot(owner);
-    assert.equal(find(report([], owner), name).found, version);
-    assert.deepEqual(snapshot(owner), untouched, `${name} changed files`);
+    for (const [path, content] of Object.entries(parent))
+      put(path, content, above);
+    const untouched = snapshot(above);
+    const answer = find(report([], owner), name);
+    assert.equal(answer.found, version, JSON.stringify(answer));
+    if (!version) assert.match(answer.message, /names 10\.20\.0.*can't tell/);
+    assert.deepEqual(snapshot(above), untouched, `${name} changed files`);
+    assert.deepEqual(readdirSync(home), [], `${name} wrote to the home folder`);
+    assert.deepEqual(readdirSync(temporary), [], `${name} left files behind`);
     assert.ok(!existsSync(evaluated), `${name} ran code from the repository`);
     rmSync(join(bin, name));
   }

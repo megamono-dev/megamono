@@ -469,7 +469,11 @@ describe('fixes', () => {
   it('names no home folder when another copy of pnpm comes first', async () => {
     const bin = folder('home');
     vi.stubEnv('HOME', bin);
-    const report = await doctor({ tools: { pnpm: undefined } });
+    const report = await doctor({
+      tools: { pnpm: undefined },
+      // Without this, pnpm can switch by itself.
+      files: { '.npmrc': 'manage-package-manager-versions=false\n' },
+    });
     expect(report.results).toBeDefined();
     write(bin, { 'package.json': {} });
     writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\necho 10.0.0\n', {
@@ -521,7 +525,11 @@ describe('fixes', () => {
       'pnpm',
       '11.4.2',
       '10.0.0',
-      { 'pnpm-lock.yaml': '' },
+      {
+        'pnpm-lock.yaml': '',
+        // Without this, pnpm can switch by itself.
+        'pnpm-workspace.yaml': 'managePackageManagerVersions: false\n',
+      },
       ['npm install --global pnpm@11.4.2'],
     ],
     [
@@ -585,11 +593,13 @@ describe('fixes', () => {
     });
   });
 
-  it('only warns when Corepack has yet to download the pinned version', async () => {
+  it.each([
+    'Network access disabled by the environment',
+    // pnpm 12 downloads a second part by itself.
+    'Network access is disabled by the environment, so the pnpm binary cannot be downloaded.',
+  ])('only warns about a version yet to be downloaded: %s', async (output) => {
     const report = await doctor({
-      tools: {
-        pnpm: 'echo "Network access disabled by the environment" >&2; exit 1',
-      },
+      tools: { pnpm: `echo "${output}" >&2; exit 1` },
     });
     expect(result(report, 'pnpm')).toMatchObject({
       status: 'warning',

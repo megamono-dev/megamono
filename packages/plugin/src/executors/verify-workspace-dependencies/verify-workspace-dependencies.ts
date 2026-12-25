@@ -22,7 +22,8 @@ const runExecutor: PromiseExecutor<
     ...(checkActive
       ? {
           activeNode: process.version.replace(/^v/, ''),
-          activePnpm: await activePackageManager('pnpm', context.root),
+          activePnpm: (await activePackageManager('pnpm', context.root))
+            .version,
         }
       : {}),
   });

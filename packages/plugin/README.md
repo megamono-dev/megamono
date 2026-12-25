@@ -1421,9 +1421,14 @@ because running it through Nx would write to `.nx`.
   toolchain that `rust-toolchain.toml` names by its folder. Yarn and pnpm load
   plugins, hooks and `configDependencies` even for `--version`, so doctor turns
   those off. Init and `megamono verify dependencies` ask for versions the same way.
+  Doctor does run the package manager your shell finds, even one in the repository:
+  from a `node_modules/.bin` on `PATH`, or a `COREPACK_HOME` in `.corepack.env`.
 - **Yarn's version** comes from the file name when `yarnPath` is set, such as
-  `yarn-4.12.0.cjs`. Doctor says so when the name has no version. Init and
-  `megamono verify dependencies` stop there, because they need to know it.
+  `yarn-4.12.0.cjs`. When the name has no version, doctor and init warn that they
+  can't check it, and init carries on.
+- **pnpm's version:** from 9.7, pnpm can switch itself to the version that
+  `package.json` names, and may download it. Doctor doesn't let it, so when the
+  installed version is another one, it warns that it can't tell which one runs here.
 - **On Windows,** doctor can't ask for the version of a tool that's a `.cmd` or
   `.bat` file, such as npm, pnpm and Yarn. It says so instead of comparing them.
 - **Your own Nx plugins:** doctor reads the project graph with Megamono's plugins

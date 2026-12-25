@@ -173,6 +173,9 @@ describe('one answer from init, verify and doctor', () => {
       'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
       'nx.json': '{}',
       '.nvmrc': '26\n',
+      // The pnpm below always gives the same version, as with this setting.
+      'pnpm-workspace.yaml':
+        'packages: []\nmanagePackageManagerVersions: false\npmOnFail: ignore\n',
     };
     const tree = createTreeWithEmptyWorkspace();
     for (const [path, content] of Object.entries(files)) {
@@ -244,16 +247,31 @@ if [ -z "$YARN_IGNORE_PATH" ]; then
   for file in .yarn/releases/*; do [ -f "$file" ] && echo yarnPath >> ran; done
 fi
 echo "\${YARN_VERSION:-4.12.0}"`,
-    pnpm: `[ -f .pnpmfile.cjs ] && [ -z "$pnpm_config_ignore_pnpmfile" ] && echo pnpmfile >> ran
-while read -r line; do case "$line" in configDependencies*) echo install >> ran;; esac; done 2>/dev/null < pnpm-workspace.yaml
-while read -r line || [ -n "$line" ]; do case "$line" in *pnpm@11.4.2*) echo 11.4.2;; esac; done < package.json`,
+    // It takes the nearest workspace going up, and switches to the version that
+    // package.json names there, unless that is off or it can't download it.
+    pnpm: `workspace="$pnpm_config_workspace_dir"
+folder="$PWD"
+while [ -z "$workspace" ] && [ -n "$folder" ]; do
+  [ -f "$folder/pnpm-workspace.yaml" ] && workspace="$folder"
+  folder="\${folder%/*}"
+done
+workspace="\${workspace:-$PWD}"
+[ -f "$workspace/.pnpmfile.cjs" ] && [ -z "$pnpm_config_ignore_pnpmfile" ] && echo pnpmfile >> "$workspace/ran"
+while read -r line; do case "$line" in configDependencies*) echo install >> "$workspace/ran";; esac; done 2>/dev/null < "$workspace/pnpm-workspace.yaml"
+version="\${PNPM_VERSION:-11.4.2}"
+if [ "$pnpm_config_pm_on_fail" != ignore ] && [ -z "$pnpm_config_registry" ]; then
+  while read -r line || [ -n "$line" ]; do case "$line" in *pnpm@10.20.0*) version=10.20.0;; esac; done < "$workspace/package.json"
+fi
+echo "$version"`,
   };
 
   async function ask(
     name: keyof typeof FAKES,
     files: Readonly<Record<string, string>>,
+    parent: Readonly<Record<string, string>> = {},
   ) {
-    const root = folder();
+    const above = folder();
+    const root = join(above, 'repository');
     const bin = folder();
     const temporaryFolder = folder();
     writeFileSync(join(bin, name), `#!/bin/sh\n${FAKES[name]}\n`, {
@@ -267,16 +285,21 @@ while read -r line || [ -n "$line" ]; do case "$line" in *pnpm@11.4.2*) echo 11.
       [name === 'yarn' ? 'yarn.lock' : 'pnpm-lock.yaml']: '',
       ...files,
     };
-    for (const [path, content] of Object.entries(all)) {
-      mkdirSync(join(root, path, '..'), { recursive: true });
-      writeFileSync(join(root, path), content);
-    }
+    for (const [base, group] of [
+      [root, all],
+      [above, parent],
+    ] as const)
+      for (const [path, content] of Object.entries(group)) {
+        mkdirSync(join(base, path, '..'), { recursive: true });
+        writeFileSync(join(base, path), content);
+      }
     vi.stubEnv('PATH', bin);
     vi.stubEnv('HOME', folder());
     vi.stubEnv('TMPDIR', temporaryFolder);
-    const init = (await collectWorkspaceInitHostState(root))[name];
+    const host = await collectWorkspaceInitHostState(root);
+    const init = host[name];
     // The CLI asks this before `megamono verify dependencies`.
-    const verify = await activePackageManager(name, root);
+    const { version: verify } = await activePackageManager(name, root);
     const report = await runDoctor({
       root,
       node: '26.15.1',
@@ -286,8 +309,44 @@ while read -r line || [ -n "$line" ]; do case "$line" in *pnpm@11.4.2*) echo 11.
     });
     const doctor = report.results.find(({ id }) => id === name);
     expect(existsSync(join(root, 'ran'))).toBe(false);
+    expect(existsSync(join(above, 'ran'))).toBe(false);
     expect(readdirSync(temporaryFolder)).toEqual([]);
-    return { versions: [init, verify, doctor?.found], doctor, report };
+    /** What init says about this package manager, or stops with. */
+    const preflight = () => {
+      const tree = createTreeWithEmptyWorkspace();
+      for (const [path, content] of Object.entries(all))
+        tree.write(path, content);
+      tree.write(
+        'package.json',
+        JSON.stringify({
+          ...JSON.parse(all['package.json']),
+          devDependencies: { nx: '23.3.1', typescript: '5.9.3' },
+        }),
+      );
+      const state = {
+        ...host,
+        node: RUNTIME_POLICY.node.recommended,
+        git: {
+          available: true,
+          clean: true,
+          branch: 'work',
+          defaultBranch: 'main',
+        },
+      };
+      return {
+        survey: assessWorkspaceInitHostReadiness(tree, state),
+        run: () =>
+          assertWorkspaceInitPreflight(tree, state)
+            .filter(({ code }) => code.startsWith('package-manager-'))
+            .map(({ severity, message }) => ({ severity, message })),
+      };
+    };
+    return {
+      versions: [init, verify, doctor?.found],
+      doctor,
+      report,
+      preflight,
+    };
   }
 
   it('leaves out Yarn plugins', async () => {
@@ -331,27 +390,39 @@ while read -r line || [ -n "$line" ]; do case "$line" in *pnpm@11.4.2*) echo 11.
     ]);
   });
 
-  it.each([
-    [
-      'yarn-berry.cjs',
-      true,
-      "yarn is installed, but its version can't be read. yarnPath runs yarn-berry.cjs, and that name has no version",
-    ],
-    [
-      'yarn-4.6.0.cjs',
-      false,
-      "yarn is installed, but its version can't be read. yarnPath runs yarn-4.6.0.cjs, which isn't there",
-    ],
-  ])("says so when %s can't tell", async (file, there, message) => {
-    const { versions, doctor, report } = await ask('yarn', {
-      '.yarnrc.yml': `yarnPath: .yarn/releases/${file}\n`,
-      ...(there ? { [`.yarn/releases/${file}`]: '' } : {}),
+  it('only warns when the file that yarnPath names has no version in its name', async () => {
+    const message =
+      "yarn is installed, but its version can't be read. yarnPath runs yarn-berry.cjs, and that name has no version";
+    const { versions, doctor, report, preflight } = await ask('yarn', {
+      '.yarnrc.yml': 'yarnPath: .yarn/releases/yarn-berry.cjs\n',
+      '.yarn/releases/yarn-berry.cjs': '',
     });
     expect(versions).toEqual([undefined, undefined, undefined]);
     expect(doctor).toMatchObject({ status: 'warning', message });
     // Running it is what doctor avoids, so it doesn't suggest that.
     expect(doctor?.fix?.commands).toEqual([]);
     expect(report.complete).toBe(false);
+    const { survey, run } = preflight();
+    expect(survey).toMatchObject({ ready: true, issues: [] });
+    expect(survey.notes).toContainEqual(expect.stringContaining(message));
+    expect(run()).toEqual([
+      { severity: 'warning', message: expect.stringContaining(message) },
+    ]);
+  });
+
+  it('stops init when the file that yarnPath names is missing', async () => {
+    const { versions, doctor, preflight } = await ask('yarn', {
+      '.yarnrc.yml': 'yarnPath: .yarn/releases/yarn-4.6.0.cjs\n',
+    });
+    expect(versions).toEqual([undefined, undefined, undefined]);
+    expect(doctor).toMatchObject({
+      status: 'warning',
+      message:
+        "yarn is installed, but it can't start. yarnPath runs yarn-4.6.0.cjs, which isn't there",
+    });
+    const { survey, run } = preflight();
+    expect(survey.ready).toBe(false);
+    expect(run).toThrow("its version can't be read");
   });
 
   it('leaves out pnpm hooks and config dependencies', async () => {
@@ -361,6 +432,107 @@ while read -r line || [ -n "$line" ]; do case "$line" in *pnpm@11.4.2*) echo 11.
         "packages: []\nconfigDependencies:\n  '@acme/config': 1.0.0+sha512-abc\n",
     });
     expect(versions).toEqual(['11.4.2', '11.4.2', '11.4.2']);
+  });
+
+  it("leaves out a parent folder's config dependencies", async () => {
+    const { versions } = await ask(
+      'pnpm',
+      {},
+      {
+        'package.json': JSON.stringify({ packageManager: 'pnpm@11.4.2' }),
+        'pnpm-workspace.yaml':
+          "packages: ['*']\nconfigDependencies:\n  '@acme/config': 1.0.0+sha512-abc\n",
+      },
+    );
+    expect(versions).toEqual(['11.4.2', '11.4.2', '11.4.2']);
+  });
+
+  it("doesn't give pnpm's own version where it can switch to another", async () => {
+    vi.stubEnv('PNPM_VERSION', '11.28.9');
+    const pinned = {
+      'package.json': JSON.stringify({ packageManager: 'pnpm@10.20.0' }),
+    };
+    const { versions, doctor, report } = await ask('pnpm', pinned);
+    expect(versions).toEqual(['10.20.0', '10.20.0', undefined]);
+    expect(doctor).toMatchObject({
+      status: 'warning',
+      message:
+        "pnpm 11.28.9 is installed, and package.json names 10.20.0. pnpm can switch to that by itself, so Megamono can't tell which one runs here",
+    });
+    expect(report.complete).toBe(false);
+  });
+
+  it('gives the version of a pnpm that never switches', async () => {
+    vi.stubEnv('PNPM_VERSION', '9.6.0');
+    const { doctor } = await ask('pnpm', {
+      'package.json': JSON.stringify({ packageManager: 'pnpm@11.4.2' }),
+    });
+    expect(doctor).toMatchObject({ status: 'wrong-version', found: '9.6.0' });
+  });
+
+  it('knows the version that the lockfile records for a range', async () => {
+    const range = {
+      'package.json': JSON.stringify({
+        devEngines: { packageManager: { name: 'pnpm', version: '>=10' } },
+      }),
+    };
+    expect((await ask('pnpm', range)).doctor?.found).toBe('11.4.2');
+    const { doctor } = await ask('pnpm', {
+      ...range,
+      'pnpm-lock.yaml': `lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    packageManagerDependencies:
+      '@pnpm/exe':
+        specifier: '>=10'
+        version: 10.20.0
+      pnpm:
+        specifier: '>=10'
+        version: 10.20.0
+`,
+    });
+    expect(doctor?.found).toBeUndefined();
+    expect(doctor?.message).toContain('pnpm-lock.yaml names 10.20.0');
+  });
+
+  it("still says that package.json doesn't name one version", async () => {
+    vi.stubEnv('PNPM_VERSION', '11.28.9');
+    const { report } = await ask('pnpm', {
+      'package.json': JSON.stringify({ packageManager: 'pnpm@^10.0.0' }),
+    });
+    expect(report.results).toContainEqual(
+      expect.objectContaining({
+        id: 'pnpm-pin',
+        status: 'wrong-version',
+        message:
+          "package.json doesn't name an exact pnpm version (pnpm@^10.0.0)",
+      }),
+    );
+  });
+
+  it.each([
+    // Corepack also looks up when this folder names none.
+    [{}, '10.20.0'],
+    [{ packageManager: 'pnpm@10.20.0' }, '10.20.0'],
+    // Corepack follows this one, and pnpm the parent's.
+    [{ packageManager: 'pnpm@11.4.2' }, undefined],
+  ])('reads %j in a workspace that pins 10.20.0', async (manifest, version) => {
+    const { versions, preflight } = await ask(
+      'pnpm',
+      { 'package.json': JSON.stringify(manifest) },
+      {
+        'package.json': JSON.stringify({ packageManager: 'pnpm@10.20.0' }),
+        'pnpm-workspace.yaml':
+          "packages: ['*']\nconfigDependencies:\n  '@acme/config': 1.0.0+sha512-abc\n",
+      },
+    );
+    expect(versions).toEqual([version, version, undefined]);
+    if (!version)
+      expect(preflight().survey.notes).toContainEqual(
+        expect.stringContaining('names 10.20.0'),
+      );
   });
 });
 
@@ -422,7 +594,7 @@ describe('the shared parts', () => {
       mode: 0o755,
     });
     vi.stubEnv('PATH', bin);
-    expect(await activePackageManager('pnpm', bin, 500)).toBeUndefined();
-    expect(await activePackageManager('yarn', bin, 500)).toBeUndefined();
+    expect(await activePackageManager('pnpm', bin, 500)).toEqual({});
+    expect(await activePackageManager('yarn', bin, 500)).toEqual({});
   });
 });

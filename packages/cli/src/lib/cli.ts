@@ -137,6 +137,8 @@ export interface ActiveToolchainState {
   readonly pnpm?: string;
   readonly yarn?: string;
   readonly bun?: string;
+  /** Why the workspace's package manager can't be read. This stops nothing. */
+  readonly unread?: string;
 }
 
 export interface WorkspaceMutationState {
@@ -763,10 +765,11 @@ async function collectActiveToolchainState({
   root,
   packageManager,
 }: Workspace): Promise<ActiveToolchainState> {
-  const version = await activePackageManager(packageManager, root);
+  const { version, unread } = await activePackageManager(packageManager, root);
   return {
     node: process.version,
     ...(version ? { [packageManager]: version } : {}),
+    ...(unread ? { unread } : {}),
   };
 }
 
@@ -783,7 +786,11 @@ async function assertActiveToolchainPreflight(
   const { policy: findings, declared } = checkToolchain(
     {
       node: state.node,
-      packageManager: { name: packageManager, version: state[packageManager] },
+      packageManager: {
+        name: packageManager,
+        version: state[packageManager],
+        unread: state.unread,
+      },
       manifest: await readManifest(workspace.root),
       ci: options.ci,
     },

@@ -71,6 +71,8 @@ export interface RuntimeState {
   readonly packageManager?: {
     readonly name: string;
     readonly version?: string;
+    /** Why the version can't be read, though it is installed and works. */
+    readonly unread?: string;
   };
   /** Leave out to check only what's running. */
   readonly declarations?: NodeDeclarations;
@@ -93,6 +95,7 @@ export type RuntimeFindingCode =
   | 'node-pin-unknown'
   | 'node-range-outdated'
   | 'package-manager-unknown'
+  | 'package-manager-unread'
   | 'package-manager-denied'
   | 'package-manager-unsupported'
   | 'package-manager-newer-than-tested';
@@ -316,11 +319,17 @@ export function runtimePolicyIssue(
   }
 
   if (state.packageManager) {
-    const { name, version } = state.packageManager;
+    const { name, version, unread } = state.packageManager;
     const manager = policy.packageManagers[name];
     const parsed = parse(version ?? '') ?? coerce(version);
     const rule = parsed && manager && denied(parsed.version, manager.deny);
-    if (!manager || !parsed) {
+    if (manager && !version && unread) {
+      findings.push({
+        code: 'package-manager-unread',
+        severity: 'warning',
+        message: `${unread}. Megamono needs ${name} ${manager.minimum} or later, and can't check that here.`,
+      });
+    } else if (!manager || !parsed) {
       findings.push({
         code: 'package-manager-unknown',
         severity: 'error',

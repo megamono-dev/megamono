@@ -2234,6 +2234,37 @@ echo 1.0.0
     }
   });
 
+  it.each([
+    // The plugin warns about this one.
+    ['yarn-berry.cjs', 0, /^$/],
+    // Yarn can't start without it.
+    ['missing.cjs', 3, /its version can't be read/],
+  ])('init with yarnPath %s exits %i', async (file, expected, stderr) => {
+    const root = await workspace('yarn');
+    const bin = await mkdtemp(join(tmpdir(), 'megamono-cli-bin-'));
+    fixtures.push(bin);
+    await writeFile(
+      join(bin, 'yarn'),
+      '#!/bin/sh\n[ -z "$YARN_IGNORE_PATH" ] && echo yarnPath >> ran\necho 1.22.22\n',
+      { mode: 0o755 },
+    );
+    await writeFile(join(root, '.yarnrc.yml'), `yarnPath: ${file}\n`);
+    await writeFile(join(root, 'yarn-berry.cjs'), '');
+    vi.stubEnv('PATH', bin);
+    try {
+      const harness = io(root);
+      const value = { ...harness.value, activeToolchainState: undefined };
+      const init = await runMegamonoCli(['init', '--dry-run'], value);
+      expect(init.exitCode).toBe(expected);
+      const verify = await runMegamonoCli(['verify', 'dependencies'], value);
+      expect(verify.exitCode).toBe(expected);
+      expect(harness.stderr.join('\n')).toMatch(stderr);
+      expect(existsSync(join(root, 'ran'))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('forwards a named adoption profile to the workspace-local plugin', async () => {
     const root = await workspace('pnpm');
     const harness = io(root);

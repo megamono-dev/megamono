@@ -46,6 +46,8 @@ export interface WorkspaceInitHostState {
   readonly pnpm?: string;
   readonly yarn?: string;
   readonly bun?: string;
+  /** Why an installed one's version can't be read. This doesn't stop init. */
+  readonly unread?: Readonly<Partial<Record<PackageManager, string>>>;
   readonly git: {
     readonly available: boolean;
     readonly clean: boolean;
@@ -237,20 +239,22 @@ export async function collectWorkspaceInitHostState(
     '--is-inside-work-tree',
   ]);
   // A read-only survey must stay bounded when a tool hangs.
-  const activeVersion = (name: PackageManager) =>
-    activePackageManager(name, workspaceRoot, 5_000);
-  const npm = await activeVersion('npm');
-  const pnpm = await activeVersion('pnpm');
-  const yarn = await activeVersion('yarn');
-  const bun = await activeVersion('bun');
+  const managers: Partial<Record<PackageManager, string>> = {};
+  const unread: Partial<Record<PackageManager, string>> = {};
+  for (const name of ['npm', 'pnpm', 'yarn', 'bun'] as const) {
+    const active = await activePackageManager(name, workspaceRoot, 5_000);
+    if (active.version) managers[name] = active.version;
+    if (active.unread) unread[name] = active.unread;
+  }
+  const active = {
+    ...managers,
+    ...(Object.keys(unread).length > 0 ? { unread } : {}),
+  };
   if (inside !== 'true') {
     return {
       platform: process.platform,
       node: process.version,
-      ...(npm ? { npm } : {}),
-      ...(pnpm ? { pnpm } : {}),
-      ...(yarn ? { yarn } : {}),
-      ...(bun ? { bun } : {}),
+      ...active,
       git: { available: false, clean: false },
     };
   }
@@ -275,10 +279,7 @@ export async function collectWorkspaceInitHostState(
   return {
     platform: process.platform,
     node: process.version,
-    ...(npm ? { npm } : {}),
-    ...(pnpm ? { pnpm } : {}),
-    ...(yarn ? { yarn } : {}),
-    ...(bun ? { bun } : {}),
+    ...active,
     git: {
       available: true,
       clean: status === '',
@@ -348,6 +349,7 @@ function checkHost(
             packageManager: {
               name: packageManager,
               version: state[packageManager],
+              unread: state.unread?.[packageManager],
             },
           }
         : {}),

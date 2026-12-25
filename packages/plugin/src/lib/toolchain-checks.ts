@@ -9,18 +9,19 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { coerce, satisfies, valid, validRange } from 'semver';
-import type { ToolOutput } from './doctor-types.js';
+import { coerce, lt, satisfies, valid, validRange } from 'semver';
+import type { DoctorFix, ToolOutput } from './doctor-types.js';
 import {
   findTool,
   NO_PROJECT_CODE,
+  OFFLINE_ENVIRONMENT,
   runTool,
-  type RunToolOptions,
 } from './run-tool.js';
 import {
   cappedRangeFix,
@@ -94,6 +95,8 @@ export interface ToolchainState {
     readonly name: string;
     /** Missing when it isn't installed, or wasn't asked. */
     readonly version?: string;
+    /** Why an installed one's version can't be read. */
+    readonly unread?: string;
   };
   readonly manifest?: ToolchainManifest;
   /** Leave out to skip the repository's Node pins. */
@@ -306,52 +309,218 @@ function yarnRelease(
 
 export type VersionAnswer =
   | ToolOutput
-  /** Only running the repository's own code would tell. */
-  | { readonly status: 'unread'; readonly reason: string };
+  /** It works, but only running or downloading something would tell. */
+  | {
+      readonly status: 'unread';
+      readonly message: string;
+      readonly fix: DoctorFix;
+    }
+  /** It can't start here. */
+  | { readonly status: 'broken'; readonly message: string };
 
 /** `yarn set version` puts the version in the name of the file. */
 function releaseVersion(release: string): VersionAnswer {
   const name = basename(release);
-  const output = /(\d+\.\d+\.\d+(?:-[\w.]+?)?)\.[cm]?js$/.exec(name)?.[1];
   if (!existsSync(release))
     return {
-      status: 'unread',
-      reason: `yarnPath runs ${name}, which isn't there`,
+      status: 'broken',
+      message: `yarn is installed, but it can't start. yarnPath runs ${name}, which isn't there`,
     };
+  const output = /(\d+\.\d+\.\d+(?:-[\w.]+?)?)\.[cm]?js$/.exec(name)?.[1];
   return output
     ? { status: 'ok', output }
     : {
         status: 'unread',
-        reason: `yarnPath runs ${name}, and that name has no version`,
+        message: `yarn is installed, but its version can't be read. yarnPath runs ${name}, and that name has no version`,
+        fix: {
+          commands: [],
+          note: "Megamono doesn't run that file. Name it after its version, such as yarn-4.12.0.cjs.",
+        },
       };
 }
 
-/**
- * pnpm installs `configDependencies` before it prints its version. So ask it in
- * an empty folder, with only what chooses the version.
- */
-function pnpmFolder(root: string): string | undefined {
-  const declared = [
-    'pnpm-workspace.yaml',
-    'package.json',
-    'pnpm-lock.yaml',
-  ].some((file) => readText(join(root, file))?.includes('configDependencies'));
-  if (!declared) return undefined;
-  let manifest: Record<string, unknown> = {};
-  try {
-    manifest = Object(JSON.parse(readText(join(root, 'package.json')) ?? '{}'));
-  } catch {
-    // Then nothing in it chooses a version.
-  }
-  const { packageManager, devEngines, volta } = manifest;
-  const folder = mkdtempSync(join(tmpdir(), 'megamono-pnpm-'));
-  writeFileSync(
-    join(folder, 'package.json'),
-    JSON.stringify({ private: true, packageManager, devEngines, volta }),
+const PNPM_WORKSPACE = 'pnpm-workspace.yaml';
+/** pnpm reads them in this order. */
+const PNPM_WORKSPACE_VARIABLES = [
+  'PNPM_CONFIG_WORKSPACE_DIR',
+  'pnpm_config_workspace_dir',
+  'NPM_CONFIG_WORKSPACE_DIR',
+  'npm_config_workspace_dir',
+];
+
+/** The nearest pnpm workspace going up, which is where pnpm reads settings. */
+function pnpmWorkspace(root: string): string {
+  const named = PNPM_WORKSPACE_VARIABLES.map((name) => process.env[name]).find(
+    Boolean,
   );
-  const asdf = readText(join(root, '.tool-versions'));
-  if (asdf) writeFileSync(join(folder, '.tool-versions'), asdf);
-  return folder;
+  if (named) return resolve(root, named);
+  const start = realpathSync(root);
+  for (let folder = start; ; folder = dirname(folder)) {
+    if (existsSync(join(folder, PNPM_WORKSPACE))) return folder;
+    if (dirname(folder) === folder) return start;
+  }
+}
+
+interface PnpmPin {
+  readonly file: string;
+  readonly version: string;
+}
+
+function readManifest(folder: string): Record<string, unknown> {
+  try {
+    return Object(JSON.parse(readText(join(folder, 'package.json')) ?? '{}'));
+  } catch {
+    // Then it names no version.
+    return {};
+  }
+}
+
+/** The pnpm versions that package.json names, and the lockfile for a range. */
+function pnpmPins(folder: string): readonly PnpmPin[] {
+  const { packageManager, devEngines } = readManifest(folder);
+  const pins =
+    typeof packageManager === 'string' && packageManager.startsWith('pnpm@')
+      ? [packageManager.slice('pnpm@'.length).split('+')[0]]
+      : [];
+  const engines = (devEngines as { packageManager?: unknown } | undefined)
+    ?.packageManager;
+  for (const entry of [engines].flat() as {
+    readonly name?: unknown;
+    readonly version?: unknown;
+    readonly onFail?: unknown;
+  }[])
+    // The other values of onFail complain, and don't switch.
+    if (
+      entry?.name === 'pnpm' &&
+      typeof entry.version === 'string' &&
+      [undefined, 'download'].includes(entry.onFail as undefined)
+    )
+      pins.push(entry.version);
+  const locked =
+    /^ {4}packageManagerDependencies:\r?\n(?: {6}.*\r?\n)*? {6}pnpm:\r?\n(?: {8}.*\r?\n)*? {8}version: ['"]?([^\s'"(]+)/m.exec(
+      readText(join(folder, 'pnpm-lock.yaml')) ?? '',
+    )?.[1];
+  return [
+    ...pins.map((version) => ({ file: 'package.json', version })),
+    // A record that no longer fits is one that pnpm replaces.
+    ...(locked &&
+    pins.length > 0 &&
+    pins.every((pin) => satisfies(locked, pin, { includePrerelease: true }))
+      ? [{ file: 'pnpm-lock.yaml', version: locked }]
+      : []),
+  ];
+}
+
+/** Whether this pnpm can switch itself to the version package.json names. */
+function pnpmSwitches(version: string, folders: readonly string[]): boolean {
+  if (lt(version, '9.7.0')) return false;
+  const [files, off] = lt(version, '11.0.0-0')
+    ? [
+        [PNPM_WORKSPACE, '.npmrc'],
+        /^(?:managePackageManagerVersions[ \t]*:|manage-package-manager-versions[ \t]*=)[ \t]*false\b/m,
+      ]
+    : [[PNPM_WORKSPACE], /^pmOnFail[ \t]*:[ \t]*["']?(?:error|warn|ignore)\b/m];
+  return !folders.some((folder) =>
+    files.some((file) => off.test(readText(join(folder, file)) ?? '')),
+  );
+}
+
+/**
+ * Ask pnpm without its workspace settings, because it installs the
+ * `configDependencies` there before it prints its version. `switching` lets it
+ * switch to the version package.json names, which it may download.
+ */
+async function askPnpm(
+  root: string,
+  { offline, timeout }: AskOptions,
+): Promise<VersionAnswer> {
+  const start = realpathSync(root);
+  const workspace = pnpmWorkspace(start);
+  const folders = [...new Set([start, workspace])];
+  const installs = folders.some((folder) =>
+    [PNPM_WORKSPACE, 'package.json', 'pnpm-lock.yaml'].some((file) =>
+      // pnpm 10 lets this setting turn its hooks back on.
+      /configDependencies|ignorePnpmfile/.test(
+        readText(join(folder, file)) ?? '',
+      ),
+    ),
+  );
+  if (!offline && !installs)
+    return runTool('pnpm', ['--version'], {
+      cwd: root,
+      timeout,
+      env: NO_PROJECT_CODE,
+    });
+  const [own, shared] = [readManifest(start), readManifest(workspace)];
+  const named = ({ packageManager, devEngines }: typeof own) =>
+    JSON.stringify([packageManager, devEngines]);
+  // Corepack takes the nearest package.json that names a version, and pnpm the
+  // workspace's. When those differ, neither one alone says what runs.
+  const switching = !offline && [named(shared), named({})].includes(named(own));
+  const settings = mkdtempSync(join(tmpdir(), 'megamono-pnpm-'));
+  try {
+    if (switching) {
+      const { packageManager, devEngines } = shared;
+      const volta = own.volta ?? shared.volta;
+      writeFileSync(
+        join(settings, 'package.json'),
+        JSON.stringify({ private: true, packageManager, devEngines, volta }),
+      );
+      const asdf = folders
+        .map((folder) => readText(join(folder, '.tool-versions')))
+        .find(Boolean);
+      if (asdf) writeFileSync(join(settings, '.tool-versions'), asdf);
+    }
+    const answer = await runTool('pnpm', ['--version'], {
+      cwd: switching ? settings : root,
+      timeout,
+      env: {
+        ...(offline ? OFFLINE_ENVIRONMENT : NO_PROJECT_CODE),
+        ...Object.fromEntries(
+          PNPM_WORKSPACE_VARIABLES.map((name) => [name, settings]),
+        ),
+        // Early pnpm 12 prepares its store before it answers.
+        npm_config_store_dir: join(settings, 'store'),
+        pnpm_config_store_dir: join(settings, 'store'),
+        ...(switching
+          ? {}
+          : {
+              npm_config_manage_package_manager_versions: 'false',
+              npm_config_package_manager_strict: 'false',
+              pnpm_config_pm_on_fail: 'ignore',
+            }),
+      },
+    });
+    const installed =
+      !switching && answer.status === 'ok' && managerVersionIn(answer.output);
+    const other =
+      installed &&
+      pnpmSwitches(installed, folders) &&
+      folders
+        .flatMap(pnpmPins)
+        .find(
+          ({ version }) =>
+            !satisfies(installed, version, { includePrerelease: true }),
+        );
+    return other
+      ? {
+          status: 'unread',
+          message: `pnpm ${installed} is installed, and ${other.file} names ${other.version}. pnpm can switch to that by itself, so Megamono can't tell which one runs here`,
+          fix: {
+            commands: ['pnpm --version'],
+            note: 'That says which one runs here. pnpm may download it first.',
+          },
+        }
+      : answer;
+  } finally {
+    rmSync(settings, { recursive: true, force: true });
+  }
+}
+
+export interface AskOptions {
+  readonly timeout?: number;
+  /** Download nothing, and say so when only a download would tell. */
+  readonly offline?: boolean;
 }
 
 /**
@@ -362,8 +531,9 @@ function pnpmFolder(root: string): string | undefined {
 export async function askVersion(
   name: string,
   root: string,
-  options: Omit<RunToolOptions, 'cwd'> = {},
+  options: AskOptions = {},
 ): Promise<VersionAnswer> {
+  if (name === 'pnpm') return askPnpm(root, options);
   const release =
     name === 'yarn' &&
     yarnRelease(
@@ -373,40 +543,41 @@ export async function askVersion(
     );
   if (release)
     return findTool(name) ? releaseVersion(release) : { status: 'missing' };
-  const folder = name === 'pnpm' ? pnpmFolder(root) : undefined;
-  try {
-    const outcome = await runTool(name, ['--version'], {
-      ...options,
-      cwd: folder ?? root,
-      env: { ...options.env, ...NO_PROJECT_CODE },
-    });
-    // Only Yarn 1 reads this file, and it starts the release that it names.
-    const classic =
-      name === 'yarn' &&
-      outcome.status === 'ok' &&
-      managerVersionIn(outcome.output)?.startsWith('1.') &&
-      yarnRelease(
-        root,
-        '.yarnrc',
-        /^("?)yarn-path\1[ \t]+"?([^"\r\n]+?)"?[ \t]*\r?$/m,
-      );
-    return classic ? releaseVersion(classic) : outcome;
-  } finally {
-    if (folder) rmSync(folder, { recursive: true, force: true });
-  }
+  const outcome = await runTool(name, ['--version'], {
+    cwd: root,
+    timeout: options.timeout,
+    env: options.offline ? OFFLINE_ENVIRONMENT : NO_PROJECT_CODE,
+  });
+  // Only Yarn 1 reads this file, and it starts the release that it names.
+  const classic =
+    name === 'yarn' &&
+    outcome.status === 'ok' &&
+    managerVersionIn(outcome.output)?.startsWith('1.') &&
+    yarnRelease(
+      root,
+      '.yarnrc',
+      /^("?)yarn-path\1[ \t]+"?([^"\r\n]+?)"?[ \t]*\r?$/m,
+    );
+  return classic ? releaseVersion(classic) : outcome;
 }
 
-/**
- * The version of a package manager. Corepack may download it first. Undefined
- * when it isn't installed, doesn't answer in time or can't be read.
- */
+export interface ActiveVersion {
+  /** Missing when it isn't installed, doesn't answer in time or can't start. */
+  readonly version?: string;
+  /** Why it can't be read, though it works. This is no reason to stop. */
+  readonly unread?: string;
+}
+
+/** The package manager's version. Corepack or pnpm may download it first. */
 export async function activePackageManager(
   name: string,
   root: string,
   timeout = 60_000,
-): Promise<string | undefined> {
+): Promise<ActiveVersion> {
   const outcome = await askVersion(name, root, { timeout });
-  return outcome.status === 'ok'
-    ? (managerVersionIn(outcome.output) ?? (outcome.output || undefined))
-    : undefined;
+  if (outcome.status === 'unread') return { unread: outcome.message };
+  const version =
+    outcome.status === 'ok' &&
+    (managerVersionIn(outcome.output) ?? outcome.output);
+  return version ? { version } : {};
 }

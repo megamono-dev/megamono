@@ -33,7 +33,7 @@ import {
   type PackageManagerSelection,
   type ToolchainManifest,
 } from './toolchain-checks.js';
-import { OFFLINE_ENVIRONMENT, withoutHome } from './run-tool.js';
+import { withoutHome } from './run-tool.js';
 
 const LOCKFILES = {
   npm: ['package-lock.json', 'npm-shrinkwrap.json'],
@@ -392,7 +392,7 @@ function selectionResult(problem: PackageManagerProblem): DoctorResult {
 
 /** Corepack and pnpm fetch a pinned version when it's first used. */
 const NOT_DOWNLOADED =
-  /network access disabled|ECONNREFUSED|127\.0\.0\.1:9\b|ERR_PNPM_(?:META_)?FETCH|NO_OFFLINE|fetch failed/i;
+  /network access (?:is )?disabled|ECONNREFUSED|127\.0\.0\.1:9\b|ERR_PNPM_(?:META_)?FETCH|NO_OFFLINE|fetch failed/i;
 
 async function managerResults(
   options: ToolchainOptions,
@@ -418,7 +418,7 @@ async function managerResults(
   const label = LABEL[name];
   const install = activate(name, wanted ?? 'latest', context.which);
   const outcome = await askVersion(name, options.root, {
-    env: OFFLINE_ENVIRONMENT,
+    offline: true,
     ...(options.timeout ? { timeout: options.timeout } : {}),
   });
   if (outcome.status === 'missing')
@@ -436,19 +436,42 @@ async function managerResults(
             : install,
       },
     ];
-  if (outcome.status === 'unread')
+  if (outcome.status === 'unread' || outcome.status === 'broken') {
+    const unpinned = checkToolchain(
+      { packageManager: { name }, manifest },
+      policy,
+    ).declared.find(({ code }) => code === 'package-manager-unpinned');
     return [
       {
         ...base,
         status: 'warning',
         unchecked: true,
-        message: `${name} is installed, but its version can't be read. ${outcome.reason}`,
-        fix: {
-          commands: [],
-          note: "Doctor doesn't run that file. Name it after its version, such as yarn-4.12.0.cjs.",
-        },
+        message: outcome.message,
+        fix:
+          outcome.status === 'unread'
+            ? outcome.fix
+            : {
+                commands: [],
+                note: 'Restore that file, or change yarnPath in .yarnrc.yml.',
+              },
       },
+      ...(unpinned
+        ? [
+            {
+              id: `${name}-pin`,
+              category: 'package-manager' as const,
+              status: 'wrong-version' as const,
+              message: `package.json doesn't name an exact ${name} version (${unpinned.declared})`,
+              neededBy: [],
+              fix: {
+                commands: [],
+                note: `Set packageManager to one version, such as the one ${name} --version says here.`,
+              },
+            },
+          ]
+        : []),
     ];
+  }
   const active =
     outcome.status === 'ok' ? managerVersionIn(outcome.output) : undefined;
   if (!active) {

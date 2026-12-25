@@ -61,8 +61,9 @@ export const OFFLINE_ENVIRONMENT: Readonly<Record<string, string>> = {
   COMPOSER_DISABLE_NETWORK: '1',
   GIT_TERMINAL_PROMPT: '0',
   GIT_OPTIONAL_LOCKS: '0',
-  // pnpm and Yarn turn this on, and it leaves files in the temporary folder.
+  // pnpm and Yarn turn these on, and they leave files in the temporary folder.
   NODE_DISABLE_COMPILE_CACHE: '1',
+  DISABLE_V8_COMPILE_CACHE: '1',
   ...NO_PROJECT_CODE,
   ...withoutGitMonitor(process.env),
 };
