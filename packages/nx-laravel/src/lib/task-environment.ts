@@ -42,8 +42,8 @@ export interface PhpEnvironment {
   env: NodeJS.ProcessEnv;
   /** Names that tests won't read from the app's `.env` either. */
   leftOut: string[];
-  /** What to set for tests, when they'll use the app's own database. */
-  setForTests?: string;
+  /** What to say when tests will use the app's own database. */
+  warning?: string;
 }
 
 /**
@@ -220,16 +220,14 @@ export function phpEnvironment(
   for (const name of unsafe.keys())
     if (!database.uses(name) || (databaseChosen && !database.isNamedBy(name)))
       unsafe.delete(name);
+  const files = [...new Set(settings.files)].map((file) => pathIn(task, file));
+  const ownFile = pathIn(task, join(folder, `.env.${target ?? 'test'}`));
   if (unsafe.size) {
-    const files = [...new Set(settings.files)].map((file) =>
-      pathIn(task, file),
-    );
     const [it, line] = unsafe.size > 1 ? ['them', 'lines'] : ['it', 'line'];
-    const own = pathIn(task, join(folder, `.env.${target ?? 'test'}`));
     throw stopped(task, unsafe, [
       'These tests would use a database that may not be only for tests',
       'and nothing sets it for tests',
-      `${files.length ? `Set ${it} in ${files.join(' and ')}, or move` : 'Move'} the ${line} to ${own}. Then run the tests again.`,
+      `${files.length ? `Set ${it} in ${files.join(' and ')}, or move` : 'Move'} the ${line} to ${ownFile}. Then run the tests again.`,
     ]);
   }
   if (wrongForRest.size)
@@ -238,15 +236,18 @@ export function phpEnvironment(
       'and your test settings set it too',
       'Run the tests in one target and the artisan command in another.',
     ]);
+  const unset =
+    test && existsSync(join(folder, 'config/database.php'))
+      ? databaseChosen
+        ? appUrl
+        : 'DB_DATABASE'
+      : undefined;
   return {
     env: result,
     leftOut: leftOut.sort(),
-    setForTests:
-      test && existsSync(join(folder, 'config/database.php'))
-        ? databaseChosen
-          ? appUrl
-          : 'DB_DATABASE'
-        : undefined,
+    warning:
+      unset &&
+      `Nothing sets ${unset} for these tests, so they use the app's own database, from .env or config/database.php, and can empty it. To prevent that, set ${unset} in ${[...files, ownFile][0]}.`,
   };
 }
 

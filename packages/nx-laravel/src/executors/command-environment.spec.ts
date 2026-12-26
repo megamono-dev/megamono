@@ -552,30 +552,42 @@ describe('the environment a PHP command gets from Nx', () => {
   );
 
   it.each([
-    ['nothing names a test database', '', [], 'DB_DATABASE'],
+    ['nothing names a test database', '', [], ['DB_DATABASE', 'phpunit.xml']],
     ['phpunit.xml does', '', [FOR_TESTS], undefined],
     [
       "the app's DB_URL overrides it",
       'DB_URL=a://b/dev\n',
       [FOR_TESTS],
-      'DB_URL',
+      ['DB_URL', 'phpunit.xml'],
     ],
-  ])('says so when %s', async (_name, more, tags, named) => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    vi.stubEnv('CI', '');
-    const env = await nxEnvironment({
-      'apps/api/.env': `DB_DATABASE=/data/dev.sqlite\n${more}`,
-      'apps/api/phpunit.xml': phpunit(...tags),
-      'apps/api/config/database.php': '<?php',
-    });
-    await run(env);
-    if (named)
-      expect(log.mock.lastCall?.[0]).toContain(
-        `Nothing sets ${named} for these tests`,
-      );
-    else expect(log).not.toHaveBeenCalled();
-    log.mockRestore();
-  });
+    [
+      'the command never reads phpunit.xml',
+      '',
+      [FOR_TESTS],
+      ['DB_DATABASE', '.env.test'],
+      ['artisan', 'migrate', '--env=testing'],
+    ],
+  ] as [string, string, string[], string[]?, string[]?][])(
+    'says so when %s',
+    async (_name, more, tags, named, args = ['artisan', 'test']) => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      vi.stubEnv('CI', '');
+      const env = await nxEnvironment({
+        'apps/api/.env': `DB_DATABASE=/data/dev.sqlite\n${more}`,
+        'apps/api/phpunit.xml': phpunit(...tags),
+        'apps/api/config/database.php': '<?php',
+      });
+      await run(env, { args });
+      if (named)
+        expect(log.mock.lastCall?.[0]).toMatch(
+          new RegExp(
+            `^Nothing sets ${named[0]} for these tests.* in apps/api/${named[1]}\\.$`,
+          ),
+        );
+      else expect(log).not.toHaveBeenCalled();
+      log.mockRestore();
+    },
+  );
 
   it.each([
     ['.env.local', undefined, ['@php artisan migrate:fresh --force'], true],

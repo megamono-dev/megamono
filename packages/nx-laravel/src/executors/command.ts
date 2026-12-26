@@ -78,17 +78,14 @@ function commandEnvironment(
   const workspaceRoot = safeRoot(context.root, '.');
   const project =
     context.projectsConfigurations?.projects[context.projectName ?? ''];
-  const { env, leftOut, setForTests } = phpEnvironment({
+  const { env, leftOut, warning } = phpEnvironment({
     command,
     workspaceRoot,
     projectRoot: project && join(workspaceRoot, project.root),
     target,
     configuration,
   });
-  if (setForTests)
-    console.log(
-      `Nothing sets ${setForTests} for these tests, so they use the app's own database, from .env or config/database.php, and can empty it. To prevent that, set ${setForTests} in phpunit.xml.`,
-    );
+  if (warning) console.log(warning);
   // CI often copies its values into `.env`, and then the two look the same.
   if (leftOut.length && process.env.CI && process.env.CI !== 'false')
     console.log(
