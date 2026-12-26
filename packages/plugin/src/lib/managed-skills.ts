@@ -286,11 +286,11 @@ export function readPluginVersion(): string {
   return manifest.version;
 }
 
-function skillDirectory(name: ManagedSkillName): string {
+export function skillDirectory(name: ManagedSkillName): string {
   return `.agents/skills/${name}`;
 }
 
-function skillArtifactId(name: ManagedSkillName): string {
+export function skillArtifactId(name: ManagedSkillName): string {
   return `skill.${name}`;
 }
 
@@ -419,6 +419,22 @@ function installTemplate(
       keepLineEndings(installed[path] ?? before, content),
     );
   }
+}
+
+/**
+ * Files that a new version adds where the repository already has its own.
+ * Installing the template would overwrite them.
+ */
+export function skillFilesInTheWay(
+  tree: Tree,
+  template: ManagedSkillTemplate,
+  artifact: ManagedArtifactEntry,
+): readonly string[] {
+  const directory = skillDirectory(template.name);
+  return Object.keys(template.files)
+    .filter((file) => !artifact.files?.includes(file))
+    .map((file) => `${directory}/${file}`)
+    .filter((path) => tree.exists(path));
 }
 
 export function applyManagedSkillTemplates(

@@ -1,6 +1,7 @@
-import type { Tree } from '@nx/devkit';
+import { logger, updateJson, type Tree } from '@nx/devkit';
 import semver = require('semver');
 import { adoptionEslintPackages } from './eslint-setup';
+import { leaveLinked } from './workspace-links';
 
 export interface DependencyRequirement {
   readonly name: string;
@@ -164,4 +165,36 @@ export function workspaceInitDependencyAssessments(
       reason: 'The root ESLint config needs it.',
     })),
   ]);
+}
+
+/** Ranges that 0.1.0-next.0 wrote and that workspace-init now refuses. */
+const RANGES_FROM_NEXT_0: Readonly<Record<string, string>> = {
+  '@content-collections/core': '0.15.2',
+  zod: '>=4.1 <5',
+};
+
+/**
+ * Replace the ranges an earlier Megamono wrote with the ones it needs now. A
+ * range that anyone changed is the owner's, so it stays.
+ */
+export function updateMegamonoRanges(
+  tree: Tree,
+  modules: ReadonlySet<string>,
+): void {
+  for (const {
+    name,
+    action,
+    section,
+    current,
+    range,
+  } of workspaceInitDependencyAssessments(tree, modules)) {
+    if (action !== 'conflict' || !section || !current) continue;
+    if (RANGES_FROM_NEXT_0[name] !== current) continue;
+    if (leaveLinked(tree, 'package.json')) return;
+    updateJson(tree, 'package.json', (value) => ({
+      ...value,
+      [section]: { ...value[section], [name]: range },
+    }));
+    logger.info(`package.json: ${name} is ${range} instead of ${current}.`);
+  }
 }

@@ -11,6 +11,7 @@ import {
 import { workspaceFilesOnDisk } from './context';
 import {
   agentsFreshness,
+  agentsLinkProblem,
   agentsProjectsInGraph,
   hasUneditedAgentsSection,
   type AgentsFreshness,
@@ -23,13 +24,19 @@ const REFRESH_WARNING = `Nx couldn't resolve the project graph, so the repositor
 
 /**
  * Write what `agentsFreshness` worked out. Both files change or neither does:
- * a section without its hash would look edited from then on.
+ * a section without its hash would look edited from then on. Neither does when a
+ * link leads outside the repository.
  */
 export function writeAgentsSections(
   workspaceRoot: string,
   { original, source, registry }: AgentsFreshness,
 ): boolean {
   if (source === null || source === original) return false;
+  const problem = agentsLinkProblem(workspaceRoot);
+  if (problem) {
+    logger.warn(`${problem}, then run the megamono:agents target.`);
+    return false;
+  }
   const files = [
     { path: AGENTS_PATH, content: source },
     {

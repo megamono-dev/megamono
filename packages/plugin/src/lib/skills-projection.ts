@@ -6,6 +6,7 @@ import {
   upsertArtifactEntry,
   writeArtifactRegistryToDisk,
   type ManagedArtifactEntry,
+  type ManagedArtifactRegistry,
 } from './managed-artifacts';
 
 export const SKILLS_PROJECTION_ARTIFACT_ID = 'agents.skills-projection';
@@ -46,6 +47,20 @@ function projectionArtifact(sourceVersion: string): ManagedArtifactEntry {
     state: 'managed',
     ejectable: true,
   };
+}
+
+/** Whether the function below will create the link, once that is confirmed. */
+export function skillsProjectionIsMissing(
+  workspaceRoot: string,
+  registry: ManagedArtifactRegistry,
+): boolean {
+  return (
+    !status(join(workspaceRoot, SKILLS_PROJECTION_PATH)) &&
+    !registry.artifacts.some(
+      ({ id, state }) =>
+        id === SKILLS_PROJECTION_ARTIFACT_ID && state === 'ejected',
+    )
+  );
 }
 
 export function ensureManagedSkillsProjection(

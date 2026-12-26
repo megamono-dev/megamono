@@ -1,12 +1,15 @@
-import type { Tree } from '@nx/devkit';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { logger, updateJson, type Tree } from '@nx/devkit';
+import { readFileSync, realpathSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import {
+  cappedRangeFix,
+  nodePinFix,
   readNodeDeclarations,
   runtimePolicyIssue,
   type RuntimeFinding,
   type RuntimePolicy,
 } from './runtime-policy';
+import { leaveLinked, linkOnPath } from './workspace-links';
 
 /** The policy this plugin version ships. Nothing fetches it at run time. */
 export const RUNTIME_POLICY: RuntimePolicy = (
@@ -38,4 +41,83 @@ export function workspaceRuntimeFindings(
 
 export function treeNodeDeclarations(tree: Tree) {
   return readNodeDeclarations((path) => tree.read(path, 'utf8') ?? undefined);
+}
+
+/**
+ * Apply the two safe fixes from spec 0030: drop the upper bound that an earlier
+ * Megamono put on `engines.node`, and move an insecure pin to the first secure
+ * version of the same line. A range the owner chose stays, and so does a pin
+ * that needs another line: the message says what to change.
+ */
+export function updateNodeDeclarations(tree: Tree): void {
+  const { range } = treeNodeDeclarations(tree);
+  const capped = range === undefined ? undefined : cappedRangeFix(range);
+  if (capped?.writtenByMegamono && !leaveLinked(tree, 'package.json')) {
+    updateJson(tree, 'package.json', (manifest) => ({
+      ...manifest,
+      engines: { ...manifest.engines, node: capped.to },
+    }));
+    logger.info(
+      `package.json: engines.node is ${capped.to} instead of ${capped.from}.`,
+    );
+  }
+  const { pins } = treeNodeDeclarations(tree);
+  const findings = runtimePolicyIssue(
+    { declarations: treeNodeDeclarations(tree) },
+    RUNTIME_POLICY,
+  ).filter(({ code }) => code === 'node-pin-insecure');
+  for (const { path, value } of pins) {
+    const fix = nodePinFix(value, RUNTIME_POLICY);
+    if (!fix) continue;
+    const finding = findings.find(
+      (candidate) =>
+        candidate.path === path &&
+        candidate.message.includes(value.replace(/^[=v]+/, '')),
+    );
+    // engines.node can rule the version out, and then it has to change first.
+    if (fix.sameLine && finding?.safeVersion === fix.to) {
+      if (isLinkToPin(tree, path, pins) || leaveLinked(tree, path)) continue;
+      writeNodePin(tree, path, value, fix.to);
+      logger.info(`${path}: Node ${fix.to} instead of ${value}.`);
+    } else if (finding) logger.warn(finding.message);
+  }
+}
+
+/** One version file is often a link to another, which gets the new version. */
+function isLinkToPin(
+  tree: Tree,
+  path: string,
+  pins: readonly { readonly path: string }[],
+): boolean {
+  if (linkOnPath(tree.root, path) === undefined) return false;
+  const target = relative(
+    realpathSync(tree.root),
+    realpathSync(join(tree.root, path)),
+  );
+  return (
+    linkOnPath(tree.root, target) === undefined &&
+    pins.some((pin) => pin.path === target)
+  );
+}
+
+function writeNodePin(tree: Tree, path: string, from: string, to: string) {
+  if (path === 'package.json') {
+    updateJson(tree, path, (manifest) => {
+      for (const field of ['engines', 'volta'])
+        if (manifest[field]?.node === from) manifest[field].node = to;
+      return manifest;
+    });
+    return;
+  }
+  // `.tool-versions` and mise.toml name other tools too.
+  const named = path === '.tool-versions' || path === 'mise.toml';
+  let done = false;
+  const lines = (tree.read(path, 'utf8') ?? '').split('\n').map((line) => {
+    const text = line.replace(/#.*/, '');
+    if (done || !text.includes(from)) return line;
+    if (named && !/node|version/.test(text)) return line;
+    done = true;
+    return line.replace(from, to);
+  });
+  tree.write(path, lines.join('\n'));
 }
