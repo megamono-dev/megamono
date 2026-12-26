@@ -48,9 +48,16 @@ function signalAll(signal) {
   return processes.size > 0;
 }
 
+// Whatever happens below, this ends.
+setTimeout(() => process.exit(1), 120_000).unref();
+
 signalAll('SIGTERM');
-const deadline = Date.now() + 5_000;
-while (signalAll(Date.now() > deadline ? 'SIGKILL' : 0))
+const start = Date.now();
+while (signalAll(Date.now() - start > 5_000 ? 'SIGKILL' : 0)) {
+  if (Date.now() - start > 10_000) break;
   await new Promise((fulfill) => setTimeout(fulfill, 50));
+}
 for (const folder of folders)
-  await rm(folder, { recursive: true, force: true, maxRetries: 5 });
+  await rm(folder, { recursive: true, force: true, maxRetries: 5 }).catch(
+    () => undefined,
+  );

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -129,4 +129,102 @@ test('an --out that is in use is refused before anything is made', async (t) => 
   assert.equal(code, 1);
   assert.match(output, /isn't empty/);
   assert.deepEqual(left(), []);
+});
+
+/**
+ * An npm whose `create-megamono` runs `create`, and whose Megamono CLI, which
+ * the step after it uses, says it's running and waits.
+ */
+const npmThatInstalls = ({ install = '', create = '' }) => `
+case "$1" in
+  view) echo '"0.0.0"' ;;
+  install)
+    ${install}
+    mkdir -p node_modules/create-megamono/dist node_modules/@megamono/cli/dist
+    cat > node_modules/create-megamono/dist/cli.js <<'END'
+const { mkdirSync, writeFileSync } = require('node:fs');
+const folder = process.env.ACME_TEST_FOLDER;
+${create}
+mkdirSync(folder + '/acme');
+END
+    cat > node_modules/@megamono/cli/dist/bin.js <<'END'
+require('node:fs').writeFileSync(process.env.ACME_TEST_FOLDER + '/ready', '');
+setTimeout(() => undefined, 120_000);
+END
+    ;;
+esac`;
+const beside = (at) => `--out=${at}/acme`;
+
+/** By now the guard has removed the temporary folder. Give it time for more. */
+const guardToEnd = () => new Promise((fulfill) => setTimeout(fulfill, 1_000));
+
+for (const [when, npm] of [
+  [
+    'before',
+    npmThatInstalls({ install: 'touch "$ACME_TEST_FOLDER/ready"; sleep 120' }),
+  ],
+  ['after', npmThatInstalls({})],
+])
+  test(`${when} the create step, a folder with its temporary name is left alone`, async (t) => {
+    const { child, ended, folder, left } = build(t, npm, beside);
+    await waitFor('that step', () => existsSync(join(folder, 'ready')));
+    const file = join(folder, 'megamono-acme-staging', 'someones-file');
+    mkdirSync(join(file, '..'));
+    writeFileSync(file, '');
+    child.kill('SIGKILL');
+    await ended;
+    await waitFor('the folder to go', () => left().length === 0, 10_000);
+    await guardToEnd();
+    assert.equal(existsSync(file), true);
+  });
+
+test("an interrupted create step's temporary folder is removed", async (t) => {
+  const { child, ended, folder, left } = build(
+    t,
+    npmThatInstalls({
+      create: `mkdirSync(folder + '/megamono-acme-staging');
+writeFileSync(folder + '/ready', '');
+return setTimeout(() => undefined, 120_000);`,
+    }),
+    beside,
+  );
+  await waitFor('the create step', () => existsSync(join(folder, 'ready')));
+  child.kill('SIGKILL');
+  await ended;
+  await waitFor(
+    'both folders to go',
+    () =>
+      left().length === 0 && !existsSync(join(folder, 'megamono-acme-staging')),
+    10_000,
+  );
+});
+
+test("a folder with the create step's temporary name is never replaced", async (t) => {
+  const make =
+    'mkdir "$ACME_TEST_FOLDER/megamono-acme-staging" && touch "$ACME_TEST_FOLDER/megamono-acme-staging/someones-file"';
+  // One that's there from the start, and one made while packages install.
+  for (const early of [true, false]) {
+    const { ended, folder, left } = build(
+      t,
+      npmThatInstalls({ install: early ? '' : make }),
+      (at) => {
+        if (early)
+          execFileSync('/bin/sh', ['-c', make], {
+            env: { ACME_TEST_FOLDER: at, PATH: process.env.PATH },
+          });
+        return beside(at);
+      },
+    );
+    const { code, output } = await ended;
+    assert.equal(code, 1);
+    assert.match(output, /megamono-acme-staging, which already exists/);
+    assert.doesNotMatch(output, /unfinished/);
+    assert.equal(output.includes('Building acme'), !early);
+    assert.deepEqual(left(), []);
+    await guardToEnd();
+    assert.equal(
+      existsSync(join(folder, 'megamono-acme-staging/someones-file')),
+      true,
+    );
+  }
 });

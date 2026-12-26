@@ -66,6 +66,9 @@ export function removeIfInterrupted(...folders) {
 const wasStopped = (code, signal) =>
   Boolean(signal) || [129, 130, 143].includes(code);
 
+/** Children whose group is gone. The system can use their numbers again. */
+const ended = new WeakSet();
+
 /** Start a command in a process group of its own, so stop() reaches all of it. */
 export function start(command, args, { cwd, env } = {}) {
   const child = spawn(command, args, {
@@ -79,8 +82,14 @@ export function start(command, args, { cwd, env } = {}) {
     tell('started', child.pid);
     child.once('exit', (code, signal) => {
       if (wasStopped(code, signal)) signalGroup(child, 'SIGTERM');
+      // Its number stays taken for as long as anything it started is running.
+      const check = () => {
+        if (signalGroup(child, 0)) return void setTimeout(check, 100).unref();
+        ended.add(child);
+        tell('ended', child.pid);
+      };
+      check();
     });
-    child.once('close', () => tell('ended', child.pid));
   }
   return child;
 }
@@ -123,7 +132,8 @@ function signalGroup({ pid }, signal) {
 
 /** Stop a child this script started and everything it started, and wait. */
 export async function stop(child) {
-  if (!child?.pid || !signalGroup(child, 'SIGTERM')) return;
+  if (!child?.pid || ended.has(child)) return;
+  signalGroup(child, 'SIGTERM');
   const deadline = Date.now() + 5_000;
   while (signalGroup(child, 0)) {
     if (Date.now() > deadline) signalGroup(child, 'SIGKILL');

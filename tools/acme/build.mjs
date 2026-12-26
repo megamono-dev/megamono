@@ -61,10 +61,16 @@ const exists = (path) =>
 /** Where create-megamono works before it moves the workspace into place. */
 const stagingFolder = (root) => join(dirname(root), 'megamono-acme-staging');
 
-async function checkDestination(root) {
+async function checkStagingFolder(root) {
   const staging = stagingFolder(root);
   if (await exists(staging))
-    throw new Error(`${staging} is left from another run. Remove it first.`);
+    throw new Error(
+      `create-megamono needs ${staging}, which already exists. Move or remove it first.`,
+    );
+}
+
+async function checkDestination(root) {
+  await checkStagingFolder(root);
   if ((await exists(root)) && (await readdir(root)).length > 0)
     throw new Error(`${root} isn't empty. Remove it, or choose another --out.`);
   for (let folder = dirname(root); ; folder = dirname(folder)) {
@@ -97,10 +103,10 @@ export async function buildAcme({
   const work = await mkdtemp(join(tmpdir(), 'acme-build-'));
   const root = out ? resolve(out) : join(work, 'acme');
   const removeWork = () => rm(work, { recursive: true, force: true });
-  const settle = removeIfInterrupted(work, stagingFolder(root));
+  const settle = removeIfInterrupted(work);
   let registry;
-  // Without --out, the workspace is in `work`. After an interruption, both
-  // folders are still temporary when this process ends, and go then.
+  // Without --out, the workspace is in `work`. After an interruption, `work` is
+  // still temporary when this process ends, and goes then.
   const close = async ({ keep = !out, error } = {}) => {
     await registry?.stop();
     if (error?.interrupted) return;
@@ -157,15 +163,28 @@ export async function buildAcme({
       { cwd: cli },
     );
     log('- create: the workspace, with its five apps');
-    await run(
-      process.execPath,
-      [
-        join(cli, 'node_modules/create-megamono/dist/cli.js'),
-        ...create,
-        `--directory=${root}`,
-      ],
-      { cwd: dirname(root) },
-    );
+    // This folder is only ours while create-megamono runs. Anyone who makes an
+    // acme beside --out gets one with the same name.
+    await checkStagingFolder(root);
+    const settleStaging = removeIfInterrupted(stagingFolder(root));
+    try {
+      await run(
+        process.execPath,
+        [
+          join(cli, 'node_modules/create-megamono/dist/cli.js'),
+          ...create,
+          `--directory=${root}`,
+        ],
+        { cwd: dirname(root) },
+      );
+    } catch (error) {
+      if (error.interrupted) throw error;
+      if (await exists(stagingFolder(root)))
+        error.unfinished = stagingFolder(root);
+      settleStaging();
+      throw error;
+    }
+    settleStaging();
     await run('git', ['init', '--quiet', '--initial-branch=main']);
     await commit('create: npx create-megamono');
     // Megamono's generators don't run on the default branch.
@@ -191,13 +210,10 @@ export async function buildAcme({
   } catch (error) {
     await close({ error });
     if (error.interrupted) throw error;
-    const unfinished = [stagingFolder(root), root];
-    for (const folder of unfinished)
-      if (await exists(folder)) {
-        error.message += `\n\nThe unfinished workspace is in ${folder}.`;
-        throw error;
-      }
-    await removeWork();
+    const unfinished = error.unfinished ?? root;
+    if (await exists(unfinished))
+      error.message += `\n\nThe unfinished workspace is in ${unfinished}.`;
+    else await removeWork();
     throw error;
   }
 }
