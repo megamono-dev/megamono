@@ -1441,6 +1441,59 @@ exports[`--help --json > prints the help of \`megamono doctor\`, and nothing els
 }
 `;
 
+exports[`--help --json > prints the help of \`megamono explain\`, and nothing else 1`] = `
+{
+  "examples": [
+    "megamono explain",
+    "megamono explain acme-api",
+    "megamono explain acme-api --format=md",
+  ],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It printed the answer. Findings in it don't change this",
+    },
+    {
+      "code": 1,
+      "description": "Nx couldn't make the project graph",
+    },
+    {
+      "code": 2,
+      "description": "An option isn't valid, or there's no such project",
+    },
+    {
+      "code": 3,
+      "description": "Explain couldn't start, for example because there's no megamono.json",
+    },
+  ],
+  "name": "megamono explain",
+  "options": [
+    {
+      "choices": [
+        "text",
+        "md",
+        "json",
+      ],
+      "default": "text",
+      "description": "How to print it. md is Markdown, with links to the files",
+      "name": "--format",
+      "required": false,
+      "type": "string",
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "The same as --format=json",
+      "name": "--json",
+      "required": false,
+      "type": "boolean",
+    },
+  ],
+  "summary": "Say what a project is, what it uses and what uses it",
+  "usage": "megamono explain [project] [options]",
+}
+`;
+
 exports[`--help --json > prints the help of \`megamono feedback\`, and nothing else 1`] = `
 {
   "examples": [],
@@ -2160,6 +2213,7 @@ Commands:
   health               Run megamono:check, then the five health checks
   tidy                 Show how to fix what health finds; --yes applies safe fixes
   doctor               Check this machine for what the projects need
+  explain              Say what a project is, what it uses and what uses it
   verify <kind>        Verify runtime, dependency, or container portability
   diagnostics packages Compare installed, Yalc, source-build and PATH CLI artifacts
   feedback             Create or submit a redacted artifact report
@@ -2807,6 +2861,36 @@ Examples:
   megamono doctor
   megamono doctor --project=web
   megamono doctor --json"
+`;
+
+exports[`plain help > \`megamono explain\` prints this 1`] = `
+"Usage: megamono explain [project] [options]
+
+Say what a project is, what it uses and what uses it.
+
+Without a project, it describes the whole workspace. The answer comes from the
+Nx project graph, megamono.json, the docs and the last saved health report.
+
+It only reads. It changes no files and doesn't use the network. It never runs
+health or your tasks, and it never prints an env value. To make the graph, Nx
+loads its plugins, and they can run config files such as vite.config.ts.
+
+Options:
+  --format=text|md|json
+                       How to print it. md is Markdown, with links to the files
+                       (default: text)
+  --json               The same as --format=json
+
+Exit codes:
+  0  It printed the answer. Findings in it don't change this
+  1  Nx couldn't make the project graph
+  2  An option isn't valid, or there's no such project
+  3  Explain couldn't start, for example because there's no megamono.json
+
+Examples:
+  megamono explain
+  megamono explain acme-api
+  megamono explain acme-api --format=md"
 `;
 
 exports[`plain help > \`megamono feedback\` prints this 1`] = `

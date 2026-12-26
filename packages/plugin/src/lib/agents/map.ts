@@ -51,7 +51,7 @@ function table(
     .join('\n');
 }
 
-function tagValues({ tags }: AgentProject, family: string): string[] {
+export function tagValues({ tags }: AgentProject, family: string): string[] {
   return tags
     .filter((tag) => tag.startsWith(`${family}:`))
     .map((tag) => tag.slice(family.length + 1))
@@ -59,14 +59,14 @@ function tagValues({ tags }: AgentProject, family: string): string[] {
 }
 
 /** An untagged application is still an app; other untagged projects have no type. */
-function projectType(project: AgentProject): string {
+export function projectType(project: AgentProject): string {
   return (
     tagValues(project, 'type')[0] ??
     (project.projectType === 'application' ? 'app' : '')
   );
 }
 
-function projectScope(project: AgentProject): string {
+export function projectScope(project: AgentProject): string {
   return tagValues(project, 'scope')[0] ?? '';
 }
 
@@ -76,12 +76,12 @@ function typeRank(type: string): number {
   return rank < 0 ? TYPE_ORDER.length : rank;
 }
 
-function compareTypes(left: string, right: string): number {
+export function compareTypes(left: string, right: string): number {
   return typeRank(left) - typeRank(right) || compareText(left, right);
 }
 
 /** Tagged scopes in order, then projects that have none. */
-function compareScopes(left: string, right: string): number {
+export function compareScopes(left: string, right: string): number {
   return Number(left === '') - Number(right === '') || compareText(left, right);
 }
 
@@ -190,16 +190,22 @@ function renderProjects(
     : projectRows(context, projects);
 }
 
+const PRODUCT_NAMES: Readonly<Record<string, string>> = {
+  springbar: 'Springbar',
+  prisma: 'Prisma',
+  drizzle: 'Drizzle',
+};
+
+/** How to write a tool that megamono.json names in lowercase. */
+export function productName(name: string): string {
+  return PRODUCT_NAMES[name] ?? name;
+}
+
 function renderServices(
   { services, databases }: AgentsContext,
   form: MapForm,
 ): string | undefined {
-  const names: Record<string, string> = {
-    springbar: 'Springbar',
-    prisma: 'Prisma',
-    drizzle: 'Drizzle',
-  };
-  const label = (name: string) => names[name] ?? escapeText(name);
+  const label = (name: string) => escapeText(productName(name));
   const counted = (title: string, count: number) =>
     `${title}: ${count}, listed in \`megamono.json\`.`;
   const databaseEntries = Object.entries(databases);

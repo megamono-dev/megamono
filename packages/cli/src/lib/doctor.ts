@@ -138,18 +138,19 @@ export function doctorRoot(start: string): string | undefined {
   }
 }
 
-/** The plugin's entry point: a path, or why there isn't one. */
-export function doctorEntry(
+/** The plugin's file for a command: a path, or why there isn't one. */
+export function pluginEntry(
   root: string,
-): { readonly path: string } | { readonly missing: 'plugin' | 'doctor' } {
+  command: 'doctor' | 'explain',
+): { readonly path: string } | { readonly missing: 'plugin' | 'command' } {
   let manifest: string;
   try {
     manifest = localPackageManifest(root, '@megamono/plugin');
   } catch {
     return { missing: 'plugin' };
   }
-  const path = join(dirname(manifest), 'dist/doctor.js');
-  return existsSync(path) ? { path } : { missing: 'doctor' };
+  const path = join(dirname(manifest), `dist/${command}.js`);
+  return existsSync(path) ? { path } : { missing: 'command' };
 }
 
 /**
@@ -224,7 +225,7 @@ export async function doctorWithoutPlugin(
   });
 }
 
-function declaresPlugin(manifest: string | undefined): boolean {
+export function declaresPlugin(manifest: string | undefined): boolean {
   try {
     const fields = JSON.parse(manifest ?? '{}') as Record<string, unknown>;
     return ['dependencies', 'devDependencies'].some((field) =>

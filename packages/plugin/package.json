@@ -45,6 +45,7 @@
     "./schemas/playstack-integration.schema.json": "./schemas/playstack-integration.schema.json",
     "./schemas/tidy-plan.schema.json": "./schemas/tidy-plan.schema.json",
     "./schemas/doctor-report.schema.json": "./schemas/doctor-report.schema.json",
+    "./schemas/explain-report.schema.json": "./schemas/explain-report.schema.json",
     "./eslint": {
       "types": "./dist/eslint/plugin.d.ts",
       "import": "./dist/eslint.cjs",

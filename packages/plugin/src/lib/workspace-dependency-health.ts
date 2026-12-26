@@ -190,6 +190,7 @@ export function inspectWorkspaceDependencies(
       findings.push({
         check: 'dependency-alignment',
         fingerprint: `workspace-import:${source}:${name}`,
+        projects: [source],
         state: 'undeclared-workspace-import',
         confidence: 'complete',
         summary: `${source} imports workspace package ${name} without declaring it.`,
@@ -217,6 +218,7 @@ export function inspectWorkspaceDependencies(
       findings.push({
         check: 'dependency-alignment',
         fingerprint: `singleton-dependency:${project}:${name}`,
+        projects: [project],
         state: 'singleton-regular-dependency',
         confidence: 'complete',
         summary: `${project} declares ${name} as a regular dependency instead of a peer.`,
@@ -292,6 +294,7 @@ export function inspectWorkspaceDependencies(
         findings.push({
           check: 'dependency-alignment',
           fingerprint: `installed-singleton:${application}:${name}`,
+          projects: [application],
           state: 'multiple-installed-singletons',
           confidence: 'reduced',
           summary: `${application}'s project closure resolves more than one installed ${name} package.`,

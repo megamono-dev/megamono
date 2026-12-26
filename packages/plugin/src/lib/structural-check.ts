@@ -76,6 +76,18 @@ function missing(family: string, found: number): string | undefined {
   return found === 0 ? family : undefined;
 }
 
+/** The tag families this project must have and doesn't, as check reports them. */
+export function missingTagFamilies(
+  graph: ProjectGraph,
+  project: string,
+): readonly string[] {
+  const diagnostics: Diagnostic[] = [];
+  validateTagCardinality(graph, diagnostics);
+  return diagnostics.flatMap(({ code, path, subject }) =>
+    code === 'require-tags' && path === project && subject ? [subject] : [],
+  );
+}
+
 function validateTagCardinality(
   graph: ProjectGraph,
   diagnostics: Diagnostic[],

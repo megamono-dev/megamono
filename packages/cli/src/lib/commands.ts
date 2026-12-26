@@ -6,6 +6,7 @@ import type {
   OptionEntry,
 } from './command-help.js';
 import { DOCTOR_COMMAND } from './doctor.js';
+import { EXPLAIN_COMMAND } from './explain.js';
 import { FEEDBACK_COMMAND } from './feedback.js';
 
 export interface AppTypeChoice {
@@ -1044,6 +1045,7 @@ const definitions = {
     examples: ['megamono tidy', 'megamono tidy --yes --only=docs,tags'],
   },
   doctor: DOCTOR_COMMAND,
+  explain: EXPLAIN_COMMAND,
   verify: {
     summary: 'Verify runtime, dependency, or container portability',
     usage: Object.values(VERIFY_USAGE).join('\n'),

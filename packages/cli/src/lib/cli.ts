@@ -73,14 +73,21 @@ import {
   diagnoseArtifacts,
 } from './artifact-diagnostics.js';
 import {
+  declaresPlugin,
   DOCTOR_HELP,
   doctorArguments,
-  doctorEntry,
   doctorFailure,
   doctorRoot,
   doctorWithoutPlugin,
+  pluginEntry,
   printDoctorReport,
 } from './doctor.js';
+import {
+  asksForJson,
+  explainArguments,
+  explainFailure,
+  EXPLAIN_HELP,
+} from './explain.js';
 import {
   createFeedbackPayload,
   feedbackCommand,
@@ -3243,7 +3250,7 @@ async function runDoctor(
     );
   const installPlugin = (manager: PackageManager) =>
     pluginInstallInstruction(root, manager, 'registry');
-  const entry = doctorEntry(root);
+  const entry = pluginEntry(root, 'doctor');
   if ('path' in entry) {
     const result = await io.runCommand(
       process.execPath,
@@ -3257,7 +3264,7 @@ async function runDoctor(
     );
     return { exitCode: result.exitCode };
   }
-  if (entry.missing === 'doctor')
+  if (entry.missing === 'command')
     return refuse(
       `The installed @megamono/plugin doesn't have doctor yet. To update it, run: ${installPlugin(await detectPackageManager(root))}.`,
     );
@@ -3271,6 +3278,57 @@ async function runDoctor(
       io,
     ),
   };
+}
+
+/** Started the way doctor is, for the same reason: explain changes nothing. */
+async function runExplain(
+  args: readonly string[],
+  io: MegamonoCliIo,
+): Promise<MegamonoCliResult> {
+  const options = explainArguments(args);
+  if ('invalid' in options) {
+    if (asksForJson(args))
+      io.stdout(explainFailure('invalid-options', options.invalid));
+    throw new CliError(`${options.invalid}\n\n${EXPLAIN_HELP}`, 2);
+  }
+  const { format, project } = options;
+  const refuse = (message: string) => {
+    if (format === 'json') io.stdout(explainFailure('preflight', message));
+    else io.stderr(message);
+    return { exitCode: 3 };
+  };
+  const root = doctorRoot(io.cwd);
+  if (!root)
+    return refuse(
+      'There is no package.json in this folder or above it, so there is nothing to explain. Run explain inside a repository.',
+    );
+  if (!existsSync(join(root, 'megamono.json')))
+    return refuse(
+      'There is no megamono.json here, which explain needs. megamono adopt shows what Megamono would add, and changes nothing.',
+    );
+  const entry = pluginEntry(root, 'explain');
+  if ('missing' in entry) {
+    const manager = await detectPackageManager(root);
+    const manifest = await readFile(join(root, 'package.json'), 'utf8');
+    return refuse(
+      entry.missing === 'command'
+        ? `The installed @megamono/plugin doesn't have explain yet. To update it, run: ${pluginInstallInstruction(root, manager, 'registry')}.`
+        : declaresPlugin(manifest)
+          ? `The repository's dependencies aren't installed, and explain needs them. To install them, run: ${manager} install`
+          : `Explain needs @megamono/plugin, which package.json doesn't list. To add it, run: ${pluginInstallInstruction(root, manager, 'registry')}.`,
+    );
+  }
+  const { exitCode } = await io.runCommand(
+    process.execPath,
+    [
+      entry.path,
+      `--root=${root}`,
+      `--format=${format}`,
+      ...(project === undefined ? [] : [`--project=${project}`]),
+    ],
+    { cwd: root },
+  );
+  return { exitCode };
 }
 
 function alignmentOptions(args: readonly string[]) {
@@ -3684,6 +3742,9 @@ export async function runMegamonoCli(
     }
     if (command === 'doctor') {
       return await runDoctor(args.slice(1), io);
+    }
+    if (command === 'explain') {
+      return await runExplain(args.slice(1), io);
     }
     if (command === 'verify') {
       return await runVerify(args.slice(1), io);

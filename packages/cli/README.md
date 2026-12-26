@@ -72,6 +72,7 @@ adoption changes. Pin CLI and plugin versions together when evaluating a release
 | Run structural, package-source and health checks  | `megamono health --profile=ci`                           |
 | Preview fixes for what health finds               | `megamono tidy`                                          |
 | Check this machine for what the projects need     | `megamono doctor`                                        |
+| Learn what a project is and what uses it          | `megamono explain acme-api`                              |
 | Inspect runtime dependencies in an existing build | `megamono verify runtime api --outputPath=dist/apps/api` |
 | Compare installed package artifacts               | `megamono diagnostics packages --json`                   |
 | Generate a sharing-safe local feedback report     | `megamono feedback --json`                               |
@@ -239,6 +240,33 @@ adopt Megamono, but then it can only check Node and the package manager.
 
 With `--json`, the report is the only thing on stdout, in the shape of
 `@megamono/plugin/schemas/doctor-report.schema.json`.
+
+`megamono explain` says what a project is, what it uses and what uses it. Without
+a project, it describes the whole workspace:
+
+```sh
+megamono explain
+megamono explain acme-api
+megamono explain acme-api --format=md
+```
+
+The answer has the project's tags, its port, its tasks, the repository's services,
+the docs that name it, and what the last health report found. `--format=md` adds
+links to the files and what each task does. `--format=json` or `--json` has every
+field, in the shape of `@megamono/plugin/schemas/explain-report.schema.json`, and
+is the only thing on stdout.
+
+Explain only reads. It changes no files, never runs health and never prints an env
+value. It needs the repository's dependencies, because it asks Nx for the project
+graph. If Nx can't make the whole graph, explain gives no answer instead of part of
+one. For everything Nx knows about a project, use `nx show project`.
+
+| Exit code | Meaning                                                             |
+| --------- | ------------------------------------------------------------------- |
+| 0         | It printed the answer. Findings in it don't change this             |
+| 1         | Nx couldn't make the project graph                                  |
+| 2         | An option isn't valid, or there's no such project                   |
+| 3         | Explain couldn't start, such as in a folder with no `megamono.json` |
 
 Every command and subcommand has its own help, such as `megamono add app --help`
 or `megamono help tidy`. It describes each option, with its default and choices,

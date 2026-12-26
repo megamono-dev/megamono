@@ -2,6 +2,7 @@
  * `megamono doctor` from packed packages, with fake toolchains on PATH: in an
  * adopted repository, a subfolder, a worktree, with fewer plugins, and where
  * nobody uses Megamono. Nothing may change, and nothing may use the network.
+ * `megamono explain` makes the same promises, so it runs here too.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -118,7 +119,7 @@ const isolated = withoutNetwork();
 
 const attempts = join(base, 'network-attempts');
 const guard = join(base, 'guard.cjs');
-function doctor(args = [], cwd = root, extra = {}) {
+function megamono(args, cwd = root, extra = {}) {
   const env = {
     PATH: bin,
     HOME: home,
@@ -134,7 +135,6 @@ function doctor(args = [], cwd = root, extra = {}) {
     ...Object.entries(env).map(([name, value]) => `${name}=${value}`),
     process.execPath,
     cli,
-    'doctor',
     ...args,
   ];
   const { status, stdout, stderr } = spawnSync(command[0], command.slice(1), {
@@ -145,6 +145,8 @@ function doctor(args = [], cwd = root, extra = {}) {
   assert.ok(!`${stdout}${stderr}`.includes(SECRET), 'a value was printed');
   return { status, stdout, stderr, output: `${stdout}\n${stderr}` };
 }
+const doctor = (args = [], cwd = root, extra = {}) =>
+  megamono(['doctor', ...args], cwd, extra);
 function report(args = [], cwd = root, extra = {}) {
   const { status, stdout, output } = doctor(['--json', ...args], cwd, extra);
   assert.ok(stdout.startsWith('{'), output);
@@ -428,6 +430,50 @@ Socket.prototype.connect = function (...args) {
   assert.deepEqual(find(fewer, 'php').status, 'ok');
   assert.ok(!/xcode|swift/i.test(JSON.stringify(fewer)));
 
+  // Without cargo, Nx leaves the crates out and still succeeds. Explain says so.
+  const explain = (...args) => megamono(['explain', ...args]);
+  const partial = explain('web', '--json');
+  assert.equal(partial.status, 0, partial.output);
+  assert.match(
+    JSON.parse(partial.stdout).graphWarnings[0],
+    /^@megamono\/nx-cargo: cargo metadata failed for apps\/sync\/Cargo\.toml/,
+  );
+  assert.match(explain('web').stdout, /^Incomplete {4}Nx couldn't read/m);
+  // When Nx can't make the graph at all, there's no answer.
+  withPlugins(['./tools/missing.js']);
+  const refused = explain('web', '--json');
+  assert.equal(refused.status, 1, refused.output);
+  assert.equal(JSON.parse(refused.stdout).error.code, 'failed');
+  assert.match(explain('web').stderr, /npm exec -- nx show projects/);
+  withPlugins([]);
+  rmSync(join(root, '.megamono/health.json'), { force: true });
+  execute('chmod', ['-R', 'a-w', root], base);
+  const untouched = snapshot(root);
+  for (const extra of [{}, { CLAUDECODE: '1' }]) {
+    const answer = megamono(['explain', 'embed', '--json'], root, extra);
+    assert.equal(answer.status, 0, answer.output);
+    assert.equal(answer.stderr, '');
+    const { type, project } = JSON.parse(answer.stdout);
+    assert.equal(type, 'megamono.explain');
+    assert.deepEqual(
+      project.dependsOn.map(({ name, edges }) => [name, ...edges]),
+      [['edge', 'implicit']],
+    );
+    assert.equal(project.health.status, 'missing');
+  }
+  const overview = explain();
+  assert.equal(overview.status, 0, overview.output);
+  assert.match(overview.stdout, /^shop {10}app: api, edge, embed, sync, web$/m);
+  assert.match(overview.stdout, /No health report yet; run megamono health\./);
+  console.log(overview.stdout);
+  assert.match(explain('web', '--format=md').stdout, /^# web\n/);
+  assert.equal(explain('nope').status, 2);
+  assert.deepEqual(snapshot(root), untouched, 'explain changed the repository');
+  assert.ok(!existsSync(attempts), 'explain used the network');
+  assert.deepEqual(readdirSync(home), [], 'explain wrote to the home folder');
+  assert.deepEqual(readdirSync(temporary), [], 'explain left files behind');
+  execute('chmod', ['-R', 'u+w', root], base);
+
   // A new worktree has no dependencies yet, then gives the same answer.
   git('checkout', '-q', '.');
   const tree = join(base, 'worktree');
@@ -448,7 +494,7 @@ Socket.prototype.connect = function (...args) {
   // The repository's rules point here first.
   assert.match(
     readFileSync(join(root, 'AGENTS.md'), 'utf8'),
-    /megamono doctor/,
+    /megamono explain <project>[\s\S]*megamono doctor/,
   );
 
   // The real Yarn and pnpm load files from the repository for `--version`.

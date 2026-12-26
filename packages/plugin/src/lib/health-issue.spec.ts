@@ -54,6 +54,7 @@ function findingReport(): RepositoryHealthReport {
       {
         check: 'dependency-alignment',
         fingerprint: 'react:app:root',
+        projects: [],
         state: 'alignable',
         confidence: 'complete',
         summary: 'React can be aligned.',

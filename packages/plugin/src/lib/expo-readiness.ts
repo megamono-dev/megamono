@@ -309,6 +309,7 @@ export function expoReadinessFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `expo:${kind}:${inspection.project}`,
+        projects: [inspection.project],
         state: 'platform-validation',
         confidence,
         summary,

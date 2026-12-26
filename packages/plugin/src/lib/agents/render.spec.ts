@@ -161,6 +161,12 @@ describe('the rules section', () => {
     expect(rules).toContain('`docs-*` generators.');
   });
 
+  it('sends people to explain before they change an unfamiliar project', () => {
+    expect(lineText('explain-project')).toBe(
+      "Run `megamono explain <project> --format=md` before changing a project you haven't worked on.",
+    );
+  });
+
   it('sends environment failures to doctor first', () => {
     expect(lineText('doctor')).toBe(
       'If a task fails because a tool, service or env name is missing, run `megamono doctor` first.',

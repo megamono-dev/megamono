@@ -2158,6 +2158,18 @@ describe('health and tidy', () => {
       ['agents-map-stale', 'agents-map'],
       ['managed-skill-outdated', 'managed-refresh'],
     ]);
+    // `megamono explain` matches these with the findings, to name the skill.
+    expect(
+      report.tidy?.needsYou.map(({ check, fingerprint }) => [
+        check,
+        fingerprint,
+      ]),
+    ).toEqual(
+      decisions(found.items).map(({ check, fingerprint }) => [
+        check,
+        fingerprint,
+      ]),
+    );
     const body = renderHealthIssueBody(report);
     expect(body).toContain(
       `\`megamono tidy --yes\` fixes ${found.summary.safe} of ${found.summary.findings}.`,

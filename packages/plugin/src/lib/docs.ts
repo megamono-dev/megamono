@@ -902,6 +902,18 @@ export async function renderDocsIndexes(
   ];
 }
 
+/**
+ * Whether an index differs from what the documents render to. Line endings
+ * don't count, and a new workspace's index has no documents to list yet.
+ */
+export function isDocsIndexStale(
+  current: string | null | undefined,
+  expected: string,
+  documents: readonly RepositoryDocument[],
+): boolean {
+  return documents.length > 0 && current?.replaceAll('\r\n', '\n') !== expected;
+}
+
 export async function generateDocsIndexes(
   workspaceRoot: string,
   config: MegamonoConfig,
