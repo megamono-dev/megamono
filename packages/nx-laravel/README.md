@@ -75,6 +75,73 @@ the application's chosen package manager. Composer installation may run upstream
 scripts. Database creation, migrations, workers, and deployment are explicit
 application steps. Use the reference below for Herd and multiple apps.
 
+## Tests and your `.env`
+
+Nx loads `.env` files before every task, and a loaded value wins over
+`phpunit.xml`. So a test that resets its database could empty your development
+database. This plugin takes those values out before a command starts.
+
+**Set the test database in `phpunit.xml`, or in `.env.testing`:**
+
+```xml
+<env name="DB_CONNECTION" value="sqlite"/>
+<env name="DB_DATABASE" value=":memory:"/>
+```
+
+- **New Laravel 10 and 11 apps have these two lines commented out.** Until you set
+  a test database, tests use the one in the app's `.env` and can empty it, just as
+  `php artisan test` does. The plugin says so before the tests start.
+- **Don't start tests from an `artisan` command of your own.** Laravel has read
+  the app's `.env` by then and passes it on to them, with or without Nx.
+
+| Where a variable is set                                  | Tests                                                   | Other tasks, such as `serve` |
+| -------------------------------------------------------- | ------------------------------------------------------- | ---------------------------- |
+| Your shell or CI                                         | Yes                                                     | Yes                          |
+| A file for the task, such as `.env.test` or `.env.serve` | Yes                                                     | Yes                          |
+| The app's `.env`                                         | No. Laravel reads it itself                             | No. Laravel and Vite read it |
+| Another file, such as `.env.local` or the root `.env`    | Yes, unless `phpunit.xml` or `.env.testing` sets it too | Yes                          |
+
+- **A command that needs the app's `.env`,** such as your own `scripts/deploy.php`,
+  has to load it, or use a file for its target, such as `.env.deploy`. Only commands
+  for packages, such as `composer install` and `npm ci`, still get it, for logins.
+  They don't get `APP_ENV` or database settings from it.
+- **Tests stop with an error** when only a file in the last row names their
+  database, unless it's `:memory:` or its name ends in the word `test`, `tests` or
+  `testing`, such as `app_test`. The error gives the name and the file, never the value.
+- **After tests, anything else in the same script uses the app's `.env` database,**
+  not the one in `.env.local`. Use two targets. When it's an `artisan` command that
+  may change a database, such as `migrate`, the plugin stops with an error.
+- **With `--env=staging`, or `APP_ENV=staging` in your shell,** commands use the
+  database in `.env.staging`, as plain `php artisan` does. Before, they used the
+  one in `.env`.
+- **A configuration's file counts for tests** only when its name is `ci` or about
+  tests. `.env.production` doesn't choose a test database.
+
+The plugin finds tests in Composer and npm scripts, in PHP and shell files they
+run, and by the name of the target. **It can't see tests that start through another
+tool,** such as `make`, `node` or `concurrently`, a PHP class, or a file that another
+PHP file requires. Those still get a database from `.env.local` or the root `.env`, and from the
+project's `.env` when Laravel is in a folder inside the project. So don't keep a
+database there. Tasks that don't use the `@megamono/nx-laravel:command`
+executor, such as `nx:run-commands`, aren't covered at all.
+
+`NX_LOAD_DOT_ENV_FILES=false` doesn't replace any of this. Nx still reads the files
+at the root of your repository when it starts, and the plugin still takes them out.
+
+### Choose a database in CI
+
+If CI sets a variable to the same value as an `.env` file, for example after
+`cp .env.example .env`, the plugin can't tell them apart and counts it as the
+file's. In CI, the output then names what was left out. To choose the database for
+sure, write it to a file for the `test` target:
+
+```yaml
+- run: |
+    echo "DB_CONNECTION=mysql" >> apps/api/.env.test
+    echo "DB_DATABASE=ci_tests" >> apps/api/.env.test
+- run: npx nx run api:test
+```
+
 ## Requirements and help
 
 This is a workspace development dependency. It can be used with Nx without
