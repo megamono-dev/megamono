@@ -75,18 +75,20 @@ function commandEnvironment(
 ): NodeJS.ProcessEnv {
   const { targetName: target, configurationName: configuration } = context;
   const command = phpCommand(options.tool, options.args, appRoot, target);
-  // Composer doesn't read `.env`, so `composer install` keeps COMPOSER_AUTH.
-  if (!command) return process.env;
   const workspaceRoot = safeRoot(context.root, '.');
   const project =
     context.projectsConfigurations?.projects[context.projectName ?? ''];
-  const { env, leftOut } = phpEnvironment({
+  const { env, leftOut, setForTests } = phpEnvironment({
     command,
     workspaceRoot,
     projectRoot: project && join(workspaceRoot, project.root),
     target,
     configuration,
   });
+  if (setForTests)
+    console.log(
+      `Nothing sets ${setForTests} for these tests, so they use the app's own database, from .env or config/database.php, and can empty it. To prevent that, set ${setForTests} in phpunit.xml.`,
+    );
   // CI often copies its values into `.env`, and then the two look the same.
   if (leftOut.length && process.env.CI && process.env.CI !== 'false')
     console.log(

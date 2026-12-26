@@ -93,7 +93,7 @@ Review the required PHP version, host SDKs, simulators, and native tooling for
 the selected platform before running installation or packaging targets.
 
 Name your test database in `phpunit.xml`, so tests can't reset your development
-one. Nx doesn't pass the app's `.env` to them. See
+one. New Laravel 10 and 11 apps don't name one yet. See
 [tests and your `.env`](https://www.npmjs.com/package/@megamono/nx-laravel#tests-and-your-env).
 
 ## Requirements and help

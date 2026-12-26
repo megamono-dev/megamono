@@ -79,7 +79,7 @@ application steps. Use the reference below for Herd and multiple apps.
 
 Nx loads `.env` files before every task, and a loaded value wins over
 `phpunit.xml`. So a test that resets its database could empty your development
-database. This plugin takes those values out before PHP, Composer or npm starts.
+database. This plugin takes those values out before a command starts.
 
 **Set the test database in `phpunit.xml`, or in `.env.testing`:**
 
@@ -88,6 +88,12 @@ database. This plugin takes those values out before PHP, Composer or npm starts.
 <env name="DB_DATABASE" value=":memory:"/>
 ```
 
+- **New Laravel 10 and 11 apps have these two lines commented out.** Until you set
+  a test database, tests use the one in the app's `.env` and can empty it, just as
+  `php artisan test` does. The plugin says so before the tests start.
+- **Don't start tests from an `artisan` command of your own.** Laravel has read
+  the app's `.env` by then and passes it on to them, with or without Nx.
+
 | Where a variable is set                                  | Tests                                                   | Other tasks, such as `serve` |
 | -------------------------------------------------------- | ------------------------------------------------------- | ---------------------------- |
 | Your shell or CI                                         | Yes                                                     | Yes                          |
@@ -95,22 +101,24 @@ database. This plugin takes those values out before PHP, Composer or npm starts.
 | The app's `.env`                                         | No. Laravel reads it itself                             | No. Laravel and Vite read it |
 | Another file, such as `.env.local` or the root `.env`    | Yes, unless `phpunit.xml` or `.env.testing` sets it too | Yes                          |
 
+- **A command that needs the app's `.env`,** such as your own `scripts/deploy.php`,
+  has to load it, or use a file for its target, such as `.env.deploy`. Only commands
+  for packages, such as `composer install` and `npm ci`, still get it, for logins.
+  They don't get `APP_ENV` or database settings from it.
 - **Tests stop with an error** when only a file in the last row names their
-  database, because nothing says that database is only for tests. The error gives
-  the variable's name and its file, never the value.
-- **If nothing else names a database, tests use the one in the app's `.env`,** just
-  as `php artisan test` does. The plugin can't protect that database.
-- **Don't start tests from an `artisan` command of your own.** Laravel has read
-  the app's `.env` by then and passes it on to them, with or without Nx.
-- **What a command runs decides whether it's a test:** Composer and npm scripts are
-  followed, and so are your own PHP files and `artisan` commands. If that doesn't
-  say, a target or script name with `test` in it does.
+  database, unless it's `:memory:` or its name ends in the word `test`, `tests` or
+  `testing`, such as `app_test`. The error gives the name and the file, never the value.
+- **A script that runs tests and then `artisan migrate` or `db:`** also stops when
+  the two need different databases. Use two targets.
 - **A configuration's file counts for tests** only when its name is `ci` or about
   tests. `.env.production` doesn't choose a test database.
-- **`composer install`, `npm ci` and PHP scripts that don't run Laravel** keep
-  everything Nx loads.
-- **Not covered:** tasks you run another way, such as `nx:run-commands`. Use the
-  `@megamono/nx-laravel:command` executor in your own targets.
+
+The plugin finds tests in Composer and npm scripts, in PHP and shell files they
+run, and by the name of the target. **It can't see tests that start through another
+tool,** such as `make`, `node` or `concurrently`, a PHP class, or a file that another
+PHP file requires. Those still get a database from `.env.local` or the root `.env`,
+so don't keep one there. Tasks that don't use the `@megamono/nx-laravel:command`
+executor, such as `nx:run-commands`, aren't covered at all.
 
 `NX_LOAD_DOT_ENV_FILES=false` doesn't replace any of this. Nx still reads the files
 at the root of your repository when it starts, and the plugin still takes them out.

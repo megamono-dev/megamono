@@ -1,7 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { couldMake, likelyValue, readEnvFile, type EnvFile } from './env-files';
-import { namesTests, type PhpCommand } from './php-command';
+import {
+  artisanCommand,
+  commandsIn,
+  environmentOption,
+  namesTests,
+  type PhpCommand,
+} from './php-command';
 import { testSettings } from './test-settings';
 
 export interface PhpTask {
@@ -13,8 +19,6 @@ export interface PhpTask {
   configuration?: string;
 }
 
-/** These say which database, not only how to reach it. */
-const NAMES_DATABASE = /(?:^|_)(?:DATABASE|NAME|URL|URI|DSN)$/;
 const FOR_EVERY_TASK = ['.env.local', '.local.env', '.env'];
 
 /** The files Nx reads for a target or a configuration, such as `.env.test`. */
@@ -34,16 +38,24 @@ interface Source {
   variables: EnvFile;
 }
 
+export interface PhpEnvironment {
+  env: NodeJS.ProcessEnv;
+  /** Names that tests won't read from the app's `.env` either. */
+  leftOut: string[];
+  /** What to set for tests, when they'll use the app's own database. */
+  setForTests?: string;
+}
+
 /**
- * The environment a PHP command should get, and the names that were left out and
- * that tests won't read from the app's `.env` either.
+ * The environment a command should get.
  *
  * Nx puts env files into the environment before a task starts, and Laravel and
  * PHPUnit both leave alone a variable that's already set. So `.env` would win
  * over phpunit.xml, and tests would use the development database.
  *
- * - The app's own `.env` never goes to Laravel or to a script. Laravel reads it
- *   itself, as it does in the app's folder.
+ * - No command gets the app's own `.env`, because any of them could lead to
+ *   tests. Laravel reads it itself, as it does in the app's folder. Commands
+ *   for packages keep it for its logins, without the database.
  * - Tests don't get a value from another file that every task gets, when
  *   phpunit.xml or `.env.testing` sets that variable. When neither does and it
  *   decides which database is used, this stops: nothing says whether that
@@ -56,13 +68,12 @@ export function phpEnvironment(
   task: PhpTask,
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
-): { env: NodeJS.ProcessEnv; leftOut: string[] } {
+): PhpEnvironment {
   const { command, target, configuration, workspaceRoot } = task;
   const { folder } = command;
   const test = command.tests.size > 0;
   const result = { ...env };
   const leftOut: string[] = [];
-  if (!test && !command.leavesOutAppEnv) return { env: result, leftOut };
 
   const nameOf = (name: string) =>
     platform === 'win32' ? name.toUpperCase() : name;
@@ -90,7 +101,11 @@ export function phpEnvironment(
       ...filesNamed(target),
     ]);
   const forThisTask = folders.flatMap(own);
-  const app = read(folder, ['.env']);
+  // A test in a folder inside the project reads that folder's `.env`, so for a
+  // test the project's own is like any other shared file.
+  const app = folders
+    .filter((at) => at === folder || (!test && at !== workspaceRoot))
+    .flatMap((at) => read(at, ['.env']));
   const others = folders.flatMap((at) =>
     read(at, [
       ...(ownConfiguration ? [] : filesNamed(configuration)),
@@ -127,81 +142,167 @@ export function phpEnvironment(
       chosen('APP_ENV') ||
       (!sourceOf(app, 'APP_ENV', value) && !fromPhpunit.has('APP_ENV')),
   );
-  const setForTests = testSettings(command, keptAppEnv);
+  const settings = testSettings(command, keptAppEnv);
+  const database = databaseNames([folder, task.projectRoot ?? folder]);
+  const urlDecides = shared.some(({ variables }) =>
+    [...variables].some(
+      ([name, line]) =>
+        line &&
+        /(?:^|_)(?:URL|URI|DSN)$/.test(name) &&
+        database.uses(name) &&
+        !settings.has(name),
+    ),
+  );
+  const changesDatabase = commandsIn(command.text).some(
+    (each) =>
+      /^(?:migrate|db)(?::|$)/.test(artisanCommand(each) ?? '') &&
+      !environmentOption(each),
+  );
   const unsafe = new Map<string, string>();
+  const wrongForRest = new Map<string, string>();
+  let databaseChosen = ['DB_DATABASE', 'DB_URL'].some(
+    (name) => settings.has(name) || chosen(name) || written(name, instead)[0],
+  );
 
   for (const name of new Set(
     (test ? shared : app).flatMap(({ variables }) => [...variables.keys()]),
   )) {
     const [line] = written(name, instead);
+    const replaced = test && settings.has(name);
     for (const key of keys.get(name) ?? []) {
       const value = env[key];
       if (value === undefined || sourceOf(forThisTask, name, value)) continue;
       const other = test ? sourceOf(others, name, value) : undefined;
-      const replaced = test && setForTests.has(name);
       if (!sourceOf(app, name, value)) {
         if (!other) continue;
         if (!replaced && line === undefined) {
-          if (value) unsafe.set(name, other.path);
+          if (
+            /(?:^|_)DATABASE$/.test(name) &&
+            onlyForTests(value) &&
+            !urlDecides
+          )
+            databaseChosen ||= name === 'DB_DATABASE';
+          else if (value) unsafe.set(name, other.path);
           continue;
         }
+        if (replaced && value && changesDatabase && database.uses(name))
+          wrongForRest.set(name, other.path);
       } else if (test && !other && !replaced && line === undefined) {
         // The app's `.env` hides another file's database here. The shell may have
         // named that one too, because Nx drops a value that a root file repeats.
         const hidden = others.find(({ variables }) => variables.get(name));
-        if (hidden && NAMES_DATABASE.test(name)) unsafe.set(name, hidden.path);
-      }
+        if (hidden && database.isNamedBy(name)) unsafe.set(name, hidden.path);
+      } else if (
+        command.managesPackages &&
+        !replaced &&
+        name !== 'APP_ENV' &&
+        !database.uses(name)
+      )
+        continue;
       delete result[key];
       // Another file hid a line written for this task, so put that value back.
       // It does when the shell repeats it, or when the line is in a root file.
       if (line !== undefined) result[key] = likelyValue(name, line, valuesOf);
-      else if (replaced || setForTests.replacesAppEnv) leftOut.push(name);
+      else if (replaced || settings.replacesAppEnv) leftOut.push(name);
     }
   }
 
-  const databaseChosen = ['DB_DATABASE', 'DB_URL'].some(
+  // A URL in the app's `.env` counts for more than DB_DATABASE in phpunit.xml.
+  const appUrl = ['DB_URL', 'DATABASE_URL'].find(
     (name) =>
-      setForTests.has(name) || chosen(name) || written(name, instead)[0],
+      database.uses(name) &&
+      written(name, app)[0] &&
+      !settings.has(name) &&
+      !settings.replacesAppEnv &&
+      !chosen(name) &&
+      !written(name, instead)[0],
   );
-  const stops = [...unsafe].filter(
-    ([name]) =>
-      isDatabase(name, folder) &&
-      (NAMES_DATABASE.test(name) || !databaseChosen),
-  );
-  if (stops.length) throw unsafeDatabase(stops, task);
-  return { env: result, leftOut: leftOut.sort() };
+  for (const name of unsafe.keys())
+    if (!database.uses(name) || (databaseChosen && !database.isNamedBy(name)))
+      unsafe.delete(name);
+  if (unsafe.size) {
+    const files = [...new Set(settings.files)].map((file) =>
+      pathIn(task, file),
+    );
+    const [it, line] = unsafe.size > 1 ? ['them', 'lines'] : ['it', 'line'];
+    const own = pathIn(task, join(folder, `.env.${target ?? 'test'}`));
+    throw stopped(task, unsafe, [
+      'These tests would use a database that may not be only for tests',
+      'and nothing sets it for tests',
+      `${files.length ? `Set ${it} in ${files.join(' and ')}, or move` : 'Move'} the ${line} to ${own}. Then run the tests again.`,
+    ]);
+  }
+  if (wrongForRest.size)
+    throw stopped(task, wrongForRest, [
+      'This script runs tests and also changes a database with artisan, and the two need different databases',
+      'and your test settings set it too',
+      'Run the tests in one target and the artisan command in another.',
+    ]);
+  return {
+    env: result,
+    leftOut: leftOut.sort(),
+    setForTests:
+      test && existsSync(join(folder, 'config/database.php'))
+        ? databaseChosen
+          ? appUrl
+          : 'DB_DATABASE'
+        : undefined,
+  };
 }
 
 function written(name: string, sources: readonly Source[]): string[] {
   return sources.flatMap(({ variables }) => variables.get(name) ?? []);
 }
 
-/** Whether Laravel uses a variable to connect to a database. */
-function isDatabase(name: string, folder: string): boolean {
-  if (/^DB_/.test(name)) return true;
-  if (!/(?:^|_)(?:DB|DATABASE)(?:_|$)/.test(name) || /^REDIS_/.test(name))
-    return false;
-  // Other tools have names like these too, such as Prisma's DATABASE_URL.
-  try {
-    const config = readFileSync(join(folder, 'config/database.php'), 'utf8');
-    return new RegExp(`['"]${name}['"]`).test(config);
-  } catch {
-    return false;
-  }
+/** `:memory:`, or a name that ends in the word test, such as `app_test`. */
+function onlyForTests(database: string): boolean {
+  if (database === ':memory:') return true;
+  const name = database.replace(/^.*[\\/]|\.(?:sqlite3?|db3?)$/g, '');
+  return (
+    !database.includes('://') && /(?:^|[^a-z])(?:tests?|testing)$/i.test(name)
+  );
 }
 
-function unsafeDatabase(stops: [string, string][], task: PhpTask): Error {
-  const at = (path: string) =>
-    relative(task.workspaceRoot, path).replaceAll('\\', '/');
-  const { folder } = task.command;
+/** What the app's config/database.php reads. */
+function databaseNames(folders: string[]) {
+  // Without the file, Laravel 11 and newer read names that start with DB_.
+  const config = folders
+    .map((folder) => join(folder, 'config/database.php'))
+    .filter((file) => existsSync(file))
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n');
+  const uses = (name: string) =>
+    /^DB_/.test(name) ||
+    (!/^(?:REDIS|APP)_/.test(name) &&
+      new RegExp(`['"]${name}['"]`).test(config));
+  return {
+    uses,
+    /** Whether it says which database, and not only how to reach it. */
+    isNamedBy: (name: string) =>
+      uses(name) &&
+      (/(?:^|_)(?:DATABASE|DB|NAME|URL|URI|DSN)$/.test(name) ||
+        new RegExp(
+          `['"](?:database|url|dsn)['"]\\s*=>[^\\n,]*['"]${name}['"]`,
+        ).test(config)),
+  };
+}
+
+/** An error that names the variables and their files, never a value. */
+function stopped(
+  task: PhpTask,
+  names: ReadonlyMap<string, string>,
+  [why, each, whatToDo]: [string, string, string],
+): Error {
   return new Error(
     [
-      'These tests would use a database that may not be only for tests, so nothing was run.',
-      ...stops.map(
-        ([name, path]) =>
-          `${name} comes from ${at(path)}, and nothing sets it for tests.`,
+      `${why}, so nothing was run.`,
+      ...[...names].map(
+        ([name, path]) => `${name} comes from ${pathIn(task, path)}, ${each}.`,
       ),
-      `Set ${stops.length > 1 ? 'them' : 'it'} in ${at(join(folder, 'phpunit.xml'))}, or move the line to ${at(join(folder, `.env.${task.target ?? 'test'}`))}. Then run the tests again.`,
+      whatToDo,
     ].join('\n'),
   );
 }
+
+const pathIn = (task: PhpTask, path: string) =>
+  relative(task.workspaceRoot, path).replaceAll('\\', '/');
