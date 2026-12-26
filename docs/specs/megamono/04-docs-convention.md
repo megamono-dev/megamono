@@ -162,7 +162,7 @@ So the archive realistically holds `plans/`, `specs/`, and `research/`. The mirr
 Therefore: **documents reference each other by stable ID, never by path.**
 
 ```yaml
-id: plan-synth-20260823-auth-rollout
+id: plan-studio-20260823-auth-rollout
 references: [decision-20260820-session-storage]
 external_references: [playstack:02-auth]
 ```
@@ -262,7 +262,7 @@ id: decision-20260820-meter-at-ingest
 type: decision # spec | plan | decision | audit | research | report
 status: accepted
 visibility: internal
-projects: [synth, quickzones]
+projects: [studio, quickzones]
 topics: [auth, sessions]
 summary: Meter webhook volume at ingest rather than delivery fan-out.
 date: 2026-08-20
@@ -316,12 +316,12 @@ Summaries come from front matter, not body parsing. Parsed summaries drift the m
 
 ### Query paths
 
-| Question                             | Path                                           |
-| ------------------------------------ | ---------------------------------------------- |
-| "What decisions touch auth?"         | Filter `INDEX.md` by topic, open the matches   |
-| "What's the current state of Synth?" | Project index → spec suite + in-progress plans |
-| "Has this been decided before?"      | Topic filter across `accepted` and `deferred`  |
-| "Why was this built this way?"       | Archive index → completed and aborted plans    |
+| Question                              | Path                                           |
+| ------------------------------------- | ---------------------------------------------- |
+| "What decisions touch auth?"          | Filter `INDEX.md` by topic, open the matches   |
+| "What's the current state of Studio?" | Project index → spec suite + in-progress plans |
+| "Has this been decided before?"       | Topic filter across `accepted` and `deferred`  |
+| "Why was this built this way?"        | Archive index → completed and aborted plans    |
 
 The third matters most. Catching a **deferred** decision is the highest-value retrieval in the system — the difference between "we haven't considered this" and "we considered it, chose to wait, and documented the migration path."
 

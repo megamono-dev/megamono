@@ -199,7 +199,7 @@ Suppressions live in `megamono.json` but must point to an accepted or deferred d
     "suppressions": [
       {
         "check": "dependency-alignment",
-        "fingerprint": "react:synth-web:synth-mobile",
+        "fingerprint": "react:studio-web:studio-mobile",
         "decision": "decision-20260823-react-version-split",
         "expires_at": "2026-12-01"
       }

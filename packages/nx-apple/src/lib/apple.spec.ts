@@ -91,13 +91,13 @@ describe('Apple manifest parsers', () => {
   it('parses quoted and unquoted local Swift package references', () => {
     const source = `
 /* Begin XCLocalSwiftPackageReference section */
-  A = { isa = XCLocalSwiftPackageReference; relativePath = ../SynthKit; };
+  A = { isa = XCLocalSwiftPackageReference; relativePath = ../StudioKit; };
   B = { isa = XCLocalSwiftPackageReference; relativePath = "../Shared Packages/Core"; };
 /* End XCLocalSwiftPackageReference section */
 `;
     expect(parsePbxLocalPackagePaths(source)).toEqual([
       '../Shared Packages/Core',
-      '../SynthKit',
+      '../StudioKit',
     ]);
   });
 
@@ -105,12 +105,12 @@ describe('Apple manifest parsers', () => {
     expect(
       parseWorkspaceProjectPaths(`
 <Workspace version="1.0">
-  <FileRef location="group:Apps/Synth.xcodeproj" />
-  <FileRef location="container:Apps/Lens.xcodeproj" />
+  <FileRef location="group:Apps/Studio.xcodeproj" />
+  <FileRef location="container:Apps/Memo.xcodeproj" />
   <FileRef location="group:README.md" />
 </Workspace>
 `),
-    ).toEqual(['Apps/Lens.xcodeproj', 'Apps/Synth.xcodeproj']);
+    ).toEqual(['Apps/Memo.xcodeproj', 'Apps/Studio.xcodeproj']);
   });
 });
 
@@ -273,13 +273,13 @@ async function fixture() {
     mkdir(resolve(root, 'Apps/Portfolio.xcodeproj/project.xcworkspace'), {
       recursive: true,
     }),
-    mkdir(resolve(root, 'Apps/Synth/Synth.xcodeproj'), { recursive: true }),
+    mkdir(resolve(root, 'Apps/Studio/Studio.xcodeproj'), { recursive: true }),
     mkdir(resolve(root, 'Packages/Core'), { recursive: true }),
   ]);
   await writeFile(resolve(root, 'Apps/Package.swift'), '// aggregate package');
   await writeFile(
     resolve(root, 'Apps/Portfolio.xcworkspace/contents.xcworkspacedata'),
-    '<Workspace><FileRef location="group:Synth/Synth.xcodeproj" /></Workspace>',
+    '<Workspace><FileRef location="group:Studio/Studio.xcodeproj" /></Workspace>',
   );
   await writeFile(
     resolve(
@@ -300,7 +300,7 @@ async function fixture() {
     '<Workspace version="1.0" />',
   );
   await writeFile(
-    resolve(root, 'Apps/Synth/Synth.xcodeproj/project.pbxproj'),
+    resolve(root, 'Apps/Studio/Studio.xcodeproj/project.pbxproj'),
     `isa = PBXProject;
 /* Begin XCLocalSwiftPackageReference section */
   A = { isa = XCLocalSwiftPackageReference; relativePath = ../../Packages/Core; };
@@ -329,7 +329,7 @@ describe('collectAppleManifests', () => {
         'Apps/Portfolio.xcodeproj/project.pbxproj',
         'Apps/Portfolio.xcodeproj/project.xcworkspace/contents.xcworkspacedata',
         'Apps/Portfolio.xcworkspace/contents.xcworkspacedata',
-        'Apps/Synth/Synth.xcodeproj/project.pbxproj',
+        'Apps/Studio/Studio.xcodeproj/project.pbxproj',
         'Packages/Core/Package.swift',
       ],
       root,
@@ -341,7 +341,7 @@ describe('collectAppleManifests', () => {
         .map(({ kind, root: projectRoot }) => [projectRoot, kind]),
     ).toEqual([
       ['Apps', 'workspace'],
-      ['Apps/Synth', 'project'],
+      ['Apps/Studio', 'project'],
       ['Packages/Core', 'package'],
     ]);
     expect(collected.diagnostics).toEqual([]);
@@ -408,13 +408,13 @@ describe('collectAppleManifests', () => {
 describe('projects and dependencies', () => {
   it('omits ambiguous Xcode targets without a scheme and emits them when configured', () => {
     const record: AppleManifestRecord = {
-      manifest: 'apps/Synth/Synth.xcodeproj/project.pbxproj',
-      root: 'apps/Synth',
+      manifest: 'apps/Studio/Studio.xcodeproj/project.pbxproj',
+      root: 'apps/Studio',
       kind: 'project',
-      name: 'Synth',
+      name: 'Studio',
       localPaths: [],
       application: true,
-      schemes: ['Synth', 'Synth Debug'],
+      schemes: ['Studio', 'Studio Debug'],
       swiftLint: true,
       selected: true,
     };
@@ -423,25 +423,25 @@ describe('projects and dependencies', () => {
       '/workspace',
     );
     expect(
-      Object.keys(withoutScheme.projects['apps/Synth'].targets ?? {}),
+      Object.keys(withoutScheme.projects['apps/Studio'].targets ?? {}),
     ).toEqual(['lint']);
     const [[, configured]] = projectsFromAppleManifests(
       [record],
       '/workspace',
       {
-        scheme: 'Synth',
+        scheme: 'Studio',
         destination: 'platform=iOS Simulator,name=iPhone 17',
         fastlaneLane: 'beta',
         fastlanePlatform: 'ios',
       },
     );
     expect(
-      Object.keys(configured.projects['apps/Synth'].targets ?? {}).sort(),
+      Object.keys(configured.projects['apps/Studio'].targets ?? {}).sort(),
     ).toEqual(['archive', 'build', 'deploy', 'lint', 'test']);
     expect(
-      configured.projects['apps/Synth'].targets?.build.options?.command,
-    ).toContain("'-scheme' 'Synth'");
-    expect(configured.projects['apps/Synth'].targets?.deploy).toMatchObject({
+      configured.projects['apps/Studio'].targets?.build.options?.command,
+    ).toContain("'-scheme' 'Studio'");
+    expect(configured.projects['apps/Studio'].targets?.deploy).toMatchObject({
       cache: false,
       dependsOn: ['archive'],
     });
@@ -509,23 +509,23 @@ describe('projects and dependencies', () => {
 
   it('reports invalid named scheme mappings without emitting partial targets', () => {
     const record: AppleManifestRecord = {
-      manifest: 'apps/Synth/Synth.xcodeproj/project.pbxproj',
-      root: 'apps/Synth',
+      manifest: 'apps/Studio/Studio.xcodeproj/project.pbxproj',
+      root: 'apps/Studio',
       kind: 'project',
-      name: 'Synth',
+      name: 'Studio',
       localPaths: [],
       application: true,
-      schemes: ['Synth Debug', 'Synth Release'],
+      schemes: ['Studio Debug', 'Studio Release'],
       swiftLint: false,
       selected: true,
     };
     const [[, result]] = projectsFromAppleManifests([record], '/workspace', {
       targets: {
         release: { action: 'archive', scheme: 'Missing' },
-        'deploy-beta': { action: 'deploy', scheme: 'Synth Release' },
+        'deploy-beta': { action: 'deploy', scheme: 'Studio Release' },
       },
     });
-    const project = result.projects['apps/Synth'];
+    const project = result.projects['apps/Studio'];
     expect(project.targets).toEqual({});
     expect(
       project.metadata?.['megamono:preflight'].diagnostics.map(
@@ -539,7 +539,7 @@ describe('projects and dependencies', () => {
     const { records } = await collectAppleManifests(
       [
         'Apps/Portfolio.xcworkspace/contents.xcworkspacedata',
-        'Apps/Synth/Synth.xcodeproj/project.pbxproj',
+        'Apps/Studio/Studio.xcodeproj/project.pbxproj',
         'Packages/Core/Package.swift',
       ],
       root,
@@ -556,14 +556,14 @@ describe('projects and dependencies', () => {
     expect(dependenciesFromAppleManifests(records, projects, root)).toEqual([
       {
         source: 'Portfolio',
-        target: 'Synth',
+        target: 'Studio',
         sourceFile: 'Apps/Portfolio.xcworkspace/contents.xcworkspacedata',
         type: DependencyType.static,
       },
       {
-        source: 'Synth',
+        source: 'Studio',
         target: 'Core',
-        sourceFile: 'Apps/Synth/Synth.xcodeproj/project.pbxproj',
+        sourceFile: 'Apps/Studio/Studio.xcodeproj/project.pbxproj',
         type: DependencyType.static,
       },
     ]);
@@ -619,19 +619,19 @@ describe('projects and dependencies', () => {
 
   it('infers a sole shared scheme and omits SwiftLint without configuration', () => {
     const record: AppleManifestRecord = {
-      manifest: 'apps/Synth/Synth.xcodeproj/project.pbxproj',
-      root: 'apps/Synth',
+      manifest: 'apps/Studio/Studio.xcodeproj/project.pbxproj',
+      root: 'apps/Studio',
       kind: 'project',
-      name: 'Synth',
+      name: 'Studio',
       localPaths: [],
       application: true,
-      schemes: ['Synth'],
+      schemes: ['Studio'],
       swiftLint: false,
       selected: true,
     };
     const [[, result]] = projectsFromAppleManifests([record], '/workspace');
-    const targets = result.projects['apps/Synth'].targets ?? {};
-    expect(targets.build.options?.command).toContain("'-scheme' 'Synth'");
+    const targets = result.projects['apps/Studio'].targets ?? {};
+    expect(targets.build.options?.command).toContain("'-scheme' 'Studio'");
     expect(targets.test.options?.command).toContain(
       "'-destination' 'platform=macOS'",
     );
@@ -640,7 +640,7 @@ describe('projects and dependencies', () => {
     expect(targets.archive).toBeDefined();
     expect(targets.lint).toBeUndefined();
     expect(
-      result.projects['apps/Synth'].metadata?.['megamono:preflight'],
+      result.projects['apps/Studio'].metadata?.['megamono:preflight'],
     ).toMatchObject({
       diagnostics: [],
       requiredTools: [
@@ -654,25 +654,25 @@ describe('projects and dependencies', () => {
 
   it('publishes ambiguous schemes as project preflight diagnostics', () => {
     const record: AppleManifestRecord = {
-      manifest: 'apps/Synth/Synth.xcodeproj/project.pbxproj',
-      root: 'apps/Synth',
+      manifest: 'apps/Studio/Studio.xcodeproj/project.pbxproj',
+      root: 'apps/Studio',
       kind: 'project',
-      name: 'Synth',
+      name: 'Studio',
       localPaths: [],
       application: true,
-      schemes: ['Synth Debug', 'Synth Release'],
+      schemes: ['Studio Debug', 'Studio Release'],
       swiftLint: false,
       selected: true,
     };
     const [[, result]] = projectsFromAppleManifests([record], '/workspace');
     expect(
-      result.projects['apps/Synth'].metadata?.['megamono:preflight'],
+      result.projects['apps/Studio'].metadata?.['megamono:preflight'],
     ).toMatchObject({
       diagnostics: [
         {
           severity: 'error',
           code: 'apple-scheme',
-          path: 'apps/Synth/Synth.xcodeproj/project.pbxproj',
+          path: 'apps/Studio/Studio.xcodeproj/project.pbxproj',
         },
       ],
     });
