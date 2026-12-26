@@ -1907,10 +1907,14 @@ function assertStaysInside(tree: Tree, writtenLater: readonly string[]): void {
       ...writtenLater,
     ]),
   ].filter((path) => leadsOutside(tree.root, path));
+  // Every run refreshes an adopted AGENTS.md, so no module can be left out for it.
+  const leaveOut = outside.includes(AGENTS_PATH)
+    ? ''
+    : ' If only one module writes there, you can leave it out of --only instead.';
   if (outside.length > 0)
     throw new WorkspaceInitError(
       'conflict',
-      `Nothing was changed, because symbolic links lead these paths outside the repository: ${outside.join(', ')}. Replace the links with files of this repository, then run workspace-init again. If only one module writes there, you can leave it out of --only instead.`,
+      `Nothing was changed, because symbolic links lead these paths outside the repository: ${outside.join(', ')}. Replace the links with files of this repository, then run workspace-init again.${leaveOut}`,
     );
 }
 

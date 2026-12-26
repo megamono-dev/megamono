@@ -799,10 +799,18 @@ describe('links in a repository on disk', () => {
     }
     const before = onDisk(base);
     const tree = new FsTree(root, false);
-    await expect(
-      workspaceInitGenerator(tree, { only, yes: true, interactive: false }),
-    ).rejects.toThrow(
-      /Nothing was changed, .* outside the repository: .* leave it out of --only/,
+    const failure = await workspaceInitGenerator(tree, {
+      only,
+      yes: true,
+      interactive: false,
+    }).then(
+      () => '',
+      (error: Error) => error.message,
+    );
+    expect(failure).toMatch(/Nothing was changed, .* outside the repository: /);
+    // Every run refreshes AGENTS.md, whichever module is chosen.
+    expect(failure.includes('leave it out of --only')).toBe(
+      path !== 'AGENTS.md',
     );
     expect(onDisk(base)).toEqual(before);
   });
