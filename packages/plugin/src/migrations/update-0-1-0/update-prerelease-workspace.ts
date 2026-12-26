@@ -1,4 +1,5 @@
 import { logger, readJson, type Tree } from '@nx/devkit';
+import semver = require('semver');
 import { refreshManagedFiles } from '../../lib/managed-upgrade';
 import { readPluginVersion } from '../../lib/managed-skills';
 import {
@@ -22,11 +23,12 @@ function renameNativePhpPackage(tree: Tree): void {
   const finding = findRenamedNativePhpPackage(tree);
   if (!finding) return;
   const { dependencies, devDependencies } = readJson(tree, 'package.json');
+  const declared =
+    devDependencies?.['@megamono/plugin'] ?? dependencies?.['@megamono/plugin'];
   const left = replaceRenamedNativePhpPackage(
     tree,
-    devDependencies?.['@megamono/plugin'] ??
-      dependencies?.['@megamono/plugin'] ??
-      readPluginVersion(),
+    // `catalog:`, `workspace:` and `npm:` only mean something for the plugin.
+    semver.validRange(declared) ? declared : readPluginVersion(),
   );
   if (left) logger.warn(left.message);
   else

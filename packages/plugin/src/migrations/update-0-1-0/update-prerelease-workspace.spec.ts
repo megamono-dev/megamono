@@ -6,8 +6,23 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { flushChanges, FsTree } from 'nx/src/generators/tree';
 import { workspaceEjectGenerator } from '../../generators/workspace-eject/workspace-eject';
 import { workspaceInitGenerator } from '../../generators/workspace-init/workspace-init';
 import {
@@ -17,9 +32,24 @@ import {
   upsertArtifactEntry,
   writeArtifactRegistry,
 } from '../../lib/managed-artifacts';
+import { readPluginVersion } from '../../lib/managed-skills';
 import { findRenamedNativePhpPackage } from '../../lib/renamed-packages';
 import { RUNTIME_POLICY } from '../../lib/workspace-runtime';
 import update from './update-prerelease-workspace';
+
+// Nx reads the graph of the folder it runs in, which is this repository.
+vi.mock('@nx/devkit', async (load) => ({
+  ...(await load<typeof import('@nx/devkit')>()),
+  createProjectGraphAsync: async () => ({ nodes: {}, dependencies: {} }),
+}));
+
+// What a repository needs around it before workspace-init runs has its own tests.
+vi.mock('../../lib/workspace-init-preflight', async (load) => ({
+  ...(await load<typeof import('../../lib/workspace-init-preflight')>()),
+  assertWorkspaceInitPreflight: () => [],
+  assessWorkspaceInitHostReadiness: () => undefined,
+  collectWorkspaceInitHostState: async () => ({}),
+}));
 
 const PACKAGE = join(__dirname, '../../..');
 const EVERY_MODULE = 'docs,agents,ci,release,lint,skills,health,inference';
@@ -241,7 +271,53 @@ describe('the migration from an earlier 0.1.0 prerelease', () => {
     expect(text(tree, 'AGENTS.md')).toContain('Old rules.');
     expect(artifact(tree, 'ci.affected')?.state).toBe('ejected');
     expect(tree.exists(HEALTH)).toBe(false);
+    // One line for every file that's gone, with commands that work.
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(HEALTH);
+    expect(warnings[0]).toContain('health.workflow');
+    await workspaceEjectGenerator(tree, { artifact: 'health.workflow' });
+    warnings = [];
+    await update(tree);
+    expect(tree.exists(HEALTH)).toBe(false);
     expect(warnings).toEqual([]);
+  });
+
+  it('gives advice that works when the markers of a section are gone', async () => {
+    const tree = await prerelease();
+    const whole = {
+      'AGENTS.md': text(tree, 'AGENTS.md'),
+      '.gitignore': text(tree, '.gitignore'),
+    };
+    for (const path of ['AGENTS.md', '.gitignore'] as const)
+      tree.write(
+        path,
+        whole[path].replace(
+          /.*(?:instructions|megamono).* (?:start|end).*\n/gi,
+          '',
+        ),
+      );
+    warnings = [];
+    await update(tree);
+    for (const [path, id] of [
+      ['AGENTS.md', 'agents.instructions'],
+      ['.gitignore', 'core.gitignore'],
+    ] as const) {
+      const message = warnings.find((line) => line.includes(`=${id}.`)) ?? '';
+      const entry = artifact(tree, id);
+      // Ejecting alone would fail, so the message starts with the markers.
+      await expect(
+        workspaceEjectGenerator(tree, { artifact: id }),
+      ).rejects.toThrow('exact delimiters');
+      expect(message).toMatch(/restore/i);
+      expect(message).toContain(entry?.startDelimiter);
+      expect(message).toContain(entry?.endDelimiter);
+      tree.write(
+        path,
+        `${entry?.startDelimiter}\nOurs\n${entry?.endDelimiter}\n`,
+      );
+      await workspaceEjectGenerator(tree, { artifact: id });
+      expect(artifact(tree, id)?.state).toBe('ejected');
+    }
   });
 
   it('adds nothing for modules the repository never adopted', async () => {
@@ -434,6 +510,78 @@ describe('the migration from an earlier 0.1.0 prerelease', () => {
     expect(warnings[0]).toContain('by hand');
   });
 
+  it('renames the defaults that nx.json has for the NativePHP generators', async () => {
+    const from = '@megamono/nx-phpnative';
+    const to = '@megamono/nx-nativephp';
+    const run = async (nx: unknown) => {
+      const tree = createTreeWithEmptyWorkspace();
+      tree.write('package.json', JSON.stringify({ devDependencies: {} }));
+      tree.write('nx.json', JSON.stringify(nx));
+      warnings = [];
+      await update(tree);
+      return { tree, nx: readJson(tree, 'nx.json') };
+    };
+    const defaults = { platform: 'mobile' };
+    for (const plugins of [[from], [to], []]) {
+      const { nx } = await run({
+        plugins,
+        generators: {
+          [`${from}:application`]: defaults,
+          [from]: { application: defaults },
+        },
+      });
+      expect(nx.plugins).toEqual(plugins.length ? [to] : []);
+      expect(nx.generators).toEqual({
+        [`${to}:application`]: defaults,
+        [to]: { application: defaults },
+      });
+      expect(warnings).toEqual([]);
+    }
+    // Both names have defaults, so a person has to choose.
+    const { tree, nx } = await run({
+      plugins: [from],
+      generators: {
+        [`${from}:application`]: defaults,
+        [`${to}:application`]: { platform: 'desktop' },
+      },
+    });
+    expect(nx.plugins).toEqual([to]);
+    expect(nx.generators[`${to}:application`]).toEqual({ platform: 'desktop' });
+    expect(warnings).toEqual([findRenamedNativePhpPackage(tree)?.message]);
+    expect(warnings[0]).toContain(`${from}:application`);
+  });
+
+  it.each([
+    ['0.1.0', '0.1.0'],
+    ['^0.1.0', '^0.1.0'],
+    ['catalog:', undefined],
+    ['catalog:tools', undefined],
+    ['workspace:*', undefined],
+    ['npm:@acme/plugin@0.1.0', undefined],
+    ['file:.yalc/@megamono/plugin', undefined],
+    ['latest', undefined],
+  ])(
+    'gives the renamed package a version that installs, next to %s',
+    async (declared, copied) => {
+      const tree = createTreeWithEmptyWorkspace();
+      tree.write(
+        'package.json',
+        JSON.stringify({
+          devDependencies: {
+            '@megamono/plugin': declared,
+            '@megamono/nx-phpnative': '0.1.0-next.1',
+          },
+        }),
+      );
+      await update(tree);
+      expect(
+        readJson(tree, 'package.json').devDependencies[
+          '@megamono/nx-nativephp'
+        ],
+      ).toBe(copied ?? readPluginVersion());
+    },
+  );
+
   it("replaces next.0's package ranges, but not the owner's", async () => {
     const tree = await prerelease('docs');
     const ranges = (core: string, zod: string) =>
@@ -495,6 +643,170 @@ describe('the migration from an earlier 0.1.0 prerelease', () => {
       ),
     ).not.toMatch(/[^\r]\n/);
   });
+});
+
+describe('links in a repository on disk', () => {
+  let base: string;
+  let root: string;
+  let shared: string;
+  let warnings: string[];
+  beforeEach(async () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'megamono-links-')));
+    root = join(base, 'repo');
+    shared = join(base, 'shared');
+    mkdirSync(shared);
+    vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    vi.spyOn(logger, 'warn').mockImplementation(((message: string) =>
+      warnings.push(message)) as never);
+    const tree = await prerelease('agents,health,skills');
+    makeOld(tree);
+    age(tree, 'skill.drift-check', (source) => `${source}\nOld.\n`);
+    for (const [path, content] of Object.entries(files(tree))) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), content);
+    }
+    warnings = [];
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(base, { recursive: true, force: true });
+  });
+  const link = (path: string, target = join(shared, path)) => {
+    mkdirSync(dirname(target), { recursive: true });
+    renameSync(join(root, path), target);
+    symlinkSync(target, join(root, path));
+  };
+  const onDisk = (folder: string): Record<string, string> =>
+    Object.fromEntries(
+      readdirSync(folder, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name))
+        .map((path) => [path, readFileSync(path, 'utf8')]),
+    );
+  const migrate = async () => {
+    const tree = new FsTree(root, false);
+    await update(tree);
+    flushChanges(root, tree.listChanges());
+  };
+
+  it.each([
+    ['a file', ['AGENTS.md', HEALTH, '.nvmrc', '.gitignore']],
+    [
+      'a skill',
+      ['.agents/skills/docs-placement', '.agents/skills/drift-check'],
+    ],
+    ['a parent folder', ['.agents', '.github']],
+    ['the registry', ['.megamono']],
+    ['the manifests', ['package.json', 'nx.json']],
+  ])('leaves %s that leads outside alone', async (_, paths) => {
+    if (paths.includes('nx.json')) {
+      const manifest = JSON.parse(
+        readFileSync(join(root, 'package.json'), 'utf8'),
+      );
+      manifest.devDependencies['@megamono/nx-phpnative'] = '0.1.0-next.1';
+      writeFileSync(join(root, 'package.json'), JSON.stringify(manifest));
+      writeFileSync(
+        join(root, 'nx.json'),
+        JSON.stringify({ plugins: ['@megamono/nx-phpnative'] }),
+      );
+    }
+    for (const path of paths) link(path);
+    const before = onDisk(shared);
+    await migrate();
+    expect(onDisk(shared)).toEqual(before);
+    for (const path of paths)
+      expect(warnings.filter((line) => line.includes(path))).not.toEqual([]);
+    // The rest still moves on, unless the registry itself is out of reach.
+    if (!paths.includes('.megamono') && !paths.includes('.gitignore'))
+      expect(readFileSync(join(root, '.gitignore'), 'utf8')).toContain(
+        '.nx/apple/',
+      );
+  });
+
+  it("doesn't create a new skill in a linked folder", async () => {
+    // As if this version were the first with the skill.
+    const tree = new FsTree(root, false);
+    updateJson(tree, '.megamono/artifacts.json', (registry) => ({
+      ...registry,
+      artifacts: registry.artifacts.filter(
+        ({ id }: { id: string }) => id !== 'skill.drift-check',
+      ),
+    }));
+    tree.delete('.agents/skills/drift-check');
+    flushChanges(root, tree.listChanges());
+    link('.agents/skills');
+    const before = onDisk(shared);
+    await migrate();
+    expect(onDisk(shared)).toEqual(before);
+    expect(warnings.join()).toContain('.agents/skills is a symbolic link');
+  });
+
+  it('leaves a link to another file in the repository alone too', async () => {
+    link('AGENTS.md', join(root, 'docs/agents.md'));
+    const before = readFileSync(join(root, 'docs/agents.md'), 'utf8');
+    await migrate();
+    expect(readFileSync(join(root, 'docs/agents.md'), 'utf8')).toBe(before);
+    expect(warnings.join()).toContain('AGENTS.md');
+    // The advice: a real file instead of the link, then the migrations again.
+    rmSync(join(root, 'AGENTS.md'));
+    cpSync(join(root, 'docs/agents.md'), join(root, 'AGENTS.md'));
+    warnings = [];
+    await migrate();
+    expect(warnings).toEqual([]);
+    expect(readFileSync(join(root, 'AGENTS.md'), 'utf8')).toContain(
+      'megamono map start',
+    );
+  });
+
+  it('updates a version file that another one links to', async () => {
+    rmSync(join(root, '.nvmrc'), { force: true });
+    writeFileSync(join(root, '.node-version'), '24.1.0\n');
+    symlinkSync('.node-version', join(root, '.nvmrc'));
+    await migrate();
+    expect(readFileSync(join(root, '.nvmrc'), 'utf8')).not.toBe('24.1.0\n');
+    expect(lstatSync(join(root, '.nvmrc')).isSymbolicLink()).toBe(true);
+    expect(warnings).toEqual([]);
+  });
+
+  it.each([
+    ['AGENTS.md', 'agents'],
+    [HEALTH, 'health'],
+    ['.agents/skills', 'skills'],
+    ['.claude', 'skills'],
+  ])('stops workspace-init when %s leads outside', async (path, only) => {
+    await migrate();
+    if (path === '.claude') {
+      mkdirSync(join(shared, path));
+      symlinkSync(join(shared, path), join(root, path));
+    } else {
+      const target = join(root, path);
+      const old =
+        path === '.agents/skills' ? `${path}/drift-check/SKILL.md` : path;
+      // Old, so that workspace-init has something to write.
+      const tree = new FsTree(root, false);
+      const id = { agents: 'agents.map', health: 'health.workflow' }[only];
+      age(tree, id ?? 'skill.drift-check', (source) => `${source}\nOld.\n`);
+      flushChanges(root, tree.listChanges());
+      expect(existsSync(join(root, old))).toBe(true);
+      link(path);
+      expect(existsSync(target)).toBe(true);
+    }
+    const before = onDisk(base);
+    const tree = new FsTree(root, false);
+    await expect(
+      workspaceInitGenerator(tree, { only, yes: true, interactive: false }),
+    ).rejects.toThrow(/Nothing was changed, .* outside the repository: \S*/);
+    expect(onDisk(base)).toEqual(before);
+  });
+
+  it("isn't slowed down by a folder that links to its own parent", async () => {
+    mkdirSync(join(root, 'libs/a/b'), { recursive: true });
+    for (const name of ['one', 'two', 'three'])
+      symlinkSync(join(root, 'libs'), join(root, 'libs/a/b', name));
+    const reads = vi.spyOn(FsTree.prototype, 'children');
+    await migrate();
+    expect(reads.mock.calls.length).toBeLessThan(2000);
+  }, 20_000);
 });
 
 describe('migrations.json', () => {

@@ -286,7 +286,7 @@ export function readPluginVersion(): string {
   return manifest.version;
 }
 
-function skillDirectory(name: ManagedSkillName): string {
+export function skillDirectory(name: ManagedSkillName): string {
   return `.agents/skills/${name}`;
 }
 

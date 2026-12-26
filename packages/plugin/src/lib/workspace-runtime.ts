@@ -1,6 +1,6 @@
 import { logger, updateJson, type Tree } from '@nx/devkit';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import {
   cappedRangeFix,
   nodePinFix,
@@ -9,6 +9,7 @@ import {
   type RuntimeFinding,
   type RuntimePolicy,
 } from './runtime-policy';
+import { leaveLinked, linkOnPath } from './workspace-links';
 
 /** The policy this plugin version ships. Nothing fetches it at run time. */
 export const RUNTIME_POLICY: RuntimePolicy = (
@@ -51,7 +52,7 @@ export function treeNodeDeclarations(tree: Tree) {
 export function updateNodeDeclarations(tree: Tree): void {
   const { range } = treeNodeDeclarations(tree);
   const capped = range === undefined ? undefined : cappedRangeFix(range);
-  if (capped?.writtenByMegamono) {
+  if (capped?.writtenByMegamono && !leaveLinked(tree, 'package.json')) {
     updateJson(tree, 'package.json', (manifest) => ({
       ...manifest,
       engines: { ...manifest.engines, node: capped.to },
@@ -75,10 +76,28 @@ export function updateNodeDeclarations(tree: Tree): void {
     );
     // engines.node can rule the version out, and then it has to change first.
     if (fix.sameLine && finding?.safeVersion === fix.to) {
+      if (isLinkToPin(tree, path, pins) || leaveLinked(tree, path)) continue;
       writeNodePin(tree, path, value, fix.to);
       logger.info(`${path}: Node ${fix.to} instead of ${value}.`);
     } else if (finding) logger.warn(finding.message);
   }
+}
+
+/** One version file is often a link to another, which gets the new version. */
+function isLinkToPin(
+  tree: Tree,
+  path: string,
+  pins: readonly { readonly path: string }[],
+): boolean {
+  if (linkOnPath(tree.root, path) === undefined) return false;
+  const target = relative(
+    realpathSync(tree.root),
+    realpathSync(join(tree.root, path)),
+  );
+  return (
+    linkOnPath(tree.root, target) === undefined &&
+    pins.some((pin) => pin.path === target)
+  );
 }
 
 function writeNodePin(tree: Tree, path: string, from: string, to: string) {

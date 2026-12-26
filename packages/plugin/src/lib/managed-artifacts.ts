@@ -730,6 +730,35 @@ export function extractManagedSection(
   return content.slice(bodyStart, end);
 }
 
+export interface SectionMarkers {
+  readonly startDelimiter: string;
+  readonly endDelimiter: string;
+}
+
+/** Whether a file has both markers of a section, once each. */
+export function hasMarkers(
+  content: string | null,
+  { startDelimiter, endDelimiter }: SectionMarkers,
+): boolean {
+  return (
+    content !== null &&
+    extractManagedSection(content, startDelimiter, endDelimiter) !== undefined
+  );
+}
+
+/** What to do when they're gone: `workspace-eject` needs them to find its text. */
+export function lostMarkersMessage(
+  {
+    id,
+    target,
+    startDelimiter,
+    endDelimiter,
+  }: SectionMarkers & Pick<ManagedArtifactEntry, 'id' | 'target'>,
+  nx: string,
+): string {
+  return `${target} doesn't have both markers of Megamono's section, once each, so Megamono leaves the file alone. Restore the section from Git, with its first line ${startDelimiter.trim()} and its last line ${endDelimiter.trim()}. To make it yours after that, run ${nx} g @megamono/plugin:workspace-eject --artifact=${id}.`;
+}
+
 /** `content` with another body between the delimiters it has once each. */
 export function replaceManagedSection(
   content: string,

@@ -58,7 +58,7 @@ export async function executeAgentsSync(
   let success = true;
   for (const section of sections) {
     if (section.state === 'ejected') continue;
-    const line = describe(section, nx, check);
+    const line = describe(section, nx, check, freshness.original);
     if (section.state === 'current') logger.info(line);
     else if (check) {
       logger.error(line);
@@ -74,6 +74,7 @@ function describe(
   { id, state }: AgentsSectionStatus,
   nx: string,
   check: boolean,
+  original: string | null,
 ): string {
   const { label, message } = AGENTS_FINDINGS[id];
   switch (state) {
@@ -82,7 +83,7 @@ function describe(
         ? `${message}. To update it, run ${agentsCommand(nx, true)}.`
         : `Updated ${label} in ${AGENTS_PATH}.`;
     case 'edited':
-      return editedSectionMessage(id, nx);
+      return editedSectionMessage(id, nx, original);
     case 'missing':
       return `There is no ${AGENTS_PATH} to hold ${label}. Restore the file from Git, or run ${agentsCommand(nx, false)} to write a new one.`;
     default:

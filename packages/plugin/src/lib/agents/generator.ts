@@ -244,6 +244,7 @@ function editedMessage(tree: Tree, id: AgentsSectionId): string {
   return editedSectionMessage(
     id,
     packageManagerAdapter(config.conventions?.packageManager ?? 'npm').agentNx,
+    tree.read(AGENTS_PATH, 'utf8'),
   );
 }
 

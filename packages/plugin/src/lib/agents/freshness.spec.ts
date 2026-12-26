@@ -312,6 +312,11 @@ describe('keeping AGENTS.md current', () => {
           'npm exec -- nx g @megamono/plugin:workspace-eject --artifact=agents.map',
         ),
       });
+      // Ejecting needs both markers, so then it can't be the first step.
+      const [line] = printed.filter(({ text }) => text.includes('eject'));
+      expect(line.text.includes('Restore the section from Git, with')).toBe(
+        edited.split(MAP_START).length !== 2 || !edited.includes(MAP_END),
+      );
       await expect(sync(after, { check: true })).resolves.toEqual({
         success: false,
         exitCode: 1,

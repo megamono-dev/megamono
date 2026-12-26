@@ -1,6 +1,6 @@
 import { isUtf8 } from 'node:buffer';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import type { Tree } from '@nx/devkit';
 import {
   artifactFilesOnDisk,
@@ -9,6 +9,7 @@ import {
   readArtifactRegistryFromDisk,
   type ManagedArtifactEntry,
 } from '../managed-artifacts';
+import { linkOnPath } from '../workspace-links';
 import { isIgnored } from './git';
 import type { TidyContext, TidyOwnership, TidySafeFix } from './types';
 
@@ -51,22 +52,11 @@ function pathProblem(
   const root = realpathSync(context.root);
   const file = resolve(root, path);
   if (!file.startsWith(`${root}${sep}`)) return 'is outside the repository';
-  if (isBehindSymlink(root, path)) return 'is behind a symbolic link';
+  if (linkOnPath(root, path)) return 'is behind a symbolic link';
   if (registered) return undefined;
   if (OTHER_TOOLS.test(path)) return 'belongs to another tool';
   if (SOURCE.test(path)) return 'is source code';
   return undefined;
-}
-
-function isBehindSymlink(workspaceRoot: string, path: string): boolean {
-  const root = realpathSync(workspaceRoot);
-  let existing = resolve(root, path);
-  // A link to something that doesn't exist is still a link.
-  while (!lstatSync(existing, { throwIfNoEntry: false }))
-    existing = dirname(existing);
-  return (
-    lstatSync(existing).isSymbolicLink() || realpathSync(existing) !== existing
-  );
 }
 
 /** Whether tidy has to leave a file alone, whatever a fix would do to it. */
@@ -95,7 +85,7 @@ export function reasonToAsk(
   for (const { path, type } of changes) {
     if (!resolve(context.root, path).startsWith(`${context.root}${sep}`))
       continue;
-    if (isBehindSymlink(context.root, path))
+    if (linkOnPath(context.root, path))
       return `${path} is a symbolic link or is behind one, so tidy leaves it alone. Change the file it points to yourself.`;
     if (type === 'CREATE') {
       if (moves.some(({ to }) => to === path) && isIgnored(context.root, path))

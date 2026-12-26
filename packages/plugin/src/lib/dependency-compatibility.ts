@@ -1,6 +1,7 @@
 import { logger, updateJson, type Tree } from '@nx/devkit';
 import semver = require('semver');
 import { adoptionEslintPackages } from './eslint-setup';
+import { leaveLinked } from './workspace-links';
 
 export interface DependencyRequirement {
   readonly name: string;
@@ -189,6 +190,7 @@ export function updateMegamonoRanges(
   } of workspaceInitDependencyAssessments(tree, modules)) {
     if (action !== 'conflict' || !section || !current) continue;
     if (RANGES_FROM_NEXT_0[name] !== current) continue;
+    if (leaveLinked(tree, 'package.json')) return;
     updateJson(tree, 'package.json', (value) => ({
       ...value,
       [section]: { ...value[section], [name]: range },

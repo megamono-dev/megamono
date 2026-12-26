@@ -10,9 +10,12 @@ import {
 } from './config';
 import { updateMegamonoRanges } from './dependency-compatibility';
 import {
+  ARTIFACT_REGISTRY_PATH,
   extractManagedSection,
+  hasMarkers,
   installedArtifactHash,
   keepLineEndings,
+  lostMarkersMessage,
   readArtifactRegistry,
   replaceManagedSection,
   upsertArtifactEntry,
@@ -23,12 +26,15 @@ import {
   applyManagedSkillTemplates,
   loadManagedSkillTemplates,
   skillArtifactId,
+  skillDirectory,
   skillFilesInTheWay,
 } from './managed-skills';
 import { packageManagerAdapter } from './package-manager';
 import { nodePinFix } from './runtime-policy';
+import { SKILLS_PROJECTION_ARTIFACT_ID } from './skills-projection';
 import { runOnCopy } from './tree-copy';
 import type { WorkspaceInitModule } from './workspace-init-plan';
+import { leaveLinked } from './workspace-links';
 import { RUNTIME_POLICY, treeNodeDeclarations } from './workspace-runtime';
 
 const REUSABLE_CI = '.github/workflows/megamono-ci-reusable.yml';
@@ -41,6 +47,7 @@ const REUSABLE_CI = '.github/workflows/megamono-ci-reusable.yml';
  * module at a time. Only registered files and sections that nobody has edited
  * come back from the copy. So a person's own files, settings, tags and packages
  * stay as they are, and nothing appears for a module that was never adopted.
+ * Nothing is written through a symbolic link.
  */
 export async function refreshManagedFiles(tree: Tree): Promise<void> {
   if (!tree.exists('megamono.json')) return;
@@ -59,13 +66,21 @@ export async function refreshManagedFiles(tree: Tree): Promise<void> {
     );
     return;
   }
+  // Without the registry, nobody could tell what's Megamono's the next time.
+  if (leaveLinked(tree, ARTIFACT_REGISTRY_PATH)) return;
   const nx = packageManagerAdapter(config.conventions.packageManager).agentNx;
   const owned = artifacts.filter(
     ({ state, mode }) =>
       state !== 'ejected' && (mode === 'managed' || mode === 'managed-section'),
   );
-  for (const artifact of owned)
-    if (isEdited(tree, artifact)) logger.warn(editedMessage(artifact, nx));
+  const deleted: ManagedArtifactEntry[] = [];
+  for (const artifact of owned) {
+    if (isLinked(tree, artifact)) continue;
+    if (deletedPaths(tree, artifact).length > 0) deleted.push(artifact);
+    else if (isEdited(tree, artifact))
+      logger.warn(editedMessage(tree, artifact, nx));
+  }
+  if (deleted.length > 0) logger.warn(deletedMessage(tree, deleted, nx));
 
   updateMegamonoRanges(tree, new Set(config.adoption.modules));
   if (config.adoption.modules.includes('skills')) refreshSkills(tree);
@@ -146,10 +161,54 @@ function keepNodeVersion(
   }
 }
 
+/** Also when the link is a parent folder, or one file of a skill. */
+function isLinked(
+  tree: Tree,
+  { id, target, files = [] }: ManagedArtifactEntry,
+): boolean {
+  // This one is meant to be a link, and only workspace-init makes it.
+  if (id === SKILLS_PROJECTION_ARTIFACT_ID) return false;
+  return [target, ...files.map((file) => `${target}/${file}`)].some((path) =>
+    leaveLinked(tree, path),
+  );
+}
+
+/** What is gone: the file, the folder of a skill, or some of its files. */
+function deletedPaths(
+  tree: Tree,
+  { id, target, files }: ManagedArtifactEntry,
+): readonly string[] {
+  if (id === SKILLS_PROJECTION_ARTIFACT_ID) return [];
+  if (!files) return tree.exists(target) ? [] : [target];
+  const paths = files.map((file) => `${target}/${file}`);
+  const gone = paths.filter((path) => !tree.exists(path));
+  return gone.length === paths.length ? [target] : gone;
+}
+
+function deletedMessage(
+  tree: Tree,
+  deleted: readonly ManagedArtifactEntry[],
+  nx: string,
+): string {
+  // Ejecting a section needs the markers in its file.
+  const canEject = ({ mode, ejectable }: ManagedArtifactEntry) =>
+    ejectable && mode !== 'managed-section';
+  const names = new Set(
+    deleted.flatMap((artifact) =>
+      deletedPaths(tree, artifact).map((path) =>
+        canEject(artifact) ? `${path} (${artifact.id})` : path,
+      ),
+    ),
+  );
+  const keep = deleted.some(canEject)
+    ? ` To keep one deleted, run ${nx} g @megamono/plugin:workspace-eject --artifact= with the ID in brackets.`
+    : '';
+  return `Someone deleted files that Megamono manages, so they stay deleted: ${[...names].join(', ')}. To get one back, restore it from Git, then run the migrations again.${keep}`;
+}
+
 function isEdited(tree: Tree, artifact: ManagedArtifactEntry): boolean {
   const { id, mode, target } = artifact;
-  // The check reports a missing file, and a symbolic link isn't a file.
-  if (id === 'agents.skills-projection') return false;
+  if (id === SKILLS_PROJECTION_ARTIFACT_ID) return false;
   if (!(artifact.files ? tree.children(target).length : tree.exists(target)))
     return false;
   const hash = installedArtifactHash(artifact, (path) => tree.read(path));
@@ -159,11 +218,19 @@ function isEdited(tree: Tree, artifact: ManagedArtifactEntry): boolean {
 }
 
 function editedMessage(
-  { id, mode, target, ejectable }: ManagedArtifactEntry,
+  tree: Tree,
+  artifact: ManagedArtifactEntry,
   nx: string,
 ): string {
+  const { id, mode, target, ejectable } = artifact;
+  const source = tree.read(target, 'utf8');
   const section = AGENTS_SECTIONS.find((candidate) => candidate.id === id);
-  if (section) return editedSectionMessage(section.id, nx);
+  if (section) return editedSectionMessage(section.id, nx, source);
+  const { startDelimiter, endDelimiter } = artifact;
+  if (startDelimiter && endDelimiter) {
+    const markers = { id, target, startDelimiter, endDelimiter };
+    if (!hasMarkers(source, markers)) return lostMarkersMessage(markers, nx);
+  }
   const what =
     mode === 'managed-section' ? `Megamono's section in ${target}` : target;
   const keep = ejectable
@@ -178,8 +245,18 @@ function refreshSkills(tree: Tree): void {
     const artifact = artifacts.find(
       ({ id }) => id === skillArtifactId(template.name),
     );
+    if (artifact?.state === 'ejected') return true;
+    // A skill can be new here, or get new files in a folder that is a link.
+    const paths = Object.keys(template.files).map(
+      (file) => `${skillDirectory(template.name)}/${file}`,
+    );
+    if (
+      (artifact && isLinked(tree, artifact)) ||
+      paths.some((path) => leaveLinked(tree, path))
+    )
+      return false;
     const [blocker] =
-      artifact && artifact.state !== 'ejected' && !isEdited(tree, artifact)
+      artifact && !isEdited(tree, artifact)
         ? skillFilesInTheWay(tree, template, artifact)
         : [];
     if (blocker)
@@ -202,7 +279,12 @@ function takeManagedFiles(
     const { id, target, startDelimiter, endDelimiter } = rendered;
     if (AGENTS_SECTIONS.some((section) => section.id === id)) {
       // Both sections come together: the map is new, and has no entry yet.
-      if (module !== 'agents' || !tree.exists(AGENTS_PATH)) continue;
+      if (
+        module !== 'agents' ||
+        !tree.exists(AGENTS_PATH) ||
+        leaveLinked(tree, AGENTS_PATH)
+      )
+        continue;
       tree.write(AGENTS_PATH, copy.read(AGENTS_PATH) ?? '');
       registry = upsertArtifactEntry(registry, rendered);
       continue;
@@ -216,6 +298,7 @@ function takeManagedFiles(
       current.target !== target ||
       current.installedHash === rendered.installedHash ||
       !tree.exists(target) ||
+      isLinked(tree, current) ||
       isEdited(tree, current)
     )
       continue;

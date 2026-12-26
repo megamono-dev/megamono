@@ -34,7 +34,7 @@ import {
 } from '@nx/devkit';
 import { prompt } from 'enquirer';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   ADOPTION_STRUCTURAL_RULES,
   DEFAULT_MEGAMONO_CONFIG,
@@ -91,7 +91,11 @@ import {
   collectWorkspaceInitHostState,
 } from '../../lib/workspace-init-preflight';
 import { createWorkspaceInitPostFlushCallback } from '../../lib/workspace-init-execution';
-import { ensureManagedSkillsProjection } from '../../lib/skills-projection';
+import {
+  ensureManagedSkillsProjection,
+  SKILLS_PROJECTION_PATH,
+} from '../../lib/skills-projection';
+import { leadsOutside } from '../../lib/workspace-links';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
 import { RUNTIME_POLICY } from '../../lib/workspace-runtime';
 import {
@@ -1887,6 +1891,21 @@ function reportUnappliedScope(
   }
 }
 
+/** Nx writes through symbolic links, also to files that aren't this repository's. */
+function assertStaysInside(tree: Tree, writtenLater: readonly string[]): void {
+  const outside = [
+    ...new Set([
+      ...tree.listChanges().map(({ path }) => path),
+      ...writtenLater,
+    ]),
+  ].filter((path) => leadsOutside(tree.root, path));
+  if (outside.length > 0)
+    throw new WorkspaceInitError(
+      'conflict',
+      `Nothing was changed, because symbolic links lead these paths outside the repository: ${outside.join(', ')}. Replace the links with files of this repository, then run workspace-init again.`,
+    );
+}
+
 export function workspaceInitGenerator(
   tree: Tree,
   options: WorkspaceInitGeneratorSchema,
@@ -3405,6 +3424,12 @@ export async function initializeWorkspace(
     adoptionPlan,
     healthTargetName,
   );
+  if (!preview)
+    assertStaysInside(tree, [
+      // The callbacks below write these after the tree is on disk.
+      ...(modules.has('skills') ? [dirname(SKILLS_PROJECTION_PATH)] : []),
+      ...(agents && agents.written.size > 0 ? [AGENTS_PATH] : []),
+    ]);
   logger.info(completion);
   if (options.report) tree.write(options.report, completion);
 

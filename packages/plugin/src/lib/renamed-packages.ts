@@ -4,6 +4,7 @@ import {
   lockfileManagers,
   type PackageManager,
 } from './package-manager';
+import { leaveLinked } from './workspace-links';
 
 export const RENAMED_NATIVEPHP_PACKAGE = {
   from: '@megamono/nx-phpnative',
@@ -28,6 +29,8 @@ export interface RenamedPackageFinding {
   readonly dependencyFields: readonly DependencyField[];
   /** Whether nx.json registers the old name, as a string or an object. */
   readonly nxPlugin: boolean;
+  /** Keys under `generators` in nx.json that use the old name. */
+  readonly nxDefaults: readonly string[];
   readonly packageManager: PackageManager;
   /** Shell commands to run in order from the workspace root. */
   readonly commands: readonly string[];
@@ -99,6 +102,21 @@ function workspaceRootFlag(
   return null;
 }
 
+const renamed = (key: string) =>
+  key.replace(RENAMED_NATIVEPHP_PACKAGE.from, RENAMED_NATIVEPHP_PACKAGE.to);
+
+/** Generator defaults under the old name, as `package` or `package:generator`. */
+function generatorDefaults(nx: Record<string, unknown>) {
+  const { from } = RENAMED_NATIVEPHP_PACKAGE;
+  const defaults = isRecord(nx.generators) ? nx.generators : {};
+  const keys = Object.keys(defaults).filter(
+    (key) => key === from || key.startsWith(`${from}:`),
+  );
+  // Renaming these would replace what the new name already has.
+  const taken = keys.filter((key) => Object.hasOwn(defaults, renamed(key)));
+  return { keys, taken, free: keys.filter((key) => !taken.includes(key)) };
+}
+
 /**
  * Find a workspace that still uses the NativePHP plugin's previous package
  * name, with the commands that replace it. Survey and any other health report
@@ -116,12 +134,15 @@ export function findRenamedNativePhpPackage(
       return isRecord(dependencies) && Object.hasOwn(dependencies, name);
     });
   const dependencyFields = fieldsDeclaring(from);
-  const plugins = readObject(files, 'nx.json').plugins;
+  const nx = readObject(files, 'nx.json');
+  const plugins = nx.plugins;
+  const defaults = generatorDefaults(nx);
   const registered = (Array.isArray(plugins) ? plugins : []).map(
     (entry: unknown) => (isRecord(entry) ? entry.plugin : entry),
   );
   const nxPlugin = registered.includes(from);
-  if (dependencyFields.length === 0 && !nxPlugin) return null;
+  const used = dependencyFields.length > 0 || nxPlugin;
+  if (!used && defaults.keys.length === 0) return null;
 
   const packageManager =
     options.packageManager ?? resolvePackageManager(files, manifest);
@@ -143,11 +164,31 @@ export function findRenamedNativePhpPackage(
   );
   const installField = installedFields[0] ?? 'devDependencies';
   const alreadyRegistered = registered.includes(to);
+  // A text replacement would name the new package twice in these.
+  const byHand = [
+    ...(nxPlugin && alreadyRegistered
+      ? [
+          `nx.json already registers ${to}, so delete the ${from} entry from its plugins by hand.`,
+        ]
+      : []),
+    ...defaults.taken.map(
+      (key) =>
+        `nx.json has defaults for both ${key} and ${renamed(key)}, so move what you want to keep to the new name by hand, then delete the old one.`,
+    ),
+  ];
+  if (byHand.length > 0) {
+    if (nxPlugin && !alreadyRegistered)
+      byHand.push(`Rename ${from} in the plugins of nx.json by hand too.`);
+    if (defaults.free.length > 0)
+      byHand.push(
+        `Rename ${defaults.free.join(' and ')} in the generators of nx.json by hand too.`,
+      );
+  }
 
   const commands = [
     // First, so the install that follows brings the lockfile up to date.
     ...(isPeer ? [`npm pkg delete peerDependencies.${from}`] : []),
-    ...(fieldsDeclaring(to).length === 0
+    ...(used && fieldsDeclaring(to).length === 0
       ? [
           run(
             packageManager === 'npm' ? 'install' : 'add',
@@ -158,7 +199,7 @@ export function findRenamedNativePhpPackage(
         ]
       : []),
     // A text replacement keeps the entry's options, order and any comments.
-    ...(nxPlugin && !alreadyRegistered
+    ...((nxPlugin || defaults.keys.length > 0) && byHand.length === 0
       ? [
           `node -e "const fs=require('fs');fs.writeFileSync('nx.json',fs.readFileSync('nx.json','utf8').replaceAll('${from}','${to}'))"`,
         ]
@@ -170,11 +211,7 @@ export function findRenamedNativePhpPackage(
   ];
   const notes = [
     `${from} was renamed to ${to}.`,
-    ...(nxPlugin && alreadyRegistered
-      ? [
-          `nx.json already registers ${to}, so delete the ${from} entry from its plugins by hand.`,
-        ]
-      : []),
+    ...byHand,
     ...(isPeer
       ? [
           `If consumers need the peer dependency, declare ${to} in peerDependencies with the range you support.`,
@@ -189,10 +226,11 @@ export function findRenamedNativePhpPackage(
     to,
     paths: [
       ...(dependencyFields.length > 0 ? ['package.json'] : []),
-      ...(nxPlugin ? ['nx.json'] : []),
+      ...(nxPlugin || defaults.keys.length > 0 ? ['nx.json'] : []),
     ],
     dependencyFields,
     nxPlugin,
+    nxDefaults: defaults.keys,
     packageManager,
     commands,
     message: notes.join(' '),
@@ -211,6 +249,9 @@ export function replaceRenamedNativePhpPackage(
   const { from, to } = RENAMED_NATIVEPHP_PACKAGE;
   const finding = findRenamedNativePhpPackage(tree);
   if (!finding) return null;
+  // Both or neither, so nx.json never names a package that isn't installed.
+  if (finding.paths.filter((path) => leaveLinked(tree, path)).length > 0)
+    return finding;
   const fields = finding.dependencyFields.filter(
     (field) => field !== 'peerDependencies',
   );
@@ -231,10 +272,21 @@ export function replaceRenamedNativePhpPackage(
         );
       return manifest;
     });
-  if (finding.nxPlugin) {
-    const source = tree.read('nx.json', 'utf8') ?? '';
-    if (!source.includes(`"${to}"`))
-      tree.write('nx.json', source.replaceAll(`"${from}"`, `"${to}"`));
+  if (finding.paths.includes('nx.json')) {
+    // Text replacements keep the comments. A plugin is a value, not a key.
+    let source = tree.read('nx.json', 'utf8') ?? '';
+    const nx = readObject(tree, 'nx.json');
+    const registered = (Array.isArray(nx.plugins) ? nx.plugins : []).some(
+      (entry: unknown) => (isRecord(entry) ? entry.plugin : entry) === to,
+    );
+    if (!registered)
+      source = source.replace(new RegExp(`"${from}"(?!\\s*:)`, 'g'), `"${to}"`);
+    for (const key of generatorDefaults(nx).free)
+      source = source.replace(
+        new RegExp(`"${key}"(?=\\s*:)`, 'g'),
+        `"${renamed(key)}"`,
+      );
+    tree.write('nx.json', source);
   }
   return findRenamedNativePhpPackage(tree);
 }

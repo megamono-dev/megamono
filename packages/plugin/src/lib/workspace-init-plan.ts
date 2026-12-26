@@ -1,5 +1,6 @@
 import { getProjects, type ProjectConfiguration, type Tree } from '@nx/devkit';
-import { dirname } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
   inspectAgentDiscovery,
   type AgentDiscoveryFinding,
@@ -602,6 +603,14 @@ function dependencyVersion(
   return null;
 }
 
+function isLink(tree: Tree, path: string): boolean {
+  return Boolean(
+    lstatSync(join(tree.root, path), {
+      throwIfNoEntry: false,
+    })?.isSymbolicLink(),
+  );
+}
+
 function listFiles(tree: Tree): readonly string[] {
   const files: string[] = [];
   const ignoredDirectoryNames = new Set([
@@ -650,7 +659,8 @@ function listFiles(tree: Tree): readonly string[] {
       }
       if (ignored) continue;
       if (tree.isFile(path)) files.push(path);
-      else visit(path, rules);
+      // A linked folder can lead outside the repository, or back to itself.
+      else if (!isLink(tree, path)) visit(path, rules);
     }
   };
   visit('');

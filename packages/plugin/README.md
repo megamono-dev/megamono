@@ -66,6 +66,11 @@ Files and sections you edited stay as they are, and so do your projects and
 `megamono.json`. For each edited one, the migration prints how to make it yours or
 how to get the new version. Read the diff, delete `migrations.json`, then commit.
 
+Moving an insecure Node pin to a secure version of the same major is a safe fix,
+so the migration does it. Moving to another major stays your choice, so it only
+tells you. It never writes through a symbolic link: it names the link and leaves
+it to you.
+
 To go back before you commit, run `git restore .` and `npm install`, and delete
 `migrations.json` and any other new file that `git status` lists.
 

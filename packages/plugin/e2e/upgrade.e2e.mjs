@@ -15,6 +15,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -23,7 +24,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve, sep } from 'node:path';
+import { basename, delimiter, join, resolve, sep } from 'node:path';
 import { resolveConsumerNpmCli } from '../../../tools/consumer-npm.mjs';
 
 const workspace = resolve(import.meta.dirname, '../../..');
@@ -49,6 +50,11 @@ const PACKAGES = [
 ];
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'megamono-upgrade-')));
+// Nx keeps gigabytes of temporary installs, so they have to go with the rest.
+const temporary = join(root, 'tmp');
+mkdirSync(temporary);
+// A socket's path can have 95 characters, which leaves no room for the above.
+const sockets = mkdtempSync('/tmp/megamono-');
 const npmCli = resolveConsumerNpmCli();
 const port = await new Promise((done, fail) => {
   const server = createServer();
@@ -70,6 +76,8 @@ const env = {
   NX_DAEMON: 'false',
   NX_DEFAULT_OUTPUT_STYLE: 'static',
   NX_NO_CLOUD: 'true',
+  NX_SOCKET_DIR: sockets,
+  TMPDIR: temporary,
   npm_config_cache: process.env.MEGAMONO_NPM_CACHE ?? join(root, 'npm-cache'),
   npm_config_userconfig: join(root, 'npmrc'),
   npm_config_audit: 'false',
@@ -110,13 +118,26 @@ function fails(...command) {
 const npm = (args, cwd, environment) =>
   passes(process.execPath, [npmCli, ...args], cwd, environment);
 
-/** Pack what was built and publish it to the registry on this machine. */
-function publish(name) {
-  const folder = join(root, 'packages', name);
-  cpSync(join(workspace, 'packages', name), folder, {
+const NOWHERE = 'http://127.0.0.1:9';
+const publishing = {
+  npm_config_registry: registry,
+  // Nothing outside this machine can be reached, whatever the settings say.
+  npm_config_proxy: NOWHERE,
+  npm_config_https_proxy: NOWHERE,
+  npm_config_noproxy: '127.0.0.1',
+};
+
+const copyPackage = (from, to) =>
+  cpSync(from, to, {
     recursive: true,
-    filter: (path) => !path.split(sep).includes('node_modules'),
+    filter: (path) =>
+      !path.split(sep).includes('node_modules') && basename(path) !== '.npmrc',
   });
+
+/** Copy what was built, to publish it to the registry on this machine. */
+function prepare(name) {
+  const folder = join(root, 'packages', name);
+  copyPackage(join(workspace, 'packages', name), folder);
   for (const file of ['package.json', 'compatibility.json']) {
     const path = join(folder, file);
     if (!existsSync(path)) continue;
@@ -127,17 +148,44 @@ function publish(name) {
     if (file === 'package.json') delete content.publishConfig;
     writeFileSync(path, `${JSON.stringify(content, null, 2)}\n`);
   }
+  return folder;
+}
+
+/** What npm would use in a folder, which can have settings of its own. */
+function assertLocalRegistry(folder) {
+  for (const key of ['registry', '@megamono:registry'])
+    assert.equal(
+      npm(['config', 'get', key], folder, publishing).trim().split('\n')[0],
+      registry,
+      `${key} in ${folder}`,
+    );
+}
+
+/** The check has to stop for an .npmrc, and the copy has to leave it out. */
+function assertChecksWork() {
+  const folder = join(root, 'npmrc-source');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'package.json'), '{"name":"@megamono/fixture"}');
+  writeFileSync(
+    join(folder, '.npmrc'),
+    '@megamono:registry=https://registry.invalid/\n',
+  );
+  assert.throws(() => assertLocalRegistry(folder), /registry\.invalid/);
+  const copy = join(root, 'npmrc-copy');
+  copyPackage(folder, copy);
+  assert.equal(existsSync(join(copy, '.npmrc')), false);
+  assertLocalRegistry(copy);
+}
+
+function publish(folder) {
+  assertLocalRegistry(folder);
   const output = npm(
     [
       ...['publish', '--access=public', '--provenance=false', '--tag=latest'],
       ...['--ignore-scripts', `--registry=${registry}`],
     ],
     folder,
-    // Nothing outside this machine can be reached, whatever the settings say.
-    {
-      npm_config_https_proxy: 'http://127.0.0.1:9',
-      npm_config_noproxy: '127.0.0.1',
-    },
+    publishing,
   );
   assert.ok(output.includes(`Publishing to ${registry}`), output);
 }
@@ -238,13 +286,18 @@ function lane(name) {
       manifest.devDependencies[`@megamono/${name}`] = version;
     write('package.json', `${JSON.stringify(manifest, null, 2)}\n`);
     if (pm === 'pnpm') {
+      // The renamed package has no entry in the catalog, so it needs a version.
+      manifest.devDependencies['@megamono/plugin'] = 'catalog:';
+      write('package.json', `${JSON.stringify(manifest, null, 2)}\n`);
       // pnpm waits for the owner to allow or deny each new build script.
       const policy = text('pnpm-workspace.yaml');
+      const allowed = /^allowBuilds:$/m.test(policy)
+        ? policy.replace(/^allowBuilds:$/m, '$&\n  esbuild: false')
+        : `${policy}\nallowBuilds:\n  esbuild: false\n`;
+      assert.doesNotMatch(policy, /^catalog:/m);
       write(
         'pnpm-workspace.yaml',
-        /^allowBuilds:$/m.test(policy)
-          ? policy.replace(/^allowBuilds:$/m, '$&\n  esbuild: false')
-          : `${policy}\nallowBuilds:\n  esbuild: false\n`,
+        `${allowed.trimEnd()}\ncatalog:\n  '@megamono/plugin': ${version}\n`,
       );
     }
     install();
@@ -381,10 +434,15 @@ try {
     assert.ok(attempt < 200 && verdaccio.exitCode === null, registryLog);
     await new Promise((done) => setTimeout(done, 100));
   }
-  for (const name of PACKAGES) publish(name);
+  assertChecksWork();
+  const folders = PACKAGES.map(prepare);
+  // All of them, before the first one is published.
+  for (const folder of folders) assertLocalRegistry(folder);
+  for (const folder of folders) publish(folder);
   for (const name of lanes) lane(name);
 } finally {
   verdaccio?.kill();
+  rmSync(sockets, { recursive: true, force: true });
   if (process.env.MEGAMONO_KEEP_FIXTURE) console.log(`Kept ${root}`);
   else rmSync(root, { recursive: true, force: true });
 }
