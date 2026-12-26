@@ -5,7 +5,7 @@ import {
 } from '@nx/devkit';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
-import { parse } from 'yaml';
+import { parse, type YAMLParseError } from 'yaml';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
 
 const PREFLIGHT_KEY = 'megamono:preflight';
@@ -177,13 +177,34 @@ function references(envVars: unknown): {
   };
 }
 
+/**
+ * Where a blueprint goes wrong. The parser's own message quotes it, and a
+ * blueprint can hold values that nobody should see in a log.
+ */
+function yamlProblem(error: unknown): string {
+  const [start] = (error as Partial<YAMLParseError>).linePos ?? [];
+  if (start) return ` at line ${start.line}, column ${start.col}`;
+  return error instanceof ReferenceError
+    ? ': it uses an alias that has no anchor before it'
+    : '';
+}
+
+const SUPPORTED_TYPES = [...SERVICE_TYPES].join(', ');
+
+function serviceShapeProblem(name: string | null, type: string | null): string {
+  if (!name)
+    return `A Render service ${type ? `of type ${type} has no name` : 'has no name and no type'}, so it's left out.`;
+  return `Render service ${name} is left out, because ${type ? `Megamono doesn't support its type, ${type}` : 'it has no type'}. These are supported: ${SUPPORTED_TYPES}.`;
+}
+
 export function parseRenderBlueprint(
   source: string,
   path = 'render.yaml',
 ): ParsedBlueprint {
   let parsed: unknown;
   try {
-    parsed = parse(source);
+    // Its warnings quote the blueprint too, and would go to every Nx command.
+    parsed = parse(source, { logLevel: 'error' });
   } catch (error) {
     return {
       services: [],
@@ -192,7 +213,7 @@ export function parseRenderBlueprint(
         diagnostic(
           path,
           'render-blueprint-parse',
-          `Cannot parse ${path}: ${error instanceof Error ? error.message : String(error)}.`,
+          `Cannot parse ${path}${yamlProblem(error)}.`,
         ),
       ],
     };
@@ -226,7 +247,7 @@ export function parseRenderBlueprint(
         diagnostic(
           path,
           'render-service-shape',
-          'Every Render service requires a unique name and supported type.',
+          serviceShapeProblem(name, type),
           'error',
           name ?? undefined,
         ),
@@ -572,17 +593,12 @@ export function projectsFromRenderBlueprint(
   return result;
 }
 
-/**
- * What's left out has no project to put the problem on, so it goes to stderr.
- * The YAML parser quotes the blueprint after its first line, and a blueprint
- * can hold values that nobody should see in a log.
- */
+/** What's left out has no project to put the problem on, so it goes to stderr. */
 function reportLeftOut(): void {
   for (const { code, message, path } of diagnostics) {
     if (!LEFT_OUT.has(code)) continue;
-    const [problem] = message.split('\n');
     process.stderr.write(
-      `@megamono/nx-render: ${problem.includes(path) ? '' : `${path}: `}${problem.replace(/:$/, '.')}\n`,
+      `@megamono/nx-render: ${message.includes(path) ? '' : `${path}: `}${message}\n`,
     );
   }
 }

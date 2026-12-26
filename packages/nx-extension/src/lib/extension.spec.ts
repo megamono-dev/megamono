@@ -387,9 +387,9 @@ describe('WXT project inference', () => {
       await mkdir(join(root, 'apps', app), { recursive: true });
     for (const [path, content] of [
       ['plain/package.json', '{ "name": "plain" }'],
-      ['plain/manifest.json', '{'],
+      ['plain/manifest.json', '{"key":do-not-print"}'],
       ['wxt/wxt.config.ts', 'export default {};'],
-      ['wxt/extension.store.json', '{'],
+      ['wxt/extension.store.json', '{\n  do-not-print'],
     ])
       await writeFile(join(root, 'apps', path), content);
     const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
@@ -411,16 +411,36 @@ describe('WXT project inference', () => {
         results.flatMap(([, { projects }]) => Object.keys(projects)),
       ).toEqual(['apps/wxt']);
       expect(written.mock.calls.map(([line]) => line)).toEqual([
-        expect.stringMatching(
-          /^@megamono\/nx-extension: Invalid browser extension manifest apps\/plain\/manifest\.json: .+\n$/,
-        ),
-        expect.stringMatching(
-          /^@megamono\/nx-extension: Invalid apps\/wxt\/extension\.store\.json: .+\n$/,
-        ),
+        '@megamono/nx-extension: Invalid JSON in apps/plain/manifest.json at line 1, column 8.\n',
+        '@megamono/nx-extension: Invalid JSON in apps/wxt/extension.store.json at line 2, column 3.\n',
       ]);
     } finally {
       written.mockRestore();
       vi.unstubAllEnvs();
     }
+  });
+
+  it.each([
+    ['apps/a/package.json', 'apps/a/manifest.json'],
+    ['apps/a/package.json', 'apps/a/wxt.config.ts'],
+    ['apps/a/package.json', 'apps/a/package.json'],
+  ])("doesn't quote a broken %s that it needs for %s", async (path, config) => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-extension-quote-'));
+    await mkdir(join(root, 'apps/a'), { recursive: true });
+    await writeFile(
+      join(root, 'apps/a/manifest.json'),
+      '{ "manifest_version": 3, "name": "a", "version": "1" }',
+    );
+    if (config.endsWith('.ts'))
+      await writeFile(join(root, config), 'export default {};');
+    await writeFile(join(root, path), '{ "a": do-not-print }');
+    const infer = createNodes[1] as unknown as (
+      files: readonly string[],
+      options: object,
+      context: { workspaceRoot: string },
+    ) => Promise<unknown>;
+    await expect(infer([config], {}, { workspaceRoot: root })).rejects.toEqual(
+      new Error(`Invalid JSON in ${path} at line 1, column 8.`),
+    );
   });
 });

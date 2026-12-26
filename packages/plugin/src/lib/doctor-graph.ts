@@ -151,19 +151,26 @@ export function graphWarnings(
 }
 
 /** Keeps what this process writes to stderr, which nobody reads otherwise. */
-function recordStderr(): readonly string[] {
+export function recordStderr(
+  stream: Pick<NodeJS.WriteStream, 'write'> = process.stderr,
+): readonly string[] {
   const written: string[] = [];
-  process.stderr.write = ((chunk: string | Uint8Array) => {
+  stream.write = ((chunk: string | Uint8Array) => {
     written.push(
       typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'),
     );
     return true;
-  }) as typeof process.stderr.write;
+  }) as typeof stream.write;
   return written;
 }
 
 /** Runs in its own process, so nothing it changes reaches the command. */
-async function sendGraph(root: string, request: GraphRequest): Promise<void> {
+export async function sendGraph(
+  root: string,
+  request: GraphRequest,
+  send: (graph: LoadedGraph) => void = (graph) =>
+    process.send?.(graph, () => process.exit(0)),
+): Promise<void> {
   process.chdir(root);
   const written = recordStderr();
   if (request !== 'every-plugin') keepOnlyOwnPlugins(root, request.skip);
@@ -176,7 +183,7 @@ async function sendGraph(root: string, request: GraphRequest): Promise<void> {
   });
   const { nodes, dependencies } = graph;
   const warnings = graphWarnings(root, written, graph);
-  process.send?.({ nodes, dependencies, warnings }, () => process.exit(0));
+  send({ nodes, dependencies, warnings });
 }
 
 function workspaceProjects(graph: ProjectGraph): WorkspaceProjects {

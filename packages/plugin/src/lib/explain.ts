@@ -263,7 +263,7 @@ function explainDocument(
     ...(changedAt
       ? {
           lastChangedAt: new Date(changedAt).toISOString(),
-          daysSinceChange: daysBetween(new Date(changedAt), now),
+          ageDays: daysBetween(new Date(changedAt), now),
         }
       : {}),
     path: posix.join(docsRoot, relativePath),
@@ -533,8 +533,13 @@ async function explainWorkspace(
 const failure = (
   code: 'invalid-options' | 'preflight' | 'failed',
   message: string,
+  graphWarnings?: readonly string[],
 ): ExplainReport =>
-  explainReport({ status: 'failed', error: { code, message } });
+  explainReport({
+    status: 'failed',
+    ...(graphWarnings ? { graphWarnings } : {}),
+    error: { code, message },
+  });
 
 /** What a project or the workspace is, from sources it already has. It only reads. */
 export async function runExplain(
@@ -583,9 +588,14 @@ export async function runExplain(
       .filter((name) => name.includes(project) || project.includes(name))
       .sort(compareText)
       .slice(0, 3);
+    const unknown =
+      graphWarnings.length === 0
+        ? `There's no project named ${project}.`
+        : `Nx found no project named ${project}, but it couldn't read everything, so ${project} may be one that it left out.`;
     return failure(
       'invalid-options',
-      `There's no project named ${project}.${close.length > 0 ? ` Did you mean ${close.join(' or ')}?` : ''} To list them all, run: ${agentNx} show projects`,
+      `${unknown}${close.length > 0 ? ` Did you mean ${close.join(' or ')}?` : ''} To list ${graphWarnings.length === 0 ? 'them all' : 'the ones it found'}, run: ${agentNx} show projects`,
+      graphWarnings,
     );
   }
   return explainReport({

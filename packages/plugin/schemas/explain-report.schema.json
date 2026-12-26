@@ -15,7 +15,7 @@
     },
     "graphWarnings": {
       "$ref": "#/$defs/strings",
-      "description": "What Megamono's Nx plugins couldn't read, for example a broken config file, or a crate when cargo isn't installed. With any, projects, dependencies or tasks may be missing."
+      "description": "What Megamono's Nx plugins couldn't read, for example a broken config file, or a crate when cargo isn't installed. With any, projects, dependencies or tasks may be missing. A failed report has it only when the project isn't in the graph that Nx made."
     },
     "project": { "$ref": "#/$defs/project" },
     "workspace": { "$ref": "#/$defs/workspace" },
@@ -138,7 +138,11 @@
           "type": "string",
           "description": "When Git last recorded a change to a plan in progress. Left out when Git can't tell: without a repository, in a shallow clone, or when the file has changes that aren't committed."
         },
-        "daysSinceChange": { "type": "integer", "minimum": 0 },
+        "ageDays": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Days since `lastChangedAt`."
+        },
         "path": { "type": "string" }
       }
     },

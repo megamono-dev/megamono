@@ -614,7 +614,7 @@ describe('a plan in progress', () => {
     write({ 'docs/later.txt': '' });
     commit(2);
     const { plan, overview: listed, others, said } = await plans();
-    expect(plan).toMatchObject({ lastChangedAt, daysSinceChange: 12 });
+    expect(plan).toMatchObject({ lastChangedAt, ageDays: 12 });
     expect(listed).toEqual(plan);
     expect(others).toEqual([]);
     expect(said).toBe('in-progress, updated 12 days ago');
@@ -624,7 +624,7 @@ describe('a plan in progress', () => {
     const nothing = async (from?: string) => {
       const { plan, said } = await plans(from);
       expect(plan).not.toHaveProperty('lastChangedAt');
-      expect(plan).not.toHaveProperty('daysSinceChange');
+      expect(plan).not.toHaveProperty('ageDays');
       expect(said).toBe('in-progress');
     };
     await nothing(); // No repository.
@@ -644,6 +644,27 @@ describe('a plan in progress', () => {
     }
     write({ [PLAN]: `${readFileSync(join(root, PLAN), 'utf8')}\nNow.\n` });
     await nothing(); // It changed after the last commit.
+  });
+
+  it('fetches nothing into a partial clone', async () => {
+    git(['init', '-q']);
+    commit(40);
+    write({ 'docs/later.txt': '' });
+    commit(2);
+    for (const setting of ['allowFilter', 'allowAnySHA1InWant'])
+      git(['config', `uploadpack.${setting}`, 'true']);
+    const clone = mkdtempSync(join(tmpdir(), 'megamono-explain-partial-'));
+    try {
+      // Without trees, the history can't say which commit changed a file.
+      git(['clone', '-q', '--filter=tree:0', `file://${root}`, clone]);
+      const objects = () =>
+        readdirSync(join(clone, '.git/objects'), { recursive: true }).sort();
+      const before = objects();
+      expect((await plans(clone)).said).toBe('in-progress');
+      expect(objects()).toEqual(before);
+    } finally {
+      rmSync(clone, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1068,6 +1089,33 @@ describe('when there is no answer', () => {
     const report = await explain(name);
     expect(explainExitCode(report)).toBe(2);
     expect(renderExplainReport(report, 'text')).toContain(message);
+  });
+
+  it('says that a project may be one that Nx left out, and why', async () => {
+    const warnings = [1, 2, 3, 4].map(
+      (index) => `@megamono/nx-cargo: cargo metadata failed for ${index}`,
+    );
+    const report = await explain('sync', { ...graphOf(PROJECTS), warnings });
+    expect(explainExitCode(report)).toBe(2);
+    expect(report).toMatchObject({
+      status: 'failed',
+      graphWarnings: warnings,
+      error: { code: 'invalid-options' },
+    });
+    const text = [
+      "Nx found no project named sync, but it couldn't read everything, so sync may be one that it left out. To list the ones it found, run: pnpm exec nx show projects",
+      ...warnings.slice(0, 3).map((warning) => `- ${warning}`),
+      '- and 1 more in --json',
+    ].join('\n');
+    expect(renderExplainReport(report, 'text')).toBe(text);
+    expect(renderExplainReport(report, 'md')).toBe(text);
+    // A whole graph is certain.
+    expect(await explain('sync')).toMatchObject({
+      graphWarnings: [],
+      error: {
+        message: expect.stringMatching(/^There's no project named sync\./),
+      },
+    });
   });
 
   it('gives no partial answer when Nx cannot make the graph', async () => {

@@ -1,6 +1,6 @@
 import type { ProjectConfiguration, Tree } from '@nx/devkit';
 import { posix } from 'node:path';
-import { parse } from 'yaml';
+import { parse, type YAMLParseError } from 'yaml';
 import { extensionEvidence } from './extension-evidence';
 
 export type WorkspaceFramework =
@@ -416,10 +416,12 @@ function renderBlueprintServices(
   for (const path of paths) {
     let blueprint: unknown;
     try {
-      blueprint = parse(tree.read(path, 'utf8') ?? '');
+      blueprint = parse(tree.read(path, 'utf8') ?? '', { logLevel: 'error' });
     } catch (error) {
+      // The parser's message quotes the blueprint, which can hold secrets.
+      const [start] = (error as Partial<YAMLParseError>).linePos ?? [];
       ambiguities.push(
-        `Render manifest ${path} could not be parsed: ${error instanceof Error ? error.message : String(error)}.`,
+        `Render manifest ${path} could not be parsed${start ? ` at line ${start.line}, column ${start.col}` : ''}.`,
       );
       continue;
     }

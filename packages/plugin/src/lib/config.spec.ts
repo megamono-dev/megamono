@@ -15,6 +15,10 @@ describe('Megamono configuration', () => {
     ['{\n  // do-not-print\n  "a": 1\n}', ' at line 2, column 3.'],
     ['{ "a": "do-not-print", }', ' at line 1, column 24.'],
     ['', ' at line 1, column 1.'],
+    [
+      '\uFEFF{ "a": "do-not-print" }',
+      ": it starts with a byte order mark, which JSON can't have. Save the file as UTF-8 without one.",
+    ],
   ])(
     'says where JSON goes wrong, without quoting it: %j',
     async (source, at) => {

@@ -3,6 +3,7 @@ import type { ProjectConfiguration, ProjectGraph } from '@nx/devkit';
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -11,7 +12,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { graphWarnings } from './doctor-graph';
+import { graphWarnings, recordStderr, sendGraph } from './doctor-graph';
 
 let root: string;
 beforeEach(() => {
@@ -76,6 +77,91 @@ error: unclosed array in ${manifest}
   });
 });
 
+it("gives swift's reason, as nx-apple reports what swift printed", async () => {
+  const apple = join(__dirname, '../../../nx-apple');
+  const { errors } = JSON.parse(
+    readFileSync(join(apple, 'e2e/recordings/swift-errors.json'), 'utf8'),
+  ) as { errors: Record<string, string> };
+  const built = join(apple, 'dist/index.js');
+  const { collectAppleManifests } = createRequire(built)(built) as {
+    collectAppleManifests: (
+      files: readonly string[],
+      workspaceRoot: string,
+      runner: (packageRoot: string) => Promise<never>,
+    ) => Promise<{ diagnostics: readonly { readonly message: string }[] }>;
+  };
+  const { diagnostics } = await collectAppleManifests(
+    ['swift/A/Package.swift'],
+    root,
+    (folder) =>
+      Promise.reject(
+        new Error(errors['unknown-name'].replaceAll('<package>', folder)),
+      ),
+  );
+  expect(
+    graphWarnings(
+      root,
+      diagnostics.map(({ message }) => `@megamono/nx-apple: ${message}\n`),
+      NOTHING,
+    ),
+  ).toEqual([
+    "@megamono/nx-apple: swift package dump-package failed for swift/A/Package.swift: Package.swift:4:9: error: cannot find 'X' in scope",
+  ]);
+});
+
+describe('the process that makes the graph', () => {
+  it('keeps what is written to stderr, as text or bytes, and prints none', () => {
+    const printed: unknown[] = [];
+    const stream = {
+      write: (chunk: unknown) => Boolean(printed.push(chunk)),
+    } as Parameters<typeof recordStderr>[0] & object;
+    const written = recordStderr(stream);
+    expect(stream.write('one\n')).toBe(true);
+    expect(stream.write(Buffer.from('two\n'))).toBe(true);
+    expect(written).toEqual(['one\n', 'two\n']);
+    expect(printed).toEqual([]);
+  });
+
+  it("sends the graph with what the plugins couldn't read", async () => {
+    // Stands in for the repository's own Nx, with a plugin that can't read x.
+    const devkit = join(root, 'node_modules/@nx/devkit');
+    mkdirSync(devkit, { recursive: true });
+    writeFileSync(join(root, 'package.json'), '{}');
+    writeFileSync(
+      join(devkit, 'index.js'),
+      `exports.createProjectGraphAsync = async () => {
+        process.stderr.write("@megamono/nx-cargo: can't read x\\n");
+        return {
+          nodes: { edge: { name: 'edge', data: { metadata: { 'megamono:preflight': {
+            diagnostics: [{ code: 'cloudflare-config-parse', message: "can't read y" }],
+          } } } } },
+          dependencies: { edge: [] },
+          externalNodes: {},
+        };
+      };`,
+    );
+    const folder = process.cwd();
+    const write = process.stderr.write;
+    const sent: unknown[] = [];
+    try {
+      await sendGraph(root, 'every-plugin', (graph) => sent.push(graph));
+    } finally {
+      process.stderr.write = write;
+      process.chdir(folder);
+    }
+    expect(sent).toEqual([
+      {
+        nodes: { edge: expect.objectContaining({ name: 'edge' }) },
+        dependencies: { edge: [] },
+        warnings: [
+          "@megamono/nx-cargo: can't read x",
+          "@megamono/nx-cloudflare: can't read y",
+        ],
+      },
+    ]);
+  });
+});
+
 describe('a Wrangler config that the plugin keeps the project of', () => {
   // The build of nx-cloudflare, so a problem it adds or renames shows up here.
   // Nx would take a plain require as a dependency of this package.
@@ -131,7 +217,7 @@ describe('a Wrangler config that the plugin keeps the project of', () => {
     [
       "TOML that can't be parsed",
       { 'apps/edge/wrangler.toml': 'name = "do-not-print' },
-      'Cannot parse apps/edge/wrangler.toml: Invalid TOML document',
+      'Cannot parse apps/edge/wrangler.toml at line 1, column 8.',
     ],
     [
       'a list',

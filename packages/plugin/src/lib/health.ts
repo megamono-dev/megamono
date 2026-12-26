@@ -25,6 +25,7 @@ import {
   warningIdentityFingerprint,
 } from './identity-baseline';
 import type { RepositoryDocument } from './docs';
+import { parseJsonSource } from './json-source';
 import { inspectManagedSkills } from './managed-skills';
 import type { TidyDecisionItem, TidySummary } from './tidy-engine/types';
 import {
@@ -227,6 +228,7 @@ const executeFile = promisify(execFile);
 async function gitOutput(
   workspaceRoot: string,
   args: readonly string[],
+  env = process.env,
 ): Promise<{
   readonly stdout: string;
   readonly stderr: string;
@@ -236,6 +238,7 @@ async function gitOutput(
     const result = await executeFile('git', [...args], {
       cwd: workspaceRoot,
       encoding: 'utf8',
+      env,
     });
     return {
       stdout: result.stdout.trim(),
@@ -401,19 +404,17 @@ async function healthIntegrationBase(
 async function lastChanges(
   workspaceRoot: string,
   documents: readonly RepositoryDocument[],
+  env = process.env,
 ): Promise<Record<string, string>> {
   const changes: Record<string, string> = {};
   for (const { absolutePath, data } of documents) {
     const path = relative(workspaceRoot, absolutePath);
     if (!path || path.startsWith('..')) continue;
-    const { code, stdout } = await gitOutput(workspaceRoot, [
-      'log',
-      '-1',
-      '--no-show-signature',
-      '--format=%cI',
-      '--',
-      path,
-    ]);
+    const { code, stdout } = await gitOutput(
+      workspaceRoot,
+      ['log', '-1', '--no-show-signature', '--format=%cI', '--', path],
+      env,
+    );
     if (code === 0 && stdout) changes[data.id] = stdout;
   }
   return changes;
@@ -429,22 +430,30 @@ export async function certainLastChanges(
   documents: readonly RepositoryDocument[],
 ): Promise<Readonly<Record<string, string>>> {
   if (documents.length === 0) return {};
-  const { stdout: shallow } = await gitOutput(workspaceRoot, [
-    'rev-parse',
-    '--is-shallow-repository',
-  ]);
+  // A partial clone would fetch the history that it lacks, and write it to
+  // .git. With this it has no date for those files.
+  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1' };
+  const { stdout: shallow } = await gitOutput(
+    workspaceRoot,
+    ['rev-parse', '--is-shallow-repository'],
+    env,
+  );
   if (shallow !== 'false') return {};
   const committed: RepositoryDocument[] = [];
   for (const document of documents) {
     // Git may not write its index here, or start the program that
     // core.fsmonitor names.
-    const { code, stdout } = await gitOutput(workspaceRoot, [
-      ...['--no-optional-locks', '-c', 'core.fsmonitor=false'],
-      ...['status', '--porcelain', '--', document.absolutePath],
-    ]);
+    const { code, stdout } = await gitOutput(
+      workspaceRoot,
+      [
+        ...['--no-optional-locks', '-c', 'core.fsmonitor=false'],
+        ...['status', '--porcelain', '--', document.absolutePath],
+      ],
+      env,
+    );
     if (code === 0 && !stdout) committed.push(document);
   }
-  return lastChanges(workspaceRoot, committed);
+  return lastChanges(workspaceRoot, committed, env);
 }
 
 export async function collectHealthGitState(
@@ -535,7 +544,7 @@ export async function collectHealthGitState(
 
 async function readJson<T>(path: string): Promise<T | undefined> {
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as T;
+    return parseJsonSource<T>(await readFile(path, 'utf8'), path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;

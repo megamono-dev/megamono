@@ -1512,10 +1512,20 @@ has one source:
   config says about it. Explain then says "Incomplete" first, and `graphWarnings`
   lists each reason. That's how the Apple, Cargo, Cloudflare, extension and Render
   plugins work. The Laravel and NativePHP plugins stop Nx at a `composer.json` that
-  they can't read, so explain gives no answer.
+  they can't read, so explain gives no answer. If you ask for a project that isn't
+  in an incomplete graph, explain says that it may have been left out. It still
+  exits 2.
+- **What the Apple plugin notices:** a `Package.swift` that swift can't load, a
+  `megamono.apple.json` that isn't valid, and an Xcode project without a
+  `PBXProject` or with a section that never ends. It doesn't check the rest of an
+  Xcode project or workspace, so other damage can go unreported. Xcode says when it
+  can't open one.
+- **Reasons** say where a file goes wrong, and don't quote its lines. A tool's own
+  error, such as one from swift or cargo, can name something in the file.
 - **Dates:** a plan in progress has the day that Git last recorded a change to it.
   There's no date without a Git repository, in a shallow clone, or when the plan has
-  changes that aren't committed.
+  changes that aren't committed. A partial clone has none for history that it would
+  have to fetch.
 - **Scopes:** the overview counts the scopes that have a name, as the map in
   `AGENTS.md` does. It lists a project with two scopes under both.
 - **`INDEX.md`:** explain says when it's missing, or doesn't list exactly the

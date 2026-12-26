@@ -76,6 +76,8 @@
           "...",
           "{workspaceRoot}/docs/specs/megamono/20-agent-instructions.md",
           "{workspaceRoot}/packages/cli/src/lib/commands.ts",
+          "{workspaceRoot}/packages/nx-apple/e2e/recordings/swift-errors.json",
+          "{workspaceRoot}/packages/nx-apple/src/lib/apple.ts",
           "{workspaceRoot}/packages/nx-cloudflare/src/lib/cloudflare.ts",
           "{workspaceRoot}/packages/nx-cloudflare/src/lib/wrangler-config.ts"
         ],

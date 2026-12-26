@@ -21,6 +21,15 @@ describe('parseWranglerConfig', () => {
     });
   });
 
+  it("says where TOML goes wrong, and doesn't quote it", () => {
+    expect(
+      parseWranglerConfig(
+        'name = "a"\n[vars]\nTOKEN = do-not-print\n',
+        'wrangler.toml',
+      ).diagnostics.map(({ message }) => message),
+    ).toEqual(['Cannot parse wrangler.toml at line 3, column 9.']);
+  });
+
   it('parses TOML as a first-class format', () => {
     const parsed = parseWranglerConfig(
       `name = "jobs"

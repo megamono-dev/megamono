@@ -47,7 +47,8 @@ export interface ExplainDocument {
    * when Git can't tell.
    */
   readonly lastChangedAt?: string;
-  readonly daysSinceChange?: number;
+  /** Since that change. */
+  readonly ageDays?: number;
   readonly path: string;
 }
 
@@ -162,6 +163,8 @@ export type ExplainReport = ReportBase &
     | (Answer & { readonly workspace: ExplainWorkspace })
     | {
         readonly status: 'failed';
+        /** Only when Nx made the graph, and the project isn't in it. */
+        readonly graphWarnings?: readonly string[];
         readonly error: {
           readonly code: 'invalid-options' | 'preflight' | 'failed';
           readonly message: string;
@@ -280,13 +283,10 @@ function documentPhrase({
   id,
   status,
   title,
-  daysSinceChange,
+  ageDays,
   path,
 }: ExplainDocument): Phrase {
-  const updated =
-    daysSinceChange === undefined
-      ? ''
-      : `, updated ${daysAgo(daysSinceChange)}`;
+  const updated = ageDays === undefined ? '' : `, updated ${daysAgo(ageDays)}`;
   return [{ text: id, href: path }, ` ${title} (${status}${updated})`];
 }
 
@@ -340,6 +340,13 @@ function incomplete({ incompleteChecks }: ExplainHealth): readonly Phrase[] {
     : [];
 }
 
+const warningPhrases = (warnings: readonly string[]): readonly Phrase[] => [
+  ...warnings.slice(0, 3).map((warning) => [warning]),
+  ...(warnings.length > 3
+    ? [[`and ${warnings.length - 3} more in `, name('--json')]]
+    : []),
+];
+
 /** First, because everything after it may be missing something. */
 function graphPart(warnings: readonly string[]): readonly Part[] {
   return warnings.length === 0
@@ -354,10 +361,7 @@ function graphPart(warnings: readonly string[]): readonly Part[] {
               name('megamono doctor'),
               ' says how to install it.',
             ],
-            ...warnings.slice(0, 3).map((warning) => [warning]),
-            ...(warnings.length > 3
-              ? [[`and ${warnings.length - 3} more in `, name('--json')]]
-              : []),
+            ...warningPhrases(warnings),
           ],
         },
       ];
@@ -601,13 +605,14 @@ function wrap(text: string, width: number): readonly string[] {
   return [...lines, line];
 }
 
+const words = (phrase: Phrase): string =>
+  plain(
+    phrase
+      .map((part) => (typeof part === 'string' ? part : part.text))
+      .join(''),
+  );
+
 function pageText({ title, facts, parts }: Page): string {
-  const words = (phrase: Phrase) =>
-    plain(
-      phrase
-        .map((part) => (typeof part === 'string' ? part : part.text))
-        .join(''),
-    );
   const [first = [], ...rest] = facts;
   return [
     ...[[title, ...first], ...rest].flatMap((fact) =>
@@ -673,13 +678,22 @@ function pageMarkdown({ title, facts, parts }: Page): string {
   ].join('\n\n');
 }
 
-/** The report as `--format` asks for it. A failure has only its message. */
+/**
+ * The report as `--format` asks for it. A failure has its message, and under
+ * it what Nx couldn't read.
+ */
 export function renderExplainReport(
   report: ExplainReport,
   format: ExplainFormat,
 ): string {
   if (format === 'json') return JSON.stringify(report, null, 2);
-  if (report.status === 'failed') return report.error.message;
+  if (report.status === 'failed')
+    return [
+      report.error.message,
+      ...warningPhrases(report.graphWarnings ?? []).map(
+        (phrase) => `- ${words(phrase)}`,
+      ),
+    ].join('\n');
   const print = format === 'md' ? pageMarkdown : pageText;
   const complete = (page: Page): Page => ({
     ...page,

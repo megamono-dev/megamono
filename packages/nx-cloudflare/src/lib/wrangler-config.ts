@@ -2,7 +2,7 @@ import { normalizePath } from '@nx/devkit';
 import { parse as parseJsonc, printParseErrorCode } from 'jsonc-parser';
 import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { parse as parseToml } from 'smol-toml';
+import { parse as parseToml, TomlError } from 'smol-toml';
 
 export interface WranglerConfig extends Record<string, unknown> {
   name?: string;
@@ -112,7 +112,8 @@ export function parseWranglerConfig(
         diagnostic(
           configPath,
           'cloudflare-config-parse',
-          `Cannot parse ${configPath}: ${error instanceof Error ? error.message : String(error)}.`,
+          // The parser's message quotes the lines around the problem.
+          `Cannot parse ${configPath}${error instanceof TomlError ? ` at line ${error.line}, column ${error.column}` : ''}.`,
         ),
       ],
     };

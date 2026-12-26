@@ -8,6 +8,7 @@ import {
   boundaryAllowanceSchema,
   warningBaselineSchema,
 } from './dependency-policy-contract';
+import { parseJsonSource } from './json-source';
 
 export const BUILT_IN_TOPICS = [
   'agents',
@@ -626,19 +627,6 @@ export const DEFAULT_MEGAMONO_CONFIG: MegamonoConfig =
     },
   });
 
-/** Where the JSON goes wrong, such as " at line 3, column 9". */
-async function jsonErrorPosition(source: string): Promise<string> {
-  try {
-    const { parseJson } = await import('@nx/devkit');
-    parseJson(source, { disallowComments: true, allowTrailingComma: false });
-    return '';
-  } catch (error) {
-    const [, line, column] =
-      / in JSON at (\d+):(\d+)/.exec((error as Error).message) ?? [];
-    return line ? ` at line ${line}, column ${column}` : '';
-  }
-}
-
 export async function readMegamonoConfig(
   workspaceRoot: string,
   configPath = 'megamono.json',
@@ -657,16 +645,7 @@ export async function readMegamonoConfig(
     throw error;
   }
 
-  let value: unknown;
-  try {
-    value = JSON.parse(source);
-  } catch {
-    // The parser's own message quotes the file, which can hold anything.
-    throw new Error(
-      `Invalid JSON in ${absolutePath}${await jsonErrorPosition(source)}.`,
-    );
-  }
-
+  const value = parseJsonSource(source, absolutePath);
   assertSupportedMegamonoConfigVersion(value, absolutePath);
 
   const result = megamonoConfigSchema.safeParse(value);

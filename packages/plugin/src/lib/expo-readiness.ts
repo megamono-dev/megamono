@@ -5,6 +5,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import { major, satisfies, valid, validRange } from 'semver';
 import ts = require('typescript');
 import type { HealthFinding } from './health';
+import { parseJsonSource } from './json-source';
 
 interface Manifest {
   readonly name?: string;
@@ -47,7 +48,7 @@ export interface ExpoProjectInspection {
 
 function json<T>(path: string): T | undefined {
   if (!existsSync(path)) return undefined;
-  return JSON.parse(readFileSync(path, 'utf8')) as T;
+  return parseJsonSource<T>(readFileSync(path, 'utf8'), path);
 }
 
 // Resolve from the app, so a supported mobile React version is never confused

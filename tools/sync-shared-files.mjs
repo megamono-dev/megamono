@@ -23,6 +23,13 @@ export const sharedFiles = [
     ),
   },
   {
+    canonical: 'packages/plugin/src/lib/json-source.ts',
+    copies: inPackages(
+      ['nx-apple', 'nx-extension', 'nx-laravel', 'nx-nativephp'],
+      'json-source.ts',
+    ),
+  },
+  {
     canonical: 'packages/nx-cloudflare/src/lib/agents-map.ts',
     // nx-cargo has no generators.
     copies: inPackages(

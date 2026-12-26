@@ -6,6 +6,7 @@ import {
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
+import { parseJsonSource } from './json-source';
 import {
   manifestVersions,
   wxtTargets,
@@ -46,6 +47,18 @@ export function getExtensionDiagnostics(): readonly ExtensionDiagnostic[] {
   return diagnostics;
 }
 
+/** The path is the one that an error names. */
+function readJson<T>(workspaceRoot: string, path: string): T {
+  const name = normalizePath(path).replace(/^\.\//, '');
+  return parseJsonSource(
+    readFileSync(resolve(workspaceRoot, name), 'utf8'),
+    name,
+  );
+}
+
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 function stringRecord(value: unknown): Readonly<Record<string, string>> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return Object.fromEntries(
@@ -65,7 +78,7 @@ function recordForConfig(
   const absoluteRoot = resolve(workspaceRoot, root);
   const manifestPath = resolve(absoluteRoot, 'package.json');
   const manifest = existsSync(manifestPath)
-    ? (JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+    ? readJson<{
         readonly name?: unknown;
         readonly megamono?: {
           readonly extension?: { readonly manifestVersions?: unknown };
@@ -74,7 +87,7 @@ function recordForConfig(
           readonly name?: unknown;
           readonly tags?: unknown;
         };
-      })
+      }>(workspaceRoot, `${root}/package.json`)
     : {};
   const packageName =
     typeof manifest.name === 'string' ? manifest.name : undefined;
@@ -91,14 +104,15 @@ function recordForConfig(
   let storeCommands: Readonly<Record<string, string>> = {};
   if (existsSync(storePath)) {
     try {
-      const store = JSON.parse(readFileSync(storePath, 'utf8')) as {
-        readonly commands?: unknown;
-      };
+      const store = readJson<{ readonly commands?: unknown }>(
+        workspaceRoot,
+        `${root}/extension.store.json`,
+      );
       storeCommands = stringRecord(store.commands);
     } catch (error) {
       diagnostics.push({
         configPath: normalizedConfig,
-        message: `Invalid ${normalizePath(`${root}/extension.store.json`)}: ${error instanceof Error ? error.message : String(error)}`,
+        message: errorMessage(error),
       });
     }
   }
@@ -167,9 +181,11 @@ function sourcePath(path: string): boolean {
 
 /** Explicit source manifests are package-relative, never executable configuration. */
 function configuredManifests(path: string, workspaceRoot: string): string[] {
-  const manifest = JSON.parse(
-    readFileSync(resolve(workspaceRoot, path), 'utf8'),
-  );
+  const manifest = readJson<{
+    readonly megamono?: {
+      readonly extension?: { readonly manifests?: unknown };
+    };
+  } | null>(workspaceRoot, path);
   const names: unknown = manifest?.megamono?.extension?.manifests;
   if (names === undefined) return [];
   if (
@@ -212,13 +228,11 @@ function recordForManifest(
     readonly version?: unknown;
   };
   try {
-    extensionManifest = JSON.parse(
-      readFileSync(resolve(workspaceRoot, normalizedConfig), 'utf8'),
-    ) as typeof extensionManifest;
+    extensionManifest = readJson(workspaceRoot, normalizedConfig);
   } catch (error) {
     diagnostics.push({
       configPath: normalizedConfig,
-      message: `Invalid browser extension manifest ${normalizedConfig}: ${error instanceof Error ? error.message : String(error)}`,
+      message: errorMessage(error),
     });
     return null;
   }
@@ -231,11 +245,11 @@ function recordForManifest(
     return null;
   const packagePath = resolve(workspaceRoot, root, 'package.json');
   const packageManifest = existsSync(packagePath)
-    ? (JSON.parse(readFileSync(packagePath, 'utf8')) as {
+    ? readJson<{
         readonly name?: unknown;
         readonly scripts?: unknown;
         readonly nx?: { readonly name?: unknown; readonly tags?: unknown };
-      })
+      }>(workspaceRoot, `${root}/package.json`)
     : {};
   const packageName =
     typeof packageManifest.name === 'string' ? packageManifest.name : undefined;
