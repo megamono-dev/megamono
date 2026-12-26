@@ -48,6 +48,27 @@ Review generated files and run the workspace's existing tests and builds.
 `megamono:check` enforces repository rules; the health report provides advice and
 coverage information. A generated health report does not certify a deployment.
 
+## Upgrade
+
+Start from a clean branch. `nx migrate` moves every `@megamono` package in the
+root `package.json` to the same version, and the migrations then update the files
+Megamono manages.
+
+```sh
+npm exec nx -- migrate @megamono/plugin@latest
+npm install
+npm exec nx -- migrate --run-migrations
+npm install
+npm exec nx -- run megamono:check
+```
+
+Files and sections you edited stay as they are, and so do your projects and
+`megamono.json`. For each edited one, the migration prints how to make it yours or
+how to get the new version. Read the diff, delete `migrations.json`, then commit.
+
+To go back before you commit, run `git restore .` and `npm install`, and delete
+`migrations.json` and any other new file that `git status` lists.
+
 ## What you can add
 
 | Need                                           | Capability                                                                | Guide                                                                         |

@@ -1,4 +1,4 @@
-import { parseJson, type Tree } from '@nx/devkit';
+import { parseJson, updateJson, type Tree } from '@nx/devkit';
 import {
   isPackageManager,
   lockfileManagers,
@@ -197,4 +197,44 @@ export function findRenamedNativePhpPackage(
     commands,
     message: notes.join(' '),
   };
+}
+
+/**
+ * Do what the finding's commands do, inside a migration. Nx installs the new
+ * package afterwards. Returns what is left for a person, in the same words as
+ * survey and doctor, or null.
+ */
+export function replaceRenamedNativePhpPackage(
+  tree: Tree,
+  version: string,
+): RenamedPackageFinding | null {
+  const { from, to } = RENAMED_NATIVEPHP_PACKAGE;
+  const finding = findRenamedNativePhpPackage(tree);
+  if (!finding) return null;
+  const fields = finding.dependencyFields.filter(
+    (field) => field !== 'peerDependencies',
+  );
+  if (fields.length > 0)
+    updateJson(tree, 'package.json', (manifest) => {
+      const declared = DEPENDENCY_FIELDS.some(
+        (field) => manifest[field]?.[to] !== undefined,
+      );
+      for (const [index, field] of fields.entries())
+        manifest[field] = Object.fromEntries(
+          Object.entries(manifest[field]).flatMap(([name, range]) =>
+            name !== from
+              ? [[name, range]]
+              : declared || index > 0
+                ? []
+                : [[to, version]],
+          ),
+        );
+      return manifest;
+    });
+  if (finding.nxPlugin) {
+    const source = tree.read('nx.json', 'utf8') ?? '';
+    if (!source.includes(`"${to}"`))
+      tree.write('nx.json', source.replaceAll(`"${from}"`, `"${to}"`));
+  }
+  return findRenamedNativePhpPackage(tree);
 }

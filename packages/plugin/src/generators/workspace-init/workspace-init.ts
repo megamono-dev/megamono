@@ -58,6 +58,7 @@ import {
   keepLineEndings,
   usesCrlf,
   readArtifactRegistry,
+  replaceManagedSection,
   upsertArtifactEntry,
   writeArtifactRegistry,
   type ArtifactMode,
@@ -435,10 +436,12 @@ function applyManagedSectionTemplate(
     );
     return false;
   }
-  const start = source.indexOf(startDelimiter);
-  const bodyStart = start + startDelimiter.length;
-  const end = source.indexOf(endDelimiter, bodyStart);
-  const updated = `${source.slice(0, bodyStart)}${body}${source.slice(end)}`;
+  const updated = replaceManagedSection(
+    source,
+    startDelimiter,
+    endDelimiter,
+    body,
+  );
   if (updated !== source) tree.write(target, updated);
   return true;
 }
@@ -1891,15 +1894,20 @@ export function workspaceInitGenerator(
   return initializeWorkspace(tree, options);
 }
 
-/** With `preview`, the tree is a copy that shows what a dry run would change. */
+/**
+ * With `preview`, the tree is a copy that shows what a dry run would change.
+ * Without `checkHost`, the versions running now don't matter: an upgrade only
+ * renders files.
+ */
 export async function initializeWorkspace(
   tree: Tree,
   options: WorkspaceInitGeneratorSchema,
   preview = false,
+  checkHost = true,
 ): Promise<GeneratorCallback> {
   const outputFormat = options.format ?? 'markdown';
   const hostState =
-    tree.root === '/virtual'
+    tree.root === '/virtual' || !checkHost
       ? undefined
       : await collectWorkspaceInitHostState(tree.root);
   const initialSurvey = surveyWorkspaceInit(tree, {

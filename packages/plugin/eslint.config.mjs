@@ -39,7 +39,12 @@ export default [
     ignores: ['**/out-tsc'],
   },
   {
-    files: ['**/package.json', '**/executors.json', '**/generators.json'],
+    files: [
+      '**/package.json',
+      '**/executors.json',
+      '**/generators.json',
+      '**/migrations.json',
+    ],
     rules: {
       '@nx/nx-plugin-checks': 'error',
     },

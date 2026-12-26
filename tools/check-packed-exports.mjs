@@ -36,6 +36,7 @@ function manifestTargets(manifest) {
     ...localTargets(manifest.bin),
     ...localTargets(manifest.generators),
     ...localTargets(manifest.executors),
+    ...localTargets(manifest['nx-migrations']?.migrations),
   ];
 }
 

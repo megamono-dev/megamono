@@ -1,0 +1,10 @@
+{
+  "$schema": "../../node_modules/nx/schemas/migrations-schema.json",
+  "generators": {
+    "0-1-0-update-prerelease-workspace": {
+      "version": "0.1.0-next.2",
+      "description": "Bring a repository from an earlier 0.1.0 prerelease up to date: the Node versions, the @megamono/nx-nativephp name and the files Megamono manages. Files you edited stay as they are.",
+      "implementation": "./dist/migrations/update-0-1-0/update-prerelease-workspace"
+    }
+  }
+}

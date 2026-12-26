@@ -730,6 +730,18 @@ export function extractManagedSection(
   return content.slice(bodyStart, end);
 }
 
+/** `content` with another body between the delimiters it has once each. */
+export function replaceManagedSection(
+  content: string,
+  startDelimiter: string,
+  endDelimiter: string,
+  body: string,
+): string {
+  const bodyStart = content.indexOf(startDelimiter) + startDelimiter.length;
+  const end = content.indexOf(endDelimiter, bodyStart);
+  return `${content.slice(0, bodyStart)}${body}${content.slice(end)}`;
+}
+
 /** Content with LF line endings. A file with NUL bytes isn't text, so it's kept. */
 function withLf(content: string | Buffer): Buffer {
   const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content);
