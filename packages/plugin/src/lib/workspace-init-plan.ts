@@ -12,6 +12,7 @@ import ignore = require('ignore');
 import matter = require('gray-matter');
 import { readArtifactRegistry } from './managed-artifacts';
 import { MANAGED_SKILL_NAMES } from './managed-skills';
+import { SKILLS_PROJECTION_PATH } from './skills-projection';
 import { nxWorkspaceCapabilities } from './workspace-compatibility';
 import { nodePinRefusal } from './runtime-policy';
 import { RUNTIME_POLICY } from './workspace-runtime';
@@ -153,6 +154,8 @@ export interface WorkspaceInitSurvey {
     readonly corpusDirectories: readonly string[];
     readonly markdown: readonly string[];
     readonly designAssets: readonly string[];
+    /** Not read, so documents in them aren't listed at these paths. */
+    readonly linkedFolders: readonly string[];
     readonly classifications: readonly WorkspaceInitDocumentationClassification[];
     readonly unclassified: readonly string[];
   };
@@ -611,8 +614,12 @@ function isLink(tree: Tree, path: string): boolean {
   );
 }
 
-function listFiles(tree: Tree): readonly string[] {
+function listFiles(tree: Tree): {
+  readonly files: readonly string[];
+  readonly linkedFolders: readonly string[];
+} {
   const files: string[] = [];
+  const linkedFolders: string[] = [];
   const ignoredDirectoryNames = new Set([
     '.build',
     '.git',
@@ -661,10 +668,13 @@ function listFiles(tree: Tree): readonly string[] {
       if (tree.isFile(path)) files.push(path);
       // A linked folder can lead outside the repository, or back to itself.
       else if (!isLink(tree, path)) visit(path, rules);
+      // Megamono's own link shows the skills that the walk finds elsewhere.
+      else if (path !== SKILLS_PROJECTION_PATH && tree.exists(path))
+        linkedFolders.push(path);
     }
   };
   visit('');
-  return files;
+  return { files, linkedFolders };
 }
 
 const DOCUMENT_TYPES = new Set([
@@ -1030,7 +1040,7 @@ export function surveyWorkspaceInit(
     readonly host?: WorkspaceInitHostReadiness;
   } = {},
 ): WorkspaceInitSurvey {
-  const files = listFiles(tree);
+  const { files, linkedFolders } = listFiles(tree);
   const manifest = readJsonObject(tree, 'package.json');
   const engines =
     manifest.engines &&
@@ -1271,6 +1281,7 @@ export function surveyWorkspaceInit(
     roots: [...roots].sort(compare),
     markdown,
     designAssets,
+    linkedFolders,
     ...documentation,
   };
   return {
@@ -2265,7 +2276,7 @@ ${values(survey.manifests.unsupported)}
 
 - Roots: ${survey.documentation.roots.join(', ') || 'none'}
 - Corpus-like directories: ${survey.documentation.corpusDirectories.join(', ') || 'none'}
-- Markdown files: ${survey.documentation.markdown.length}
+- Markdown files: ${survey.documentation.markdown.length}${survey.documentation.linkedFolders.length > 0 ? `\n- Linked folders, not read: ${survey.documentation.linkedFolders.join(', ')}` : ''}
 
 ### Design handoff assets (repository-owned, outside the lifecycle corpus)
 

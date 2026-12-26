@@ -1265,7 +1265,7 @@ function specDriftFindings(
       });
     }
   }
-  for (const { id, command } of staleAgentsSections(
+  for (const { id, advice } of staleAgentsSections(
     workspaceRoot,
     graph,
     config,
@@ -1278,7 +1278,7 @@ function specDriftFindings(
       confidence: 'complete',
       summary: `${message}.`,
       evidence: [AGENTS_PATH],
-      recommendation: `Run ${command}.`,
+      recommendation: advice,
     });
   }
   try {

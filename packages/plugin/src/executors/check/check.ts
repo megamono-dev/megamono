@@ -121,11 +121,11 @@ export async function collectCheckFindings(
   add(
     // Local work is never blocked halfway through a change.
     staleAgentsSections(context.root, context.projectGraph, config).map(
-      ({ id, command }) => ({
+      ({ id, advice }) => ({
         severity: enforced ? ('error' as const) : ('warning' as const),
         code: AGENTS_FINDINGS[id].code,
         path: AGENTS_PATH,
-        message: `${AGENTS_FINDINGS[id].message}. Run ${command}.`,
+        message: `${AGENTS_FINDINGS[id].message}. ${advice}`,
       }),
     ),
   );

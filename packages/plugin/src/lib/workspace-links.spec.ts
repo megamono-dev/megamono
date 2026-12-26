@@ -8,7 +8,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { FsTree } from 'nx/src/generators/tree';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  renderWorkspaceInitSurvey,
+  surveyWorkspaceInit,
+} from './workspace-init-plan';
 import { leadsOutside, linkOnPath } from './workspace-links';
 
 describe('symbolic links in a repository', () => {
@@ -43,6 +48,25 @@ describe('symbolic links in a repository', () => {
     symlinkSync(root, join(base, 'alias'));
     expect(linkOnPath(join(base, 'alias'), 'docs/a.md')).toBeUndefined();
     expect(leadsOutside(join(base, 'alias'), 'docs/a.md')).toBe(false);
+  });
+
+  it('names the linked folders that the survey does not read', () => {
+    writeFileSync(join(root, 'package.json'), '{"name":"repo"}');
+    writeFileSync(join(root, 'nx.json'), '{}');
+    writeFileSync(join(base, 'shared/spec.md'), '# Spec');
+    const survey = surveyWorkspaceInit(new FsTree(root, false));
+    expect(survey.documentation.linkedFolders).toEqual([
+      'docs/twice',
+      'linked',
+    ]);
+    expect(survey.documentation.markdown).not.toContain('linked/spec.md');
+    expect(renderWorkspaceInitSurvey(survey)).toContain(
+      '\n- Linked folders, not read: docs/twice, linked\n',
+    );
+    for (const path of ['docs/twice', 'linked']) rmSync(join(root, path));
+    expect(
+      renderWorkspaceInitSurvey(surveyWorkspaceInit(new FsTree(root, false))),
+    ).not.toContain('Linked folders');
   });
 
   it('has nothing to say about a tree without a folder', () => {

@@ -12,11 +12,12 @@ import {
   readArtifactRegistry,
   writeArtifactRegistry,
 } from '../managed-artifacts';
-import { packageManagerAdapter, type PackageManager } from '../package-manager';
+import { agentNxInTree } from '../package-manager';
 import { resolvedProjects } from '../resolved-projects';
 import { runOnCopy } from '../tree-copy';
 import {
   agentsFreshness,
+  agentsLinkProblem,
   editedSectionMessage,
   hasUneditedAgentsSection,
   type AgentsFreshness,
@@ -154,6 +155,14 @@ async function updateAgentsMap(
     const next = await plannedMap(tree, run.plan);
     if (!next) return undefined;
     const changes = next.source !== null && next.source !== next.original;
+    const problem = changes ? agentsLinkProblem(tree.root) : undefined;
+    if (problem) {
+      warnOnce(
+        tree,
+        `The repository map in ${AGENTS_PATH} wasn't updated. ${problem}, then run the megamono:agents target.`,
+      );
+      return undefined;
+    }
     const readOnly = readOnlyFiles(tree.root);
     if (readOnly.length > 0) {
       if (changes)
@@ -238,12 +247,9 @@ function warnOnce(tree: Tree, message: string): void {
 }
 
 function editedMessage(tree: Tree, id: AgentsSectionId): string {
-  const config = JSON.parse(tree.read('megamono.json', 'utf8') ?? '{}') as {
-    conventions?: { packageManager?: PackageManager };
-  };
   return editedSectionMessage(
     id,
-    packageManagerAdapter(config.conventions?.packageManager ?? 'npm').agentNx,
+    agentNxInTree(tree),
     tree.read(AGENTS_PATH, 'utf8'),
   );
 }

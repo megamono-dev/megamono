@@ -48,6 +48,8 @@ export interface AgentsSectionsResult {
   readonly source: string;
   /** Sections that now hold their rendered body. */
   readonly written: ReadonlySet<AgentsSectionId>;
+  /** Left alone because someone edited them. `editedSectionMessage` has the words. */
+  readonly edited: readonly AgentsSectionId[];
   readonly warnings: readonly string[];
 }
 
@@ -144,6 +146,7 @@ function writeSections(
   let source = original ?? SEEDED_GUIDANCE;
   const written = new Set<AgentsSectionId>();
   const warnings: string[] = [];
+  const edited: AgentsSectionId[] = [];
   for (const section of sections) {
     const { id, startDelimiter, endDelimiter } = section;
     const entry = entries.find((candidate) => candidate.id === id);
@@ -158,9 +161,7 @@ function writeSections(
         installed === undefined ||
         hashManagedText(installed) !== entry.installedHash
       ) {
-        warnings.push(
-          `Megamono artifact ${id} is modified; left its ${AGENTS_PATH} section unchanged. Run workspace-eject --artifact=${id} to make it repository-owned.`,
-        );
+        edited.push(id);
         continue;
       }
       const start = source.indexOf(startDelimiter);
@@ -209,5 +210,5 @@ function writeSections(
     }
     written.add(id);
   }
-  return { source, written, warnings };
+  return { source, written, edited, warnings };
 }

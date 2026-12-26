@@ -309,6 +309,8 @@ describe('the migration from an earlier 0.1.0 prerelease', () => {
         workspaceEjectGenerator(tree, { artifact: id }),
       ).rejects.toThrow('exact delimiters');
       expect(message).toMatch(/restore/i);
+      // The other section of the same file can still change.
+      expect(message).toContain('leaves that section alone');
       expect(message).toContain(entry?.startDelimiter);
       expect(message).toContain(entry?.endDelimiter);
       tree.write(
@@ -785,7 +787,11 @@ describe('links in a repository on disk', () => {
       // Old, so that workspace-init has something to write.
       const tree = new FsTree(root, false);
       const id = { agents: 'agents.map', health: 'health.workflow' }[only];
-      age(tree, id ?? 'skill.drift-check', (source) => `${source}\nOld.\n`);
+      age(tree, id ?? 'skill.drift-check', (source) =>
+        path === 'AGENTS.md'
+          ? source.replace('<!-- megamono map end -->', 'Old.\n$&')
+          : `${source}\nOld.\n`,
+      );
       flushChanges(root, tree.listChanges());
       expect(existsSync(join(root, old))).toBe(true);
       link(path);
@@ -795,9 +801,38 @@ describe('links in a repository on disk', () => {
     const tree = new FsTree(root, false);
     await expect(
       workspaceInitGenerator(tree, { only, yes: true, interactive: false }),
-    ).rejects.toThrow(/Nothing was changed, .* outside the repository: \S*/);
+    ).rejects.toThrow(
+      /Nothing was changed, .* outside the repository: .* leave it out of --only/,
+    );
     expect(onDisk(base)).toEqual(before);
   });
+
+  it.each(['AGENTS.md', '.claude'])(
+    'lets workspace-init run when it has nothing to write behind %s',
+    async (path) => {
+      const only = path === '.claude' ? 'skills' : 'health';
+      const init = async () => {
+        const tree = new FsTree(root, false);
+        await workspaceInitGenerator(tree, {
+          only,
+          yes: true,
+          interactive: false,
+        });
+        flushChanges(root, tree.listChanges());
+      };
+      await migrate();
+      // The link that the first run makes once the files are on disk.
+      mkdirSync(join(root, '.claude'));
+      symlinkSync('../.agents/skills', join(root, '.claude/skills'));
+      await init();
+      link(path);
+      rmSync(join(root, HEALTH));
+      const before = onDisk(shared);
+      await init();
+      expect(onDisk(shared)).toEqual(before);
+      expect(existsSync(join(root, HEALTH))).toBe(only === 'health');
+    },
+  );
 
   it("isn't slowed down by a folder that links to its own parent", async () => {
     mkdirSync(join(root, 'libs/a/b'), { recursive: true });

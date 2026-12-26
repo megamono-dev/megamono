@@ -12,7 +12,9 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
+  symlinkSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -242,6 +244,30 @@ describe('generators and the repository map', () => {
       }
     },
   );
+
+  it('leaves the map out when AGENTS.md leads outside', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'megamono-agents-linked-'));
+    try {
+      const root = join(base, 'repo');
+      const tree = new FsTree(root, false);
+      for (const { path, content } of (await workspace()).listChanges())
+        if (content) tree.write(path, content);
+      flushChanges(root, tree.listChanges());
+      renameSync(join(root, 'AGENTS.md'), join(base, 'AGENTS.md'));
+      symlinkSync('../AGENTS.md', join(root, 'AGENTS.md'));
+      const run = new FsTree(root, false);
+      printed = [];
+      await expect(addWeb(run)).resolves.toBeUndefined();
+      expect(run.listChanges().map(({ path }) => path)).toEqual([
+        'apps/web/project.json',
+      ]);
+      expect(printed).toEqual([
+        "The repository map in AGENTS.md wasn't updated. AGENTS.md is a symbolic link that leads outside the repository, so Megamono doesn't write to it. Replace the link with a copy of what it points to, then run the megamono:agents target.",
+      ]);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
 
   describe('a dry run and the real run agree', () => {
     /** Runs a generator both ways, and returns the map lines each adds. */

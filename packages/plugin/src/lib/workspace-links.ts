@@ -30,6 +30,20 @@ export function leadsOutside(root: string, path: string): boolean {
   }
 }
 
+/**
+ * Why Megamono doesn't write a path, and the first step to change that, or
+ * undefined when the path stays inside the repository. End it with the step
+ * that comes next.
+ */
+export function outsideLinkProblem(
+  root: string,
+  path: string,
+): string | undefined {
+  if (!leadsOutside(root, path)) return undefined;
+  const link = linkOnPath(root, path) ?? path;
+  return `${link} is a symbolic link that leads outside the repository, so Megamono doesn't write ${link === path ? 'to it' : path}. Replace the link with a copy of what it points to`;
+}
+
 const reported = new WeakMap<Tree, Set<string>>();
 
 /**

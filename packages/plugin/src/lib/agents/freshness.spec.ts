@@ -2,6 +2,7 @@ import { logger, type ProjectGraph } from '@nx/devkit';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -28,6 +29,7 @@ import {
 } from '../managed-artifacts';
 import { readAgentsContext, workspaceFilesOnDisk } from './context';
 import { agentsProjectsInGraph } from './freshness';
+import { refreshAgentsSections } from './refresh';
 import {
   AGENTS_SECTIONS,
   applyAgentsSections,
@@ -413,6 +415,58 @@ describe('keeping AGENTS.md current', () => {
     expect(read('CLAUDE.md')).not.toContain('| dates |');
     expect(await check(before)).toEqual([]);
   });
+
+  it.each(['AGENTS.md', '.megamono'])(
+    'never writes when %s leads outside, and gives advice that works',
+    async (linked) => {
+      const outside = mkdtempSync(join(tmpdir(), 'megamono-agents-shared-'));
+      try {
+        const target = join(outside, linked);
+        renameSync(path(linked), target);
+        symlinkSync(target, path(linked));
+        const current = files();
+        const problem = `${linked} is a symbolic link that leads outside the repository`;
+        const then = `Replace the link with a copy of what it points to, then run ${RUN}.`;
+
+        const [finding] = await check(after);
+        expect(finding.message).toContain(problem);
+        expect(finding.message).toContain(then);
+        expect(
+          (await health(after)).find(
+            ({ state }) => state === 'agents-map-stale',
+          )?.recommendation,
+        ).toContain(then);
+        for (const options of [{ check: true }, {}]) {
+          await expect(sync(after, options)).resolves.toEqual({
+            success: false,
+            exitCode: 1,
+          });
+          expect(output()).toContain(problem);
+          expect(output()).toContain(then);
+          expect(output()).not.toContain('Updated');
+        }
+        const warn = vi
+          .spyOn(logger, 'warn')
+          .mockImplementation(() => undefined);
+        await expect(
+          refreshAgentsSections(root, async () => after),
+        ).resolves.toBe(false);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(problem));
+        expect(files()).toEqual(current);
+        // Nothing to write, so nothing to say.
+        await expect(sync(before)).resolves.toEqual({ success: true });
+        expect(await check(before)).toEqual([]);
+
+        rmSync(path(linked));
+        cpSync(target, path(linked), { recursive: true });
+        await expect(sync(after)).resolves.toEqual({ success: true });
+        expect(await check(after)).toEqual([]);
+        expect(agents()).toContain('| dates |');
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('reads and keeps CRLF line endings', async () => {
     write('AGENTS.md', agents().replaceAll('\n', '\r\n'));

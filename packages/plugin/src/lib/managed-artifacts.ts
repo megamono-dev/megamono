@@ -756,7 +756,7 @@ export function lostMarkersMessage(
   }: SectionMarkers & Pick<ManagedArtifactEntry, 'id' | 'target'>,
   nx: string,
 ): string {
-  return `${target} doesn't have both markers of Megamono's section, once each, so Megamono leaves the file alone. Restore the section from Git, with its first line ${startDelimiter.trim()} and its last line ${endDelimiter.trim()}. To make it yours after that, run ${nx} g @megamono/plugin:workspace-eject --artifact=${id}.`;
+  return `${target} doesn't have both markers of Megamono's section, once each, so Megamono leaves that section alone. Restore the section from Git, with its first line ${startDelimiter.trim()} and its last line ${endDelimiter.trim()}. To make it yours after that, run ${nx} g @megamono/plugin:workspace-eject --artifact=${id}.`;
 }
 
 /** `content` with another body between the delimiters it has once each. */

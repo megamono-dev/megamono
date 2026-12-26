@@ -51,11 +51,13 @@ import {
   type ManagedSkillInstallResult,
 } from '../../lib/managed-skills';
 import {
+  ARTIFACT_REGISTRY_PATH,
   extractManagedSection,
   hashArtifactBytes,
   hashManagedText,
   installedArtifactHash,
   keepLineEndings,
+  lostMarkersMessage,
   usesCrlf,
   readArtifactRegistry,
   replaceManagedSection,
@@ -94,6 +96,7 @@ import { createWorkspaceInitPostFlushCallback } from '../../lib/workspace-init-e
 import {
   ensureManagedSkillsProjection,
   SKILLS_PROJECTION_PATH,
+  skillsProjectionIsMissing,
 } from '../../lib/skills-projection';
 import { leadsOutside } from '../../lib/workspace-links';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
@@ -107,6 +110,7 @@ import {
   renderPackageRegistrySection,
 } from '../../lib/package-sources';
 import {
+  agentNxInTree,
   lockfileManagers,
   packageManagerAdapter,
   type PackageManager,
@@ -119,6 +123,7 @@ import {
   applyAgentsSections,
   renderAgentsSections,
 } from '../../lib/agents/sections';
+import { editedSectionMessage } from '../../lib/agents/freshness';
 import { previewAgentsMap } from '../../lib/agents/generator';
 import { refreshAgentsSectionsAfterSetup } from '../../lib/agents/refresh';
 import { AGENTS_PATH } from '../../lib/agents/types';
@@ -435,8 +440,11 @@ function applyManagedSectionTemplate(
     section === undefined ||
     hashManagedText(section) !== current.installedHash
   ) {
+    const nx = agentNxInTree(tree);
     logger.warn(
-      `Megamono artifact ${id} is modified; left its ${target} section unchanged. Run workspace-eject to make it repository-owned.`,
+      section === undefined
+        ? lostMarkersMessage({ id, target, startDelimiter, endDelimiter }, nx)
+        : `Megamono artifact ${id} is modified; left its ${target} section unchanged. To make it yours, run ${nx} g @megamono/plugin:workspace-eject --artifact=${id}.`,
     );
     return false;
   }
@@ -1902,7 +1910,7 @@ function assertStaysInside(tree: Tree, writtenLater: readonly string[]): void {
   if (outside.length > 0)
     throw new WorkspaceInitError(
       'conflict',
-      `Nothing was changed, because symbolic links lead these paths outside the repository: ${outside.join(', ')}. Replace the links with files of this repository, then run workspace-init again.`,
+      `Nothing was changed, because symbolic links lead these paths outside the repository: ${outside.join(', ')}. Replace the links with files of this repository, then run workspace-init again. If only one module writes there, you can leave it out of --only instead.`,
     );
 }
 
@@ -3028,6 +3036,8 @@ export async function initializeWorkspace(
         )
       : undefined;
   for (const warning of agents?.warnings ?? []) logger.warn(warning);
+  for (const id of agents?.edited ?? [])
+    logger.warn(editedSectionMessage(id, agentNxInTree(tree), agentsSource));
   if (
     modules.has('agents') &&
     !artifactIsEjected(tree, 'agents.claude-pointer') &&
@@ -3426,9 +3436,11 @@ export async function initializeWorkspace(
   );
   if (!preview)
     assertStaysInside(tree, [
-      // The callbacks below write these after the tree is on disk.
-      ...(modules.has('skills') ? [dirname(SKILLS_PROJECTION_PATH)] : []),
-      ...(agents && agents.written.size > 0 ? [AGENTS_PATH] : []),
+      // The callback below writes these after the tree is on disk.
+      ...(modules.has('skills') &&
+      skillsProjectionIsMissing(tree.root, readArtifactRegistry(tree))
+        ? [dirname(SKILLS_PROJECTION_PATH), ARTIFACT_REGISTRY_PATH]
+        : []),
     ]);
   logger.info(completion);
   if (options.report) tree.write(options.report, completion);
