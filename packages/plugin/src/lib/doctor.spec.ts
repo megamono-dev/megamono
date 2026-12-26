@@ -1,12 +1,10 @@
 // @vitest-environment node
-import Ajv from 'ajv/dist/2020';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -16,6 +14,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { expectReportsToMatch } from '../../tests/report-schema';
 import { runDoctor, type DoctorOptions } from './doctor';
 import type { WorkspaceProjects } from './doctor-graph';
 import {
@@ -1361,13 +1360,6 @@ describe('env names', () => {
 });
 
 describe('the report', () => {
-  const schema = JSON.parse(
-    readFileSync(
-      join(__dirname, '../../schemas/doctor-report.schema.json'),
-      'utf8',
-    ),
-  ) as object;
-
   async function everything() {
     return doctor({
       projects: ALL,
@@ -1382,17 +1374,18 @@ describe('the report', () => {
   }
 
   it('has the shape that the schema publishes', async () => {
-    const validate = new Ajv({ allowUnionTypes: true }).compile(schema);
-    for (const printed of [
+    const [report, failed] = [
       await everything(),
       await doctor({ project: 'nope' }),
-    ]) {
-      const report = { ...printed } as Partial<typeof printed>;
-      delete report.text;
-      delete report.root;
-      validate(report);
-      expect(validate.errors).toBeNull();
-    }
+    ].map((printed) => ({ ...printed, text: undefined, root: undefined }));
+    const matches = expectReportsToMatch('doctor-report.schema.json', [
+      report,
+      failed,
+    ]);
+    const results = [{ ...report.results[0], category: 'added-later' }];
+    expect(matches(JSON.parse(JSON.stringify({ ...report, results })))).toBe(
+      true,
+    );
   });
 
   it('says the same thing in text and JSON', async () => {

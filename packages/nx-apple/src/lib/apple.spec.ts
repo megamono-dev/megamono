@@ -138,6 +138,14 @@ describe("what swift says about a package that it can't load", () => {
       "error: 'crash': Invalid manifest: main/Package.swift:3: Fatal error",
     ],
     [
+      'failed-precondition',
+      "error: 'crash': Invalid manifest: main/Package.swift:3: Precondition failed",
+    ],
+    [
+      'failed-assert',
+      "error: 'crash': Invalid manifest: main/Package.swift:3: Assertion failed",
+    ],
+    [
       'newer-tools',
       "error: 'future': package 'future' is using Swift tools version 99.0.0 but the installed version is 6.4.4",
     ],

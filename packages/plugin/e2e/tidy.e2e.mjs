@@ -95,6 +95,70 @@ const megamono = (...args) => {
   );
   return { status, stdout, stderr, output: `${stdout}\n${stderr}` };
 };
+/**
+ * Runs `health --json` in a pipe and in a terminal, as a person and as Claude
+ * Code: Nx prints something else for each. Only the report may be on stdout.
+ */
+const healthReport = (status) => {
+  const errors = join(root, 'node_modules/.health-stderr');
+  // Starts a program in a terminal, the same way on every platform.
+  const inTerminal = `
+import os, pty, sys
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+while True:
+    try:
+        printed = os.read(terminal, 65536)
+    except OSError:
+        break
+    if not printed:
+        break
+    sys.stdout.buffer.write(printed)
+sys.stdout.flush()
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+`;
+  const command = [
+    process.execPath,
+    join(root, 'node_modules/@megamono/cli/dist/bin.js'),
+    'health',
+    '--json',
+  ];
+  const person = Object.fromEntries(
+    Object.entries(env).filter(([key]) => !key.startsWith('CLAUDE')),
+  );
+  const reports = [person, { ...person, CLAUDECODE: '1' }].flatMap(
+    (environment) =>
+      [
+        command,
+        [
+          'python3',
+          '-c',
+          inTerminal,
+          'sh',
+          '-c',
+          // Leaves stdout on the terminal, and takes everything else away.
+          'test -t 1 && exec "$@" 2>"$0"',
+          errors,
+          ...command,
+        ],
+      ].map(([file, ...args]) => {
+        const result = spawnSync(file, args, {
+          cwd: root,
+          env: environment,
+          encoding: 'utf8',
+          timeout: 900_000,
+        });
+        assert.equal(result.status, status, result.stdout + result.stderr);
+        return JSON.parse(result.stdout);
+      }),
+  );
+  for (const report of reports) {
+    assert.equal(report.purpose, 'validation');
+    assert.equal(report.success, status === 0);
+    assert.deepEqual(report, reports[0]);
+  }
+};
 const document = (values) =>
   `---\n${Object.entries({
     visibility: 'internal',
@@ -291,6 +355,8 @@ try {
   assert.equal(wrong.status, 2, wrong.output);
   assert.equal(JSON.parse(wrong.stdout).error.code, 'invalid-options');
   assert.notEqual(megamono('health').status, 0, 'check fails before tidy');
+  healthReport(1);
+  assert.deepEqual(snapshot(), broken, 'health changes no files');
 
   // A write that fails halfway leaves no trace.
   chmodSync(join(root, 'megamono.json'), 0o444);
@@ -342,6 +408,8 @@ try {
   nx('run', 'megamono-docs:validate');
   nx('run', 'megamono-docs:index', '--check');
 
+  healthReport(0);
+
   // Health runs both parts, and names what's left.
   const health = megamono('health');
   assert.equal(health.status, 0, health.output);
@@ -362,6 +430,18 @@ try {
   assert.equal(again.status, 0, again.output);
   assert.deepEqual(JSON.parse(again.stdout).changes, []);
   assert.deepEqual(snapshot(), fixed);
+
+  // A repository with its own project file can cache the check, and Nx then only
+  // repeats what it printed.
+  const managed = json('.megamono/artifacts.json');
+  put('.megamono/artifacts.json', {
+    ...managed,
+    artifacts: managed.artifacts.filter(({ id }) => id !== 'core.project'),
+  });
+  const project = json('.megamono/project.json');
+  project.targets.check.cache = true;
+  put('.megamono/project.json', project);
+  healthReport(0);
   console.log(
     'Packed tidy previews, refuses, rolls back, applies its plan once, and leaves megamono:check passing.',
   );

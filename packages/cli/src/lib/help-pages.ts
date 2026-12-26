@@ -1,10 +1,13 @@
 import { ARTIFACT_HELP, DIAGNOSTICS_HELP } from './artifact-diagnostics.js';
 import {
+  commandRow,
+  commandsSection,
   exampleRows,
   helpRows,
   helpSections,
   optionRows,
   paragraph,
+  pathsBelow,
   type CommandDefinition,
 } from './command-help.js';
 import {
@@ -46,6 +49,8 @@ const {
   init,
   adopt,
   add,
+  'add app': app,
+  'add <module>': addModule,
   'add feature': feature,
   'add database': database,
   'add integration': integration,
@@ -58,34 +63,20 @@ const {
   verify,
 } = COMMANDS;
 
+/** `add` has the most to find, so its commands are on the first page too. */
+const overview = pathsBelow('', COMMANDS).flatMap((path) => {
+  const below = pathsBelow(path, COMMANDS);
+  if (path === 'add')
+    return [path, ...below].map((command) => commandRow(command, COMMANDS));
+  const [left, summary] = commandRow(path, COMMANDS);
+  const names = below.map((command) => command.slice(path.length + 1));
+  return [[`${left} ${names.join('|')}`.trimEnd(), summary] as const];
+});
+
 export const HELP = `${intro(root)}
 
 Commands:
-${helpRows(
-  [
-    ['init', init.summary],
-    ['adopt', adopt.summary],
-    ['add app [type]', COMMANDS['add app'].summary],
-    ['add feature <name>', feature.summary],
-    ['add database [name]', database.summary],
-    ['add integration', integration.summary],
-    ['add springbar', springbar.summary],
-    ['add <module>', COMMANDS['add <module>'].summary],
-    ['auth login|status|logout', auth.summary],
-    ['account list|use', account.summary],
-    ['health', health.summary],
-    ['tidy', tidy.summary],
-    ['doctor', COMMANDS.doctor.summary],
-    ['explain', COMMANDS.explain.summary],
-    ['verify <kind>', verify.summary],
-    ['diagnostics packages', COMMANDS['diagnostics packages'].summary],
-    ['feedback', COMMANDS.feedback.summary],
-    ['generate <name>', COMMANDS.generate.summary],
-    ['help', COMMANDS.help.summary],
-  ],
-  undefined,
-  Infinity,
-)}
+${helpRows(overview, undefined, Infinity)}
 
 Global options:
 ${optionRows(root.options)}
@@ -96,6 +87,8 @@ ${optionRows(INIT_ONLY_OPTIONS, { facts: false })}
 All other init options are forwarded to @megamono/plugin:workspace-init.`;
 
 export const AUTH_HELP = `${intro(auth)}
+
+${commandsSection('auth', COMMANDS)}
 
 Options of auth login:
 ${optionRows(login.options)}
@@ -109,6 +102,8 @@ megamono auth login --help`;
 
 export const ACCOUNT_HELP = `${intro(account)}
 
+${commandsSection('account', COMMANDS)}
+
 Account membership is user-scoped. Switching replaces the current bearer
 session so later hosted operations are isolated to the selected personal or
 organization account.
@@ -117,6 +112,8 @@ Each command has its own help, with its options and exit codes:
 megamono account list --help`;
 
 export const ADD_HELP = `${intro(add)}
+
+${commandsSection('add', COMMANDS)}
 
 Examples:
 ${exampleRows(add.examples)}
@@ -154,7 +151,7 @@ ${helpSections({ ...database, exitCodes: undefined, examples: undefined })}
 
 Fresh projects default to libs/<adapter>/<name>. Existing Prisma layouts are adopted in place unless an explicit relocation operation is requested.
 
-${helpSections({ ...database, options: undefined })}`;
+${helpSections({ ...database, arguments: undefined, options: undefined })}`;
 
 export const FEATURE_HELP = `${intro(feature)}
 
@@ -162,8 +159,7 @@ The spec lists the library and the app, the plan points to the spec, and the
 library's README points to both. It never edits the app: the plan names the
 import to add.
 
-Options:
-${optionRows(feature.options)}
+${helpSections({ ...feature, exitCodes: undefined, examples: undefined })}
 
 Without --app, pass both --scope and --platform. That's for a feature that
 several apps will use, and its spec lists only the libraries.
@@ -172,7 +168,7 @@ It writes without asking, so it needs a branch of your own with nothing
 uncommitted. If a library, the spec or the plan already exists, or a file is in the
 way, it says so and writes nothing.
 
-${helpSections({ ...feature, options: undefined })}`;
+${helpSections({ ...feature, arguments: undefined, options: undefined })}`;
 
 export const SPRINGBAR_HELP = `${intro(springbar)}
 
@@ -235,6 +231,8 @@ ${helpSections(tidy)}`;
 
 export const VERIFY_HELP = `${intro(verify)}
 
+${commandsSection('verify', COMMANDS)}
+
 Examples:
 ${exampleRows(verify.examples)}
 
@@ -261,10 +259,8 @@ export const HELP_PAGES: Readonly<Record<CommandPath, string>> = {
   adopt: ADOPT_HELP,
   add: ADD_HELP,
   'add app': page(
-    COMMANDS['add app'],
-    `${paragraph(`Application types: ${choiceNames(APP_TYPE_CHOICES).join(', ')}`)}
-
-An Android application goes in apps/android, and --name selects apps/<name>. To
+    app,
+    `An Android application goes in apps/android, and --name selects apps/<name>. To
 build it, you need JDK 17 and Android SDK 36.
 
 Without --yes, it asks before it writes. It needs a branch of your own with
@@ -277,12 +273,7 @@ ${GENERATOR_HELP('app')}`,
   'add database': DATABASE_HELP,
   'add integration': page(integration, GENERATOR_HELP('playstack-integrate')),
   'add springbar': SPRINGBAR_HELP,
-  'add <module>': page(
-    COMMANDS['add <module>'],
-    `Modules: ${ADD_MODULES.join(', ')}
-
-${GENERATOR_HELP('workspace-init')}`,
-  ),
+  'add <module>': page(addModule, GENERATOR_HELP('workspace-init')),
   auth: AUTH_HELP,
   'auth login': page(login),
   'auth status': page(COMMANDS['auth status']),

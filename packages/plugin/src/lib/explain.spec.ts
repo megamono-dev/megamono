@@ -1,6 +1,5 @@
 // @vitest-environment node
 import type { ProjectGraph, TargetConfiguration } from '@nx/devkit';
-import Ajv from 'ajv/dist/2020';
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
@@ -16,6 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { expectReportsToMatch } from '../../tests/report-schema';
 import { readAcceptedSpecs } from './agents/context';
 import { DEFAULT_MEGAMONO_CONFIG, type MegamonoConfig } from './config';
 import { generateDocsIndexes, validateRepositoryDocs } from './docs';
@@ -833,12 +833,6 @@ describe('formats', () => {
     await acme();
     saveHealth({ findings: [finding] });
   });
-  const schema = JSON.parse(
-    readFileSync(
-      join(__dirname, '../../schemas/explain-report.schema.json'),
-      'utf8',
-    ),
-  ) as object;
   const reports = async () => [
     ...(await Promise.all(Object.keys(PROJECTS).map((name) => explain(name)))),
     await explain(),
@@ -846,12 +840,12 @@ describe('formats', () => {
   ];
 
   it('matches the published schema', async () => {
-    const validate = new Ajv({ strict: false }).compile(schema);
-    for (const report of await reports())
-      expect(
-        validate(JSON.parse(renderExplainReport(report, 'json'))) ||
-          validate.errors,
-      ).toBe(true);
+    expectReportsToMatch(
+      'explain-report.schema.json',
+      (await reports()).map((report) =>
+        JSON.parse(renderExplainReport(report, 'json')),
+      ),
+    );
   });
 
   it('gives each name one meaning', async () => {

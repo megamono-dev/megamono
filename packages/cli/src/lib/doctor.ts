@@ -25,7 +25,7 @@ export const DOCTOR_COMMAND = {
     {
       name: '--project',
       type: 'string',
-      syntax: '--project=<name>',
+      value: '<name>',
       description: 'Check only what this project and its dependencies need',
     },
     {
@@ -40,7 +40,7 @@ export const DOCTOR_COMMAND = {
       description: "Nothing needs fixing. Warnings don't change this",
     },
     { code: 1, description: 'Something needs fixing' },
-    { code: 2, description: "An option isn't valid" },
+    { code: 2, description: "An argument or option isn't valid" },
     {
       code: 3,
       description:

@@ -95,18 +95,25 @@ describe('mixed application inventory', () => {
     }
   });
 
-  it("says where a Render blueprint goes wrong, and doesn't quote it", () => {
-    const tree = createTreeWithEmptyWorkspace();
-    tree.write(
-      'render.yaml',
+  it.each([
+    [
       'services:\n  - type: web\n   key: do-not-print\n',
-    );
-    expect(
-      createWorkspaceInventory(tree, new Map(), ['render.yaml']).ambiguities,
-    ).toContain(
-      'Render manifest render.yaml could not be parsed at line 3, column 1.',
-    );
-  });
+      ' at line 3, column 1.',
+    ],
+    [
+      'services: [{ name: api, value: *do-not-print }]',
+      ': it uses an alias that has no anchor before it.',
+    ],
+  ])(
+    "says what's wrong with a Render blueprint, and doesn't quote it: %j",
+    (source, problem) => {
+      const tree = createTreeWithEmptyWorkspace();
+      tree.write('render.yaml', source);
+      expect(
+        createWorkspaceInventory(tree, new Map(), ['render.yaml']).ambiguities,
+      ).toContain(`Render manifest render.yaml could not be parsed${problem}`);
+    },
+  );
 
   it('retains Node for a Nest API hosting workers and inventories both router modes', () => {
     const tree = createTreeWithEmptyWorkspace();

@@ -6,6 +6,14 @@ type ExplainFormat = (typeof FORMATS)[number];
 export const EXPLAIN_COMMAND = {
   summary: 'Say what a project is, what it uses and what uses it',
   usage: 'megamono explain [project] [options]',
+  arguments: [
+    {
+      name: 'project',
+      type: 'string',
+      description:
+        'Project to describe. Without it, you get the whole workspace',
+    },
+  ],
   options: [
     {
       name: '--format',
@@ -29,7 +37,8 @@ export const EXPLAIN_COMMAND = {
     { code: 1, description: "Nx couldn't make the project graph" },
     {
       code: 2,
-      description: "An option isn't valid, or there's no such project",
+      description:
+        "An argument or option isn't valid, or there's no such project",
     },
     {
       code: 3,

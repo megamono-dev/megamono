@@ -2,9 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://megamono.com/schemas/doctor-report.schema.json",
   "title": "Megamono doctor report",
-  "description": "What `megamono doctor --json` prints. Version 1 can gain optional fields, categories and IDs. Anything else that changes gets a new schemaVersion. It never contains an env value.",
+  "description": "What `megamono doctor --json` prints. Version 1 can gain optional fields, categories and IDs, so ignore the ones you don't know. Anything else that changes gets a new schemaVersion. It never contains an env value.",
   "type": "object",
-  "additionalProperties": false,
   "required": [
     "schemaVersion",
     "type",
@@ -41,7 +40,6 @@
     },
     "summary": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["ok", "missing", "wrongVersion", "warnings", "toFix"],
       "properties": {
         "ok": {
@@ -81,7 +79,6 @@
     },
     "error": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["code", "message"],
       "properties": {
         "code": {
@@ -98,7 +95,6 @@
   "$defs": {
     "result": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["id", "category", "status", "message", "neededBy"],
       "properties": {
         "id": {
@@ -107,7 +103,9 @@
           "description": "Stable across runs, such as `rustc`, `env:apps/api` or `port:3000`."
         },
         "category": {
-          "enum": [
+          "type": "string",
+          "minLength": 1,
+          "examples": [
             "node",
             "package-manager",
             "dependencies",
@@ -117,7 +115,8 @@
             "service",
             "env",
             "port"
-          ]
+          ],
+          "description": "What the result is about. Version 1 can gain more of these."
         },
         "status": {
           "enum": ["ok", "missing", "wrong-version", "warning"]
@@ -155,7 +154,6 @@
         },
         "fix": {
           "type": "object",
-          "additionalProperties": false,
           "required": ["commands"],
           "properties": {
             "commands": {
@@ -182,7 +180,6 @@
     },
     "note": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["id", "message", "neededBy"],
       "properties": {
         "id": {

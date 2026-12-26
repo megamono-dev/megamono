@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  commandsSection,
   helpSections,
   type CommandDefinition,
   type OptionDefinition,
@@ -22,20 +23,20 @@ export const ARTIFACT_OPTIONS = [
   {
     name: '--packages',
     type: 'array',
-    syntax: '--packages=<names>',
+    value: '<names>',
     description:
       'Compare only these packages, instead of the ones the repository declares',
   },
   {
     name: '--yalc-store',
     type: 'string',
-    syntax: '--yalc-store=<directory>',
+    value: '<directory>',
     description: 'Use this Yalc store',
   },
   {
     name: '--source-root',
     type: 'string',
-    syntax: '--source-root=<repository>',
+    value: '<repository>',
     description: 'Also compare the builds in this source repository',
   },
 ] as const satisfies readonly OptionDefinition[];
@@ -56,7 +57,8 @@ const PACKAGES_COMMAND = {
     { code: 0, description: 'Nothing needs review' },
     {
       code: 1,
-      description: "An artifact needs review, or an option isn't valid",
+      description:
+        "An artifact needs review, or an argument or option isn't valid",
     },
   ],
 } as const satisfies CommandDefinition;
@@ -76,7 +78,7 @@ export const wrapArtifactUsage = (usage: string) =>
 const USAGE = `Usage: ${wrapArtifactUsage(PACKAGES_COMMAND.usage)}
 
 ${PACKAGES_COMMAND.summary}.`;
-const SCOPE = `Compare package manifests and built dist bytes across node_modules, .yalc,
+const SCOPE = `It covers package manifests and built dist bytes across node_modules, .yalc,
 the Yalc store, PATH-selected CLIs, and optional source repository builds.
 Defaults to declared Megamono/Playstack packages plus the Megamono store inventory.
 Read-only: never installs, reconciles dependencies, or executes inspected CLIs.
@@ -84,6 +86,8 @@ Exit 1 means differences or unreadable artifacts need review, not automatic repa
 Source builds are not proof that current unbuilt source has been published.`;
 
 export const DIAGNOSTICS_HELP = `${USAGE}
+
+${commandsSection('diagnostics', DIAGNOSTICS_COMMANDS)}
 
 ${SCOPE}
 

@@ -1372,7 +1372,7 @@ checks again to confirm what's left:
 - `--profile=migration` leaves every tag to you.
 - `--json` prints the plan in the shape of `schemas/tidy-plan.schema.json`. The
   schema can gain optional properties, codes, fixes and groups without a new
-  `schemaVersion`.
+  `schemaVersion`, so ignore the ones you don't know.
 
 Health plans the same fixes. Each finding in `.megamono/health.json` that has a
 safe fix names it in `fixable`, and `projects` lists the projects it's about.
@@ -1464,8 +1464,9 @@ because running it through Nx would write to `.nx`.
 
 `--json` prints the report in the shape of `schemas/doctor-report.schema.json`.
 It can gain optional properties, categories and IDs without a new
-`schemaVersion`. Read `status` and `summary.toFix` to decide what to do, and
-`results[].fix.commands` for commands to run in order from the repository root.
+`schemaVersion`, so ignore the ones you don't know. Read `status` and
+`summary.toFix` to decide what to do, and `results[].fix.commands` for commands to
+run in order from the repository root.
 
 #### Add a check to doctor
 
@@ -1535,9 +1536,10 @@ has one source:
   `projects`.
 
 `--json` prints the report in the shape of `schemas/explain-report.schema.json`. It
-can gain optional properties without a new `schemaVersion`. In text and Markdown, a
-long list of documents is cut to ten, and the overview shows counts when the names
-don't fit in 40 lines. JSON always has everything.
+can gain optional properties without a new `schemaVersion`, so ignore the ones you
+don't know. In text and Markdown, a long list of documents is cut to ten, and the
+overview shows counts when the names don't fit in 40 lines. JSON always has
+everything.
 
 ### ESLint rules
 

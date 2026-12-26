@@ -1,6 +1,7 @@
 import { DEFAULT_ARTIFACT_MANIFEST } from './artifact-alignment.js';
 import { DIAGNOSTICS_COMMANDS } from './artifact-diagnostics.js';
 import type {
+  ArgumentDefinition,
   CommandDefinition,
   OptionDefinition,
   OptionEntry,
@@ -92,7 +93,7 @@ const SERVICE_URL = {
   name: '--service-url',
   type: 'string',
   default: 'https://app.megamono.com',
-  syntax: '--service-url=<url>',
+  value: '<url>',
   description:
     'Select the hosted service. MEGAMONO_SERVICE_URL changes the default',
 } as const satisfies OptionDefinition;
@@ -101,7 +102,7 @@ const BASELINE = {
   name: '--artifact-manifest',
   type: 'string',
   default: DEFAULT_ARTIFACT_MANIFEST,
-  syntax: '--artifact-manifest=<file>',
+  value: '<file>',
   description: 'Baseline to compare with',
 } as const satisfies OptionDefinition;
 
@@ -116,15 +117,22 @@ const LOCAL_PACKAGES = {
   type: 'string',
   default: 'registry',
   choices: ['registry', 'yalc'],
-  syntax: '--local-packages=registry|yalc',
   description: 'Package source for missing local packages',
 } as const satisfies OptionDefinition;
+
+const nameArgument = (description: string) =>
+  ({
+    name: 'name',
+    type: 'string',
+    required: true,
+    description: `${description}. --name can give it instead`,
+  }) as const satisfies ArgumentDefinition;
 
 /** For a command that also takes its name as the first argument. */
 const NAME = {
   name: '--name',
   type: 'string',
-  syntax: '--name=<name>',
+  value: '<name>',
   description: 'Another way to give the name',
 } as const satisfies OptionDefinition;
 
@@ -138,7 +146,7 @@ export const INIT_ONLY_OPTIONS: readonly OptionEntry[] = [
   {
     name: '--springbar-candidates',
     type: 'array',
-    syntax: '--springbar-candidates=<names>',
+    value: '<names>',
     description: 'Select exact inspected Springbar candidate names',
   },
   {
@@ -149,15 +157,15 @@ export const INIT_ONLY_OPTIONS: readonly OptionEntry[] = [
   {
     name: '--playstack-packages',
     type: 'array',
-    syntax: '--playstack-packages[=<names>]',
+    value: '[<names>]',
     description: 'Select capabilities, or pass capabilities/package names',
   },
   {
     syntax: '--playstack-web=<path|false>\n--playstack-api=<path|false>',
     description: 'Select or suppress adopted application surface paths',
     options: [
-      { name: '--playstack-web', type: 'string' },
-      { name: '--playstack-api', type: 'string' },
+      { name: '--playstack-web', type: 'string', value: '<path|false>' },
+      { name: '--playstack-api', type: 'string', value: '<path|false>' },
     ],
   },
   LOCAL_PACKAGES,
@@ -173,7 +181,7 @@ const ONLY_MODULES: OptionDefinition = {
   name: '--only',
   type: 'array',
   choices: ADD_MODULES,
-  syntax: '--only=<modules>',
+  value: '<modules>',
   description: 'Adopt only these modules',
 };
 
@@ -218,7 +226,7 @@ const APP_EXAMPLES = [
 ];
 const PASSES_ON = (what: string) =>
   `${what} failed or refused an option. If it returns another code, you get that one`;
-const REFUSED = 'the CLI refused an option before it ran anything';
+const REFUSED = 'the CLI refused an argument or option before it ran anything';
 const COULD_NOT_START =
   "It couldn't start, for example because of uncommitted changes or because the workspace isn't initialized";
 const VERIFY_COULD_NOT_START =
@@ -257,7 +265,7 @@ const VERIFY_USAGE = {
 
 const ACCOUNT_USAGE = {
   list: 'megamono account list [--service-url=<url>]',
-  use: 'megamono account use [id|slug|name] [--service-url=<url>]',
+  use: 'megamono account use [account] [--service-url=<url>]',
 };
 
 const definitions = {
@@ -308,7 +316,8 @@ const definitions = {
       { code: 1, description: PASSES_ON('Nx, a generator or Playstack') },
       {
         code: 2,
-        description: 'The CLI refused an option before it ran anything',
+        description:
+          'The CLI refused an argument or option before it ran anything',
       },
       {
         code: 3,
@@ -353,7 +362,8 @@ const definitions = {
       { code: 1, description: PASSES_ON('Nx, a generator or Playstack') },
       {
         code: 2,
-        description: 'The CLI refused an option before it ran anything',
+        description:
+          'The CLI refused an argument or option before it ran anything',
       },
       {
         code: 3,
@@ -391,11 +401,20 @@ const definitions = {
   'add app': {
     summary: 'Add a convention-aligned application',
     usage: 'megamono add app [type] [options]',
+    arguments: [
+      {
+        name: 'type',
+        type: 'string',
+        choices: choiceNames(APP_TYPE_CHOICES),
+        description:
+          "Kind of application. Without it, you're asked to choose one",
+      },
+    ],
     options: [
       {
         name: '--name',
         type: 'string',
-        syntax: '--name=<name>',
+        value: '<name>',
         description: 'Name the application. Defaults to its type',
       },
       {
@@ -414,13 +433,13 @@ const definitions = {
       {
         name: '--displayName',
         type: 'string',
-        syntax: '--displayName=<product-name>',
+        value: '<product-name>',
         description: 'Product name of an Android application or an extension',
       },
       {
         name: '--applicationId',
         type: 'string',
-        syntax: '--applicationId=<reverse-DNS-id>',
+        value: '<reverse-DNS-id>',
         description: 'Reverse-DNS ID of an Android application',
       },
       {
@@ -428,7 +447,7 @@ const definitions = {
         type: 'array',
         default: 'macos',
         choices: ['ios', 'ipados', 'macos', 'watchos', 'tvos', 'visionos'],
-        syntax: '--applePlatforms=<platforms>',
+        value: '<platforms>',
         description: 'Platforms of an Apple application',
       },
       {
@@ -441,7 +460,7 @@ const definitions = {
       {
         name: '--appleProjectName',
         type: 'string',
-        syntax: '--appleProjectName=<name>',
+        value: '<name>',
         description: 'Name of the native Apple project, targets and schemes',
       },
       {
@@ -459,7 +478,7 @@ const definitions = {
       {
         name: '--contentScriptMatches',
         type: 'array',
-        syntax: '--contentScriptMatches=<patterns>',
+        value: '<patterns>',
         description:
           'Pages where an extension runs a script. Without it, the extension only runs in the background',
       },
@@ -497,6 +516,7 @@ const definitions = {
   'add library': {
     summary: 'Add a shared library',
     usage: 'megamono add library <name> [options]',
+    arguments: [nameArgument('Name of the library')],
     options: [
       NAME,
       {
@@ -541,33 +561,33 @@ const definitions = {
   'add feature': {
     summary: 'Add a library with its spec and plan, already linked',
     usage: 'megamono add feature <name> [--app=<project>] [options]',
+    arguments: [nameArgument('Name of the feature')],
     options: [
       NAME,
       {
         name: '--app',
         type: 'string',
-        syntax: '--app=<project>',
+        value: '<project>',
         description:
           "The app that will use it. Sets the scope, the platform and the spec's projects",
       },
       {
         name: '--scope',
         type: 'string',
-        syntax: '--scope=<scope>',
+        value: '<scope>',
         description: "Use this scope instead of the app's",
       },
       {
         name: '--platform',
         type: 'string',
         choices: PLATFORMS,
-        syntax: `--platform=${PLATFORMS.join('|')}`,
         description: "Use this platform instead of the app's",
       },
       {
         name: '--with',
         type: 'array',
         choices: ['ui', 'data'],
-        syntax: '--with=ui,data',
+        value: 'ui,data',
         description: 'Also create a ui library, a data library or both',
       },
       {
@@ -578,7 +598,7 @@ const definitions = {
       {
         name: '--title',
         type: 'string',
-        syntax: '--title=<title>',
+        value: '<title>',
         description: "The spec's title. Defaults to the name in sentence case",
       },
       {
@@ -608,6 +628,13 @@ const definitions = {
   'add database': {
     summary: 'Add a named Prisma or Drizzle database project',
     usage: 'megamono add database [name] [options]',
+    arguments: [
+      {
+        name: 'name',
+        type: 'string',
+        description: "Name of the database. Without it, you're asked for one",
+      },
+    ],
     options: [
       {
         name: '--buildable',
@@ -619,25 +646,24 @@ const definitions = {
         name: '--adapter',
         type: 'string',
         choices: choiceNames(DATABASE_ADAPTER_CHOICES),
-        syntax: `--adapter=${choiceNames(DATABASE_ADAPTER_CHOICES).join('|')}`,
         description: 'Select the database toolkit',
       },
       {
         name: '--directory',
         type: 'string',
-        syntax: '--directory=<path>',
+        value: '<path>',
         description: 'Select the Nx project root',
       },
       {
         name: '--project',
         type: 'string',
-        syntax: '--project=<name>',
+        value: '<name>',
         description: 'Select the Nx project name',
       },
       {
         name: '--schema',
         type: 'string',
-        syntax: '--schema=<path>',
+        value: '<path>',
         description: 'Adopt an existing Prisma schema entry',
       },
       {
@@ -648,19 +674,19 @@ const definitions = {
       {
         name: '--client-output',
         type: 'string',
-        syntax: '--client-output=<path>',
+        value: '<path>',
         description: 'Explicitly relocate generated client output too',
       },
       {
         name: '--target',
         type: 'string',
-        syntax: '--target=<path>',
+        value: '<path>',
         description: 'Select the complete Playstack artifact target',
       },
       {
         name: '--scope',
         type: 'string',
-        syntax: '--scope=<scope>',
+        value: '<scope>',
         description: 'Select the package and tag scope',
       },
       {
@@ -695,55 +721,53 @@ const definitions = {
         name: '--packages',
         type: 'array',
         required: true,
-        syntax: '--packages=<names>',
+        value: '<names>',
         description: 'Installed @playstack packages to connect',
       },
       {
         syntax: '--web|--api|--worker|--portable=<root>',
         description: 'Map package-authored surfaces to reviewed Nx roots',
         options: [
-          { name: '--web', type: 'string' },
-          { name: '--api', type: 'string' },
-          { name: '--worker', type: 'string' },
-          { name: '--portable', type: 'string' },
+          { name: '--web', type: 'string', value: '<root>' },
+          { name: '--api', type: 'string', value: '<root>' },
+          { name: '--worker', type: 'string', value: '<root>' },
+          { name: '--portable', type: 'string', value: '<root>' },
         ],
       },
       {
         name: '--adapters',
         type: 'array',
-        syntax: '--adapters=<names>',
+        value: '<names>',
         description: 'Resolve adapter:<name> conditions',
       },
       {
         name: '--persistence',
         type: 'string',
         choices: ['package', 'application'],
-        syntax: '--persistence=package|application',
         description: 'Select database artifact ownership',
       },
       {
         name: '--adoption-mode',
         type: 'string',
         choices: ['fresh', 'compare', 'shadow', 'cutover'],
-        syntax: '--adoption-mode=fresh|compare|shadow|cutover',
         description: 'Record the migration phase',
       },
       {
         name: '--conditions',
         type: 'string',
-        syntax: "--conditions='<json>'",
+        value: '<json>',
         description: 'Resolve package-authored contextual conditions',
       },
       {
         name: '--decisions',
         type: 'string',
-        syntax: "--decisions='<json>'",
+        value: '<json>',
         description: 'Resolve required package-authored decisions',
       },
       {
         name: '--equivalences',
         type: 'string',
-        syntax: "--equivalences='<json>'",
+        value: '<json>',
         description:
           'Map requirements and templates to reviewed existing wiring',
       },
@@ -751,8 +775,12 @@ const definitions = {
         syntax: "--verification='<json>' --verification-project=<Nx name>",
         description: 'Map required test IDs to existing Nx targets',
         options: [
-          { name: '--verification', type: 'string' },
-          { name: '--verification-project', type: 'string' },
+          { name: '--verification', type: 'string', value: '<json>' },
+          {
+            name: '--verification-project',
+            type: 'string',
+            value: '<Nx name>',
+          },
         ],
       },
       {
@@ -760,21 +788,21 @@ const definitions = {
         description:
           'Append verification to an explicitly selected existing job',
         options: [
-          { name: '--ci-workflow', type: 'string' },
-          { name: '--ci-job', type: 'string' },
+          { name: '--ci-workflow', type: 'string', value: '<path>' },
+          { name: '--ci-job', type: 'string', value: '<name>' },
         ],
       },
       {
         name: '--migration-stages',
         type: 'string',
-        syntax: "--migration-stages='<json>'",
+        value: '<json>',
         description:
           'Record verified compare/shadow/cutover/rollback transitions',
       },
       {
         name: '--composition',
         type: 'string',
-        syntax: "--composition='<json>'",
+        value: '<json>',
         description:
           'Generate a shared Nest library module and optional AppModule connection',
       },
@@ -800,7 +828,8 @@ const definitions = {
       { code: 1, description: PASSES_ON('Nx or the generator') },
       {
         code: 2,
-        description: 'The CLI refused an option before it ran anything',
+        description:
+          'The CLI refused an argument or option before it ran anything',
       },
       {
         code: 3,
@@ -810,13 +839,13 @@ const definitions = {
     ],
   },
   'add springbar': {
-    summary: 'Preview optional local development configuration',
+    summary: 'Preview or add optional local development configuration',
     usage: SPRINGBAR_USAGE,
     options: [
       {
         name: '--springbar-candidates',
         type: 'array',
-        syntax: '--springbar-candidates=<names>',
+        value: '<names>',
         description: 'Select exact inspected Springbar candidate names',
       },
       {
@@ -837,7 +866,7 @@ const definitions = {
         description:
           'It showed the plan or wrote the configuration, or springbar.toml already exists',
       },
-      { code: 2, description: "An option isn't valid" },
+      { code: 2, description: "An argument or option isn't valid" },
       {
         code: 3,
         description: "It couldn't start, or Springbar couldn't be reached",
@@ -848,14 +877,33 @@ const definitions = {
   'add <module>': {
     summary: 'Add one Megamono module, such as docs or ci',
     usage: 'megamono add <module> [options]',
-    options: [DRY_RUN, INTERACTIVE, YES],
+    arguments: [
+      {
+        name: 'module',
+        type: 'string',
+        required: true,
+        choices: ADD_MODULES,
+        description: 'Module to add',
+      },
+    ],
+    options: [
+      {
+        ...LOCAL_PACKAGES,
+        description:
+          'Where to get the packages that inference needs. No other module takes it',
+      },
+      DRY_RUN,
+      INTERACTIVE,
+      YES,
+    ],
     examples: MODULE_EXAMPLES,
     exitCodes: [
       { code: 0, description: 'It showed the plan or added the module' },
       { code: 1, description: PASSES_ON('Nx or the generator') },
       {
         code: 2,
-        description: 'The CLI refused an option before it ran anything',
+        description:
+          'The CLI refused an argument or option before it ran anything',
       },
       {
         code: 3,
@@ -876,7 +924,7 @@ const definitions = {
       {
         name: '--account',
         type: 'string',
-        syntax: '--account=<id|slug>',
+        value: '<id|slug>',
         description: 'Select an account immediately after login',
       },
     ],
@@ -931,6 +979,14 @@ const definitions = {
   'account use': {
     summary: 'Switch to another account',
     usage: ACCOUNT_USAGE.use,
+    arguments: [
+      {
+        name: 'account',
+        type: 'string',
+        description:
+          "ID, slug or name of the account. Without it, you're asked to choose one",
+      },
+    ],
     options: [SERVICE_URL],
     exitCodes: [
       { code: 0, description: 'It switched to the account' },
@@ -964,7 +1020,7 @@ const definitions = {
         name: '--json',
         type: 'boolean',
         description:
-          'Have megamono:check print its report as JSON. Nx adds lines of its own',
+          "Print only megamono:check's report, as JSON. Everything else goes to stderr",
       },
     ],
     exitCodes: [
@@ -981,7 +1037,7 @@ const definitions = {
       {
         code: 3,
         description:
-          "It couldn't start, for example because @megamono/plugin isn't installed",
+          "It couldn't start, for example because @megamono/plugin isn't installed or is too old for --json",
       },
     ],
   },
@@ -998,7 +1054,7 @@ const definitions = {
         name: '--only',
         type: 'array',
         choices: ['agents', 'docs', 'managed', 'reports', 'tags'],
-        syntax: '--only=<groups>',
+        value: '<groups>',
         description: 'Limit it to agents, docs, managed, reports, or tags',
       },
       {
@@ -1016,7 +1072,6 @@ const definitions = {
         name: '--profile',
         type: 'string',
         choices: CHECK_PROFILES,
-        syntax: `--profile=${CHECK_PROFILES.join('|')}`,
         description: 'Use this profile. migration leaves every tag to you',
       },
       {
@@ -1035,7 +1090,7 @@ const definitions = {
         description:
           'A check, a fix, or the second run of the checks failed. If Nx returns another code, you get that one',
       },
-      { code: 2, description: "An option isn't valid" },
+      { code: 2, description: "An argument or option isn't valid" },
       {
         code: 3,
         description:
@@ -1054,18 +1109,26 @@ const definitions = {
   'verify runtime': {
     summary: 'Check that a built project declares the packages it needs to run',
     usage: VERIFY_USAGE.runtime,
+    arguments: [
+      {
+        name: 'project',
+        type: 'string',
+        required: true,
+        description: 'Project to check',
+      },
+    ],
     options: [
       {
         name: '--outputPath',
         type: 'string',
-        syntax: '--outputPath=<path>',
+        value: '<path>',
         description:
           'Folder with the built output. Defaults to the output of the build target',
       },
       {
         name: '--webpackEvidence',
         type: 'string',
-        syntax: '--webpackEvidence=<file>',
+        value: '<file>',
         description: 'File with the Webpack chunk evidence from the build',
       },
       ARTIFACT_MANIFEST,
@@ -1076,7 +1139,7 @@ const definitions = {
       {
         code: 2,
         description:
-          "You didn't name a project, or --artifact-manifest has no value",
+          "You didn't name a project, you added another word before the options, or --artifact-manifest has no value",
       },
       { code: 3, description: VERIFY_COULD_NOT_START },
     ],
@@ -1099,7 +1162,7 @@ const definitions = {
         description:
           "A package doesn't match or couldn't be verified, or there's no baseline",
       },
-      { code: 2, description: "An option isn't valid" },
+      { code: 2, description: "An argument or option isn't valid" },
       { code: 3, description: "There's no Nx workspace here" },
     ],
   },
@@ -1137,7 +1200,7 @@ const definitions = {
         name: '--dockerfile',
         type: 'string',
         default: 'Dockerfile',
-        syntax: '--dockerfile=<path>',
+        value: '<path>',
         description: 'Dockerfile to check',
       },
       {
@@ -1164,6 +1227,15 @@ const definitions = {
   generate: {
     summary: 'Run an available local Megamono generator',
     usage: 'megamono generate <name> [generator options]',
+    arguments: [
+      {
+        name: 'name',
+        type: 'string',
+        required: true,
+        description:
+          'Generator to run. It gets everything that you type after its name',
+      },
+    ],
     exitCodes: [
       { code: 0, description: 'The generator finished' },
       { code: 1, description: PASSES_ON('Nx or the generator') },
@@ -1177,7 +1249,22 @@ const definitions = {
   },
   help: {
     summary: 'Show help for a command',
-    usage: 'megamono help [command]',
+    usage: 'megamono help [command] [--json]',
+    arguments: [
+      {
+        name: 'command',
+        type: 'string',
+        description:
+          'Command to show help for, such as tidy or add app. Without it, you get the overview',
+      },
+    ],
+    options: [
+      {
+        name: '--json',
+        type: 'boolean',
+        description: 'Print the help as JSON',
+      },
+    ],
     exitCodes: [
       { code: 0, description: 'It printed the help' },
       { code: 2, description: "The command doesn't exist" },

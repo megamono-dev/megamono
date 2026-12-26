@@ -81,7 +81,9 @@
       "required": ["code", "message"],
       "properties": {
         "code": {
-          "enum": [
+          "type": "string",
+          "minLength": 1,
+          "examples": [
             "uncommitted-changes",
             "git-unavailable",
             "relayout-unfinished",
@@ -92,7 +94,8 @@
             "write-failed",
             "recheck-failed",
             "unresolved-findings"
-          ]
+          ],
+          "description": "Why tidy stopped. Version 1 can gain more of these."
         },
         "message": {
           "type": "string",
