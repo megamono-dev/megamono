@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://megamono.com/schemas/command-help.schema.json",
+  "title": "Megamono command help",
+  "description": "What `megamono <command> --help --json` prints. It says what the command's plain help says.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "summary", "usage", "options", "examples", "exitCodes"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^megamono( [^ ]+)*$",
+      "description": "The command as you type it, such as `megamono add app`. `megamono add <module>` covers every module."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What the command does, in one line."
+    },
+    "usage": {
+      "type": "string",
+      "pattern": "^megamono",
+      "description": "How to write the command. When there's more than one way, each is on its own line. `<name>` is required, and `[name]` can be left out."
+    },
+    "options": {
+      "type": "array",
+      "description": "The options that the command's help names. A command with subcommands lists none: ask each subcommand for its own.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "type",
+          "default",
+          "choices",
+          "required",
+          "description"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^--[a-zA-Z][a-zA-Z-]*$",
+            "description": "The option as you type it, such as `--dry-run`."
+          },
+          "type": {
+            "enum": ["boolean", "string", "number", "array"],
+            "description": "Pass a boolean as `--name`, or as `--name=false` when it's true by default. Pass the others as `--name=value`. An array is one value, with commas between its items."
+          },
+          "default": {
+            "type": ["boolean", "string", "number", "null"],
+            "description": "What the command uses without the option. Null when there's no fixed value."
+          },
+          "choices": {
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "type": ["string", "number"] }
+              },
+              { "type": "null" }
+            ],
+            "description": "The values it takes. For an array, the values that each item can have. Null when there's no fixed list."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "True when the command always needs it."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "examples": {
+      "type": "array",
+      "description": "Commands you can run.",
+      "items": {
+        "type": "string",
+        "pattern": "^megamono( |$)"
+      }
+    },
+    "exitCodes": {
+      "type": "array",
+      "description": "The exit codes that the command's help explains. A description says when the code of Nx or a generator passes through. A command with subcommands lists none: ask each subcommand for its own. 0 always means success.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "description"],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

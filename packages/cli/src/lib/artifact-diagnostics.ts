@@ -1,4 +1,9 @@
 import { createHash } from 'node:crypto';
+import {
+  helpSections,
+  type CommandDefinition,
+  type OptionDefinition,
+} from './command-help.js';
 import { localPackageManifest } from './local-package.js';
 import {
   accessSync,
@@ -12,15 +17,84 @@ import {
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 
-export const ARTIFACT_HELP = `Usage: megamono diagnostics packages [--json] [--packages=<names>]
-       [--yalc-store=<directory>] [--source-root=<repository>]
+/** What `diagnostics packages` and `feedback` use to choose artifacts. */
+export const ARTIFACT_OPTIONS = [
+  {
+    name: '--packages',
+    type: 'array',
+    syntax: '--packages=<names>',
+    description:
+      'Compare only these packages, instead of the ones the repository declares',
+  },
+  {
+    name: '--yalc-store',
+    type: 'string',
+    syntax: '--yalc-store=<directory>',
+    description: 'Use this Yalc store',
+  },
+  {
+    name: '--source-root',
+    type: 'string',
+    syntax: '--source-root=<repository>',
+    description: 'Also compare the builds in this source repository',
+  },
+] as const satisfies readonly OptionDefinition[];
 
-Compare package manifests and built dist bytes across node_modules, .yalc,
+const PACKAGES_COMMAND = {
+  summary: 'Compare installed, Yalc, source-build and PATH CLI artifacts',
+  usage:
+    'megamono diagnostics packages [--json] [--packages=<names>] [--yalc-store=<directory>] [--source-root=<repository>]',
+  options: [
+    {
+      name: '--json',
+      type: 'boolean',
+      description: 'Print the report as JSON',
+    },
+    ...ARTIFACT_OPTIONS,
+  ],
+  exitCodes: [
+    { code: 0, description: 'Nothing needs review' },
+    {
+      code: 1,
+      description: "An artifact needs review, or an option isn't valid",
+    },
+  ],
+} as const satisfies CommandDefinition;
+
+export const DIAGNOSTICS_COMMANDS = {
+  diagnostics: {
+    summary: PACKAGES_COMMAND.summary,
+    usage: PACKAGES_COMMAND.usage,
+  },
+  'diagnostics packages': PACKAGES_COMMAND,
+} as const satisfies Readonly<Record<string, CommandDefinition>>;
+
+/** Plain help starts a new line before the last two options. */
+export const wrapArtifactUsage = (usage: string) =>
+  usage.replace(' [--yalc-store', '\n       [--yalc-store');
+
+const USAGE = `Usage: ${wrapArtifactUsage(PACKAGES_COMMAND.usage)}
+
+${PACKAGES_COMMAND.summary}.`;
+const SCOPE = `Compare package manifests and built dist bytes across node_modules, .yalc,
 the Yalc store, PATH-selected CLIs, and optional source repository builds.
 Defaults to declared Megamono/Playstack packages plus the Megamono store inventory.
 Read-only: never installs, reconciles dependencies, or executes inspected CLIs.
 Exit 1 means differences or unreadable artifacts need review, not automatic repair.
 Source builds are not proof that current unbuilt source has been published.`;
+
+export const DIAGNOSTICS_HELP = `${USAGE}
+
+${SCOPE}
+
+The command has its own help, with its options and exit codes:
+megamono diagnostics packages --help`;
+
+export const ARTIFACT_HELP = `${USAGE}
+
+${SCOPE}
+
+${helpSections(PACKAGES_COMMAND)}`;
 
 const validName = (name: string) =>
   /^(?:@(?:megamono|playstack)\/[a-z0-9._-]+|create-megamono)$/.test(name);

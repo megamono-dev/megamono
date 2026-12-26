@@ -111,7 +111,8 @@ function configDirectory(explicit?: string): string {
   return join(homedir(), '.config', 'megamono');
 }
 
-function serviceOrigin(value: string): string {
+/** The service's origin, or an error that says what's wrong with the URL. */
+export function serviceOrigin(value: string): string {
   let url: URL;
   try {
     url = new URL(value);

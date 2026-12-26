@@ -19,6 +19,7 @@ import {
   type PlaystackSurfaceKind,
   type PlaystackSurfaceChoice,
 } from './cli.js';
+import { COMMANDS } from './commands.js';
 import type { HostedAuthOperations, HostedProfile } from './hosted-auth.js';
 
 describe('optional Springbar handoff', () => {
@@ -1055,7 +1056,7 @@ describe('@megamono/cli', () => {
     ).toBe(2);
     expect(missing.invocations).toEqual([]);
     expect(missing.stderr.join('\n')).toContain(
-      'megamono add feature <name> --app=<project>',
+      'megamono add feature <name> [--app=<project>]',
     );
     for (const args of [
       ['add', 'feature', '--help'],
@@ -3204,5 +3205,432 @@ echo 1.0.0
     expect((await runMegamonoCli([], harness.value)).exitCode).toBe(0);
     expect(harness.stdout[0]).toBe('0.0.1-test');
     expect(harness.stdout.at(-1)).toContain('Usage: megamono');
+  });
+});
+
+describe('the exit codes in the help', () => {
+  interface Run {
+    readonly args: string;
+    /** Where it runs. An Nx workspace that's ready, unless this says so. */
+    readonly in?: 'nowhere' | 'no-plugin' | 'drifted' | 'aligned';
+    /** What Nx, a generator or Playstack exits with. */
+    readonly returns?: number;
+    readonly uncommitted?: boolean;
+    readonly springbar?: 0 | 3 | 4;
+    readonly profile?: HostedProfile | null;
+    readonly serviceDown?: boolean;
+    readonly confirm?: boolean;
+  }
+
+  const one: HostedProfile = {
+    user: { id: 'user-1', email: 'developer@megamono.test' },
+    account: { id: 'personal-1', role: 'owner' },
+    accounts: [
+      { id: 'personal-1', name: 'Personal', slug: 'personal', role: 'owner' },
+    ],
+  };
+  const two: HostedProfile = {
+    ...one,
+    accounts: [
+      ...one.accounts,
+      { id: 'commune-1', name: 'Commune', slug: 'commune', role: 'member' },
+    ],
+  };
+
+  async function folder(kind: Run['in']): Promise<string> {
+    if (kind === 'nowhere') {
+      const root = await mkdtemp(join(tmpdir(), 'megamono-cli-empty-'));
+      fixtures.push(root);
+      return root;
+    }
+    const root = await workspace(
+      'npm',
+      kind === 'no-plugin' ? ['nx'] : undefined,
+    );
+    await json(
+      join(root, 'node_modules/@megamono/plugin/availability.json'),
+      kind === 'no-plugin'
+        ? {}
+        : {
+            version: 1,
+            generators: {
+              app: { status: 'available' },
+              tidy: { status: 'available' },
+            },
+          },
+    );
+    await json(join(root, '.megamono/project.json'), {
+      name: 'megamono',
+      targets: { health: {} },
+    });
+    if (kind === 'no-plugin')
+      await rm(join(root, 'node_modules/@megamono'), { recursive: true });
+    if (kind === 'drifted' || kind === 'aligned') {
+      await json(join(root, 'vendor/plugin/package.json'), {
+        name: '@megamono/plugin',
+        version: '0.0.1',
+      });
+      if (kind === 'drifted')
+        await writeFile(join(root, 'vendor/plugin/receipt.txt'), 'selected');
+      await json(join(root, '.megamono/qualification-artifacts.json'), {
+        version: 1,
+        artifacts: [{ package: '@megamono/plugin', from: 'vendor/plugin' }],
+      });
+    }
+    return root;
+  }
+
+  async function exitCodeOf(run: Run): Promise<number> {
+    const root = await folder(run.in);
+    if (/^(doctor|diagnostics)/.test(run.args) && run.in !== 'nowhere') {
+      await mkdir(join(root, 'node_modules/@megamono/plugin/dist'), {
+        recursive: true,
+      });
+      await writeFile(
+        join(root, 'node_modules/@megamono/plugin/dist/doctor.js'),
+        '',
+      );
+    }
+    const harness = io(
+      root,
+      (invocation) =>
+        surfaceGraphResult(invocation, {
+          admin: { root: 'apps/admin', tags: ['platform:node'] },
+          billing: { root: 'apps/billing', tags: ['platform:node'] },
+        }) ?? { exitCode: run.returns ?? 0 },
+      undefined,
+      undefined,
+      run.confirm,
+      undefined,
+      {
+        available: true,
+        clean: !run.uncommitted,
+        branch: 'feat/change',
+        defaultBranch: 'main',
+      },
+    );
+    const call = async <T>(value: T) => {
+      if (run.serviceDown) throw new Error('The service is down.');
+      return value;
+    };
+    const profile = run.profile === undefined ? one : run.profile;
+    const { exitCode } = await runMegamonoCli(run.args.split(' '), {
+      ...harness.value,
+      hostedAuth: {
+        login: () => call(profile as HostedProfile),
+        profile: () => call(profile),
+        logout: () => call(undefined),
+        switchAccount: () => call(profile as HostedProfile),
+        submitFeedback: () => call({}),
+      },
+      configureSpringbar: async () => ({
+        exitCode: run.springbar ?? 0,
+        configured: false,
+        message: 'Springbar',
+      }),
+    });
+    return exitCode;
+  }
+
+  /** What makes each command exit with each code, and nothing that can't. */
+  const RUNS: Readonly<
+    Partial<Record<keyof typeof COMMANDS, Readonly<Record<number, Run[]>>>>
+  > = {
+    init: {
+      0: [{ args: 'init --only=docs --yes' }, { args: 'init --survey' }],
+      1: [
+        { args: 'init --only=docs --yes', returns: 1 },
+        { args: 'init --survey', returns: 1 },
+      ],
+      2: [
+        { args: 'init --local-packages=nope' },
+        { args: 'init --springbar=nope' },
+        { args: 'init --playstack-packages=@other/left-pad' },
+      ],
+      3: [
+        { args: 'init --survey', in: 'nowhere' },
+        { args: 'init', in: 'no-plugin' },
+        { args: 'init --springbar', springbar: 3 },
+      ],
+      4: [
+        { args: 'init --springbar', springbar: 4 },
+        {
+          args: 'init --playstack-packages=auth --playstack-web=false --dry-run',
+        },
+      ],
+    },
+    adopt: {
+      0: [{ args: 'adopt' }, { args: 'adopt --write --yes' }],
+      1: [
+        { args: 'adopt', returns: 1 },
+        { args: 'adopt --write --yes', returns: 1 },
+      ],
+      2: [
+        { args: 'adopt --local-packages=nope' },
+        { args: 'adopt --artifact-manifest=' },
+      ],
+      3: [
+        { args: 'adopt', in: 'nowhere' },
+        { args: 'adopt --write --yes', in: 'drifted' },
+      ],
+      4: [{ args: 'adopt --springbar', springbar: 4 }],
+    },
+    'add app': {
+      0: [
+        { args: 'add app api --dry-run' },
+        { args: 'add app web', confirm: false },
+      ],
+      1: [{ args: 'add app api --dry-run', returns: 1 }],
+      2: [
+        { args: 'add app nope' },
+        { args: 'add app web --styling=nope --dry-run' },
+      ],
+      3: [
+        { args: 'add app api --yes', uncommitted: true },
+        // Its first command installs the Nx plugin that a web app needs.
+        { args: 'add app web --yes', returns: 1 },
+      ],
+      4: [{ args: 'add app --interactive=false' }, { args: 'add app api' }],
+    },
+    'add library': {
+      0: [{ args: 'add library client --yes' }],
+      1: [{ args: 'add library client --yes', returns: 1 }],
+      2: [
+        { args: 'add library --yes' },
+        { args: 'add library client --local-packages=nope' },
+      ],
+      3: [
+        { args: 'add library client --yes', uncommitted: true },
+        { args: 'add library client', in: 'no-plugin' },
+      ],
+    },
+    'add feature': {
+      0: [{ args: 'add feature billing --app=web' }],
+      1: [{ args: 'add feature billing --app=web', returns: 1 }],
+      2: [
+        { args: 'add feature --app=web' },
+        { args: 'add feature billing --local-packages=nope' },
+      ],
+      3: [{ args: 'add feature billing --app=web', uncommitted: true }],
+    },
+    'add database': {
+      0: [{ args: 'add database main --adapter=prisma' }],
+      1: [{ args: 'add database main --adapter=prisma', returns: 1 }],
+      2: [
+        { args: 'add database No_Slug --adapter=prisma' },
+        { args: 'add database main --adapter=nope' },
+      ],
+      3: [{ args: 'add database main --adapter=prisma', uncommitted: true }],
+      4: [
+        { args: 'add database --adapter=prisma' },
+        { args: 'add database main --interactive=false' },
+      ],
+    },
+    'add integration': {
+      0: [{ args: 'add integration --packages=@playstack/mail --yes' }],
+      1: [
+        {
+          args: 'add integration --packages=@playstack/mail --yes',
+          returns: 1,
+        },
+      ],
+      2: [{ args: 'add integration --artifact-manifest=' }],
+      3: [
+        { args: 'add integration --yes', uncommitted: true },
+        { args: 'add integration --yes', in: 'drifted' },
+      ],
+    },
+    'add springbar': {
+      0: [{ args: 'add springbar' }, { args: 'add springbar --yes' }],
+      2: [{ args: 'add springbar --nope' }],
+      3: [
+        { args: 'add springbar', springbar: 3 },
+        { args: 'add springbar --yes', uncommitted: true },
+      ],
+      4: [{ args: 'add springbar', springbar: 4 }],
+    },
+    'add <module>': {
+      0: [{ args: 'add docs' }],
+      1: [{ args: 'add docs', returns: 1 }],
+      2: [{ args: 'add docs --local-packages=nope' }],
+      3: [{ args: 'add docs', in: 'no-plugin' }],
+    },
+    'auth login': {
+      0: [{ args: 'auth login' }],
+      1: [{ args: 'auth login', serviceDown: true }],
+      2: [
+        { args: 'auth login --nope' },
+        { args: 'auth login me' },
+        { args: 'auth login --service-url=nope' },
+        { args: 'auth login --service-url=http://megamono.test' },
+      ],
+      4: [{ args: 'auth login --account=nope' }],
+    },
+    'auth status': {
+      0: [{ args: 'auth status' }, { args: 'auth status', profile: null }],
+      1: [{ args: 'auth status', serviceDown: true }],
+      2: [{ args: 'auth status --nope' }],
+    },
+    'auth logout': {
+      0: [{ args: 'auth logout' }],
+      1: [{ args: 'auth logout', serviceDown: true }],
+      2: [{ args: 'auth logout --nope' }],
+    },
+    'account list': {
+      0: [{ args: 'account list' }],
+      1: [{ args: 'account list', serviceDown: true }],
+      2: [{ args: 'account list --nope' }, { args: 'account list me' }],
+      3: [{ args: 'account list', profile: null }],
+    },
+    'account use': {
+      0: [{ args: 'account use personal' }],
+      1: [{ args: 'account use personal', serviceDown: true }],
+      2: [{ args: 'account use --nope' }, { args: 'account use a b' }],
+      3: [{ args: 'account use personal', profile: null }],
+      4: [{ args: 'account use nope' }, { args: 'account use', profile: two }],
+    },
+    health: {
+      0: [{ args: 'health' }],
+      1: [{ args: 'health', returns: 1 }],
+      2: [
+        { args: 'health web' },
+        { args: 'health --profile=' },
+        { args: 'health --profile=', returns: 1 },
+      ],
+      3: [{ args: 'health', in: 'no-plugin' }],
+    },
+    tidy: {
+      1: [{ args: 'tidy', returns: 1 }],
+      2: [{ args: 'tidy --nope' }],
+      3: [{ args: 'tidy', in: 'no-plugin' }],
+    },
+    doctor: {
+      0: [{ args: 'doctor' }],
+      1: [{ args: 'doctor', returns: 1 }],
+      2: [{ args: 'doctor --nope' }],
+      3: [{ args: 'doctor', in: 'nowhere' }],
+    },
+    'verify runtime': {
+      0: [{ args: 'verify runtime api' }],
+      1: [{ args: 'verify runtime api', returns: 1 }],
+      2: [
+        { args: 'verify runtime' },
+        { args: 'verify runtime api --artifact-manifest=' },
+      ],
+      3: [{ args: 'verify runtime api', in: 'drifted' }],
+    },
+    'verify artifacts': {
+      0: [{ args: 'verify artifacts', in: 'aligned' }],
+      1: [
+        { args: 'verify artifacts', in: 'drifted' },
+        { args: 'verify artifacts' },
+      ],
+      2: [{ args: 'verify artifacts --nope' }],
+      3: [{ args: 'verify artifacts', in: 'nowhere' }],
+    },
+    'verify dependencies': {
+      0: [{ args: 'verify dependencies' }],
+      1: [{ args: 'verify dependencies', returns: 1 }],
+      2: [
+        { args: 'verify dependencies api' },
+        { args: 'verify dependencies --artifact-manifest=' },
+      ],
+      3: [{ args: 'verify dependencies', in: 'drifted' }],
+    },
+    'verify container': {
+      0: [{ args: 'verify container' }],
+      1: [{ args: 'verify container', returns: 1 }],
+      2: [
+        { args: 'verify container api' },
+        { args: 'verify container --artifact-manifest=' },
+      ],
+      3: [{ args: 'verify container', in: 'drifted' }],
+    },
+    'diagnostics packages': {
+      0: [
+        {
+          args: 'diagnostics packages --packages=@megamono/plugin --yalc-store=store',
+        },
+      ],
+      1: [
+        { args: 'diagnostics packages --packages=@megamono/none' },
+        { args: 'diagnostics packages --nope' },
+      ],
+    },
+    feedback: {
+      0: [{ args: 'feedback' }, { args: 'feedback --submit' }],
+      1: [
+        { args: 'feedback --submit', serviceDown: true },
+        { args: 'feedback --nope' },
+      ],
+    },
+    generate: {
+      0: [{ args: 'generate app' }],
+      1: [{ args: 'generate app', returns: 1 }],
+      2: [{ args: 'generate' }],
+      3: [{ args: 'generate nope' }],
+    },
+    help: { 0: [{ args: 'help tidy' }], 2: [{ args: 'help nope' }] },
+  };
+
+  const documented = Object.entries(COMMANDS).flatMap(
+    ([path, { exitCodes = [] }]: [
+      string,
+      { exitCodes?: readonly { code: number; description: string }[] },
+    ]) => exitCodes.map((entry) => ({ path, ...entry })),
+  );
+  const runs = Object.entries(RUNS).flatMap(([path, codes]) =>
+    Object.entries(codes).flatMap(([code, list]) =>
+      list.map((run) => ({ path, code: Number(code), run })),
+    ),
+  );
+
+  it('each have a run that returns them, and no others do', () => {
+    const names = (list: readonly { path: string; code: number }[]) =>
+      [...new Set(list.map(({ path, code }) => `${path}: ${code}`))].sort();
+    // The tests of tidy above cover a complete plan.
+    expect([...names(runs), 'tidy: 0'].sort()).toEqual(names(documented));
+  });
+
+  it.each(runs)('$code: megamono $run.args $run', async ({ code, run }) => {
+    expect(await exitCodeOf(run)).toBe(code);
+  });
+
+  it('refuses --profile without a value before it runs a check', async () => {
+    const harness = io(await folder(undefined));
+    expect(
+      await runMegamonoCli(['health', '--profile='], harness.value),
+    ).toEqual({ exitCode: 2 });
+    expect(harness.invocations).toEqual([]);
+  });
+
+  it('says what to do when there is no baseline', async () => {
+    const root = await folder(undefined);
+    for (const [args, path] of [
+      [['verify', 'artifacts'], '.megamono/qualification-artifacts.json'],
+      [['verify', 'artifacts', '--artifact-manifest=x.json'], 'x.json'],
+    ] as const) {
+      const harness = io(root);
+      expect(await runMegamonoCli(args, harness.value)).toEqual({
+        exitCode: 1,
+      });
+      expect(harness.stderr.at(-1)).toBe(
+        `There's no baseline at ${path}. Create it, or pass --artifact-manifest=<file> to use another one.`,
+      );
+    }
+  });
+
+  it('say when another code passes through, and it does', async () => {
+    for (const { path, code, description } of documented) {
+      if (code !== 1) continue;
+      // Doctor is Megamono's own program, with no codes but these.
+      if (path === 'doctor') continue;
+      const [run] = RUNS[path as keyof typeof COMMANDS]?.[1] ?? [];
+      if (run?.returns === undefined) continue;
+      const passes = (await exitCodeOf({ ...run, returns: 7 })) === 7;
+      expect(/another code, you get that one$/.test(description), path).toBe(
+        passes,
+      );
+    }
   });
 });
