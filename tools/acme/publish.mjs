@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { run } from './process.mjs';
+import { gitIdentity, removeIfInterrupted, run } from './process.mjs';
 
 const help = `Usage: node tools/acme/publish.mjs --from=<folder> [options]
 
@@ -78,6 +78,10 @@ export async function publishAcme({
   const work = await mkdtemp(join(tmpdir(), 'acme-publish-'));
   const checkout = join(work, 'acme');
   const git = (...args) => run('git', args, { cwd: checkout });
+  // Whoever runs this, the commit and the tag aren't theirs.
+  const gitAsMegamono = (...args) =>
+    run('git', args, { cwd: checkout, env: gitIdentity });
+  const settle = removeIfInterrupted(work);
   try {
     let found = true;
     try {
@@ -120,18 +124,19 @@ export async function publishAcme({
       return { changes, tag, problems, pushed: false };
     }
     if (changes)
-      await git(
+      await gitAsMegamono(
         'commit',
         '--quiet',
         '-m',
         `Build acme with Megamono ${version}`,
       );
-    await git('tag', tag);
+    await gitAsMegamono('tag', tag);
     await git('push', '--atomic', 'origin', 'HEAD:main', tag);
     log(`Pushed ${tag} to ${repo}.`);
     return { changes, tag, problems, pushed: true };
   } finally {
     await rm(work, { recursive: true, force: true });
+    settle();
   }
 }
 

@@ -1,9 +1,8 @@
-import { spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { packageVersion } from '../package-version.mjs';
-import { run, stop, waitFor } from './process.mjs';
+import { run, start, stop, waitFor } from './process.mjs';
 
 const repository = resolve(import.meta.dirname, '../..');
 
@@ -26,6 +25,97 @@ export function availablePort() {
       server.close((error) => (error ? reject(error) : fulfill(port)));
     });
   });
+}
+
+/**
+ * Publish copies of packages to a registry on this machine, and nowhere else.
+ *
+ * A registry can be named in five places, and one named for a scope beats
+ * `--registry`. So the copies have no .npmrc and no publishConfig, npm gets
+ * settings of its own, and each folder has to resolve both registries to `url`
+ * before anything is published. npm's HTTPS traffic goes to a closed port, so
+ * a mistake here can't reach npm either.
+ */
+export async function publishLocally({
+  url,
+  directory,
+  names = packages,
+  from = join(repository, 'packages'),
+  dryRun = false,
+}) {
+  const address = new URL(url);
+  if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1')
+    throw new Error(`${url} isn't a registry on this machine.`);
+  const registry = address.href;
+  await mkdir(directory, { recursive: true });
+  const npmrc = join(directory, 'publish-npmrc');
+  await writeFile(
+    npmrc,
+    [
+      `registry=${registry}`,
+      `@megamono:registry=${registry}`,
+      `//${address.host}/:_authToken=local-fixture`,
+      '',
+    ].join('\n'),
+  );
+  const env = {
+    npm_config_userconfig: npmrc,
+    npm_config_globalconfig: join(directory, 'no-global-npmrc'),
+    npm_config_cache: join(directory, 'npm-cache'),
+    npm_config_https_proxy: 'http://127.0.0.1:9/',
+    npm_config_noproxy: '127.0.0.1',
+    npm_config_update_notifier: 'false',
+  };
+  const copies = [];
+  for (const name of names) {
+    const cwd = join(directory, 'packages', name);
+    await copyPackage(join(from, name), cwd);
+    copies.push(cwd);
+  }
+  for (const cwd of copies) await requireRegistry(registry, { cwd, env });
+  const output = [];
+  for (const cwd of copies) {
+    const { stdout, stderr } = await run(
+      'npm',
+      [
+        'publish',
+        `--registry=${registry}`,
+        `--@megamono:registry=${registry}`,
+        '--access=public',
+        '--provenance=false',
+        '--tag=latest',
+        '--ignore-scripts',
+        ...(dryRun ? ['--dry-run'] : []),
+      ],
+      { cwd, env },
+    );
+    output.push(stdout + stderr);
+  }
+  await rm(join(directory, 'packages'), { recursive: true, force: true });
+  return output;
+}
+
+/** Copy a package without anything that names a registry. */
+export async function copyPackage(from, to) {
+  await cp(from, to, {
+    recursive: true,
+    filter: (path) => !['node_modules', '.npmrc'].includes(basename(path)),
+  });
+  const path = join(to, 'package.json');
+  const manifest = JSON.parse(await readFile(path, 'utf8'));
+  delete manifest.publishConfig;
+  await writeFile(path, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+/** Stop unless npm, run here, would use `registry` for every package. */
+export async function requireRegistry(registry, { cwd, env }) {
+  for (const key of ['registry', '@megamono:registry']) {
+    const { stdout } = await run('npm', ['config', 'get', key], { cwd, env });
+    if (stdout.trim() !== registry)
+      throw new Error(
+        `Nothing was published: npm's ${key} is ${stdout.trim()} in ${cwd}, not ${registry}.`,
+      );
+  }
 }
 
 /**
@@ -65,7 +155,7 @@ export async function startLocalRegistry(directory) {
       publish: { allow_offline: true },
     }),
   );
-  const server = spawn(
+  const server = start(
     process.execPath,
     [
       join(repository, 'node_modules/verdaccio/bin/verdaccio'),
@@ -74,7 +164,7 @@ export async function startLocalRegistry(directory) {
       '--listen',
       `127.0.0.1:${port}`,
     ],
-    { cwd: directory, stdio: ['ignore', 'pipe', 'pipe'] },
+    { cwd: directory },
   );
   let log = '';
   server.stdout.on('data', (chunk) => (log += chunk));
@@ -89,20 +179,7 @@ export async function startLocalRegistry(directory) {
       npm_config_userconfig: npmrc,
       npm_config_cache: join(directory, 'npm-cache'),
     };
-    for (const name of packages)
-      await run(
-        'npm',
-        [
-          'publish',
-          `./packages/${name}`,
-          '--registry',
-          url,
-          '--access=public',
-          '--provenance=false',
-          '--tag=latest',
-        ],
-        { cwd: repository, env },
-      );
+    await publishLocally({ url, directory: join(directory, 'publish') });
     return {
       url,
       env,

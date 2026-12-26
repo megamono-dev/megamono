@@ -34,7 +34,7 @@ To see the apps talk to each other, start the API and the daemon in two terminal
 
 ```sh
 npm exec -- nx run acme-api:serve
-cargo run --manifest-path apps/syncd/Cargo.toml
+cargo run --manifest-path apps/syncd/Cargo.toml --target-dir .nx/cargo/acme-syncd
 ```
 
 Then start the web app and open its `/status` page:

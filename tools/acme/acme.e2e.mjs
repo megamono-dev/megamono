@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { access, rm } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
-import { dirname } from 'node:path';
 import { buildAcme, checkAcme, readGraph } from './build.mjs';
 import { compareGraph, expectedGraph } from './graph.mjs';
 import { publishAcme } from './publish.mjs';
@@ -20,9 +19,9 @@ before(async () => {
 
 after(async () => {
   if (!acme) return;
-  await acme.close();
-  if (process.env.ACME_KEEP) return console.log(`acme is in ${acme.root}`);
-  await rm(dirname(acme.root), { recursive: true, force: true });
+  const keep = Boolean(process.env.ACME_KEEP);
+  await acme.close({ keep });
+  if (keep) console.log(`acme is in ${acme.root}`);
 });
 
 test('the project graph has exactly the expected edges', async () => {
@@ -72,4 +71,9 @@ test('web and apple call the API over HTTP, and the Mac app talks to syncd', asy
     await services.stopApi();
     assert.equal(await status(), 'api: not running');
   });
+
+  // syncd was started with the README's own command. Only .nx/ is new.
+  const { stdout } = await acme.run('git', ['status', '--porcelain']);
+  const added = stdout.split('\n').filter((line) => line.startsWith('??'));
+  assert.deepEqual(added, ['?? .nx/']);
 });

@@ -1,24 +1,33 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { publishAcme } from './publish.mjs';
 
-const identity = {
-  GIT_AUTHOR_NAME: 'Test',
-  GIT_AUTHOR_EMAIL: 'test@example.com',
-  GIT_COMMITTER_NAME: 'Test',
-  GIT_COMMITTER_EMAIL: 'test@example.com',
-};
+// A machine with no Git settings, like a runner's.
+for (const key of Object.keys(process.env))
+  if (/^GIT_|^EMAIL$/.test(key)) delete process.env[key];
+process.env.GIT_CONFIG_GLOBAL = devNull;
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+// Git opens an editor for a tag that someone's settings say to sign.
+process.env.GIT_EDITOR = 'false';
+
+const testIdentity = [
+  ...['-c', 'user.name=Test'],
+  ...['-c', 'user.email=test@example.com'],
+];
 
 function fixture(t, registry = 'https://registry.npmjs.org') {
   const folder = mkdtempSync(join(tmpdir(), 'acme-publish-test-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  Object.assign(process.env, identity);
   const git = (cwd, ...args) =>
-    execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+    execFileSync('git', [...testIdentity, ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    }).trim();
   const from = join(folder, 'built');
   const remote = join(folder, 'remote.git');
   git(folder, 'init', '--quiet', '--initial-branch=main', from);
@@ -88,6 +97,32 @@ test('publishing replaces the tree with one commit and a tag', async (t) => {
   const { changes } = await publish({ push: true });
   assert.match(changes, /^D\tREADME\.md$/m);
   assert.equal(git(remote, 'rev-list', '--count', 'main'), '2');
+});
+
+test('commits are from Megamono, whoever publishes them', async (t) => {
+  const { publish, git, remote, from } = fixture(t);
+  const author = () =>
+    git(remote, 'log', '-1', '--format=%an <%ae> %cn <%ce> %G?', 'main');
+  const megamono = 'Megamono <noreply@megamono.com>';
+  await publish({ push: true });
+  assert.equal(author(), `${megamono} ${megamono} N`);
+
+  // Someone who has a name, and signs their own commits and tags.
+  const config = join(from, '../gitconfig');
+  writeFileSync(
+    config,
+    '[user]\nname = Someone\nemail = someone@example.com\nsigningkey = none\n[commit]\ngpgsign = true\n[tag]\ngpgsign = true\n',
+  );
+  writeFileSync(
+    join(from, 'package.json'),
+    JSON.stringify({ devDependencies: { '@megamono/plugin': '0.2.0' } }),
+  );
+  git(from, 'commit', '--quiet', '-am', 'rebuilt');
+  process.env.GIT_CONFIG_GLOBAL = config;
+  t.after(() => (process.env.GIT_CONFIG_GLOBAL = devNull));
+  await publish({ push: true });
+  assert.equal(git(remote, 'rev-list', '--count', 'main'), '2');
+  assert.equal(author(), `${megamono} ${megamono} N`);
 });
 
 test('a build from local packages is never pushed', async (t) => {

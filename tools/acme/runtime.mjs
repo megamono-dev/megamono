@@ -1,23 +1,27 @@
-import { spawn } from 'node:child_process';
-import { access, mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stop, waitFor } from './process.mjs';
+import {
+  removeIfInterrupted,
+  start as startProcess,
+  stop,
+  waitFor,
+} from './process.mjs';
 import { availablePort } from './registry.mjs';
 
 /** Start the real API and daemon, run `use` with their addresses, stop them. */
 export async function withServices({ root, nx, env }, use) {
   // The path has to be short: macOS allows 104 bytes for a socket.
   const folder = await mkdtemp(join(tmpdir(), 'acme-'));
+  const settle = removeIfInterrupted(folder);
   const socket = join(folder, 'syncd.sock');
   const port = await availablePort();
   const started = [];
   const start = (command, args, options) => {
-    const child = spawn(command, args, {
+    const child = startProcess(command, args, {
       cwd: root,
-      stdio: ['ignore', 'pipe', 'pipe'],
       ...options,
-      env: { ...process.env, ...env, ...options.env },
+      env: { ...env, ...options.env },
     });
     child.log = '';
     child.stdout.on('data', (chunk) => (child.log += chunk));
@@ -48,7 +52,9 @@ export async function withServices({ root, nx, env }, use) {
       'the API',
       async () => (await fetch(`${apiUrl}/api/status`)).ok,
     );
-    const syncd = start('.nx/cargo/acme-syncd/debug/acme-syncd', [], {
+    // The command people get from the README, so it's known to work.
+    const [cargo, ...args] = await readmeCommand(root, 'cargo run');
+    const syncd = start(cargo, args, {
       env: { ACME_SYNCD_SOCKET: socket },
     });
     await running(syncd, 'syncd', () => access(socket).then(() => true));
@@ -62,7 +68,16 @@ export async function withServices({ root, nx, env }, use) {
   } finally {
     for (const child of started.reverse()) await stop(child);
     await rm(folder, { recursive: true, force: true });
+    settle();
   }
+}
+
+/** The line in acme's README that starts with `prefix`, as words. */
+async function readmeCommand(root, prefix) {
+  const readme = await readFile(join(root, 'README.md'), 'utf8');
+  const line = readme.split('\n').find((line) => line.startsWith(prefix));
+  if (!line) throw new Error(`acme's README has no \`${prefix}\` command.`);
+  return line.split(' ');
 }
 
 /** What the web app's /status page says, from a server started for the purpose. */

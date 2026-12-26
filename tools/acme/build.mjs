@@ -13,7 +13,11 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { compareGraph } from './graph.mjs';
-import { run as runCommand } from './process.mjs';
+import {
+  gitIdentity,
+  removeIfInterrupted,
+  run as runCommand,
+} from './process.mjs';
 import {
   builtPackagesMissing,
   releasedRegistry,
@@ -26,7 +30,8 @@ const help = `Usage: node tools/acme/build.mjs [options]
 Build the example workspace, acme, from scratch with Megamono's generators.
 
   --out=<folder>       Where to put it. It must be empty or missing, and
-                       outside any Git repository. Default: a temporary folder.
+                       outside any Git repository. An interrupted run leaves
+                       what it made there. Default: a temporary folder.
   --version=<version>  Use this released version from npm. Default: pack the
                        packages in this checkout, which have to be built first.
   --skip-tests         Compare the graph and stop there.
@@ -53,8 +58,13 @@ const exists = (path) =>
     () => false,
   );
 
-async function prepareDestination(out) {
-  const root = resolve(out);
+/** Where create-megamono works before it moves the workspace into place. */
+const stagingFolder = (root) => join(dirname(root), 'megamono-acme-staging');
+
+async function checkDestination(root) {
+  const staging = stagingFolder(root);
+  if (await exists(staging))
+    throw new Error(`${staging} is left from another run. Remove it first.`);
   if ((await exists(root)) && (await readdir(root)).length > 0)
     throw new Error(`${root} isn't empty. Remove it, or choose another --out.`);
   for (let folder = dirname(root); ; folder = dirname(folder)) {
@@ -64,21 +74,19 @@ async function prepareDestination(out) {
       );
     if (folder === dirname(folder)) break;
   }
-  await mkdir(dirname(root), { recursive: true });
-  return root;
 }
 
 /**
  * Build acme and compare its graph. Returns the finished workspace and the
- * commands to work in it; call `close()` when you're done with them.
+ * commands to work in it; call `close()` when you're done with them. Without
+ * `out`, `close({ keep: false })` removes the workspace too.
  */
 export async function buildAcme({
   out,
   version,
   log = (message) => process.stdout.write(`${message}\n`),
 } = {}) {
-  const work = await mkdtemp(join(tmpdir(), 'acme-build-'));
-  const root = await prepareDestination(out ?? join(work, 'acme'));
+  await checkDestination(resolve(out ?? join(tmpdir(), 'acme-build', 'acme')));
   if (!version) {
     const missing = await builtPackagesMissing();
     if (missing.length)
@@ -86,24 +94,32 @@ export async function buildAcme({
         `Build the packages first: pnpm exec nx run-many -t build -p ${missing.join(' ')}`,
       );
   }
-  const registry = version
-    ? await releasedRegistry(join(work, 'registry'), version)
-    : await startLocalRegistry(join(work, 'registry'));
-  const close = async () => {
-    await registry.stop();
-    await rm(join(work, 'registry'), { recursive: true, force: true });
-    await rm(join(work, 'cli'), { recursive: true, force: true });
+  const work = await mkdtemp(join(tmpdir(), 'acme-build-'));
+  const root = out ? resolve(out) : join(work, 'acme');
+  const removeWork = () => rm(work, { recursive: true, force: true });
+  const settle = removeIfInterrupted(work, stagingFolder(root));
+  let registry;
+  // Without --out, the workspace is in `work`. After an interruption, both
+  // folders are still temporary when this process ends, and go then.
+  const close = async ({ keep = !out, error } = {}) => {
+    await registry?.stop();
+    if (error?.interrupted) return;
+    if (!keep) await removeWork();
+    for (const name of ['registry', 'cli'])
+      await rm(join(work, name), { recursive: true, force: true });
+    settle();
   };
   try {
+    await mkdir(dirname(root), { recursive: true });
+    registry = version
+      ? await releasedRegistry(join(work, 'registry'), version)
+      : await startLocalRegistry(join(work, 'registry'));
     const env = {
       ...registry.env,
       NX_DAEMON: 'false',
       NX_TUI: 'false',
       CARGO_TERM_COLOR: 'never',
-      GIT_AUTHOR_NAME: 'Megamono',
-      GIT_AUTHOR_EMAIL: 'noreply@megamono.com',
-      GIT_COMMITTER_NAME: 'Megamono',
-      GIT_COMMITTER_EMAIL: 'noreply@megamono.com',
+      ...gitIdentity,
     };
     const cli = join(work, 'cli');
     const run = (command, args, options = {}) =>
@@ -173,8 +189,15 @@ export async function buildAcme({
     );
     return { ...context, env, close };
   } catch (error) {
-    await close();
-    error.message += `\n\nThe unfinished workspace is in ${root}.`;
+    await close({ error });
+    if (error.interrupted) throw error;
+    const unfinished = [stagingFolder(root), root];
+    for (const folder of unfinished)
+      if (await exists(folder)) {
+        error.message += `\n\nThe unfinished workspace is in ${folder}.`;
+        throw error;
+      }
+    await removeWork();
     throw error;
   }
 }
@@ -211,10 +234,13 @@ async function main() {
   const acme = await buildAcme(values);
   try {
     if (!values['skip-tests']) await checkAcme(acme);
-    process.stdout.write(`\nacme is in ${acme.root}\n`);
-  } finally {
-    await acme.close();
+  } catch (error) {
+    await acme.close({ error });
+    if (!error.interrupted) error.message += `\n\nacme is in ${acme.root}.`;
+    throw error;
   }
+  await acme.close();
+  process.stdout.write(`\nacme is in ${acme.root}\n`);
 }
 
 if (
