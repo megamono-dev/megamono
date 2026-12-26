@@ -405,7 +405,8 @@ describe('the environment a PHP command gets from Nx', () => {
       { target: 'check' },
     );
     const own = { args: ['artisan', 'app:check'] };
-    expect(await run(env, own, 'check')).not.toHaveProperty('DB_DATABASE');
+    // Before its tests, that command may itself change the app's database.
+    await expect(run(env, own, 'check')).rejects.toThrow('one target');
   });
 
   it.each([
@@ -471,6 +472,7 @@ describe('the environment a PHP command gets from Nx', () => {
       ],
     ],
     [['DB_DATABASE=:memory: php artisan test', '@php artisan test']],
+    [['DB_DATABASE=:memory: php artisan test & php artisan test']],
   ])('stops when a script sets the database too late: %j', async (lines) => {
     const env = await nxEnvironment({
       ...WITHOUT,
@@ -533,6 +535,8 @@ describe('the environment a PHP command gets from Nx', () => {
     ['app-testing', '', true],
     ['/data/tests.sqlite', '', true],
     ['/test/dev.sqlite', '', false],
+    ['/data/dev.sqlite?mode=test', '', false],
+    ['file:dev?x=/test', '', false],
     ['latest', '', false],
     ['test_copy_of_live', '', false],
     ['mysql://host/app_test', '', false],
@@ -593,7 +597,11 @@ describe('the environment a PHP command gets from Nx', () => {
     ['.env.local', undefined, ['@php artisan migrate:fresh --force'], true],
     ['.env.production', 'production', ['@php artisan db:seed'], true],
     ['.env.local', undefined, ['@php artisan migrate --env=testing'], false],
-    ['.env.local', undefined, ['@php artisan about'], false],
+    ['.env.local', undefined, ['@php artisan app:import'], true],
+    ['.env.local', undefined, ['php artisan about & php artisan app:go'], true],
+    ['.env.local', undefined, ['@php artisan app:import --env=ci'], false],
+    ['.env.local', undefined, ['@php artisan cache:clear 2>&1'], false],
+    ['.env.local', undefined, ['@php artisan config:clear'], false],
   ])(
     'stops when tests and a migration need different databases: %s, %s, %s',
     async (file, configuration, lines, stops) => {
@@ -660,6 +668,27 @@ describe('the environment a PHP command gets from Nx', () => {
       'apps/api',
     );
     expect(seen).not.toHaveProperty('DB_DATABASE');
+  });
+
+  it("keeps the project's .env when Laravel is in a folder inside the project", async () => {
+    const env = await nxEnvironment({
+      'apps/api/.env': 'DB_DATABASE=/data/dev.sqlite\n',
+      'apps/api/backend/.env': 'DB_DATABASE=/data/other.sqlite\n',
+    });
+    const start = (options: Partial<CommandOptions>) =>
+      run(
+        env,
+        { root: 'apps/api/backend', ...options },
+        'reset',
+        undefined,
+        'apps/api',
+      );
+    expect(await start({ args: ['artisan', 'migrate:fresh'] })).toMatchObject({
+      DB_DATABASE: '/data/dev.sqlite',
+    });
+    expect(
+      await start({ tool: 'composer', args: ['install'] }),
+    ).not.toHaveProperty('DB_DATABASE');
   });
 
   it('keeps a shell value that a task file repeats', async () => {

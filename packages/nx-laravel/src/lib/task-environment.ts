@@ -1,13 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { couldMake, likelyValue, readEnvFile, type EnvFile } from './env-files';
-import {
-  artisanCommand,
-  commandsIn,
-  environmentOption,
-  namesTests,
-  type PhpCommand,
-} from './php-command';
+import { mayChangeDatabase, namesTests, type PhpCommand } from './php-command';
 import { testSettings } from './test-settings';
 
 export interface PhpTask {
@@ -101,10 +95,14 @@ export function phpEnvironment(
       ...filesNamed(target),
     ]);
   const forThisTask = folders.flatMap(own);
-  // A test in a folder inside the project reads that folder's `.env`, so for a
-  // test the project's own is like any other shared file.
+  // In a folder inside the project, Laravel doesn't read the project's `.env`
+  // itself, so there it's like any other shared file, except for packages.
   const app = folders
-    .filter((at) => at === folder || (!test && at !== workspaceRoot))
+    .filter(
+      (at) =>
+        at === folder ||
+        (!test && command.managesPackages && at !== workspaceRoot),
+    )
     .flatMap((at) => read(at, ['.env']));
   const others = folders.flatMap((at) =>
     read(at, [
@@ -153,11 +151,7 @@ export function phpEnvironment(
         !settings.has(name),
     ),
   );
-  const changesDatabase = commandsIn(command.text).some(
-    (each) =>
-      /^(?:migrate|db)(?::|$)/.test(artisanCommand(each) ?? '') &&
-      !environmentOption(each),
-  );
+  const changesDatabase = mayChangeDatabase(command.text);
   const unsafe = new Map<string, string>();
   const wrongForRest = new Map<string, string>();
   let databaseChosen = ['DB_DATABASE', 'DB_URL'].some(
@@ -232,7 +226,7 @@ export function phpEnvironment(
   }
   if (wrongForRest.size)
     throw stopped(task, wrongForRest, [
-      'This script runs tests and also changes a database with artisan, and the two need different databases',
+      'This runs tests and also an artisan command that may change a database, and the two need different databases',
       'and your test settings set it too',
       'Run the tests in one target and the artisan command in another.',
     ]);
@@ -258,7 +252,9 @@ function written(name: string, sources: readonly Source[]): string[] {
 /** `:memory:`, or a name that ends in the word test, such as `app_test`. */
 function onlyForTests(database: string): boolean {
   if (database === ':memory:') return true;
-  const name = database.replace(/^.*[\\/]|\.(?:sqlite3?|db3?)$/g, '');
+  const name = database
+    .replace(/\?.*$/s, '')
+    .replace(/^.*[\\/]|\.(?:sqlite3?|db3?)$/g, '');
   return (
     !database.includes('://') && /(?:^|[^a-z])(?:tests?|testing)$/i.test(name)
   );

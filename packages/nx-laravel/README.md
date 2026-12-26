@@ -108,16 +108,21 @@ database. This plugin takes those values out before a command starts.
 - **Tests stop with an error** when only a file in the last row names their
   database, unless it's `:memory:` or its name ends in the word `test`, `tests` or
   `testing`, such as `app_test`. The error gives the name and the file, never the value.
-- **A script that runs tests and then `artisan migrate` or `db:`** also stops when
-  the two need different databases. Use two targets.
+- **After tests, anything else in the same script uses the app's `.env` database,**
+  not the one in `.env.local`. Use two targets. When it's an `artisan` command that
+  may change a database, such as `migrate`, the plugin stops with an error.
+- **With `--env=staging`, or `APP_ENV=staging` in your shell,** commands use the
+  database in `.env.staging`, as plain `php artisan` does. Before, they used the
+  one in `.env`.
 - **A configuration's file counts for tests** only when its name is `ci` or about
   tests. `.env.production` doesn't choose a test database.
 
 The plugin finds tests in Composer and npm scripts, in PHP and shell files they
 run, and by the name of the target. **It can't see tests that start through another
 tool,** such as `make`, `node` or `concurrently`, a PHP class, or a file that another
-PHP file requires. Those still get a database from `.env.local` or the root `.env`,
-so don't keep one there. Tasks that don't use the `@megamono/nx-laravel:command`
+PHP file requires. Those still get a database from `.env.local` or the root `.env`, and from the
+project's `.env` when Laravel is in a folder inside the project. So don't keep a
+database there. Tasks that don't use the `@megamono/nx-laravel:command`
 executor, such as `nx:run-commands`, aren't covered at all.
 
 `NX_LOAD_DOT_ENV_FILES=false` doesn't replace any of this. Nx still reads the files

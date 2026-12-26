@@ -32,6 +32,10 @@ const CHECKERS =
 const LARAVEL_COMMANDS =
   /^(?:about|auth|cache|channel|clear-compiled|completion|config|db|docs|down|env|event|help|horizon|inspire|install|key|lang|list|make|migrate|model|native|optimize|package|pail|queue|route|sanctum|schedule|schema|serve|storage|stub|telescope|tinker|up|vendor|view)(?::|$)/;
 
+/** Of those, the ones that write nothing to a database, except cached values. */
+const HARMLESS_COMMANDS =
+  /^(?:about|cache|channel|clear-compiled|completion|config|docs|down|env|event|help|inspire|key|lang|list|make|optimize|package|route|storage|stub|up|vendor|view)(?::|$)/;
+
 /** Whole names only: Composer also runs a script by the start of its name. */
 const PACKAGE_COMMANDS = {
   composer:
@@ -109,7 +113,9 @@ function runsNoTests(text: string): boolean {
 const baseName = (path: string) => path.split(/[\\/]/).at(-1) as string;
 const wordsIn = (text: string) => text.split(/[\s"'`;&|()[\]=,<>]+/);
 export const commandsIn = (text: string) =>
-  text.split(/\n|&&|\|\||[;|]/).filter((command) => command.trim());
+  text
+    .split(/\n|&&|\|\||[;|]|(?<!>)&(?!>)/)
+    .filter((command) => command.trim());
 
 const ARTISAN =
   /\bartisan(?:["']?[\s,]+["']?-[^\s"',]*)*["']?[\s,]+["']?([a-z][\w:-]*)/;
@@ -136,6 +142,19 @@ export function testTools(text: string): Set<TestTool> {
   if (/\bcall\w*\(\s*["']test["']/.test(text)) tools.add('phpunit');
   if (!tools.size && environmentOption(text) === 'testing') tools.add('other');
   return tools;
+}
+
+/** Whether an `artisan` command that isn't a test may write to the database. */
+export function mayChangeDatabase(text: string): boolean {
+  return commandsIn(text).some((command) => {
+    const name = artisanCommand(command);
+    return (
+      name !== undefined &&
+      !HARMLESS_COMMANDS.test(name) &&
+      !environmentOption(command) &&
+      !testTools(command).size
+    );
+  });
 }
 
 /** The value of `--env`. */
