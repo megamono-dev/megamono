@@ -180,7 +180,7 @@ export async function buildAcme({
     } catch (error) {
       if (error.interrupted) throw error;
       if (await exists(stagingFolder(root)))
-        error.unfinished = stagingFolder(root);
+        error.staging = stagingFolder(root);
       settleStaging();
       throw error;
     }
@@ -210,9 +210,11 @@ export async function buildAcme({
   } catch (error) {
     await close({ error });
     if (error.interrupted) throw error;
-    const unfinished = error.unfinished ?? root;
-    if (await exists(unfinished))
-      error.message += `\n\nThe unfinished workspace is in ${unfinished}.`;
+    // create-megamono also stops when someone else made the folder first.
+    if (error.staging)
+      error.message += `\n\nThe unfinished workspace may be in ${error.staging}. Look inside before you delete it: someone else could have made it.`;
+    else if (await exists(root))
+      error.message += `\n\nThe unfinished workspace is in ${root}.`;
     else await removeWork();
     throw error;
   }

@@ -228,3 +228,22 @@ test("a folder with the create step's temporary name is never replaced", async (
     );
   }
 });
+
+test("a folder that stops the create step isn't called ours", async (t) => {
+  // Someone makes it just after the script's own check.
+  const { ended, folder } = build(
+    t,
+    npmThatInstalls({
+      create: `mkdirSync(folder + '/megamono-acme-staging');
+process.exit(1);`,
+    }),
+    beside,
+  );
+  const { code, output } = await ended;
+  assert.equal(code, 1);
+  assert.match(
+    output,
+    /may be in \S+megamono-acme-staging\. Look inside before you delete it/,
+  );
+  assert.equal(existsSync(join(folder, 'megamono-acme-staging')), true);
+});
