@@ -75,6 +75,36 @@ the application's chosen package manager. Composer installation may run upstream
 scripts. Database creation, migrations, workers, and deployment are explicit
 application steps. Use the reference below for Herd and multiple apps.
 
+## Tests and your `.env`
+
+`nx run api:test` sees the same environment as `php artisan test` in the app's
+folder. Nx loads `.env` files before every task, and a loaded value would win
+over `phpunit.xml`, so a test that resets its database could empty your
+development database. This plugin takes those values out before PHP starts.
+
+| Where a variable is set                                                                              | Tests | Other PHP tasks, such as `serve` |
+| ---------------------------------------------------------------------------------------------------- | ----- | -------------------------------- |
+| Your shell or CI                                                                                     | Yes   | Yes                              |
+| A file for the task, such as `.env.test` or `.env.serve`                                             | Yes   | Yes                              |
+| The app's `.env`                                                                                     | No    | No. Laravel reads it itself      |
+| `.env.local` or `.local.env` in the app, or either of those or `.env` at the root of your repository | No    | Yes                              |
+
+- **Laravel still reads the app's `.env` in tests,** for anything `phpunit.xml`,
+  `.env.testing` or your shell doesn't set. Set the test database in one of those.
+- **If your shell sets the same value as one of these files,** the plugin can't
+  tell them apart and counts it as the file's. An empty variable can also be
+  filled in by Nx. To choose a database for tests in the shell or CI, use a value
+  that isn't in the files.
+- **A command counts as a test** when its target's name, or what it runs, has the word
+  `test`, `phpunit`, `pest`, `paratest` or `dusk` in it, or with `--env=testing`.
+- **Composer and npm tasks** get everything Nx loads, except Composer scripts that
+  run tests.
+- **Tasks you run another way,** such as `nx:run-commands`, aren't covered. Use
+  the `@megamono/nx-laravel:command` executor for `php` in your own targets.
+
+With `NX_LOAD_DOT_ENV_FILES=false`, Nx loads no files and the plugin changes
+nothing. Values from `.env` files are never printed.
+
 ## Requirements and help
 
 This is a workspace development dependency. It can be used with Nx without

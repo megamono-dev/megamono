@@ -92,6 +92,10 @@ non-cacheable; generation is not device, signing, or store-release qualification
 Review the required PHP version, host SDKs, simulators, and native tooling for
 the selected platform before running installation or packaging targets.
 
+Tests don't get the values in your `.env` files from Nx, so they can't reset your
+development database by accident. See
+[tests and your `.env`](https://www.npmjs.com/package/@megamono/nx-laravel#tests-and-your-env).
+
 ## Requirements and help
 
 This is a workspace development dependency. It can be used with Nx without

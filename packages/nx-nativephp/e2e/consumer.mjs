@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import {
+  chmod,
+  cp,
   mkdtemp,
   mkdir,
   writeFile,
@@ -9,7 +11,7 @@ import {
   readdir,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { resolve, join, dirname } from 'node:path';
+import { delimiter, resolve, join, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 
@@ -32,12 +34,12 @@ const env = {
   COMPOSER_HOME: join(root, '.composer'),
   COMPOSER_CACHE_DIR: join(root, '.composer-cache'),
 };
-const run = async (command, args, cwd = root) => {
+const run = async (command, args, cwd = root, extra = {}) => {
   try {
     return (
       await exec(command, args, {
         cwd,
-        env,
+        env: { ...env, ...extra },
         timeout: 300_000,
         maxBuffer: 8_000_000,
       })
@@ -189,6 +191,59 @@ try {
   assert.equal(desktop.targets['native-build'].cache, false);
   assert.equal(desktop.targets.setup.executor, '@megamono/nx-laravel:setup');
   assert.equal(desktop.targets.serve.options.root, 'apps/desktop');
+  // A stand-in for PHP and Herd records the environment that Nx starts it with.
+  await put(
+    'bin/php',
+    `#!/usr/bin/env node
+require('node:fs').writeFileSync(
+  process.env.SEEN_FILE,
+  JSON.stringify({ args: process.argv.slice(2), env: process.env }),
+);
+`,
+  );
+  await cp(join(root, 'bin/php'), join(root, 'bin/herd'));
+  for (const tool of ['php', 'herd'])
+    await chmod(join(root, 'bin', tool), 0o755);
+  const admin = await json('apps/admin/project.json');
+  admin.targets.test.options.runtime = 'herd';
+  await put('apps/admin/project.json', admin);
+  await put('.env', 'ROOT_ONLY=root\n');
+  for (const name of ['api', 'admin', 'desktop']) {
+    await put(
+      `apps/${name}/.env`,
+      'APP_ENV=local\nDB_DATABASE=dev.sqlite\nDB_URL="sqlite:${DB_DATABASE}?for=${BUILD_NAME}"\nDB_HOST=dev\n',
+    );
+    await put(`apps/${name}/.env.test`, 'FOR_TESTS=yes\n');
+    const seen = async (target) => {
+      const file = join(root, 'seen.json');
+      await rm(file, { force: true });
+      await run(process.execPath, [nxBin, 'run', `${name}:${target}`], root, {
+        PATH: `${join(root, 'bin')}${delimiter}${env.PATH}`,
+        SEEN_FILE: file,
+        BUILD_NAME: 'ci',
+        DB_HOST: 'ci-host',
+      });
+      const { args, env: started } = await json('seen.json');
+      return {
+        command: args.join(' '),
+        ...Object.fromEntries(
+          ['APP_ENV', 'DB_DATABASE', 'DB_URL', 'DB_HOST', 'ROOT_ONLY']
+            .concat('FOR_TESTS')
+            .flatMap((key) => (key in started ? [[key, started[key]]] : [])),
+        ),
+      };
+    };
+    assert.deepEqual(await seen('test'), {
+      command: name === 'admin' ? 'php artisan test' : 'artisan test',
+      DB_HOST: 'ci-host',
+      FOR_TESTS: 'yes',
+    });
+    assert.deepEqual(await seen('laravel-about'), {
+      command: 'artisan about',
+      DB_HOST: 'ci-host',
+      ROOT_ONLY: 'root',
+    });
+  }
   await nx('graph', '--file=graph.json');
   const graph = await json('graph.json');
   assert.ok(
@@ -197,7 +252,7 @@ try {
     ),
   );
   console.log(
-    `Packed PHP consumer passed: frozen npm install, Nx dry-run/generation, four apps, ignored native output and Composer graph edge; Composer skeletons ${live ? 'verified live' : 'not requested'}. Native install/build/device testing was not run.`,
+    `Packed PHP consumer passed: frozen npm install, Nx dry-run/generation, four apps, development values kept out of tests, ignored native output and Composer graph edge; Composer skeletons ${live ? 'verified live' : 'not requested'}. Native install/build/device testing was not run.`,
   );
 } finally {
   await rm(root, { recursive: true, force: true });

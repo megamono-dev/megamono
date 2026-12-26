@@ -36,7 +36,12 @@ describe('PHP command execution', () => {
     expect(spawn).toHaveBeenCalledWith(
       'herd',
       ['php', 'artisan', 'test', ';not-a-shell-command'],
-      { cwd: safeRoot(root, 'app'), shell: false, stdio: 'inherit' },
+      {
+        cwd: safeRoot(root, 'app'),
+        env: expect.any(Object),
+        shell: false,
+        stdio: 'inherit',
+      },
     );
   });
   it('rejects invalid commands and traversal before launching anything', async () => {
