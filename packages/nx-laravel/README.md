@@ -77,33 +77,55 @@ application steps. Use the reference below for Herd and multiple apps.
 
 ## Tests and your `.env`
 
-`nx run api:test` sees the same environment as `php artisan test` in the app's
-folder. Nx loads `.env` files before every task, and a loaded value would win
-over `phpunit.xml`, so a test that resets its database could empty your
-development database. This plugin takes those values out before PHP starts.
+Nx loads `.env` files before every task, and a loaded value wins over
+`phpunit.xml`. So a test that resets its database could empty your development
+database. This plugin takes those values out before PHP, Composer or npm starts.
 
-| Where a variable is set                                                                              | Tests | Other PHP tasks, such as `serve` |
-| ---------------------------------------------------------------------------------------------------- | ----- | -------------------------------- |
-| Your shell or CI                                                                                     | Yes   | Yes                              |
-| A file for the task, such as `.env.test` or `.env.serve`                                             | Yes   | Yes                              |
-| The app's `.env`                                                                                     | No    | No. Laravel reads it itself      |
-| `.env.local` or `.local.env` in the app, or either of those or `.env` at the root of your repository | No    | Yes                              |
+**Set the test database in `phpunit.xml`, or in `.env.testing`:**
 
-- **Laravel still reads the app's `.env` in tests,** for anything `phpunit.xml`,
-  `.env.testing` or your shell doesn't set. Set the test database in one of those.
-- **If your shell sets the same value as one of these files,** the plugin can't
-  tell them apart and counts it as the file's. An empty variable can also be
-  filled in by Nx. To choose a database for tests in the shell or CI, use a value
-  that isn't in the files.
-- **A command counts as a test** when its target's name, or what it runs, has the word
-  `test`, `phpunit`, `pest`, `paratest` or `dusk` in it, or with `--env=testing`.
-- **Composer and npm tasks** get everything Nx loads, except Composer scripts that
-  run tests.
-- **Tasks you run another way,** such as `nx:run-commands`, aren't covered. Use
-  the `@megamono/nx-laravel:command` executor for `php` in your own targets.
+```xml
+<env name="DB_CONNECTION" value="sqlite"/>
+<env name="DB_DATABASE" value=":memory:"/>
+```
 
-With `NX_LOAD_DOT_ENV_FILES=false`, Nx loads no files and the plugin changes
-nothing. Values from `.env` files are never printed.
+| Where a variable is set                                  | Tests                                                   | Other tasks, such as `serve` |
+| -------------------------------------------------------- | ------------------------------------------------------- | ---------------------------- |
+| Your shell or CI                                         | Yes                                                     | Yes                          |
+| A file for the task, such as `.env.test` or `.env.serve` | Yes                                                     | Yes                          |
+| The app's `.env`                                         | No. Laravel reads it itself                             | No. Laravel and Vite read it |
+| Another file, such as `.env.local` or the root `.env`    | Yes, unless `phpunit.xml` or `.env.testing` sets it too | Yes                          |
+
+- **Tests stop with an error** when only a file in the last row names their
+  database, because nothing says that database is only for tests. The error gives
+  the variable's name and its file, never the value.
+- **If nothing else names a database, tests use the one in the app's `.env`,** just
+  as `php artisan test` does. The plugin can't protect that database.
+- **What a command runs decides whether it's a test:** Composer and npm scripts are
+  followed, and so are your own PHP files and `artisan` commands. If that doesn't
+  say, a target or script name with `test` in it does.
+- **A configuration's file counts for tests** only when its name is `ci` or about
+  tests. `.env.production` doesn't choose a test database.
+- **`composer install`, `npm ci` and PHP scripts that don't run Laravel** keep
+  everything Nx loads.
+- **Not covered:** tasks you run another way, such as `nx:run-commands`. Use the
+  `@megamono/nx-laravel:command` executor in your own targets.
+
+`NX_LOAD_DOT_ENV_FILES=false` doesn't replace any of this. Nx still reads the files
+at the root of your repository when it starts, and the plugin still takes them out.
+
+### Choose a database in CI
+
+If CI sets a variable to the same value as an `.env` file, for example after
+`cp .env.example .env`, the plugin can't tell them apart and counts it as the
+file's. In CI, the output then names what was left out. To choose the database for
+sure, write it to a file for the `test` target:
+
+```yaml
+- run: |
+    echo "DB_CONNECTION=mysql" >> apps/api/.env.test
+    echo "DB_DATABASE=ci_tests" >> apps/api/.env.test
+- run: npx nx run api:test
+```
 
 ## Requirements and help
 

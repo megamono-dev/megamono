@@ -201,19 +201,35 @@ require('node:fs').writeFileSync(
 );
 `,
   );
-  await cp(join(root, 'bin/php'), join(root, 'bin/herd'));
-  for (const tool of ['php', 'herd'])
+  for (const tool of ['herd', 'composer'])
+    await cp(join(root, 'bin/php'), join(root, 'bin', tool));
+  for (const tool of ['php', 'herd', 'composer'])
     await chmod(join(root, 'bin', tool), 0o755);
   const admin = await json('apps/admin/project.json');
   admin.targets.test.options.runtime = 'herd';
   await put('apps/admin/project.json', admin);
-  await put('.env', 'ROOT_ONLY=root\n');
+  // A script that leads to the tests, in a target whose name doesn't say so.
+  const apiProject = await json('apps/api/project.json');
+  apiProject.targets.quality = {
+    executor: '@megamono/nx-laravel:command',
+    options: { root: 'apps/api', tool: 'composer', args: ['run', 'ci:check'] },
+  };
+  await put('apps/api/project.json', apiProject);
+  await put('apps/api/composer.json', {
+    ...(await json('apps/api/composer.json')),
+    scripts: { 'ci:check': ['@test'], test: '@php artisan test' },
+  });
+  await put('.env', 'ROOT_ONLY=root\nMAIL_MAILER=smtp\n');
   for (const name of ['api', 'admin', 'desktop']) {
     await put(
       `apps/${name}/.env`,
       'APP_ENV=local\nDB_DATABASE=dev.sqlite\nDB_URL="sqlite:${DB_DATABASE}?for=${BUILD_NAME}"\nDB_HOST=dev\n',
     );
     await put(`apps/${name}/.env.test`, 'FOR_TESTS=yes\n');
+    await put(
+      `apps/${name}/phpunit.xml`,
+      '<phpunit><php><env name="MAIL_MAILER" value="array"/></php></phpunit>\n',
+    );
     const seen = async (target) => {
       const file = join(root, 'seen.json');
       await rm(file, { force: true });
@@ -228,7 +244,7 @@ require('node:fs').writeFileSync(
         command: args.join(' '),
         ...Object.fromEntries(
           ['APP_ENV', 'DB_DATABASE', 'DB_URL', 'DB_HOST', 'ROOT_ONLY']
-            .concat('FOR_TESTS')
+            .concat('FOR_TESTS', 'MAIL_MAILER')
             .flatMap((key) => (key in started ? [[key, started[key]]] : [])),
         ),
       };
@@ -236,12 +252,20 @@ require('node:fs').writeFileSync(
     assert.deepEqual(await seen('test'), {
       command: name === 'admin' ? 'php artisan test' : 'artisan test',
       DB_HOST: 'ci-host',
+      ROOT_ONLY: 'root',
       FOR_TESTS: 'yes',
     });
+    if (name === 'api')
+      assert.deepEqual(await seen('quality'), {
+        command: 'run ci:check',
+        DB_HOST: 'ci-host',
+        ROOT_ONLY: 'root',
+      });
     assert.deepEqual(await seen('laravel-about'), {
       command: 'artisan about',
       DB_HOST: 'ci-host',
       ROOT_ONLY: 'root',
+      MAIL_MAILER: 'smtp',
     });
   }
   await nx('graph', '--file=graph.json');

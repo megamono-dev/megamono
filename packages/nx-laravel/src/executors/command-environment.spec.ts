@@ -1,14 +1,19 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { writeSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import type { ExecutorContext } from '@nx/devkit';
+import { phpCommand, type PhpCommand } from '../lib/php-command';
 import { phpEnvironment } from '../lib/task-environment';
 import command, { type CommandOptions } from './command';
 
-vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
+vi.mock('node:child_process', async (original) => ({
+  ...(await original<typeof import('node:child_process')>()),
+  spawn: vi.fn(),
+}));
 
 // The libraries Nx itself reads env files with.
 const nx = createRequire(require.resolve('nx/package.json'));
@@ -16,10 +21,17 @@ const { config } = nx('dotenv');
 const { expand } = nx('dotenv-expand');
 
 type Env = Record<string, string | undefined>;
+const phpunit = (...tags: string[]) =>
+  `<phpunit><php>\n${tags.join('\n')}\n</php></phpunit>\n`;
+const FOR_TESTS = '<env name="DB_DATABASE" value=":memory:"/>';
 const DEVELOPMENT = {
   '.env': 'ROOT_TOKEN=from-root\n',
   'apps/api/.env':
     'APP_ENV=local\nDB_CONNECTION=sqlite\nDB_DATABASE=/data/dev.sqlite\nDB_URL=\n',
+  'apps/api/phpunit.xml': phpunit(
+    '<env name="APP_ENV" value="testing"/>',
+    FOR_TESTS,
+  ),
 };
 
 describe('the environment a PHP command gets from Nx', () => {
@@ -69,6 +81,7 @@ describe('the environment a PHP command gets from Nx', () => {
     options: Partial<CommandOptions> = {},
     targetName = 'test',
     configurationName?: string,
+    projectRoot?: string,
   ): Promise<Env> {
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
     const app = options.root ?? 'apps/api';
@@ -81,7 +94,7 @@ describe('the environment a PHP command gets from Nx', () => {
         configurationName,
         projectsConfigurations: {
           version: 2,
-          projects: { api: { root: app } },
+          projects: { api: { root: projectRoot ?? app } },
         },
       } as unknown as ExecutorContext,
     );
@@ -90,18 +103,17 @@ describe('the environment a PHP command gets from Nx', () => {
   }
   const serve = { args: ['artisan', 'serve'] };
 
-  it('keeps every development value out of tests', async () => {
+  it('leaves out what the app sets for tests, and nothing else', async () => {
     const env = await nxEnvironment({
       ...DEVELOPMENT,
-      '.env.local': 'CACHE_STORE=redis\n',
-      '.local.env': 'QUEUE_CONNECTION=redis\n',
-      'apps/api/.env.local': 'MAIL_MAILER=smtp\n',
+      '.env.local': 'CACHE_STORE=redis\nMAIL_MAILER=smtp\n',
       'apps/api/.local.env': 'SESSION_DRIVER=redis\n',
-    });
-    expect(env).toMatchObject({
-      APP_ENV: 'local',
-      DB_DATABASE: '/data/dev.sqlite',
-      MAIL_MAILER: 'smtp',
+      'apps/api/phpunit.xml': phpunit(
+        FOR_TESTS,
+        "<server value='array' name='CACHE_STORE' />",
+        '<env name="SESSION_DRIVER" value="array" force="true"/>',
+        '<!-- <env name="MAIL_MAILER" value="array"/> -->',
+      ),
     });
     const seen = await run(env);
     for (const name of [
@@ -109,14 +121,15 @@ describe('the environment a PHP command gets from Nx', () => {
       'DB_CONNECTION',
       'DB_DATABASE',
       'DB_URL',
-      'ROOT_TOKEN',
       'CACHE_STORE',
-      'QUEUE_CONNECTION',
-      'MAIL_MAILER',
       'SESSION_DRIVER',
     ])
       expect(seen, name).not.toHaveProperty(name);
-    expect(seen.PATH).toBe(process.env.PATH);
+    expect(seen).toMatchObject({
+      ROOT_TOKEN: 'from-root',
+      MAIL_MAILER: 'smtp',
+      PATH: process.env.PATH,
+    });
   });
 
   it.each([
@@ -128,16 +141,32 @@ describe('the environment a PHP command gets from Nx', () => {
     ['a Composer script', { tool: 'composer', args: ['run', 'test:unit'] }],
     ['--env=testing', { args: ['artisan', 'migrate:fresh', '--env=testing'] }],
     ['--env testing', { args: ['artisan', 'db:wipe', '--env', 'testing'] }],
+    ['a long option', { args: ['--define', 'a=1', 'artisan', 'test'] }],
+    ['infection', { args: ['vendor/bin/infection'] }],
+    ['behat', { args: ['vendor/bin/behat'] }],
+    ['codeception', { args: ['vendor/bin/codecept', 'run'] }],
   ] as [string, Partial<CommandOptions>][])(
     'treats %s as a test in a target with any name',
-    async (_name, options) => {
+    async (name, options) => {
       const seen = await run(
-        await nxEnvironment(DEVELOPMENT, {}, { target: 'check' }),
+        await nxEnvironment(
+          {
+            '.env': 'DB_DATABASE=/data/dev.sqlite\n',
+            'apps/api/.env.testing': 'DB_DATABASE=/data/test.sqlite\n',
+            'apps/api/.env.dusk.local': 'DB_DATABASE=/data/test.sqlite\n',
+            'apps/api/phpunit.xml': phpunit(
+              '<env name="APP_ENV" value="testing"/>',
+            ),
+          },
+          name === 'behat' || name === 'codeception'
+            ? { APP_ENV: 'testing' }
+            : {},
+          { target: 'check' },
+        ),
         options,
         'check',
       );
       expect(seen).not.toHaveProperty('DB_DATABASE');
-      expect(seen).not.toHaveProperty('ROOT_TOKEN');
     },
   );
 
@@ -210,8 +239,8 @@ describe('the environment a PHP command gets from Nx', () => {
     async (together) => {
       const env = await nxEnvironment(
         {
-          '.env': 'DB_HOST=127.0.0.1\n',
           'apps/api/.env': [
+            'DB_HOST=127.0.0.1',
             'DB_URL=mysql://${DB_USER}:$DB_PASSWORD@${DB_HOST}/${DB_DATABASE:-dev}',
             'DB_USER=me',
             'DB_PASSWORD="p\\$ss"',
@@ -262,7 +291,9 @@ describe('the environment a PHP command gets from Nx', () => {
   it.each([
     ['Composer', { tool: 'composer', args: ['install'] }],
     ['Composer', { tool: 'composer', args: ['require', 'pestphp/pest'] }],
-    ['npm', { tool: 'npm', args: ['run', 'build'] }],
+    ['Composer', { tool: 'composer', args: ['-d', 'test', 'install'] }],
+    ['npm', { tool: 'npm', args: ['ci'] }],
+    ['another PHP script', { args: ['scripts/deploy.php'] }],
     ['Herd itself', { tool: 'herd', args: ['link', 'api'] }],
   ] as [string, Partial<CommandOptions>][])(
     'leaves the environment alone for %s',
@@ -272,10 +303,126 @@ describe('the environment a PHP command gets from Nx', () => {
     },
   );
 
-  it('changes nothing when Nx loads no files', async () => {
-    const env = await nxEnvironment(DEVELOPMENT);
+  it('keeps what a Composer command needs, whatever its target is called', async () => {
+    const env = await nxEnvironment(
+      { 'apps/api/.env': 'COMPOSER_AUTH=for-packages\n' },
+      {},
+      { target: 'install-test' },
+    );
+    const install = { tool: 'composer' as const, args: ['install'] };
+    expect((await run(env, install, 'install-test')).COMPOSER_AUTH).toBe(
+      'for-packages',
+    );
+  });
+
+  it('goes by what a command runs before what its target is called', async () => {
+    const env = await nxEnvironment(
+      {
+        ...DEVELOPMENT,
+        '.env': 'DB_DATABASE=/data/live.sqlite\n',
+        'apps/api/.env': '',
+      },
+      {},
+      { target: 'deploy-test' },
+    );
+    const migrate = { args: ['artisan', 'migrate', '--force'] };
+    expect((await run(env, migrate, 'deploy-test')).DB_DATABASE).toBe(
+      '/data/live.sqlite',
+    );
+  });
+
+  it('knows that a script named test:lint only checks code', async () => {
+    const env = await nxEnvironment({
+      '.env': 'DB_DATABASE=/data/dev.sqlite\n',
+      'apps/api/composer.json': JSON.stringify({
+        scripts: { 'test:lint': 'pint --parallel --test' },
+      }),
+    });
+    const lint = { tool: 'composer' as const, args: ['run', 'test:lint'] };
+    expect(await run(env, lint, 'test-lint')).toMatchObject(env);
+  });
+
+  it.each(['test', 'unitTests', 'ci:tests'])(
+    'goes by the name of target %s when the command is unknown',
+    async (target) => {
+      const env = await nxEnvironment(
+        {
+          ...DEVELOPMENT,
+          '.env': 'CACHE_STORE=redis\n',
+          'apps/api/phpunit.xml': phpunit(
+            '<env name="CACHE_STORE" value="array"/>',
+            FOR_TESTS,
+          ),
+        },
+        {},
+        { target },
+      );
+      const options = { args: ['tools/check.php'] };
+      expect(await run(env, options, target)).not.toHaveProperty('CACHE_STORE');
+      expect((await run(env, options, 'check')).CACHE_STORE).toBe('redis');
+    },
+  );
+
+  it("reads the project's files when the command runs in a folder inside it", async () => {
+    const env = await nxEnvironment(
+      {
+        'apps/api/.env': 'DB_DATABASE=/data/dev.sqlite\n',
+        'apps/api/backend/phpunit.xml': phpunit(FOR_TESTS),
+      },
+      {},
+    );
+    const seen = await run(
+      env,
+      { root: 'apps/api/backend' },
+      'test',
+      undefined,
+      'apps/api',
+    );
+    expect(seen).not.toHaveProperty('DB_DATABASE');
+  });
+
+  it('keeps a shell value that a task file repeats', async () => {
+    const env = await nxEnvironment(
+      {
+        '.env': 'DB_DATABASE=/data/ci.sqlite\n',
+        '.env.test': 'DB_DATABASE=/data/ci.sqlite\n',
+        'apps/api/.env.test': 'DB_DATABASE=/data/test.sqlite\n',
+      },
+      { DB_DATABASE: '/data/ci.sqlite' },
+    );
+    expect((await run(env)).DB_DATABASE).toBe('/data/ci.sqlite');
+  });
+
+  it('leaves values out when Nx is told to load no files', async () => {
+    // Nx still reads the root files when it starts, and can leave some behind.
+    const env = await nxEnvironment(
+      {
+        ...DEVELOPMENT,
+        '.env': 'DB_DATABASE="${LAB}/dev.sqlite"\n',
+        'apps/api/.env': '',
+      },
+      { LAB: '/data' },
+    );
     env.NX_LOAD_DOT_ENV_FILES = 'false';
-    expect(await run(env)).toMatchObject(env);
+    expect(env.DB_DATABASE).toBe('/data/dev.sqlite');
+    expect(await run(env)).not.toHaveProperty('DB_DATABASE');
+  });
+
+  it('names what it left out in CI, without the values', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const env = await nxEnvironment(DEVELOPMENT, {
+      DB_DATABASE: '/data/dev.sqlite',
+    });
+    vi.stubEnv('CI', '');
+    await run(env);
+    expect(log).not.toHaveBeenCalled();
+    await run({ ...env, CI: 'true' });
+    expect(log).toHaveBeenCalledOnce();
+    expect(log.mock.lastCall?.[0]).toMatch(
+      /: APP_ENV, DB_DATABASE\. .*\.env\.test /,
+    );
+    expect(log.mock.lastCall?.[0]).not.toContain('dev.sqlite');
+    log.mockRestore();
   });
 
   it('works in an app at the root of the repository', async () => {
@@ -297,18 +444,19 @@ describe('the environment a PHP command gets from Nx', () => {
 
   it('ignores the case of names on Windows only', async () => {
     await nxEnvironment({ 'apps/api/.env': 'db_database=dev\n' });
-    const task = {
-      workspaceRoot: root,
-      appRoot: join(root, 'apps/api'),
-      target: 'test',
-      test: true,
-    };
+    const command = phpCommand(
+      'php',
+      ['artisan', 'test'],
+      join(root, 'apps/api'),
+    ) as PhpCommand;
+    const task = { command, workspaceRoot: root, target: 'test' };
     const env = { DB_DATABASE: 'dev', Path: 'C:\\php' };
-    expect(phpEnvironment(task, env, 'win32')).toEqual({ Path: 'C:\\php' });
-    expect(phpEnvironment(task, env, 'linux')).toEqual(env);
+    expect(phpEnvironment(task, env, 'win32').env).toEqual({ Path: 'C:\\php' });
+    expect(phpEnvironment(task, env, 'linux').env).toEqual(env);
   });
 
   it('never prints a value from an env file', async () => {
+    vi.stubEnv('CI', '');
     const print = [
       vi.spyOn(console, 'log'),
       vi.spyOn(console, 'warn'),
@@ -325,5 +473,253 @@ describe('the environment a PHP command gets from Nx', () => {
     expect(failure).toContain('php failed (1)');
     expect(failure).not.toContain('dev.sqlite');
     for (const spy of print) expect(spy).not.toHaveBeenCalled();
+  });
+
+  describe('with real PHP and a real SQLite database', () => {
+    const php = spawnSync(
+      'php',
+      ['-r', 'exit(extension_loaded("pdo_sqlite") ? 0 : 1);'],
+      { timeout: 30_000 },
+    );
+    const missing =
+      process.platform === 'win32'
+        ? 'its stand-in commands are shell scripts'
+        : php.status !== 0 && 'it needs `php` on the PATH, with pdo_sqlite';
+    if (missing) {
+      // Vitest hides what a passing file logs, so write it directly.
+      writeSync(
+        2,
+        `SKIPPED: the real database wipe tests, because ${missing}.\n`,
+      );
+      it.skip(`skipped, because ${missing}`, () => undefined);
+      return;
+    }
+
+    /** Reads settings in the order PHPUnit and Laravel do, then empties the database. */
+    const ARTISAN = `<?php
+$file = 'phpunit.xml';
+foreach ($argv as $at => $arg) if ($arg === '-c' || $arg === '--configuration') $file = $argv[$at + 1];
+foreach (simplexml_load_file($file)->php->children() as $tag => $variable) {
+  $name = (string) $variable['name'];
+  if ($tag === 'server') $_SERVER[$name] = (string) $variable['value'];
+  elseif (getenv($name) === false) { putenv($name.'='.$variable['value']); $_SERVER[$name] = (string) $variable['value']; }
+}
+$env = '.env.'.($_SERVER['APP_ENV'] ?? '');
+foreach (file(is_file($env) ? $env : '.env', FILE_IGNORE_NEW_LINES) as $line) {
+  [$name, $value] = explode('=', $line, 2) + ['', ''];
+  if ($name !== '' && !isset($_SERVER[$name])) $_SERVER[$name] = $value;
+}
+$database = new PDO('sqlite:'.($_SERVER['DB_DATABASE'] ?? 'database.sqlite'));
+$database->exec('drop table if exists users');
+$database->exec('create table users (name text)');
+`;
+    const sqlite = (path: string, code: string) => {
+      const { stdout, stderr, status } = spawnSync(
+        'php',
+        ['-r', `$db = new PDO('sqlite:'.$argv[1]); ${code}`, path],
+        { encoding: 'utf8', timeout: 30_000 },
+      );
+      expect(status, stderr).toBe(0);
+      return stdout.trim();
+    };
+    const users = (name: string) =>
+      sqlite(
+        join(root, name),
+        "echo $db->query('select count(*) from users')->fetchColumn();",
+      );
+    let real: typeof import('node:child_process');
+
+    beforeEach(async () => {
+      real = await vi.importActual('node:child_process');
+      vi.mocked(spawn).mockImplementation(real.spawn as typeof spawn);
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      for (const name of ['dev', 'mine', 'test'])
+        sqlite(
+          join(root, `${name}.sqlite`),
+          "$db->exec('create table users (name text)'); $db->exec(\"insert into users values ('a'), ('b')\");",
+        );
+      await mkdir(join(root, 'bin'));
+      await mkdir(join(root, 'apps/api/scripts'));
+      await writeFile(join(root, 'apps/api/artisan'), ARTISAN);
+      await writeFile(
+        join(root, 'apps/api/scripts/ci.php'),
+        "<?php passthru(escapeshellarg(PHP_BINARY).' artisan test');\n",
+      );
+      await writeFile(
+        join(root, 'apps/api/composer.json'),
+        JSON.stringify({
+          scripts: {
+            test: ['@php artisan config:clear --ansi', '@php artisan test'],
+            'ci:check': ['@test'],
+            quality: '@php artisan test',
+          },
+        }),
+      );
+      await writeFile(
+        join(root, 'apps/api/package.json'),
+        JSON.stringify({ scripts: { check: 'php artisan test' } }),
+      );
+      // Stand-ins, because only the environment they pass on matters here.
+      for (const tool of ['composer', 'npm']) {
+        await writeFile(
+          join(root, 'bin', tool),
+          '#!/bin/sh\nexec php artisan test\n',
+        );
+        await chmod(join(root, 'bin', tool), 0o755);
+      }
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    /** Names a database by its file: `dev.sqlite` in the workspace. */
+    const placed = (values: Record<string, string>) =>
+      Object.fromEntries(
+        Object.entries(values).map(([name, text]) => [
+          name,
+          text.replace(/@(\w+)/g, (_match, db) => join(root, `${db}.sqlite`)),
+        ]),
+      );
+    const environment = async (
+      files: Record<string, string>,
+      shell: Record<string, string>,
+      target = 'check',
+    ) =>
+      nxEnvironment(
+        placed({ 'apps/api/.env': '', ...files }),
+        {
+          ...placed(shell),
+          PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`,
+        },
+        { target },
+      );
+
+    const SAFE = { 'apps/api/phpunit.xml': phpunit(FOR_TESTS) };
+    const NO_DATABASE = { 'apps/api/phpunit.xml': phpunit() };
+    const APP = { 'apps/api/.env': 'DB_DATABASE=@dev\n', ...SAFE };
+    const ROOT = { '.env': 'DB_DATABASE=@dev\n', ...SAFE };
+
+    it('empties the database without this plugin, so these tests mean something', async () => {
+      const env = await environment(APP, {});
+      expect(users('dev.sqlite')).toBe('2');
+      real.spawnSync('php', ['artisan', 'test'], {
+        cwd: join(root, 'apps/api'),
+        env: env as NodeJS.ProcessEnv,
+      });
+      expect(users('dev.sqlite')).toBe('0');
+    });
+
+    const commands: [string, Partial<CommandOptions>][] = [
+      ['artisan test', {}],
+      ['a long option', { args: ['--define', 'a=1', 'artisan', 'test'] }],
+      ['a PHP script', { args: ['scripts/ci.php'] }],
+      ['ci:check', { tool: 'composer', args: ['run', 'ci:check'] }],
+      ['quality', { tool: 'composer', args: ['run', 'quality'] }],
+      [
+        '--timeout',
+        { tool: 'composer', args: ['run', '--timeout', '0', 'test'] },
+      ],
+      [
+        '--working-dir',
+        { tool: 'composer', args: ['--working-dir', '.', 'test'] },
+      ],
+      ['-d', { tool: 'composer', args: ['-d', '.', 'test'] }],
+      ['npm', { tool: 'npm', args: ['run', 'check'] }],
+    ];
+    it.each(
+      commands.flatMap(([name, options]) => [
+        [name, "the app's .env", APP, options] as const,
+        [name, 'the root .env', ROOT, options] as const,
+      ]),
+    )(
+      'keeps your data with %s and %s',
+      async (_name, _where, files, options) => {
+        await run(await environment(files, {}), options, 'check');
+        expect(users('dev.sqlite')).toBe('2');
+      },
+    );
+
+    it.each([
+      ['a file', {}],
+      ['the shell', { DB_DATABASE: '@test' }],
+    ])(
+      'stops when only %s names a database that phpunit.xml does not',
+      async (_name, shell) => {
+        const files = {
+          ...APP,
+          ...NO_DATABASE,
+          'apps/api/.env.local': 'DB_DATABASE=@test\n',
+        };
+        const error = await run(await environment(files, shell, 'test')).catch(
+          (failure: Error) => failure.message,
+        );
+        expect(error).toContain(
+          'DB_DATABASE comes from apps/api/.env.local, and nothing sets it for tests.',
+        );
+        expect(error).not.toContain('.sqlite');
+        expect(spawn).not.toHaveBeenCalled();
+        expect(users('dev.sqlite') + users('test.sqlite')).toBe('22');
+      },
+    );
+
+    it.each([
+      ['only the root .env names one', { ...ROOT, ...NO_DATABASE }, {}],
+      [
+        "the app's .env hides the one in .env.local at the root",
+        { ...APP, ...NO_DATABASE, '.env.local': 'DB_DATABASE=@test\n' },
+        {},
+      ],
+      [
+        '.env.testing does not name one',
+        {
+          ...ROOT,
+          'apps/api/.env.testing': 'APP_NAME=tests\n',
+          'apps/api/phpunit.xml': phpunit(
+            '<env name="APP_ENV" value="testing"/>',
+          ),
+        },
+        {},
+      ],
+      [
+        'the command names another file',
+        { ...ROOT, 'apps/api/other.xml': phpunit() },
+        { args: ['artisan', 'test', '--configuration', 'other.xml'] },
+      ],
+      [
+        'phpunit.xml sets DB_DATABASE and the file sets DB_URL',
+        { ...SAFE, '.env': 'DB_URL=sqlite://@dev\n' },
+        {},
+      ],
+    ] as [string, Record<string, string>, Partial<CommandOptions>][])(
+      'stops when %s',
+      async (_name, files, options) => {
+        await expect(
+          run(await environment(files, {}, 'test'), options),
+        ).rejects.toThrow('nothing was run');
+        expect(users('dev.sqlite')).toBe('2');
+      },
+    );
+
+    it('uses the database that only the shell names', async () => {
+      const files = { ...APP, ...NO_DATABASE };
+      await run(await environment(files, { DB_DATABASE: '@test' }, 'test'));
+      expect(users('dev.sqlite')).toBe('2');
+      expect(users('test.sqlite')).toBe('0');
+    });
+
+    it('uses the file for a ci configuration, and not for production', async () => {
+      const files = {
+        ...SAFE,
+        'apps/api/.env.ci': 'DB_DATABASE=@test\n',
+        'apps/api/.env.production': 'DB_DATABASE=@dev\n',
+      };
+      const at = await environment(files, {}, 'test');
+      const [production, ci] = ['dev', 'test'].map((name) => ({
+        ...at,
+        DB_DATABASE: join(root, `${name}.sqlite`),
+      }));
+      await run(production, {}, 'test', 'production');
+      expect(users('dev.sqlite')).toBe('2');
+      await run(ci, {}, 'test', 'ci');
+      expect(users('test.sqlite')).toBe('0');
+    });
   });
 });

@@ -2,7 +2,8 @@ import type { ExecutorContext } from '@nx/devkit';
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { phpCommand, phpEnvironment } from '../lib/task-environment';
+import { phpCommand } from '../lib/php-command';
+import { phpEnvironment } from '../lib/task-environment';
 
 export function safeRoot(workspaceRoot: string, root: string): string {
   if (!root || isAbsolute(root) || root.split(/[\\/]/).includes('..'))
@@ -72,19 +73,24 @@ function commandEnvironment(
   context: ExecutorContext,
   appRoot: string,
 ): NodeJS.ProcessEnv {
-  const command = phpCommand(options.tool, options.args, context.targetName);
-  // Composer doesn't read `.env`, so it keeps variables such as COMPOSER_AUTH.
-  if (!command || (command.tool === 'composer' && !command.test))
-    return process.env;
+  const { targetName: target, configurationName: configuration } = context;
+  const command = phpCommand(options.tool, options.args, appRoot, target);
+  // Composer doesn't read `.env`, so `composer install` keeps COMPOSER_AUTH.
+  if (!command) return process.env;
   const workspaceRoot = safeRoot(context.root, '.');
   const project =
     context.projectsConfigurations?.projects[context.projectName ?? ''];
-  return phpEnvironment({
+  const { env, leftOut } = phpEnvironment({
+    command,
     workspaceRoot,
-    appRoot,
     projectRoot: project && join(workspaceRoot, project.root),
-    target: context.targetName,
-    configuration: context.configurationName,
-    test: command.test,
+    target,
+    configuration,
   });
+  // CI often copies its values into `.env`, and then the two look the same.
+  if (leftOut.length && process.env.CI && process.env.CI !== 'false')
+    console.log(
+      `Left out of these tests, because an .env file sets the same value and your test settings come first: ${leftOut.join(', ')}. If CI sets one of these for tests, write it to .env.${target ?? 'test'} in the app's folder.`,
+    );
+  return env;
 }
