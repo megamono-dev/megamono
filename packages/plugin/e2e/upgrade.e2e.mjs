@@ -171,7 +171,10 @@ function assertChecksWork() {
     join(folder, '.npmrc'),
     '@megamono:registry=https://registry.invalid/\n',
   );
-  assert.throws(() => assertLocalRegistry(folder), /registry\.invalid/);
+  assert.throws(() => assertLocalRegistry(folder), {
+    code: 'ERR_ASSERTION',
+    actual: 'https://registry.invalid/',
+  });
   const copy = join(root, 'npmrc-copy');
   copyPackage(folder, copy);
   assert.equal(existsSync(join(copy, '.npmrc')), false);
