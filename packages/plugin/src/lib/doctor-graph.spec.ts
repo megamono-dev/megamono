@@ -7,6 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -77,9 +78,9 @@ error: unclosed array in ${manifest}
 
 describe('a Wrangler config that the plugin keeps the project of', () => {
   // The build of nx-cloudflare, so a problem it adds or renames shows up here.
-  const { createNodes } = require(
-    join(__dirname, '../../../nx-cloudflare/dist/index.js'),
-  ) as {
+  // Nx would take a plain require as a dependency of this package.
+  const built = join(__dirname, '../../../nx-cloudflare/dist/index.js');
+  const { createNodes } = createRequire(built)(built) as {
     createNodes: [
       string,
       (
