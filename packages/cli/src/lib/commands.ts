@@ -92,16 +92,39 @@ const SERVICE_URL = {
   type: 'string',
   default: 'https://app.megamono.com',
   syntax: '--service-url=<url>',
-  description: 'Select the hosted service',
+  description:
+    'Select the hosted service. MEGAMONO_SERVICE_URL changes the default',
 } as const satisfies OptionDefinition;
 
-const ARTIFACT_MANIFEST = {
+const BASELINE = {
   name: '--artifact-manifest',
   type: 'string',
   default: DEFAULT_ARTIFACT_MANIFEST,
   syntax: '--artifact-manifest=<file>',
+  description: 'Baseline to compare with',
+} as const satisfies OptionDefinition;
+
+const ARTIFACT_MANIFEST = {
+  ...BASELINE,
   description:
     "Stop when installed packages don't match this baseline. Without a default file, nothing is compared",
+} as const satisfies OptionDefinition;
+
+const LOCAL_PACKAGES = {
+  name: '--local-packages',
+  type: 'string',
+  default: 'registry',
+  choices: ['registry', 'yalc'],
+  syntax: '--local-packages=registry|yalc',
+  description: 'Package source for missing local packages',
+} as const satisfies OptionDefinition;
+
+/** For a command that also takes its name as the first argument. */
+const NAME = {
+  name: '--name',
+  type: 'string',
+  syntax: '--name=<name>',
+  description: 'Another way to give the name',
 } as const satisfies OptionDefinition;
 
 /** The options that only `init` has. The rest go to the plugin's generator. */
@@ -136,14 +159,7 @@ export const INIT_ONLY_OPTIONS: readonly OptionEntry[] = [
       { name: '--playstack-api', type: 'string' },
     ],
   },
-  {
-    name: '--local-packages',
-    type: 'string',
-    default: 'registry',
-    choices: ['registry', 'yalc'],
-    syntax: '--local-packages=registry|yalc',
-    description: 'Package source for missing local packages',
-  },
+  LOCAL_PACKAGES,
 ];
 
 const SURVEY: OptionDefinition = {
@@ -159,6 +175,35 @@ const ONLY_MODULES: OptionDefinition = {
   syntax: '--only=<modules>',
   description: 'Adopt only these modules',
 };
+
+/** What `init` and `adopt` both take. */
+const ADOPTION_OPTIONS: readonly OptionEntry[] = [
+  SURVEY,
+  {
+    name: '--format',
+    type: 'string',
+    default: 'markdown',
+    choices: ['markdown', 'json'],
+    description: 'How to print the survey or the plan',
+  },
+  {
+    name: '--profile',
+    type: 'string',
+    choices: ['minimal', 'pilot', 'platform', 'full'],
+    description: 'Adopt a named set of modules, instead of --only',
+  },
+  ONLY_MODULES,
+  DRY_RUN,
+  INTERACTIVE,
+  YES,
+  {
+    name: '--ci',
+    type: 'boolean',
+    description:
+      'Stop when the running Node is vulnerable or past its end of life, instead of warning',
+  },
+  ...INIT_ONLY_OPTIONS,
+];
 
 export const SPRINGBAR_USAGE =
   'megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]';
@@ -178,7 +223,7 @@ const COULD_NOT_START =
 const VERIFY_COULD_NOT_START =
   "It couldn't start, for example because installed packages don't match the baseline";
 const SERVICE_FAILED =
-  "The hosted service couldn't be reached or refused, or @playstack/client-auth isn't installed";
+  "The hosted service refused, or couldn't be reached, or @playstack/client-auth isn't installed";
 
 const LIBRARY_EXAMPLES = [
   'megamono add library browser-auth --platform=web --yes',
@@ -194,11 +239,8 @@ const INTEGRATION_EXAMPLES = [
 const MODULE_EXAMPLES = ['megamono add docs', 'megamono add ci --dry-run'];
 const SPRINGBAR_EXAMPLES = ['megamono add springbar --dry-run'];
 
+/** None for `runtime`, which Nx can't run yet: it takes --project for itself. */
 const VERIFY_EXAMPLES = {
-  runtime: [
-    'megamono verify runtime api --outputPath=dist/apps/api',
-    'megamono verify runtime api --webpackEvidence=.megamono/api-webpack-evidence.json',
-  ],
   dependencies: ['megamono verify dependencies --checkActiveToolchain=false'],
   container: [
     'megamono verify container --dockerfile=apps/api/Dockerfile',
@@ -245,26 +287,7 @@ const definitions = {
   init: {
     summary: 'Adopt Megamono in an existing Nx workspace',
     usage: 'megamono init [generator options]',
-    options: [
-      SURVEY,
-      {
-        name: '--profile',
-        type: 'string',
-        choices: ['minimal', 'pilot', 'platform', 'full'],
-        description: 'Adopt a named set of modules, instead of --only',
-      },
-      ONLY_MODULES,
-      DRY_RUN,
-      INTERACTIVE,
-      YES,
-      {
-        name: '--ci',
-        type: 'boolean',
-        description:
-          'Stop when the running Node is vulnerable or past its end of life, instead of warning',
-      },
-      ...INIT_ONLY_OPTIONS,
-    ],
+    options: ADOPTION_OPTIONS,
     examples: [
       'megamono init --survey',
       'megamono init --profile=pilot --dry-run',
@@ -302,22 +325,17 @@ const definitions = {
     summary: 'Survey first, then selectively adopt with --write',
     usage: 'megamono adopt [generator options]',
     options: [
-      SURVEY,
-      {
-        name: '--format',
-        type: 'string',
-        default: 'markdown',
-        choices: ['markdown', 'json'],
-        description: 'How to print the survey or the plan',
-      },
-      ONLY_MODULES,
-      DRY_RUN,
+      ...ADOPTION_OPTIONS,
       {
         name: '--write',
         type: 'boolean',
         description: 'Apply an accepted plan',
       },
-      YES,
+      {
+        ...ARTIFACT_MANIFEST,
+        description:
+          "With --write, stop when installed packages don't match this baseline. Without a default file, nothing is compared",
+      },
     ],
     examples: [
       'megamono adopt',
@@ -353,7 +371,7 @@ const definitions = {
     usage: [
       'megamono add app [type] [options]',
       `megamono add library <name> [--platform=${PLATFORMS.join('|')}] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]`,
-      'megamono add feature <name> --app=<project> [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]',
+      'megamono add feature <name> [--app=<project>] [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]',
       'megamono add database [name] [options]',
       'megamono add integration --packages=<names> [options]',
       SPRINGBAR_USAGE,
@@ -444,6 +462,13 @@ const definitions = {
         description:
           'Pages where an extension runs a script. Without it, the extension only runs in the background',
       },
+      LOCAL_PACKAGES,
+      {
+        name: '--skipInstall',
+        type: 'boolean',
+        description:
+          "Don't install anything. The plugins that the application needs have to be there",
+      },
       DRY_RUN,
       INTERACTIVE,
       YES,
@@ -472,6 +497,7 @@ const definitions = {
     summary: 'Add a shared library',
     usage: 'megamono add library <name> [options]',
     options: [
+      NAME,
       {
         name: '--platform',
         type: 'string',
@@ -513,8 +539,9 @@ const definitions = {
   },
   'add feature': {
     summary: 'Add a library with its spec and plan, already linked',
-    usage: 'megamono add feature <name> --app=<project> [options]',
+    usage: 'megamono add feature <name> [--app=<project>] [options]',
     options: [
+      NAME,
       {
         name: '--app',
         type: 'string',
@@ -760,6 +787,11 @@ const definitions = {
         type: 'boolean',
         description: 'Materialize verified templates after review',
       },
+      {
+        ...ARTIFACT_MANIFEST,
+        description:
+          "With --yes, stop when installed packages don't match this baseline. Without a default file, nothing is compared",
+      },
     ],
     examples: INTEGRATION_EXAMPLES,
     exitCodes: [
@@ -813,9 +845,9 @@ const definitions = {
     ],
   },
   'add <module>': {
-    summary: 'Add one repository-governance module',
+    summary: 'Add one Megamono module, such as docs or ci',
     usage: 'megamono add <module> [options]',
-    options: [DRY_RUN],
+    options: [DRY_RUN, INTERACTIVE, YES],
     examples: MODULE_EXAMPLES,
     exitCodes: [
       { code: 0, description: 'It showed the plan or added the module' },
@@ -922,6 +954,17 @@ const definitions = {
         description:
           'Check package sources with this profile. CI=true selects ci when this is absent',
       },
+      {
+        name: '--ci',
+        type: 'boolean',
+        description: 'The same as --profile=ci',
+      },
+      {
+        name: '--json',
+        type: 'boolean',
+        description:
+          'Have megamono:check print its report as JSON. Nx adds lines of its own',
+      },
     ],
     exitCodes: [
       {
@@ -1025,14 +1068,13 @@ const definitions = {
       },
       ARTIFACT_MANIFEST,
     ],
-    examples: VERIFY_EXAMPLES.runtime,
     exitCodes: [
       { code: 0, description: 'The project declares what it uses' },
       { code: 1, description: PASSES_ON('The check') },
       {
         code: 2,
         description:
-          'The project is missing, or --artifact-manifest has no value',
+          "You didn't name a project, or --artifact-manifest has no value",
       },
       { code: 3, description: VERIFY_COULD_NOT_START },
     ],
@@ -1041,7 +1083,7 @@ const definitions = {
     summary: 'Compare installed packages with a reviewed baseline',
     usage: VERIFY_USAGE.artifacts,
     options: [
-      ARTIFACT_MANIFEST,
+      BASELINE,
       {
         name: '--json',
         type: 'boolean',
@@ -1132,7 +1174,7 @@ const definitions = {
     ],
   },
   help: {
-    summary: 'Show this help',
+    summary: 'Show help for a command',
     usage: 'megamono help [command]',
     exitCodes: [
       { code: 0, description: 'It printed the help' },

@@ -56,10 +56,11 @@ export const DOCTOR_COMMAND = {
 
 export const DOCTOR_HELP = `Usage: ${DOCTOR_COMMAND.usage}
 
-Checks that this machine has what the repository's projects need: Node, the
-package manager, each platform's toolchain, the services, ports and env names in
-their settings. For anything that's missing or the wrong version, it prints the
-command that fixes it.
+${DOCTOR_COMMAND.summary}.
+
+That's Node, the package manager, each platform's toolchain, and the services,
+ports and env names in their settings. For anything that's missing or the wrong
+version, it prints the command that fixes it.
 
 It only reads. It installs nothing, changes no files and doesn't use the network,
 and it never prints an env value.

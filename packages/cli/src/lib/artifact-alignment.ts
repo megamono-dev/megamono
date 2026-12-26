@@ -169,6 +169,10 @@ export function verifyArtifactAlignment(
   manifestPath = DEFAULT_ARTIFACT_MANIFEST,
 ) {
   const manifestFile = resolve(root, manifestPath);
+  if (!existsSync(manifestFile))
+    throw new Error(
+      `There's no baseline at ${manifestPath}. Create it, or pass --artifact-manifest=<file> to use another one.`,
+    );
   inside(root, manifestFile);
   const manifest = json(manifestFile);
   if (

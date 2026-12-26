@@ -217,22 +217,14 @@ function optionsOf(rows: readonly [string, string][]): CommandHelp['options'] {
   return [...options.values()];
 }
 
-/** Every field of a command's help, read back from its plain help. */
-function readBack(path: Path, text: string, overview: string): CommandHelp {
-  const [usage, second] = text.split('\n\n');
-  const listed = rowsOf(overview, 'Commands').find(
-    ([label]) =>
-      PATHS.filter((name) => name && `${label} `.startsWith(`${name} `))
-        .sort((left, right) => right.length - left.length)
-        .at(0) === path || label.split(/ (?=[a-z]+\|)/)[0] === path,
-  );
-  const own = flat(second).replace(/\.$/, '');
+/** Every field of a command's help, read back from its own page alone. */
+function readBack(path: Path, text: string): CommandHelp {
+  const [usage, summary] = text.split('\n\n');
   return {
     name: path ? `megamono ${path}` : 'megamono',
-    summary: own === helpFor(path).summary ? own : (listed?.[1] ?? own),
+    summary: flat(summary).replace(/\.$/, ''),
     usage: usage
       .replace('Usage: ', '')
-      .split(/\n(?! )/)[0]
       .replace(/\n +(?=\[)/g, ' ')
       .replace(/\n +/g, '\n'),
     options: optionsOf(rowsOf(text, path ? 'Options' : 'Global options')),
@@ -252,17 +244,14 @@ describe('plain help', () => {
   it.each(PATHS)(
     '`megamono %s` says what the JSON says, field for field',
     async (path) => {
-      expect(readBack(path, await page(path), await page(''))).toEqual(
-        helpFor(path),
-      );
+      expect(readBack(path, await page(path))).toEqual(helpFor(path));
     },
   );
 
   it('differs from the JSON when only one of them says something', async () => {
-    const overview = await page('');
     const text = await page('verify container');
     const same = helpFor('verify container');
-    expect(readBack('verify container', text, overview)).toEqual(same);
+    expect(readBack('verify container', text)).toEqual(same);
     for (const [said, instead] of [
       ['Also run docker build', ''],
       ['Also run docker build', 'Also run docker build now'],
@@ -277,7 +266,7 @@ describe('plain help', () => {
       expect(text).toContain(said);
       const changed = text.replace(said, instead);
       expect(
-        readBack('verify container', changed, overview),
+        readBack('verify container', changed),
         `${said} -> ${instead}`,
       ).not.toEqual(same);
     }
@@ -340,7 +329,7 @@ describe('plain help', () => {
     ['add database primary --adapter=prisma --yes --help', 'add database'],
     ['add ci --yes --help', 'add <module>'],
     ['health --profile=ci --help', 'health'],
-    ['generate app --name=api --help', 'generate'],
+    ['generate --name=api --help', 'generate'],
     ['feedback --submit --help', 'feedback'],
   ] as const)(
     '`megamono %s` prints help and does nothing',
@@ -358,10 +347,26 @@ describe('plain help', () => {
     ['add nope --help', 'Unknown command add nope.'],
     ['verify nope --help', 'Unknown command verify nope.'],
     ['help nope', 'Unknown help topic nope.'],
+    // Names that every object has.
+    ['help constructor', 'Unknown help topic constructor.'],
+    ['help toString', 'Unknown help topic toString.'],
+    ['toString --help', 'Unknown command toString.'],
+    ['add constructor --help', 'Unknown command add constructor.'],
   ])('`megamono %s` exits 2', async (args, message) => {
     const result = await run(...args.split(' '));
     expect(result).toMatchObject({ exitCode: 2, stdout: '' });
     expect(result.stderr).toContain(message);
+  });
+
+  it('names the generator that you ask about', async () => {
+    const text = await page('generate');
+    expect(text).toContain('@megamono/plugin:<name> --help');
+    for (const args of ['generate app --help', 'help generate app'])
+      expect((await run(...args.split(' '))).stdout).toBe(
+        text.replace('plugin:<name>', 'plugin:app'),
+      );
+    // It's for people to paste, so nothing but a name goes in.
+    expect((await run('generate', '$(id)', '--help')).stdout).toBe(text);
   });
 
   it('list every command on the first page', async () => {
@@ -407,6 +412,7 @@ describe('the definitions and the code', () => {
     '--playstack-': '--playstack-web',
   };
 
+  // command-options.spec.ts checks each command on its own.
   it('has help for every option that the code reads', () => {
     const documented = optionNames(PATHS);
     const read = [...source.matchAll(/['"`](--[a-zA-Z][a-zA-Z-]*)/g)]
@@ -432,26 +438,34 @@ describe('the definitions and the code', () => {
 
   /** Where the options that a command passes on are defined. */
   const PLUGIN = join(__dirname, '../../../plugin/src');
+  const SPRINGBAR_AND_PLAYSTACK = [
+    '--springbar',
+    '--springbar-candidates',
+    '--playstack',
+    '--playstack-packages',
+    '--playstack-web',
+    '--playstack-api',
+  ];
   const FORWARDED: Partial<
     Record<Path, { readonly schema: string; readonly own?: readonly string[] }>
   > = {
     init: {
       schema: 'generators/workspace-init',
-      own: [
-        '--springbar',
-        '--springbar-candidates',
-        '--playstack',
-        '--playstack-packages',
-        '--playstack-web',
-        '--playstack-api',
-      ],
+      own: SPRINGBAR_AND_PLAYSTACK,
     },
-    adopt: { schema: 'generators/workspace-init', own: ['--write'] },
-    'add app': { schema: 'generators/app' },
-    'add library': { schema: 'generators/library' },
-    'add feature': { schema: 'generators/feature' },
+    adopt: {
+      schema: 'generators/workspace-init',
+      own: [...SPRINGBAR_AND_PLAYSTACK, '--write', '--artifact-manifest'],
+    },
+    'add app': { schema: 'generators/app', own: ['--local-packages'] },
+    // The name is required, but it's usually the first argument.
+    'add library': { schema: 'generators/library', own: ['--name'] },
+    'add feature': { schema: 'generators/feature', own: ['--name'] },
     'add database': { schema: 'generators/database' },
-    'add integration': { schema: 'generators/playstack-integrate' },
+    'add integration': {
+      schema: 'generators/playstack-integrate',
+      own: ['--artifact-manifest'],
+    },
     'add <module>': { schema: 'generators/workspace-init' },
     health: { schema: 'executors/check' },
     // Nx takes --dry-run for itself.

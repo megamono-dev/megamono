@@ -79,7 +79,9 @@ export const FEEDBACK_COMMAND = {
 
 export const FEEDBACK_HELP = `Usage: ${wrapArtifactUsage(FEEDBACK_COMMAND.usage)}
 
-Create a redacted artifact report for manual review, sharing, or submission.
+${FEEDBACK_COMMAND.summary}.
+
+The report is for manual review, sharing, or submission.
 Includes package identities, artifact hashes, location categories and finding counts.
 Omits paths, raw errors, dependency URLs, arbitrary build metadata and source text.
 No feedback is submitted unless --submit is explicitly provided. Submission

@@ -53,6 +53,7 @@ import {
   ACCOUNT_HELP,
   ADD_HELP,
   AUTH_HELP,
+  generateHelp,
   HEALTH_HELP,
   HELP,
   HELP_PAGES,
@@ -92,6 +93,7 @@ import {
 } from './package-manager.js';
 import {
   DEFAULT_HOSTED_API_URL,
+  serviceOrigin,
   type HostedAccount,
   type HostedAuthOperations,
   type HostedProfile,
@@ -278,10 +280,18 @@ function helpPath(words: readonly string[]): CommandPath {
 /** The same for `megamono help <topic>`. */
 function helpTopic(words: readonly string[]): CommandPath {
   const topic = words.filter((word) => !word.startsWith('-'));
-  if (topic.length && !commandName(topic[0]) && !TOPICS[topic[0]])
-    throw new CliError(`Unknown help topic ${topic[0]}.\n\n${HELP}`, 2);
-  return helpPath(TOPICS[topic[0]] ?? topic);
+  const [first] = topic;
+  if (first && Object.hasOwn(TOPICS, first)) return helpPath(TOPICS[first]);
+  if (first && !commandName(first))
+    throw new CliError(`Unknown help topic ${first}.\n\n${HELP}`, 2);
+  return helpPath(topic);
 }
+
+/** The page, with the generator's name in it when that's typed. */
+const plainHelp = (path: CommandPath, args: readonly string[]) =>
+  path === 'generate'
+    ? generateHelp(args[args.indexOf('generate') + 1])
+    : HELP_PAGES[path];
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -2463,7 +2473,7 @@ async function runAdd(
     const explicitName = explicitOption(parsed.args, '--name');
     if (!positional && !explicitName)
       throw new CliError(
-        'A feature needs a name. Usage: megamono add feature <name> --app=<project> [options]',
+        'A feature needs a name. Usage: megamono add feature <name> [--app=<project>] [options]',
         2,
       );
     if (positional && explicitName)
@@ -3046,6 +3056,7 @@ async function runHealth(
 ): Promise<MegamonoCliResult> {
   if (args.some((argument) => !argument.startsWith('-')))
     throw new CliError(HEALTH_HELP, 2);
+  const profile = selectedProfile(args);
   const check = await runWorkspaceTarget(io, 'megamono:check', args);
   const { root } = await readyWorkspace(io);
   const target = await healthTarget(root);
@@ -3055,7 +3066,6 @@ async function runHealth(
     );
     return check;
   }
-  const profile = selectedProfile(args);
   const [command, commandArgs] = localNxCommandInvocation(root, [
     'run',
     target,
@@ -3377,6 +3387,11 @@ function parseHostedOptions(
   if (!serviceUrl.trim()) {
     throw new CliError('--service-url requires a value.', 2);
   }
+  try {
+    serviceOrigin(serviceUrl);
+  } catch (error) {
+    throw new CliError((error as Error).message, 2);
+  }
   if (account !== undefined && !account.trim()) {
     throw new CliError('--account requires a value.', 2);
   }
@@ -3552,13 +3567,13 @@ export async function runMegamonoCli(
       io.stdout(
         asksForJsonHelp(args)
           ? JSON.stringify(commandHelp(path, COMMANDS[path]), null, 2)
-          : HELP_PAGES[path],
+          : plainHelp(path, args),
       );
       return { exitCode: 0 };
     }
     const command = commandName(args[0] ?? '');
     if (args.length === 0 || command === 'help') {
-      io.stdout(HELP_PAGES[helpTopic(args.slice(1))]);
+      io.stdout(plainHelp(helpTopic(args.slice(1)), args));
       return { exitCode: 0 };
     }
     if (args[0] === '--version' || args[0] === '-v') {

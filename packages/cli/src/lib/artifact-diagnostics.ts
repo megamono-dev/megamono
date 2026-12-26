@@ -73,7 +73,9 @@ export const DIAGNOSTICS_COMMANDS = {
 export const wrapArtifactUsage = (usage: string) =>
   usage.replace(' [--yalc-store', '\n       [--yalc-store');
 
-const USAGE = `Usage: ${wrapArtifactUsage(PACKAGES_COMMAND.usage)}`;
+const USAGE = `Usage: ${wrapArtifactUsage(PACKAGES_COMMAND.usage)}
+
+${PACKAGES_COMMAND.summary}.`;
 const SCOPE = `Compare package manifests and built dist bytes across node_modules, .yalc,
 the Yalc store, PATH-selected CLIs, and optional source repository builds.
 Defaults to declared Megamono/Playstack packages plus the Megamono store inventory.
@@ -82,8 +84,6 @@ Exit 1 means differences or unreadable artifacts need review, not automatic repa
 Source builds are not proof that current unbuilt source has been published.`;
 
 export const DIAGNOSTICS_HELP = `${USAGE}
-
-${PACKAGES_COMMAND.summary}.
 
 ${SCOPE}
 

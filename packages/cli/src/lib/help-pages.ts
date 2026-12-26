@@ -20,18 +20,25 @@ import {
 import { DOCTOR_HELP } from './doctor.js';
 import { FEEDBACK_HELP } from './feedback.js';
 
+const GENERATOR_HELP = (name: string) =>
+  `For everything the generator takes, run this in the repository:
+nx generate @megamono/plugin:${name} --help`;
+const TARGET_HELP = (name: string) =>
+  `For everything megamono:${name} takes, run this in the repository:
+nx run megamono:${name} --help`;
+
 /** Later lines of a usage line up under the first. */
 const usage = ({ usage }: CommandDefinition) =>
   `Usage: ${usage.replaceAll('\n', '\n       ')}`;
 
+const intro = (command: CommandDefinition) =>
+  `${usage(command)}\n\n${paragraph(`${command.summary}.`)}`;
+
 /** Help for a command that has no more to say than its facts. */
 const page = (command: CommandDefinition, notes?: string) =>
-  [
-    usage(command),
-    paragraph(`${command.summary}.`),
-    ...(notes ? [notes] : []),
-    helpSections(command),
-  ].join('\n\n');
+  [intro(command), ...(notes ? [notes] : []), helpSections(command)].join(
+    '\n\n',
+  );
 
 const {
   '': root,
@@ -50,9 +57,7 @@ const {
   verify,
 } = COMMANDS;
 
-export const HELP = `${usage(root)}
-
-${root.summary}.
+export const HELP = `${intro(root)}
 
 Commands:
 ${helpRows(
@@ -88,7 +93,7 @@ ${optionRows(INIT_ONLY_OPTIONS, { facts: false })}
 
 All other init options are forwarded to @megamono/plugin:workspace-init.`;
 
-export const AUTH_HELP = `${usage(auth)}
+export const AUTH_HELP = `${intro(auth)}
 
 Options of auth login:
 ${optionRows(login.options)}
@@ -100,7 +105,7 @@ continue to work without a hosted login.
 Each command has its own help, with its options and exit codes:
 megamono auth login --help`;
 
-export const ACCOUNT_HELP = `${usage(account)}
+export const ACCOUNT_HELP = `${intro(account)}
 
 Account membership is user-scoped. Switching replaces the current bearer
 session so later hosted operations are isolated to the selected personal or
@@ -109,9 +114,7 @@ organization account.
 Each command has its own help, with its options and exit codes:
 megamono account list --help`;
 
-export const ADD_HELP = `${usage(add)}
-
-${add.summary}.
+export const ADD_HELP = `${intro(add)}
 
 Examples:
 ${exampleRows(add.examples)}
@@ -143,7 +146,7 @@ Add commands require an initialized workspace with local nx and @megamono/plugin
 Each command has its own help, with its options and exit codes:
 megamono add app --help`;
 
-export const DATABASE_HELP = `${usage(database)}
+export const DATABASE_HELP = `${intro(database)}
 
 ${helpSections({ ...database, exitCodes: undefined, examples: undefined })}
 
@@ -151,10 +154,9 @@ Fresh projects default to libs/<adapter>/<name>. Existing Prisma layouts are ado
 
 ${helpSections({ ...database, options: undefined })}`;
 
-export const FEATURE_HELP = `${usage(feature)}
+export const FEATURE_HELP = `${intro(feature)}
 
-Creates a feature library, a draft spec and a backlog plan in one change. The
-spec lists the library and the app, the plan points to the spec, and the
+The spec lists the library and the app, the plan points to the spec, and the
 library's README points to both. It never edits the app: the plan names the
 import to add.
 
@@ -170,12 +172,13 @@ way, it says so and writes nothing.
 
 ${helpSections({ ...feature, options: undefined })}`;
 
-export const SPRINGBAR_HELP = `${usage(springbar)}
+export const SPRINGBAR_HELP = `${intro(springbar)}
+
 Defaults to inspection only. --yes applies Springbar-owned configuration without starting services. Existing springbar.toml is preserved.
 
 ${helpSections(springbar)}`;
 
-export const INIT_HELP = `${usage(init)}
+export const INIT_HELP = `${intro(init)}
 
 Examples:
 ${exampleRows(init.examples)}
@@ -190,9 +193,11 @@ selected registry/Yalc source. Mutation still requires a local plugin.
 and dry runs inspect only; existing springbar.toml is never overwritten.
 Springbar diagnostics go to stderr so survey JSON stdout remains pure.
 
+${GENERATOR_HELP('workspace-init')}
+
 ${helpSections({ ...init, examples: undefined })}`;
 
-export const ADOPT_HELP = `${usage(adopt)}
+export const ADOPT_HELP = `${intro(adopt)}
 
 Examples:
 ${exampleRows(adopt.examples)}
@@ -201,28 +206,32 @@ Adopt is the mature-workspace entry point. It defaults to a read-only survey.
 Pass --dry-run for an operation plan or --write to apply an accepted plan. All
 workspace-init options are supported.
 
+${GENERATOR_HELP('workspace-init')}
+
 ${helpSections({ ...adopt, examples: undefined })}`;
 
-export const HEALTH_HELP = `${usage(health)}
+export const HEALTH_HELP = `${intro(health)}
 
-Runs megamono:check, then the workspace's health target: dependency alignment,
-spec drift, stale plans, orphaned libraries, and integration template drift.
-Both run even when the first one fails, and the exit code is the worse of the
-two. Health findings are advice, so they don't fail the command on their own.
+The health checks are dependency alignment, spec drift, stale plans, orphaned
+libraries, and integration template drift. They run even when megamono:check
+fails, and the exit code is the worse of the two. Health findings are advice, so
+they don't fail the command on their own.
 CI=true selects the ci package-source profile when an explicit profile is absent.
 
 To fix what they find, run megamono tidy.
 
+${TARGET_HELP('check')}
+
 ${helpSections(health)}`;
 
-export const TIDY_HELP = `${usage(tidy)}
+export const TIDY_HELP = `${intro(tidy)}
 
-Shows a plan for everything that megamono health finds: what tidy can fix
-safely, and what needs you to decide. It changes nothing without --yes.
+The plan says what tidy can fix safely, and what needs you to decide. It changes
+nothing without --yes.
 
 ${helpSections(tidy)}`;
 
-export const VERIFY_HELP = `${usage(verify)}
+export const VERIFY_HELP = `${intro(verify)}
 
 Examples:
 ${exampleRows(verify.examples)}
@@ -234,11 +243,14 @@ unverifiable selections stop verification; no dependencies are installed.
 Verification is read-only unless container --smoke is explicitly requested.
 
 Each command has its own help, with its options and exit codes:
-megamono verify runtime --help`;
+megamono verify container --help`;
 
-const GENERATOR_HELP = (name: string) =>
-  `For everything the generator takes, run this in the repository:
-nx generate @megamono/plugin:${name} --help`;
+export function generateHelp(name = '<name>'): string {
+  return page(
+    COMMANDS.generate,
+    GENERATOR_HELP(/^[a-z][\w-]*$/.test(name) ? name : '<name>'),
+  );
+}
 
 /** What `megamono <command> --help` prints. */
 export const HELP_PAGES: Readonly<Record<CommandPath, string>> = {
@@ -265,7 +277,9 @@ ${GENERATOR_HELP('app')}`,
   'add springbar': SPRINGBAR_HELP,
   'add <module>': page(
     COMMANDS['add <module>'],
-    `Modules: ${ADD_MODULES.join(', ')}`,
+    `Modules: ${ADD_MODULES.join(', ')}
+
+${GENERATOR_HELP('workspace-init')}`,
   ),
   auth: AUTH_HELP,
   'auth login': page(login),
@@ -280,18 +294,25 @@ ${GENERATOR_HELP('app')}`,
   verify: VERIFY_HELP,
   'verify runtime': page(
     COMMANDS['verify runtime'],
-    `It looks at what you've already built. It builds nothing.`,
+    `It looks at what you've already built. It builds nothing.
+
+${TARGET_HELP('verify-runtime')}`,
   ),
   'verify artifacts': page(COMMANDS['verify artifacts']),
-  'verify dependencies': page(COMMANDS['verify dependencies']),
+  'verify dependencies': page(
+    COMMANDS['verify dependencies'],
+    TARGET_HELP('verify-dependencies'),
+  ),
   'verify container': page(
     COMMANDS['verify container'],
-    'It only reads, unless you pass --smoke.',
+    `It only reads, unless you pass --smoke.
+
+${TARGET_HELP('verify-container')}`,
   ),
   diagnostics: DIAGNOSTICS_HELP,
   'diagnostics packages': ARTIFACT_HELP,
   feedback: FEEDBACK_HELP,
-  generate: page(COMMANDS.generate, GENERATOR_HELP('<name>')),
+  generate: generateHelp(),
   help: page(
     COMMANDS.help,
     'Without a command, it prints the same as megamono --help.',

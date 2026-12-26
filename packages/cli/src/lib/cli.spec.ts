@@ -1056,7 +1056,7 @@ describe('@megamono/cli', () => {
     ).toBe(2);
     expect(missing.invocations).toEqual([]);
     expect(missing.stderr.join('\n')).toContain(
-      'megamono add feature <name> --app=<project>',
+      'megamono add feature <name> [--app=<project>]',
     );
     for (const args of [
       ['add', 'feature', '--help'],
@@ -3365,7 +3365,10 @@ describe('the exit codes in the help', () => {
         { args: 'adopt', returns: 1 },
         { args: 'adopt --write --yes', returns: 1 },
       ],
-      2: [{ args: 'adopt --local-packages=nope' }],
+      2: [
+        { args: 'adopt --local-packages=nope' },
+        { args: 'adopt --artifact-manifest=' },
+      ],
       3: [
         { args: 'adopt', in: 'nowhere' },
         { args: 'adopt --write --yes', in: 'drifted' },
@@ -3431,7 +3434,7 @@ describe('the exit codes in the help', () => {
           returns: 1,
         },
       ],
-      2: [{ args: 'add integration --local-packages=nope' }],
+      2: [{ args: 'add integration --artifact-manifest=' }],
       3: [
         { args: 'add integration --yes', uncommitted: true },
         { args: 'add integration --yes', in: 'drifted' },
@@ -3455,7 +3458,12 @@ describe('the exit codes in the help', () => {
     'auth login': {
       0: [{ args: 'auth login' }],
       1: [{ args: 'auth login', serviceDown: true }],
-      2: [{ args: 'auth login --nope' }, { args: 'auth login me' }],
+      2: [
+        { args: 'auth login --nope' },
+        { args: 'auth login me' },
+        { args: 'auth login --service-url=nope' },
+        { args: 'auth login --service-url=http://megamono.test' },
+      ],
       4: [{ args: 'auth login --account=nope' }],
     },
     'auth status': {
@@ -3484,7 +3492,11 @@ describe('the exit codes in the help', () => {
     health: {
       0: [{ args: 'health' }],
       1: [{ args: 'health', returns: 1 }],
-      2: [{ args: 'health web' }, { args: 'health --profile=' }],
+      2: [
+        { args: 'health web' },
+        { args: 'health --profile=' },
+        { args: 'health --profile=', returns: 1 },
+      ],
       3: [{ args: 'health', in: 'no-plugin' }],
     },
     tidy: {
@@ -3582,6 +3594,30 @@ describe('the exit codes in the help', () => {
 
   it.each(runs)('$code: megamono $run.args $run', async ({ code, run }) => {
     expect(await exitCodeOf(run)).toBe(code);
+  });
+
+  it('refuses --profile without a value before it runs a check', async () => {
+    const harness = io(await folder(undefined));
+    expect(
+      await runMegamonoCli(['health', '--profile='], harness.value),
+    ).toEqual({ exitCode: 2 });
+    expect(harness.invocations).toEqual([]);
+  });
+
+  it('says what to do when there is no baseline', async () => {
+    const root = await folder(undefined);
+    for (const [args, path] of [
+      [['verify', 'artifacts'], '.megamono/qualification-artifacts.json'],
+      [['verify', 'artifacts', '--artifact-manifest=x.json'], 'x.json'],
+    ] as const) {
+      const harness = io(root);
+      expect(await runMegamonoCli(args, harness.value)).toEqual({
+        exitCode: 1,
+      });
+      expect(harness.stderr.at(-1)).toBe(
+        `There's no baseline at ${path}. Create it, or pass --artifact-manifest=<file> to use another one.`,
+      );
+    }
   });
 
   it('say when another code passes through, and it does', async () => {
