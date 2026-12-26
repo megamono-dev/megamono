@@ -397,6 +397,56 @@ async function healthIntegrationBase(
   ]);
 }
 
+/** When Git last recorded a change to each of these documents, by ID. */
+async function lastChanges(
+  workspaceRoot: string,
+  documents: readonly RepositoryDocument[],
+): Promise<Record<string, string>> {
+  const changes: Record<string, string> = {};
+  for (const { absolutePath, data } of documents) {
+    const path = relative(workspaceRoot, absolutePath);
+    if (!path || path.startsWith('..')) continue;
+    const { code, stdout } = await gitOutput(workspaceRoot, [
+      'log',
+      '-1',
+      '--no-show-signature',
+      '--format=%cI',
+      '--',
+      path,
+    ]);
+    if (code === 0 && stdout) changes[data.id] = stdout;
+  }
+  return changes;
+}
+
+/**
+ * The same, without what Git can't be sure of. A shallow clone has a file's
+ * last change only when it's recent, and dates the others wrong. A file with
+ * changes that aren't committed changed later than Git knows.
+ */
+export async function certainLastChanges(
+  workspaceRoot: string,
+  documents: readonly RepositoryDocument[],
+): Promise<Readonly<Record<string, string>>> {
+  if (documents.length === 0) return {};
+  const { stdout: shallow } = await gitOutput(workspaceRoot, [
+    'rev-parse',
+    '--is-shallow-repository',
+  ]);
+  if (shallow !== 'false') return {};
+  const committed: RepositoryDocument[] = [];
+  for (const document of documents) {
+    // Git may not write its index here, or start the program that
+    // core.fsmonitor names.
+    const { code, stdout } = await gitOutput(workspaceRoot, [
+      ...['--no-optional-locks', '-c', 'core.fsmonitor=false'],
+      ...['status', '--porcelain', '--', document.absolutePath],
+    ]);
+    if (code === 0 && !stdout) committed.push(document);
+  }
+  return lastChanges(workspaceRoot, committed);
+}
+
 export async function collectHealthGitState(
   workspaceRoot: string,
   documents: readonly RepositoryDocument[],
@@ -409,10 +459,10 @@ export async function collectHealthGitState(
     return { available: false, branches: {}, lastChanged: {} };
   }
   const branches: Record<string, 'active' | 'merged' | 'missing'> = {};
-  const lastChanged: Record<string, string> = {};
   const plans = documents.filter(
     ({ archived, data }) => data.type === 'plan' && !archived,
   );
+  const lastChanged = await lastChanges(workspaceRoot, plans);
   let base: HealthBranch | undefined;
   let branchComparisonIssue: HealthGitState['branchComparisonIssue'];
   const shallow = await gitOutput(workspaceRoot, [
@@ -431,19 +481,6 @@ export async function collectHealthGitState(
     }
   }
   for (const plan of plans) {
-    const path = relative(workspaceRoot, plan.absolutePath);
-    if (path && !path.startsWith('..')) {
-      const changed = await gitOutput(workspaceRoot, [
-        'log',
-        '-1',
-        '--format=%cI',
-        '--',
-        path,
-      ]);
-      if (changed.code === 0 && changed.stdout) {
-        lastChanged[plan.data.id] = changed.stdout;
-      }
-    }
     const branch = plan.data.branch;
     if (!branch || branches[branch]) continue;
     let resolved: HealthBranch | undefined;
@@ -708,9 +745,14 @@ async function cloudflareHealthFindings(
     dependencyAlignment.push({
       check: 'dependency-alignment',
       fingerprint: `cloudflare:wrangler-range:${root}:${version}`,
-      projects: projects.flatMap((entry) =>
-        entry.root === root ? [entry.project] : [],
-      ),
+      // The root's Wrangler runs every Worker that has none of its own.
+      projects: projects
+        .filter(
+          (entry) =>
+            entry.root === root ||
+            (root === '.' && !wranglerInstalls.has(entry.root)),
+        )
+        .map(({ project }) => project),
       state: 'constrained',
       confidence: 'complete',
       summary: `Wrangler ${version} is outside @megamono/nx-cloudflare's tested range.`,

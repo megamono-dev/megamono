@@ -258,12 +258,15 @@ is the only thing on stdout.
 
 Explain only reads. It changes no files, never runs health and never prints an env
 value. It needs the repository's dependencies, because it asks Nx for the project
-graph. If Nx can't make the whole graph, explain gives no answer instead of part of
-one. For everything Nx knows about a project, use `nx show project`.
+graph. If Nx can't make the graph, there's no answer. If Nx makes one without
+something that a Megamono plugin couldn't read, such as a crate when `cargo` isn't
+installed, or a Worker with a broken `wrangler.jsonc`, the answer starts with
+"Incomplete" and the reason, and the exit code is still 0. For everything Nx knows
+about a project, use `nx show project`.
 
 | Exit code | Meaning                                                             |
 | --------- | ------------------------------------------------------------------- |
-| 0         | It printed the answer. Findings in it don't change this             |
+| 0         | It printed the answer, even an incomplete one or one with findings  |
 | 1         | Nx couldn't make the project graph                                  |
 | 2         | An option isn't valid, or there's no such project                   |
 | 3         | Explain couldn't start, such as in a folder with no `megamono.json` |

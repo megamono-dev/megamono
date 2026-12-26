@@ -1451,7 +1451,7 @@ exports[`--help --json > prints the help of \`megamono explain\`, and nothing el
   "exitCodes": [
     {
       "code": 0,
-      "description": "It printed the answer. Findings in it don't change this",
+      "description": "It printed the answer, even an incomplete one or one with findings",
     },
     {
       "code": 1,
@@ -2882,7 +2882,7 @@ Options:
   --json               The same as --format=json
 
 Exit codes:
-  0  It printed the answer. Findings in it don't change this
+  0  It printed the answer, even an incomplete one or one with findings
   1  Nx couldn't make the project graph
   2  An option isn't valid, or there's no such project
   3  Explain couldn't start, for example because there's no megamono.json

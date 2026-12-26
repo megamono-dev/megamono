@@ -9,6 +9,31 @@ import {
 } from './config';
 
 describe('Megamono configuration', () => {
+  it.each([
+    ['{\n  "url": do-not-print\n}', ' at line 2, column 10.'],
+    ['{ "url": "do-not-print" x', ' at line 1, column 25.'],
+    ['{\n  // do-not-print\n  "a": 1\n}', ' at line 2, column 3.'],
+    ['{ "a": "do-not-print", }', ' at line 1, column 24.'],
+    ['', ' at line 1, column 1.'],
+  ])(
+    'says where JSON goes wrong, without quoting it: %j',
+    async (source, at) => {
+      const root = await mkdtemp(join(tmpdir(), 'megamono-config-json-'));
+      try {
+        await writeFile(join(root, 'megamono.json'), source);
+        const error: unknown = await readMegamonoConfig(root).catch(
+          (reason: unknown) => reason,
+        );
+        expect(error).toEqual(
+          new Error(`Invalid JSON in ${join(root, 'megamono.json')}${at}`),
+        );
+        expect((error as Error).cause).toBeUndefined();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('parses the default configuration and exposes built-in topics', () => {
     const config = megamonoConfigSchema.parse(DEFAULT_MEGAMONO_CONFIG);
     expect(config.version).toBe(1);

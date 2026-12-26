@@ -82,6 +82,16 @@ interface ParsedBlueprint {
   readonly diagnostics: readonly RenderDiagnostic[];
 }
 
+/** The codes that mean a blueprint, or one of its services, is left out. */
+const LEFT_OUT: ReadonlySet<string> = new Set([
+  'render-blueprint-parse',
+  'render-blueprint-read',
+  'render-blueprint-shape',
+  'render-root-unsafe',
+  'render-service-root-missing',
+  'render-service-shape',
+]);
+
 let diagnostics: RenderDiagnostic[] = [];
 
 export function getRenderDiagnostics(): readonly RenderDiagnostic[] {
@@ -562,6 +572,21 @@ export function projectsFromRenderBlueprint(
   return result;
 }
 
+/**
+ * What's left out has no project to put the problem on, so it goes to stderr.
+ * The YAML parser quotes the blueprint after its first line, and a blueprint
+ * can hold values that nobody should see in a log.
+ */
+function reportLeftOut(): void {
+  for (const { code, message, path } of diagnostics) {
+    if (!LEFT_OUT.has(code)) continue;
+    const [problem] = message.split('\n');
+    process.stderr.write(
+      `@megamono/nx-render: ${problem.includes(path) ? '' : `${path}: `}${problem.replace(/:$/, '.')}\n`,
+    );
+  }
+}
+
 function workspacePath(workspaceRoot: string, path: string): string {
   return normalizePath(relative(workspaceRoot, path)) || '.';
 }
@@ -631,6 +656,7 @@ export const createNodes: CreateNodes<RenderPluginOptions> = [
         },
       ] as const;
     });
+    reportLeftOut();
     return singleFileContract
       ? {
           projects: Object.assign(

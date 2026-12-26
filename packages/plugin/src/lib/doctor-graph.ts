@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DoctorProject } from './doctor-types.js';
+import { unreadableConfigs } from './project-preflight';
 import { isWorkspaceProjectRoot } from './resolved-projects';
 import { OFFLINE_ENVIRONMENT } from './run-tool.js';
 
@@ -101,26 +102,70 @@ function keepOnlyOwnPlugins(root: string, skip: readonly string[]): void {
       : read(file, ...rest);
 }
 
+const WARNING = /^@megamono\/[\w-]+: ./;
+
 /**
- * A Megamono plugin that can't read a project, for example because cargo isn't
- * installed, leaves it out and says so on stderr. Nx still succeeds, so without
- * these lines the graph looks whole.
+ * One warning on one line. A tool's own output can follow a plugin's message,
+ * and quote the file that it's about, so this keeps only the line that says
+ * what went wrong. Then the command that Node says failed adds nothing.
  */
-function pluginWarnings(root: string): Set<string> {
-  const warnings = new Set<string>();
+function oneLine(message: string, root: string): string {
+  const [first = '', ...rest] = message
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  const cause = rest.find((line) => /^(?:fatal )?error\b/i.test(line));
+  const text = cause
+    ? `${first.replace(/ Command failed: .*$/, '')} ${cause}`
+    : first.replace(/:$/, '.');
+  // The real path first, because it can end with the other one.
+  return [fs.realpathSync(root), root].reduce(
+    (found, folder) => found.replaceAll(`${folder}/`, ''),
+    text,
+  );
+}
+
+/**
+ * What Megamono's plugins couldn't read. One that can't read a config, or that
+ * needs a tool which isn't installed, says so on stderr and leaves the project
+ * out, or keeps the project and puts the problem in its metadata. Nx succeeds
+ * either way, so without these the graph looks whole.
+ *
+ * `written` has each piece of text that a plugin wrote to stderr.
+ */
+export function graphWarnings(
+  root: string,
+  written: readonly string[],
+  graph: Pick<ProjectGraph, 'nodes'>,
+): readonly string[] {
+  const messages = [
+    ...written.flatMap((text) => text.split(/^(?=@megamono\/)/m)),
+    ...unreadableConfigs(graph),
+  ];
+  return [
+    ...new Set(
+      messages
+        .filter((message) => WARNING.test(message))
+        .map((message) => oneLine(message, root)),
+    ),
+  ].sort();
+}
+
+/** Keeps what this process writes to stderr, which nobody reads otherwise. */
+function recordStderr(): readonly string[] {
+  const written: string[] = [];
   process.stderr.write = ((chunk: string | Uint8Array) => {
-    for (const line of String(chunk).split(/\r?\n/))
-      if (/^@megamono\/[\w-]+: ./.test(line))
-        warnings.add(line.replaceAll(`${root}/`, '').trim());
+    written.push(
+      typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'),
+    );
     return true;
   }) as typeof process.stderr.write;
-  return warnings;
+  return written;
 }
 
 /** Runs in its own process, so nothing it changes reaches the command. */
 async function sendGraph(root: string, request: GraphRequest): Promise<void> {
   process.chdir(root);
-  const warnings = pluginWarnings(root);
+  const written = recordStderr();
   if (request !== 'every-plugin') keepOnlyOwnPlugins(root, request.skip);
   // The repository's own Nx, which this plugin's peer dependency can miss.
   const { createProjectGraphAsync } = createRequire(join(root, 'package.json'))(
@@ -130,9 +175,8 @@ async function sendGraph(root: string, request: GraphRequest): Promise<void> {
     exitOnError: false,
   });
   const { nodes, dependencies } = graph;
-  process.send?.({ nodes, dependencies, warnings: [...warnings].sort() }, () =>
-    process.exit(0),
-  );
+  const warnings = graphWarnings(root, written, graph);
+  process.send?.({ nodes, dependencies, warnings }, () => process.exit(0));
 }
 
 function workspaceProjects(graph: ProjectGraph): WorkspaceProjects {

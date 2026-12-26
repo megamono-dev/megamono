@@ -219,6 +219,27 @@ describe('collectAppleManifests', () => {
     expect(collected.diagnostics[0].message).toContain('spawn swift ENOENT');
   });
 
+  it("keeps swift's reason, not the long command before it", async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-reason-'));
+    await writeFile(resolve(root, 'Package.swift'), '// package');
+    for (const [message, kept] of [
+      [
+        `Command failed: swift package ${'/long/path '.repeat(100)}\nerror: the reason\n`,
+        /failed for \S+: error: the reason\n$/,
+      ],
+      ['Command failed: swift package\n', /: Command failed: swift package\n$/],
+    ] as const) {
+      const { diagnostics } = await collectAppleManifests(
+        ['Package.swift'],
+        root,
+        async () => {
+          throw new Error(message);
+        },
+      );
+      expect(diagnostics[0].message).toMatch(kept);
+    }
+  });
+
   it('bounds Swift diagnostics emitted during graph inference', async () => {
     const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-bounded-swift-'));
     await writeFile(resolve(root, 'Package.swift'), '// package');
@@ -882,5 +903,35 @@ describe('platform-aware Apple inference', () => {
     const project = projectsFromAppleManifests(collected.records, root)[0][1]
       .projects.apps;
     expect(project.targets).toEqual({});
+  });
+
+  it("says on stderr which packages it can't read, for `megamono explain`", async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-stderr-'));
+    await writeFile(resolve(root, 'Package.swift'), '// package');
+    vi.stubEnv('PATH', root);
+    const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const infer = createNodes[1] as unknown as (
+        files: readonly string[],
+        options: object,
+        context: { workspaceRoot: string },
+      ) => Promise<[unknown, { projects: Record<string, unknown> }][]>;
+      const results = await infer(
+        ['Package.swift'],
+        {},
+        {
+          workspaceRoot: root,
+        },
+      );
+      expect(results).toHaveLength(1);
+      expect(written.mock.calls).toEqual([
+        [
+          `@megamono/nx-apple: swift package dump-package failed for ${resolve(root, 'Package.swift')}: spawn swift ENOENT\n`,
+        ],
+      ]);
+    } finally {
+      written.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

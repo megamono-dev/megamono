@@ -813,6 +813,9 @@ function escapeTableCell(value: string): string {
   return value.replaceAll('|', '\\|').replaceAll('\n', ' ');
 }
 
+/** How a document's row starts. */
+const ROW = '| [`';
+
 function renderIndex(
   title: string,
   documents: readonly RepositoryDocument[],
@@ -827,7 +830,7 @@ function renderIndex(
         relative(dirname(indexPath), document.absolutePath),
       );
       const data = document.data;
-      return `| [\`${data.id}\`](${link}) | ${data.type} | ${data.status} | ${data.visibility} | ${data.projects.join(', ')} | ${data.topics.join(', ')} | ${escapeTableCell(data.summary)} |`;
+      return `${ROW}${data.id}\`](${link}) | ${data.type} | ${data.status} | ${data.visibility} | ${data.projects.join(', ')} | ${data.topics.join(', ')} | ${escapeTableCell(data.summary)} |`;
     });
   return `${[
     `# ${title}`,
@@ -904,14 +907,17 @@ export async function renderDocsIndexes(
 
 /**
  * Whether an index differs from what the documents render to. Line endings
- * don't count, and a new workspace's index has no documents to list yet.
+ * don't count. A new workspace's index isn't rendered until there's a document
+ * to list, so with none, only an index that still lists one is stale.
  */
 export function isDocsIndexStale(
   current: string | null | undefined,
   expected: string,
   documents: readonly RepositoryDocument[],
 ): boolean {
-  return documents.length > 0 && current?.replaceAll('\r\n', '\n') !== expected;
+  return documents.length > 0
+    ? current?.replaceAll('\r\n', '\n') !== expected
+    : (current?.split('\n').some((line) => line.startsWith(ROW)) ?? false);
 }
 
 export async function generateDocsIndexes(

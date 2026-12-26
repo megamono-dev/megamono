@@ -4,8 +4,8 @@ import { code, escapeText } from './agents/text';
 export interface ExplainNeighbor {
   readonly name: string;
   readonly root: string;
-  /** Its `type:` tags, usually one. */
-  readonly type: readonly string[];
+  /** Its `type:` tags without the prefix, usually one. */
+  readonly typeTags: readonly string[];
   /** Why Nx links them: `static`, `dynamic` or `implicit`. */
   readonly edges: readonly string[];
 }
@@ -25,7 +25,7 @@ export interface ExplainTask {
   /** The task that Nx split this one from. */
   readonly partOf?: string;
   /** The project that holds the task, when it's another one. */
-  readonly project?: string;
+  readonly inProject?: string;
 }
 
 export interface ExplainServices {
@@ -42,13 +42,19 @@ export interface ExplainDocument {
   readonly title: string;
   /** The date in the document, which isn't when it last changed. */
   readonly date: string;
+  /**
+   * When Git last recorded a change. Only for a plan in progress, and left out
+   * when Git can't tell.
+   */
+  readonly lastChangedAt?: string;
+  readonly daysSinceChange?: number;
   readonly path: string;
 }
 
 export interface ExplainDocs {
   readonly index: string;
   /** Whether INDEX.md lists exactly these documents as they are now. */
-  readonly indexCurrent: boolean;
+  readonly indexStatus: 'current' | 'stale' | 'missing';
   /** Files that couldn't be read as documents, so they're missing here. */
   readonly unreadable: readonly string[];
 }
@@ -76,10 +82,10 @@ export interface ExplainHealth {
 export interface ExplainProject {
   readonly name: string;
   readonly root: string;
-  readonly type: readonly string[];
-  readonly platform: readonly string[];
-  readonly scope: readonly string[];
-  readonly visibility: readonly string[];
+  readonly typeTags: readonly string[];
+  readonly platformTags: readonly string[];
+  readonly scopeTags: readonly string[];
+  readonly visibilityTags: readonly string[];
   /** Families that `megamono:check` requires and this project has no tag of. */
   readonly missingTags: readonly string[];
   readonly frameworks: readonly string[];
@@ -111,7 +117,7 @@ export interface ExplainScope {
 export interface ExplainWorkspace {
   readonly name: string;
   /** Without E2E projects, and without Megamono's own two. */
-  readonly projects: number;
+  readonly projectCount: number;
   readonly e2eProjects: readonly string[];
   readonly scopes: readonly ExplainScope[];
   readonly platforms: readonly string[];
@@ -124,11 +130,11 @@ export interface ExplainWorkspace {
       })
     | null;
   readonly health: ExplainHealth & {
-    readonly findings: number;
+    readonly findingCount: number;
     readonly checks: readonly {
       readonly check: string;
       readonly label: string;
-      readonly findings: number;
+      readonly findingCount: number;
     }[];
   };
   readonly startWith: {
@@ -213,6 +219,8 @@ export const MAX_OVERVIEW_LINES = 40;
 const name = (text: string): Words => ({ text, code: true });
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
+const daysAgo = (days: number) =>
+  days === 0 ? 'today' : `${plural(days, 'day')} ago`;
 
 /** Names and summaries can hold anything, so keep them to one plain line. */
 function plain(text: string): string {
@@ -225,7 +233,7 @@ function neighborPhrase(
 ): Phrase {
   const imported = neighbor.edges.some((edge) => edge !== 'implicit');
   const details = [
-    neighbor.type.join(' + ') || 'no type tag',
+    neighbor.typeTags.join(' + ') || 'no type tag',
     ...(imported || neighbor.edges.length === 0 ? [] : ['implicit']),
     ...(imported || !neighbor.declaredIn?.length
       ? []
@@ -248,7 +256,7 @@ function taskPhrases(
       ];
       return [
         name(task.name),
-        ...(task.project ? [' → ', name(task.project)] : []),
+        ...(task.inProject ? [' → ', name(task.inProject)] : []),
         ...(notes.length > 0 ? [` (${notes.join(', ')})`] : []),
         ...(descriptions && task.description ? [`: ${task.description}`] : []),
       ];
@@ -270,18 +278,22 @@ function servicesPart({ names, runner }: ExplainServices): Part {
 
 function documentPhrase({
   id,
-  type,
   status,
   title,
-  date,
+  daysSinceChange,
   path,
 }: ExplainDocument): Phrase {
-  const dated = type === 'plan' && status === 'in-progress';
-  return [
-    { text: id, href: path },
-    ` ${title} (${status}${dated ? `, dated ${date}` : ''})`,
-  ];
+  const updated =
+    daysSinceChange === undefined
+      ? ''
+      : `, updated ${daysAgo(daysSinceChange)}`;
+  return [{ text: id, href: path }, ` ${title} (${status}${updated})`];
 }
+
+const indexLink = ({ index, indexStatus }: ExplainDocs): Words => ({
+  text: index,
+  ...(indexStatus === 'missing' ? {} : { href: index }),
+});
 
 /** What keeps the documents above from being the whole truth. */
 function docsProblems(docs: ExplainDocs): readonly Phrase[] {
@@ -293,9 +305,14 @@ function docsProblems(docs: ExplainDocs): readonly Phrase[] {
           ],
         ]
       : []),
-    ...(docs.indexCurrent
+    ...(docs.indexStatus === 'current'
       ? []
-      : [[{ text: docs.index, href: docs.index }, ' is out of date']]),
+      : [
+          [
+            indexLink(docs),
+            docs.indexStatus === 'missing' ? ' is missing' : ' is out of date',
+          ],
+        ]),
   ];
 }
 
@@ -315,9 +332,7 @@ function healthProblem({ status, path }: ExplainHealth): Phrase | undefined {
   return undefined;
 }
 
-function age({ ageDays = 0 }: ExplainHealth): string {
-  return ageDays === 0 ? 'today' : `${plural(ageDays, 'day')} ago`;
-}
+const age = ({ ageDays = 0 }: ExplainHealth): string => daysAgo(ageDays);
 
 function incomplete({ incompleteChecks }: ExplainHealth): readonly Phrase[] {
   return incompleteChecks.length > 0
@@ -335,9 +350,9 @@ function graphPart(warnings: readonly string[]): readonly Part[] {
           layout: 'lines',
           items: [
             [
-              "Nx couldn't read everything, so projects, uses or tasks may be missing. To see what to install, run ",
+              "Nx couldn't read everything, so projects, uses or tasks may be missing. The reason is below. If a tool is missing, ",
               name('megamono doctor'),
-              '.',
+              ' says how to install it.',
             ],
             ...warnings.slice(0, 3).map((warning) => [warning]),
             ...(warnings.length > 3
@@ -352,10 +367,10 @@ function projectPage(project: ExplainProject): Page {
   const { docs, health } = project;
   const tags = (
     [
-      ['type', project.type],
-      ['platform', project.platform],
-      ['scope', project.scope.map((scope) => `scope:${scope}`)],
-      ['visibility', project.visibility],
+      ['type', project.typeTags],
+      ['platform', project.platformTags],
+      ['scope', project.scopeTags.map((scope) => `scope:${scope}`)],
+      ['visibility', project.visibilityTags],
     ] as const
   ).flatMap(([family, values]) =>
     values.length > 0
@@ -365,7 +380,7 @@ function projectPage(project: ExplainProject): Page {
         : [],
   );
   // Tests for this project are under Tasks, so they aren't repeated here.
-  const tested = project.tasks.flatMap(({ project: other }) => other ?? []);
+  const tested = project.tasks.flatMap(({ inProject }) => inProject ?? []);
   const usedBy = project.usedBy.filter(({ name }) => !tested.includes(name));
   const more: Phrase = ['More: ', name(project.nxCommand)];
   return {
@@ -395,7 +410,7 @@ function projectPage(project: ExplainProject): Page {
         items:
           usedBy.length > 0
             ? usedBy.map(neighborPhrase)
-            : [['no other project']],
+            : [[tested.length > 0 ? 'only its E2E tests' : 'no other project']],
       },
       {
         label: 'Tasks',
@@ -420,7 +435,7 @@ function projectPage(project: ExplainProject): Page {
                 ? [
                     [
                       `and ${docs.entries.length - MAX_DOCUMENTS} more in `,
-                      { text: docs.index, href: docs.index },
+                      indexLink(docs),
                     ],
                   ]
                 : []),
@@ -491,11 +506,12 @@ function workspacePage(workspace: ExplainWorkspace, form: OverviewForm): Page {
           ],
   });
   const dev = startWith.dev.slice(0, form === 'names' ? 5 : 3);
+  const named = scopes.filter(({ scope }) => scope !== '').length;
   return {
     title: workspace.name,
     facts: [
       [
-        `${plural(workspace.projects, 'project')} in ${plural(scopes.length, 'scope')}`,
+        `${plural(workspace.projectCount, 'project')}${named > 0 ? ` in ${plural(named, 'scope')}` : ''}`,
         ...(workspace.e2eProjects.length > 0
           ? [plural(workspace.e2eProjects.length, 'E2E project')]
           : []),
@@ -539,7 +555,7 @@ function workspacePage(workspace: ExplainWorkspace, form: OverviewForm): Page {
                   plural(docs.openDecisions.length, 'open decision'),
                 ].join(', '),
                 ', in ',
-                { text: docs.index, href: docs.index },
+                indexLink(docs),
               ],
               ...docsProblems(docs),
             ],
@@ -549,9 +565,9 @@ function workspacePage(workspace: ExplainWorkspace, form: OverviewForm): Page {
         layout: 'lines',
         items: [
           healthProblem(health) ?? [
-            health.findings === 0
+            health.findingCount === 0
               ? `no findings, saved ${age(health)}`
-              : `${plural(health.findings, 'finding')}, saved ${age(health)}: ${health.checks.map(({ label, findings }) => `${findings} ${label}`).join(', ')}`,
+              : `${plural(health.findingCount, 'finding')}, saved ${age(health)}: ${health.checks.map(({ label, findingCount }) => `${findingCount} ${label}`).join(', ')}`,
           ],
           ...incomplete(health),
         ],

@@ -380,4 +380,47 @@ describe('WXT project inference', () => {
       },
     });
   });
+
+  it("says on stderr which files it can't read, for `megamono explain`", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-extension-stderr-'));
+    for (const app of ['plain', 'wxt'])
+      await mkdir(join(root, 'apps', app), { recursive: true });
+    for (const [path, content] of [
+      ['plain/package.json', '{ "name": "plain" }'],
+      ['plain/manifest.json', '{'],
+      ['wxt/wxt.config.ts', 'export default {};'],
+      ['wxt/extension.store.json', '{'],
+    ])
+      await writeFile(join(root, 'apps', path), content);
+    const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const infer = createNodes[1] as unknown as (
+        files: readonly string[],
+        options: object,
+        context: { workspaceRoot: string },
+      ) => Promise<[unknown, { projects: Record<string, unknown> }][]>;
+      const results = await infer(
+        ['apps/plain/manifest.json', 'apps/wxt/wxt.config.ts'],
+        {},
+        {
+          workspaceRoot: root,
+        },
+      );
+      // The first has nothing else that says it's an extension.
+      expect(
+        results.flatMap(([, { projects }]) => Object.keys(projects)),
+      ).toEqual(['apps/wxt']);
+      expect(written.mock.calls.map(([line]) => line)).toEqual([
+        expect.stringMatching(
+          /^@megamono\/nx-extension: Invalid browser extension manifest apps\/plain\/manifest\.json: .+\n$/,
+        ),
+        expect.stringMatching(
+          /^@megamono\/nx-extension: Invalid apps\/wxt\/extension\.store\.json: .+\n$/,
+        ),
+      ]);
+    } finally {
+      written.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });

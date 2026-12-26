@@ -183,8 +183,11 @@ Socket.prototype.connect = function (...args) {
 `,
   );
 
+  const nxPlugins = readdirSync(join(workspace, 'packages')).filter((name) =>
+    name.startsWith('nx-'),
+  );
   const packed = Object.fromEntries(
-    ['plugin', 'cli', 'nx-apple', 'nx-cargo', 'nx-laravel'].map((name) => [
+    ['plugin', 'cli', ...nxPlugins].map((name) => [
       `@megamono/${name}`,
       `file:${join(
         base,
@@ -439,6 +442,64 @@ Socket.prototype.connect = function (...args) {
     /^@megamono\/nx-cargo: cargo metadata failed for apps\/sync\/Cargo\.toml/,
   );
   assert.match(explain('web').stdout, /^Incomplete {4}Nx couldn't read/m);
+
+  // Every plugin, with a config that it can't read. Either explain says that the
+  // answer is incomplete, and why, or Nx stops and there's no answer.
+  const usualSwift = readFileSync(join(bin, 'swift'), 'utf8');
+  for (const name of ['cargo', 'swift'])
+    tool(name, 'echo "error: this is why" >&2; echo "  | quoted" >&2; exit 1');
+  const unreadable = {
+    'nx-apple': [
+      'apps/broken/Package.swift',
+      'swift package dump-package failed for apps/broken/Package.swift: error: this is why',
+    ],
+    'nx-cargo': [
+      'apps/broken/Cargo.toml',
+      'cargo metadata failed for apps/broken/Cargo.toml: error: this is why',
+    ],
+    'nx-cloudflare': [
+      'apps/broken/wrangler.jsonc',
+      'Cannot parse apps/broken/wrangler.jsonc: ',
+    ],
+    'nx-extension': [
+      'apps/broken/manifest.json',
+      'Invalid browser extension manifest apps/broken/manifest.json: ',
+    ],
+    'nx-laravel': ['apps/broken/composer.json'],
+    'nx-nativephp': ['apps/broken/composer.json'],
+    'nx-render': ['render.yaml', 'Cannot parse render.yaml: '],
+  };
+  assert.deepEqual(Object.keys(unreadable), nxPlugins, 'a plugin is missing');
+  for (const [name, [path, warning]] of Object.entries(unreadable)) {
+    withPlugins([`@megamono/${name}`]);
+    rmSync(join(root, 'apps/sync/Cargo.toml'), { force: true });
+    rmSync(join(root, 'packages/kit'), { recursive: true, force: true });
+    put('apps/broken/project.json', app('broken', 'node'));
+    assert.deepEqual(
+      JSON.parse(explain('web', '--json').stdout).graphWarnings,
+      [],
+    );
+    put(path, '{ "name": [');
+    const answer = explain('web', '--json');
+    const { graphWarnings, error } = JSON.parse(answer.stdout);
+    if (warning) {
+      assert.equal(answer.status, 0, answer.output);
+      assert.equal(graphWarnings.length, 1, answer.output);
+      assert.ok(
+        graphWarnings[0].startsWith(`@megamono/${name}: ${warning}`),
+        graphWarnings[0],
+      );
+      assert.match(explain('web').stdout, /^Incomplete {4}Nx couldn't read/m);
+    } else {
+      assert.equal(answer.status, 1, answer.output);
+      assert.equal(error.code, 'failed');
+    }
+    rmSync(join(root, path));
+  }
+  rmSync(join(root, 'apps/broken'), { recursive: true });
+  rmSync(join(bin, 'cargo'));
+  writeFileSync(join(bin, 'swift'), usualSwift, { mode: 0o755 });
+
   // When Nx can't make the graph at all, there's no answer.
   withPlugins(['./tools/missing.js']);
   const refused = explain('web', '--json');

@@ -224,7 +224,11 @@ export function swiftPackageDumpArguments(
 }
 
 function boundedDiagnostic(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  // Node repeats the command before what it printed. With swift's four cache
+  // folders, that alone can fill the limit and leave the reason out.
+  const message = (
+    error instanceof Error ? error.message : String(error)
+  ).replace(/^Command failed: .*\n(?=\s*\S)/, '');
   return message.length <= 800 ? message : `${message.slice(0, 797)}...`;
 }
 

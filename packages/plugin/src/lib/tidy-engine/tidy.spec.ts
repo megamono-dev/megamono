@@ -1041,6 +1041,44 @@ describe('docs-index', () => {
     expect(read(fixture.root, 'docs/INDEX.md')).toContain('spec-web-0001');
   });
 
+  it('empties an index whose documents are all gone', async () => {
+    const fixture = workspace();
+    await tidy(fixture, { yes: true });
+    expect(read(fixture.root, 'docs/INDEX.md')).toContain('spec-web-0001');
+    for (const folder of ['specs', 'plans'])
+      rmSync(join(fixture.root, 'docs', folder), {
+        recursive: true,
+        force: true,
+      });
+    commit(fixture.root);
+    const applied = await tidy(fixture, { yes: true });
+    expect(applied.error).toBeUndefined();
+    expect(byFix(applied.items, 'docs-index')).toMatchObject([
+      { code: 'docs-index-stale', path: 'docs/INDEX.md' },
+    ]);
+    expect(read(fixture.root, 'docs/INDEX.md')).not.toContain('spec-web-0001');
+    commit(fixture.root);
+    expect(byFix((await planned(fixture)).report.items, 'docs-index')).toEqual(
+      [],
+    );
+  });
+
+  it("leaves a new workspace's index as it is", async () => {
+    const fixture = workspace();
+    for (const folder of ['specs', 'plans'])
+      rmSync(join(fixture.root, 'docs', folder), {
+        recursive: true,
+        force: true,
+      });
+    write(fixture.root, {
+      'docs/INDEX.md': '# Repository documentation index\n',
+    });
+    commit(fixture.root);
+    expect(byFix((await planned(fixture)).report.items, 'docs-index')).toEqual(
+      [],
+    );
+  });
+
   it('repairs an index that check reports as edited, and records its hash', async () => {
     const fixture = workspace();
     await tidy(fixture, { yes: true });

@@ -6,6 +6,18 @@ import type { Diagnostic, DiagnosticSeverity } from './diagnostics';
 
 export const PROJECT_PREFLIGHT_METADATA_KEY = 'megamono:preflight';
 
+/**
+ * The codes that mean a plugin couldn't use a project's config at all. The
+ * project stays in the graph, without what the config says about it.
+ */
+const UNREADABLE_CONFIG_CODES: ReadonlySet<string> = new Set([
+  'cloudflare-config-collision',
+  'cloudflare-config-parse',
+  'cloudflare-config-read',
+  'cloudflare-config-shape',
+  'cloudflare-pages-unsupported',
+]);
+
 export interface ProjectPreflightDiagnostic {
   readonly severity: DiagnosticSeverity;
   readonly code: string;
@@ -29,6 +41,21 @@ function isProjectPreflightMetadata(
   value: unknown,
 ): value is ProjectPreflightMetadata {
   return typeof value === 'object' && value !== null;
+}
+
+/** What plugins say about configs they couldn't use, for the projects they kept. */
+export function unreadableConfigs(
+  graph: Pick<ProjectGraph, 'nodes'>,
+): readonly string[] {
+  return Object.values(graph.nodes).flatMap(({ data }) => {
+    const metadata = data.metadata?.[PROJECT_PREFLIGHT_METADATA_KEY];
+    if (!isProjectPreflightMetadata(metadata)) return [];
+    return (metadata.diagnostics ?? []).flatMap(({ code, message }) =>
+      UNREADABLE_CONFIG_CODES.has(code)
+        ? [`@megamono/nx-${code.split('-')[0]}: ${message}`]
+        : [],
+    );
+  });
 }
 
 export async function executableIsAvailable(

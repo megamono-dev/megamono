@@ -1,6 +1,7 @@
 // @vitest-environment node
 import type { ProjectGraph, TargetConfiguration } from '@nx/devkit';
 import Ajv from 'ajv/dist/2020';
+import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -314,7 +315,7 @@ describe('a project', () => {
                     spec-acme-api-0001 How web calls the API (accepted)
                     spec-billing-0000 An alias (accepted)
                     plan-acme-api-20260901-billing-portal Build the portal
-                      (in-progress, dated 2026-09-01)
+                      (in-progress)
                     spec-acme-api-0002 A draft (draft)
       Health        1 finding, saved 3 days ago
                     spec drift: The spec and the graph differ → drift-check
@@ -326,7 +327,11 @@ describe('a project', () => {
   it('lists exactly the edges in the graph', async () => {
     const { dependsOn, usedBy } = await explained();
     expect(
-      dependsOn.map(({ name, type, edges }) => [name, ...type, ...edges]),
+      dependsOn.map(({ name, typeTags, edges }) => [
+        name,
+        ...typeTags,
+        ...edges,
+      ]),
     ).toEqual([
       ['acme-nest-billing', 'feature', 'static'],
       ['acme-prisma-primary', 'data', 'static'],
@@ -366,7 +371,7 @@ describe('a project', () => {
       { name: 'build', description: 'Builds the API', continuous: false },
       { name: 'serve', continuous: true },
       { name: 'test', continuous: false },
-      { name: 'e2e', continuous: false, project: 'acme-api-e2e' },
+      { name: 'e2e', continuous: false, inProject: 'acme-api-e2e' },
     ]);
     // Nx's tasks for single files are one line in text, and whole in JSON.
     const text = renderExplainReport(await explain('acme-api-e2e'), 'text');
@@ -377,6 +382,22 @@ describe('a project', () => {
       continuous: false,
       partOf: 'e2e-ci',
     });
+  });
+
+  it('says when only E2E tests use the project', async () => {
+    const { 'acme-api': api, 'acme-api-e2e': e2e } = PROJECTS;
+    const usedBy = async (projects: Readonly<Record<string, Fixture>>) =>
+      /^Used by +(.*)$/m.exec(
+        renderExplainReport(
+          await explain('acme-api', graphOf(projects)),
+          'text',
+        ),
+      )?.[1];
+    write({ 'docs/specs/spec-acme-api-0001.md': '' });
+    expect(await usedBy({ 'acme-api': api, 'acme-api-e2e': e2e })).toBe(
+      'only its E2E tests',
+    );
+    expect(await usedBy({ 'acme-api': api })).toBe('no other project');
   });
 
   it('reads the port and services from megamono.json', async () => {
@@ -441,7 +462,7 @@ describe('a project', () => {
     });
     const { docs } = await explained();
     expect(docs).toMatchObject({
-      indexCurrent: false,
+      indexStatus: 'stale',
       unreadable: ['docs/specs/broken.md'],
     });
     expect(docs?.entries.map(({ id }) => id)).toContain(
@@ -472,6 +493,42 @@ describe('a project', () => {
     expect(text).toContain('spec-billing-0000');
   });
 
+  it('says when the index lists documents that are gone, or is gone itself', async () => {
+    const said = async (project?: string) => {
+      const report = await explain(project);
+      if (report.status === 'failed') throw new Error(report.error.message);
+      const { docs } = 'project' in report ? report.project : report.workspace;
+      const text = renderExplainReport(report, 'text');
+      return [
+        docs?.indexStatus,
+        /docs\/INDEX\.md is (missing|out of date)/.exec(text)?.[1],
+      ];
+    };
+    for (const project of ['acme-api', undefined]) {
+      write(DOCUMENTS);
+      await indexDocs();
+      expect(await said(project)).toEqual(['current', undefined]);
+      for (const path of Object.keys(DOCUMENTS)) rmSync(join(root, path));
+      expect(await said(project)).toEqual(['stale', 'out of date']);
+      await indexDocs();
+      expect(await said(project)).toEqual(['current', undefined]);
+      rmSync(join(root, 'docs'), { recursive: true });
+      expect(await said(project)).toEqual(['missing', 'missing']);
+      // There's nothing for a link to open.
+      expect(renderExplainReport(await explain(project), 'md')).not.toContain(
+        '](docs/INDEX.md)',
+      );
+      write({ 'docs/archives/INDEX.md': '' });
+    }
+  });
+
+  it("doesn't call a new workspace's index out of date", async () => {
+    rmSync(join(root, 'docs'), { recursive: true });
+    // What workspace-init writes, before there is anything to list.
+    write({ 'docs/INDEX.md': '# Repository documentation index\n' });
+    expect((await explained()).docs?.indexStatus).toBe('current');
+  });
+
   it("doesn't list documents in a repository without them", async () => {
     write({
       'megamono.json': {
@@ -496,6 +553,97 @@ describe('a project', () => {
       expect(renderExplainReport(report, format)).not.toMatch(
         new RegExp(`${SECRET}|DATABASE_URL|\\bowners?\\b`, 'i'),
       );
+  });
+});
+
+describe('a plan in progress', () => {
+  beforeEach(acme);
+  const PLAN = 'docs/plans/plan-acme-api-20260901-billing-portal.md';
+  const git = (args: readonly string[], cwd = root, date = NOW) =>
+    execFileSync(
+      'git',
+      [
+        ...['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com'],
+        ...['-c', 'commit.gpgsign=false', ...args],
+      ],
+      {
+        cwd,
+        encoding: 'utf8',
+        stdio: 'pipe',
+        env: { ...process.env, GIT_COMMITTER_DATE: date.toISOString() },
+      },
+    );
+  const commit = (ageDays: number) => {
+    git(['add', '-A']);
+    const date = new Date(NOW.getTime() - ageDays * 86_400_000);
+    git(['commit', '-qm', 'change'], root, date);
+    return date.toISOString();
+  };
+  /** The plan as the project page and the overview have it. */
+  const plans = async (from = root) => {
+    const [project, workspace] = await Promise.all(
+      ['acme-api', undefined].map((name) =>
+        runExplain({
+          root: from,
+          now: NOW,
+          loadGraph: async () => graphOf(PROJECTS),
+          ...(name ? { project: name } : {}),
+        }),
+      ),
+    );
+    if (!('project' in project) || !('workspace' in workspace))
+      throw new Error('no answer');
+    const text = renderExplainReport(project, 'text').replace(/\s+/g, ' ');
+    return {
+      plan: project.project.docs?.entries.find(({ type }) => type === 'plan'),
+      overview: workspace.workspace.docs?.inProgressPlans[0],
+      others: project.project.docs?.entries.filter(
+        ({ type, lastChangedAt }) => type !== 'plan' && lastChangedAt,
+      ),
+      said: /Build the portal \(([^)]*)\)/.exec(text)?.[1],
+    };
+  };
+
+  it('says when Git last saw it change', async () => {
+    git(['init', '-q']);
+    commit(40);
+    write({
+      [PLAN]: `${readFileSync(join(root, PLAN), 'utf8')}\nMore.\n`,
+    });
+    const lastChangedAt = commit(12);
+    write({ 'docs/later.txt': '' });
+    commit(2);
+    const { plan, overview: listed, others, said } = await plans();
+    expect(plan).toMatchObject({ lastChangedAt, daysSinceChange: 12 });
+    expect(listed).toEqual(plan);
+    expect(others).toEqual([]);
+    expect(said).toBe('in-progress, updated 12 days ago');
+  });
+
+  it("leaves the date out when Git can't tell", async () => {
+    const nothing = async (from?: string) => {
+      const { plan, said } = await plans(from);
+      expect(plan).not.toHaveProperty('lastChangedAt');
+      expect(plan).not.toHaveProperty('daysSinceChange');
+      expect(said).toBe('in-progress');
+    };
+    await nothing(); // No repository.
+    git(['init', '-q']);
+    await nothing(); // No history.
+    commit(40);
+    expect((await plans()).said).toBe('in-progress, updated 40 days ago');
+    write({ 'docs/later.txt': '' });
+    commit(2);
+    // Here Git says that the plan changed with the only commit it has.
+    const clone = mkdtempSync(join(tmpdir(), 'megamono-explain-clone-'));
+    try {
+      git(['clone', '-q', '--depth=1', `file://${root}`, clone]);
+      await nothing(clone);
+    } finally {
+      rmSync(clone, { recursive: true, force: true });
+    }
+    write({ [PLAN]: `${readFileSync(join(root, PLAN), 'utf8')}\nNow.\n` });
+    await nothing(); // It changed after the last commit.
   });
 });
 
@@ -647,7 +795,7 @@ describe('the saved health report', () => {
       expect((await explained(name)).health.findings).toContainEqual(
         expect.objectContaining({ state: 'missing-architecture-edge' }),
       );
-    expect((await overview()).health.findings).toBe(report.findings.length);
+    expect((await overview()).health.findingCount).toBe(report.findings.length);
   });
 });
 
@@ -685,11 +833,34 @@ describe('formats', () => {
       ).toBe(true);
   });
 
+  it('gives each name one meaning', async () => {
+    const shapes = new Map<string, Set<string>>();
+    const visit = (value: unknown): void => {
+      if (Array.isArray(value)) value.forEach(visit);
+      else if (typeof value === 'object' && value !== null)
+        for (const [name, child] of Object.entries(value)) {
+          if (child !== null)
+            shapes.set(
+              name,
+              (shapes.get(name) ?? new Set()).add(
+                Array.isArray(child) ? 'list' : typeof child,
+              ),
+            );
+          visit(child);
+        }
+    };
+    (await reports()).forEach(visit);
+    expect(shapes.size).toBeGreaterThan(40);
+    expect(
+      [...shapes].filter(([, found]) => found.size > 1).map(([name]) => name),
+    ).toEqual([]);
+  });
+
   it('has everything in JSON that text says', async () => {
     const fixed = new Set(
       `Depends on Used by Tasks Services Docs Health Notes More Platforms Start with
       no other project projects in scope scopes tag type visibility platform none about this
-      port continuous implicit declared dated for the whole repository and more
+      port continuous implicit declared for the whole repository and more
       finding findings saved days ago accepted specs spec in-progress plan plans open
       decision decisions E2E app part parts`.split(/\s+/),
     );
@@ -772,7 +943,7 @@ describe('the workspace', () => {
     write(record('decision-acme-api-0000', { status: 'proposed' }));
     await indexDocs();
     expect(renderExplainReport(await explain(), 'text')).toMatchInlineSnapshot(`
-      "acme · 6 projects in 3 scopes · 1 E2E project
+      "acme · 6 projects in 2 scopes · 1 E2E project
 
       acme          app: acme-api, acme-web
                     feature: acme-nest-billing
@@ -788,6 +959,38 @@ describe('the workspace', () => {
                     pnpm exec nx run acme-web:dev
                     megamono explain <project>"
     `);
+  });
+
+  it('counts only scopes that have a name, as AGENTS.md does', async () => {
+    const said = async (...tags: readonly string[]) =>
+      renderExplainReport(
+        await explain(
+          undefined,
+          graphOf(
+            Object.fromEntries(
+              tags.map((tag, index) => [
+                `p${index}`,
+                { root: `packages/p${index}`, tags: tag },
+              ]),
+            ),
+          ),
+        ),
+        'text',
+      ).split('\n');
+    expect((await said('type:ui', 'type:ui'))[0]).toBe('acme · 2 projects');
+    expect((await said('type:ui', 'scope:a'))[0]).toBe(
+      'acme · 2 projects in 1 scope',
+    );
+    // A project with two scopes is in both, and counts once.
+    const both = await said('type:ui type:util scope:a scope:b', 'scope:a');
+    expect(both[0]).toBe('acme · 2 projects in 2 scopes');
+    expect(both.slice(2, 7)).toEqual([
+      'a             ui: p0',
+      '              util: p0',
+      '              no type tag: p1',
+      'b             ui: p0',
+      '              util: p0',
+    ]);
   });
 
   it.each([1, 2, 4, 20, 40])(
@@ -845,6 +1048,10 @@ it('says first that the graph may be incomplete, and why', async () => {
     expect(report).toMatchObject({ status: 'ok', graphWarnings: warnings });
     const text = renderExplainReport(report, 'text');
     expect(text).toMatch(/\n\nIncomplete {4}Nx couldn't read everything/);
+    // Doctor only knows about tools, and the reason can be a broken file.
+    expect(text.replace(/\s+/g, ' ')).toContain(
+      'The reason is below. If a tool is missing, megamono doctor says how to install it. @megamono/nx-cargo: ',
+    );
     expect(text).toContain('cargo metadata failed for 3');
     expect(text).toContain('and 1 more in --json');
     expect(renderExplainReport(report, 'md')).toContain('## Incomplete\n');
@@ -880,13 +1087,17 @@ describe('when there is no answer', () => {
   it.each([
     [undefined, 'There is no megamono.json'],
     ['{', "Explain can't use megamono.json. Invalid JSON"],
+    // Only where it goes wrong, because the file can hold anything.
+    [`{\n  "url": ${SECRET}\n}`, 'megamono.json at line 2, column 10.'],
     ['{"version": 9}', "Explain can't use megamono.json. "],
   ])('exits 3 when megamono.json is %s', async (content, message) => {
     rmSync(join(root, 'megamono.json'));
     if (content) write({ 'megamono.json': content });
     const report = await explain();
     expect(explainExitCode(report)).toBe(3);
-    expect(renderExplainReport(report, 'text')).toContain(message);
+    const text = renderExplainReport(report, 'text');
+    expect(text).toContain(message);
+    expect(text).not.toContain(SECRET.slice(0, 6));
   });
 });
 

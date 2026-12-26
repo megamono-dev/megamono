@@ -15,7 +15,7 @@
     },
     "graphWarnings": {
       "$ref": "#/$defs/strings",
-      "description": "What Megamono's Nx plugins couldn't read, for example because cargo isn't installed. With any, projects, dependencies or tasks may be missing."
+      "description": "What Megamono's Nx plugins couldn't read, for example a broken config file, or a crate when cargo isn't installed. With any, projects, dependencies or tasks may be missing."
     },
     "project": { "$ref": "#/$defs/project" },
     "workspace": { "$ref": "#/$defs/workspace" },
@@ -51,13 +51,13 @@
     "neighbor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "root", "type", "edges"],
+      "required": ["name", "root", "typeTags", "edges"],
       "properties": {
         "name": { "type": "string" },
         "root": { "type": "string" },
-        "type": {
+        "typeTags": {
           "$ref": "#/$defs/strings",
-          "description": "Its `type:` tags. A project should have one."
+          "description": "Its `type:` tags without the prefix. A project should have one."
         },
         "edges": {
           "$ref": "#/$defs/strings",
@@ -68,11 +68,11 @@
     "dependent": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "root", "type", "edges", "declaredIn", "e2e"],
+      "required": ["name", "root", "typeTags", "edges", "declaredIn", "e2e"],
       "properties": {
         "name": { "type": "string" },
         "root": { "type": "string" },
-        "type": { "$ref": "#/$defs/strings" },
+        "typeTags": { "$ref": "#/$defs/strings" },
         "edges": {
           "$ref": "#/$defs/strings",
           "description": "Empty when only a spec declares the dependency."
@@ -102,7 +102,7 @@
           "type": "string",
           "description": "The task that Nx split this one from."
         },
-        "project": {
+        "inProject": {
           "type": "string",
           "description": "The E2E project that has this task, when it isn't the project itself."
         }
@@ -134,6 +134,11 @@
           "type": "string",
           "description": "The date in the document. It isn't when the file last changed."
         },
+        "lastChangedAt": {
+          "type": "string",
+          "description": "When Git last recorded a change to a plan in progress. Left out when Git can't tell: without a repository, in a shallow clone, or when the file has changes that aren't committed."
+        },
+        "daysSinceChange": { "type": "integer", "minimum": 0 },
         "path": { "type": "string" }
       }
     },
@@ -141,9 +146,9 @@
       "type": "string",
       "description": "The path of INDEX.md."
     },
-    "indexCurrent": {
-      "type": "boolean",
-      "description": "Whether INDEX.md matches the documents."
+    "indexStatus": {
+      "enum": ["current", "stale", "missing"],
+      "description": "Whether INDEX.md lists exactly the documents that there are."
     },
     "unreadable": {
       "$ref": "#/$defs/strings",
@@ -167,10 +172,10 @@
       "required": [
         "name",
         "root",
-        "type",
-        "platform",
-        "scope",
-        "visibility",
+        "typeTags",
+        "platformTags",
+        "scopeTags",
+        "visibilityTags",
         "missingTags",
         "frameworks",
         "port",
@@ -186,10 +191,13 @@
       "properties": {
         "name": { "type": "string" },
         "root": { "type": "string" },
-        "type": { "$ref": "#/$defs/strings" },
-        "platform": { "$ref": "#/$defs/strings" },
-        "scope": { "$ref": "#/$defs/strings" },
-        "visibility": { "$ref": "#/$defs/strings" },
+        "typeTags": {
+          "$ref": "#/$defs/strings",
+          "description": "This and the three below are the project's tags, without the prefix."
+        },
+        "platformTags": { "$ref": "#/$defs/strings" },
+        "scopeTags": { "$ref": "#/$defs/strings" },
+        "visibilityTags": { "$ref": "#/$defs/strings" },
         "missingTags": {
           "$ref": "#/$defs/strings",
           "description": "Tag families that megamono:check requires and this project has none of."
@@ -210,10 +218,10 @@
           "description": "Null when the repository doesn't use Megamono's documents.",
           "type": ["object", "null"],
           "additionalProperties": false,
-          "required": ["index", "indexCurrent", "unreadable", "entries"],
+          "required": ["index", "indexStatus", "unreadable", "entries"],
           "properties": {
             "index": { "$ref": "#/$defs/index" },
-            "indexCurrent": { "$ref": "#/$defs/indexCurrent" },
+            "indexStatus": { "$ref": "#/$defs/indexStatus" },
             "unreadable": { "$ref": "#/$defs/unreadable" },
             "entries": { "$ref": "#/$defs/documents" }
           }
@@ -263,7 +271,7 @@
       "additionalProperties": false,
       "required": [
         "name",
-        "projects",
+        "projectCount",
         "e2eProjects",
         "scopes",
         "platforms",
@@ -274,7 +282,7 @@
       ],
       "properties": {
         "name": { "type": "string" },
-        "projects": {
+        "projectCount": {
           "type": "integer",
           "minimum": 0,
           "description": "Without E2E projects and Megamono's own two."
@@ -289,7 +297,7 @@
             "properties": {
               "scope": {
                 "type": "string",
-                "description": "Empty for projects with no scope tag."
+                "description": "Empty for projects with no scope tag. A project with two is in both."
               },
               "types": {
                 "type": "array",
@@ -317,7 +325,7 @@
           "additionalProperties": false,
           "required": [
             "index",
-            "indexCurrent",
+            "indexStatus",
             "unreadable",
             "acceptedSpecs",
             "inProgressPlans",
@@ -325,7 +333,7 @@
           ],
           "properties": {
             "index": { "$ref": "#/$defs/index" },
-            "indexCurrent": { "$ref": "#/$defs/indexCurrent" },
+            "indexStatus": { "$ref": "#/$defs/indexStatus" },
             "unreadable": { "$ref": "#/$defs/unreadable" },
             "acceptedSpecs": { "$ref": "#/$defs/documents" },
             "inProgressPlans": { "$ref": "#/$defs/documents" },
@@ -342,7 +350,7 @@
             "path",
             "status",
             "incompleteChecks",
-            "findings",
+            "findingCount",
             "checks"
           ],
           "properties": {
@@ -351,17 +359,17 @@
             "savedAt": { "type": "string" },
             "ageDays": { "type": "integer", "minimum": 0 },
             "incompleteChecks": { "$ref": "#/$defs/incompleteChecks" },
-            "findings": { "type": "integer", "minimum": 0 },
+            "findingCount": { "type": "integer", "minimum": 0 },
             "checks": {
               "type": "array",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["check", "label", "findings"],
+                "required": ["check", "label", "findingCount"],
                 "properties": {
                   "check": { "type": "string" },
                   "label": { "type": "string" },
-                  "findings": { "type": "integer", "minimum": 1 }
+                  "findingCount": { "type": "integer", "minimum": 1 }
                 }
               }
             }

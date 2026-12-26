@@ -1507,12 +1507,19 @@ has one source:
 - **The graph** has every plugin in `nx.json`, so the tasks are the ones you can
   run. Those plugins can run config files such as `vite.config.ts`. Nx's cache goes
   in a temporary folder, and the daemon and Nx Cloud stay off.
-- **An incomplete graph:** when a Megamono plugin can't read a project, for
-  example because `cargo` isn't installed, Nx leaves it out and still succeeds.
-  Explain then says so first, and lists what the plugin reported in
-  `graphWarnings`.
-- **Dates:** the date beside a plan is the one in the document, not when the file
-  last changed.
+- **An incomplete graph:** when a Megamono plugin can't read a config, or needs a
+  tool that isn't installed, Nx can still succeed without the project or what the
+  config says about it. Explain then says "Incomplete" first, and `graphWarnings`
+  lists each reason. That's how the Apple, Cargo, Cloudflare, extension and Render
+  plugins work. The Laravel and NativePHP plugins stop Nx at a `composer.json` that
+  they can't read, so explain gives no answer.
+- **Dates:** a plan in progress has the day that Git last recorded a change to it.
+  There's no date without a Git repository, in a shallow clone, or when the plan has
+  changes that aren't committed.
+- **Scopes:** the overview counts the scopes that have a name, as the map in
+  `AGENTS.md` does. It lists a project with two scopes under both.
+- **`INDEX.md`:** explain says when it's missing, or doesn't list exactly the
+  documents that there are.
 - **Health from an older version** doesn't say which projects its findings are
   about, so explain asks you to run health again. Each finding now has them in
   `projects`.

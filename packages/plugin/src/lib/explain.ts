@@ -14,7 +14,6 @@ import {
   compareTypes,
   productName,
   projectPortName,
-  projectScope,
   projectType,
   tagValues,
 } from './agents/map';
@@ -44,7 +43,11 @@ import {
   type ExplainTask,
   type ExplainWorkspace,
 } from './explain-report';
-import { documentedProjects, healthUsesDocs } from './health';
+import {
+  certainLastChanges,
+  documentedProjects,
+  healthUsesDocs,
+} from './health';
 import { packageManagerAdapter } from './package-manager';
 import { missingTagFamilies } from './structural-check';
 import { HEALTH_GUIDES } from './tidy-engine/decisions';
@@ -66,6 +69,8 @@ const FRAMEWORKS: Readonly<Record<string, string>> = {
 /** Where health saves its report. */
 const HEALTH_PATH = '.megamono/health.json';
 const DAY = 86_400_000;
+const daysBetween = (then: Date, now: Date): number =>
+  Math.max(0, Math.floor((now.getTime() - then.getTime()) / DAY));
 
 /** Only what explain reads, so that other fields can change. */
 const savedHealthSchema = z.object({
@@ -119,10 +124,7 @@ function readSavedHealth(
         path: HEALTH_PATH,
         status: 'saved',
         savedAt: saved.toISOString(),
-        ageDays: Math.max(
-          0,
-          Math.floor((now.getTime() - saved.getTime()) / DAY),
-        ),
+        ageDays: daysBetween(saved, now),
         incompleteChecks: Object.entries(report.coverage)
           .filter(([, { status }]) => status !== 'completed')
           .map(([check]) => healthLabel(check))
@@ -173,13 +175,13 @@ function workspaceHealth(root: string, now: Date): ExplainWorkspace['health'] {
     counts.set(check, (counts.get(check) ?? 0) + 1);
   return {
     ...state,
-    findings: report?.findings.length ?? 0,
+    findingCount: report?.findings.length ?? 0,
     checks: [...counts]
       .sort(([left], [right]) => compareText(left, right))
-      .map(([check, findings]) => ({
+      .map(([check, findingCount]) => ({
         check,
         label: healthLabel(check),
-        findings,
+        findingCount,
       })),
   };
 }
@@ -206,11 +208,15 @@ async function indexedDocuments(
       .sort((left, right) => compareText(left.data.id, right.data.id)),
     state: {
       index,
-      indexCurrent: !isDocsIndexStale(
-        existsSync(file) ? readFileSync(file, 'utf8') : undefined,
-        rendered?.content ?? '',
-        documents,
-      ),
+      indexStatus: !existsSync(file)
+        ? 'missing'
+        : isDocsIndexStale(
+              readFileSync(file, 'utf8'),
+              rendered?.content ?? '',
+              documents,
+            )
+          ? 'stale'
+          : 'current',
       unreadable: [
         ...new Set(
           diagnostics.flatMap(({ code, path }) =>
@@ -226,9 +232,27 @@ async function indexedDocuments(
   };
 }
 
+/** The documents as the report has them, with when a plan in progress changed. */
+async function explainDocuments(
+  root: string,
+  documents: readonly RepositoryDocument[],
+  docsRoot: string,
+  now: Date,
+): Promise<readonly ExplainDocument[]> {
+  const changed = await certainLastChanges(
+    root,
+    documents.filter(({ data }) => isInProgressPlan(data)),
+  );
+  return documents.map((document) =>
+    explainDocument(document, docsRoot, changed[document.data.id], now),
+  );
+}
+
 function explainDocument(
   { data, content, relativePath }: RepositoryDocument,
   docsRoot: string,
+  changedAt: string | undefined,
+  now: Date,
 ): ExplainDocument {
   return {
     id: data.id,
@@ -236,13 +260,22 @@ function explainDocument(
     status: data.status,
     title: /^#[ \t]+(.+?)[ \t]*$/m.exec(content)?.[1] ?? data.summary,
     date: data.date,
+    ...(changedAt
+      ? {
+          lastChangedAt: new Date(changedAt).toISOString(),
+          daysSinceChange: daysBetween(new Date(changedAt), now),
+        }
+      : {}),
     path: posix.join(docsRoot, relativePath),
   };
 }
 
 const isAcceptedSpec = ({ type, status }: ExplainDocument) =>
   type === 'spec' && status === 'accepted';
-const isInProgressPlan = ({ type, status }: ExplainDocument) =>
+const isInProgressPlan = ({
+  type,
+  status,
+}: Pick<ExplainDocument, 'type' | 'status'>) =>
   type === 'plan' && status === 'in-progress';
 const isOpenDecision = ({ type, status }: ExplainDocument) =>
   type === 'decision' && status === 'proposed';
@@ -289,7 +322,7 @@ function projectTasks(
                 ? { description: target.metadata.description }
                 : {}),
               continuous: target.continuous === true,
-              project: other,
+              inProject: other,
             },
           ]
         : [];
@@ -340,7 +373,7 @@ async function explainProject(
   ): ExplainNeighbor => ({
     name: other.name,
     root: other.root,
-    type: tagValues(other, 'type'),
+    typeTags: tagValues(other, 'type'),
     edges: found,
   });
   const others = context.projects
@@ -371,10 +404,10 @@ async function explainProject(
   return {
     name: project.name,
     root: project.root,
-    type: tagValues(project, 'type'),
-    platform: tagValues(project, 'platform'),
-    scope: tagValues(project, 'scope'),
-    visibility: tagValues(project, 'visibility'),
+    typeTags: tagValues(project, 'type'),
+    platformTags: tagValues(project, 'platform'),
+    scopeTags: tagValues(project, 'scope'),
+    visibilityTags: tagValues(project, 'visibility'),
     missingTags: missingTagFamilies(graph, project.name),
     frameworks: frameworks(graph, project),
     port: port === undefined ? null : context.ports[port],
@@ -394,16 +427,20 @@ async function explainProject(
     docs: corpus
       ? {
           ...corpus.state,
-          entries: corpus.documents
-            .filter((document) =>
-              documentedProjects(document, config).includes(project.name),
-            )
-            .map((document) => explainDocument(document, config.docs.root))
-            .sort(
-              (left, right) =>
-                documentRank(left) - documentRank(right) ||
-                compareText(left.id, right.id),
-            ),
+          entries: [
+            ...(await explainDocuments(
+              root,
+              corpus.documents.filter((document) =>
+                documentedProjects(document, config).includes(project.name),
+              ),
+              config.docs.root,
+              now,
+            )),
+          ].sort(
+            (left, right) =>
+              documentRank(left) - documentRank(right) ||
+              compareText(left.id, right.id),
+          ),
         }
       : null,
     health: projectHealth(root, project.name, now),
@@ -426,14 +463,24 @@ async function explainWorkspace(
   now: Date,
 ): Promise<ExplainWorkspace> {
   const projects = mappedProjects(context);
-  const scopes = [...new Set(projects.map(projectScope))].sort(compareScopes);
+  // One with two scopes is in both, and one with none is under an empty name.
+  const valuesOf = (project: AgentProject, family: string) => {
+    const values = tagValues(project, family);
+    return values.length > 0 ? values : [''];
+  };
+  const scopes = [
+    ...new Set(projects.flatMap((project) => valuesOf(project, 'scope'))),
+  ].sort(compareScopes);
   const corpus = await indexedDocuments(root, config);
-  const documents = (corpus?.documents ?? []).map((document) =>
-    explainDocument(document, config.docs.root),
+  const documents = await explainDocuments(
+    root,
+    corpus?.documents ?? [],
+    config.docs.root,
+    now,
   );
   return {
     name: workspaceName(root),
-    projects: projects.length,
+    projectCount: projects.length,
     e2eProjects: context.projects
       .filter(
         (project) =>
@@ -443,17 +490,19 @@ async function explainWorkspace(
       .map(({ name }) => name)
       .sort(compareText),
     scopes: scopes.map((scope) => {
-      const members = projects.filter(
-        (project) => projectScope(project) === scope,
+      const members = projects.filter((project) =>
+        valuesOf(project, 'scope').includes(scope),
       );
       return {
         scope,
-        types: [...new Set(members.map(projectType))]
+        types: [
+          ...new Set(members.flatMap((member) => valuesOf(member, 'type'))),
+        ]
           .sort(compareTypes)
           .map((type) => ({
             type,
             projects: members
-              .filter((member) => projectType(member) === type)
+              .filter((member) => valuesOf(member, 'type').includes(type))
               .map(({ name }) => name)
               .sort(compareText),
           })),

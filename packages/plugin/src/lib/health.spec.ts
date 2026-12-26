@@ -62,6 +62,17 @@ function document(
   };
 }
 
+/** What each finding is about. `megamono explain` shows a project its own. */
+function projectsOf({
+  findings,
+}: Awaited<ReturnType<typeof runRepositoryHealth>>): Readonly<
+  Record<string, readonly string[]>
+> {
+  return Object.fromEntries(
+    findings.map(({ fingerprint, projects }) => [fingerprint, projects]),
+  );
+}
+
 describe('repository health', () => {
   it('distinguishes zero findings from disabled and unselected check families', async () => {
     const root = await mkdtemp(join(tmpdir(), 'megamono-health-coverage-'));
@@ -134,6 +145,7 @@ describe('repository health', () => {
           (finding) => finding.state === 'undeclared-workspace-import',
         ),
       ).toMatchObject({
+        projects: ['app'],
         severity: 'warning',
         category: 'dependency-alignment',
         confidence: 'complete',
@@ -346,6 +358,16 @@ describe('repository health', () => {
           'integration-template-drift',
         ]),
       );
+      expect(projectsOf(report)).toEqual({
+        'react:app:root': ['app'],
+        'sentry:app:1': ['app'],
+        util: ['util'],
+        // Its spec names a project that isn't there.
+        'missing-project:missing': [],
+        'undocumented-project:app': ['app'],
+        'undocumented-project:util': ['util'],
+        'unchanged:plan-app-20260101-old': ['app'],
+      });
       expect(serializeHealthReport(report)).toBe(
         serializeHealthReport(
           await runRepositoryHealth({
@@ -445,6 +467,7 @@ describe('repository health', () => {
       expect(report.findings).toContainEqual(
         expect.objectContaining({
           fingerprint: 'adoption-ratchet:module-boundaries',
+          projects: [],
           state: 'adoption-ratchet',
           evidence: expect.arrayContaining(['initial violations: 12']),
         }),
@@ -515,9 +538,17 @@ describe('repository health', () => {
           },
         },
       });
+      const { nodes, dependencies } = projectGraph();
       const report = await runRepositoryHealth({
         workspaceRoot: root,
-        graph: projectGraph(),
+        graph: {
+          nodes: {
+            ...nodes,
+            'legacy-consumer': { ...nodes.util, name: 'legacy-consumer' },
+            provider: { ...nodes.util, name: 'provider' },
+          },
+          dependencies,
+        },
         config,
         documents: [],
         checks: ['spec-drift'],
@@ -530,6 +561,7 @@ describe('repository health', () => {
       expect(report.findings).toContainEqual(
         expect.objectContaining({
           state: 'identity-baseline',
+          projects: ['legacy-consumer', 'provider'],
           category: 'adoption-debt',
           fingerprint: expect.stringMatching(
             /^adoption-warning-baseline:[a-f0-9]{64}$/,
@@ -654,16 +686,19 @@ describe('repository health', () => {
         expect.arrayContaining([
           expect.objectContaining({
             fingerprint: 'cargo:serde:cargo-a:cargo-b',
+            projects: ['cargo-a', 'cargo-b'],
             state: 'alignable',
             confidence: 'complete',
           }),
           expect.objectContaining({
             fingerprint: 'swiftpm:swift-log:swift-a:swift-b',
+            projects: ['swift-a', 'swift-b'],
             state: 'alignable',
             confidence: 'complete',
           }),
           expect.objectContaining({
             fingerprint: 'expo:sdk:expo-a:expo-b',
+            projects: ['expo-a', 'expo-b'],
             state: 'constrained',
             confidence: 'complete',
           }),
@@ -698,6 +733,7 @@ describe('repository health', () => {
       expect(report.findings).toContainEqual(
         expect.objectContaining({
           fingerprint: 'util',
+          projects: ['util'],
           confidence: 'reduced',
         }),
       );
@@ -780,11 +816,13 @@ describe('repository health', () => {
         expect.objectContaining({
           fingerprint: 'forbidden-architecture-edge:spec-app-0001:util:app',
           state: 'forbidden-architecture-edge',
+          projects: ['app', 'util'],
           evidence: expect.arrayContaining(['edge types: implicit']),
         }),
         expect.objectContaining({
           fingerprint: 'missing-architecture-edge:spec-app-0001:app:api',
           state: 'missing-architecture-edge',
+          projects: ['api', 'app'],
         }),
       ]);
     } finally {
@@ -987,14 +1025,12 @@ describe('repository health', () => {
         now: new Date('2026-08-23T00:00:00.000Z'),
       });
 
-      expect(report.findings.map(({ fingerprint }) => fingerprint)).toEqual(
-        expect.arrayContaining([
-          `unchanged:${oldPlan.data.id}`,
-          `branch-merged:${oldPlan.data.id}:feature/old-auth`,
-          `branch-missing:${missingBranch.data.id}:feature/deleted`,
-          `superseded:${oldPlan.data.id}:${replacement.data.id}`,
-        ]),
-      );
+      expect(projectsOf(report)).toMatchObject({
+        [`unchanged:${oldPlan.data.id}`]: ['app'],
+        [`branch-merged:${oldPlan.data.id}:feature/old-auth`]: ['app'],
+        [`branch-missing:${missingBranch.data.id}:feature/deleted`]: ['app'],
+        [`superseded:${oldPlan.data.id}:${replacement.data.id}`]: ['app'],
+      });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -1533,10 +1569,10 @@ describe('repository health', () => {
             data: {
               root: 'apps/new',
               metadata: {
-                'megamono:cloudflare': metadata(
-                  'apps/new/wrangler.jsonc',
-                  '2026-08-24',
-                ),
+                'megamono:cloudflare': {
+                  ...metadata('apps/new/wrangler.jsonc', '2026-08-24'),
+                  compatibilityFlags: ['nodejs_compat', 'no_nodejs_compat'],
+                },
               },
             },
           },
@@ -1551,20 +1587,16 @@ describe('repository health', () => {
         documents: [],
         checks: ['dependency-alignment', 'spec-drift'],
       });
-      const fingerprints = report.findings.map(
-        ({ fingerprint }) => fingerprint,
-      );
-      expect(fingerprints).toEqual(
-        expect.arrayContaining([
-          'cloudflare:wrangler-range:.:5.0.0',
-          'cloudflare:duplicate-worker:duplicate-worker',
-          'cloudflare:unresolved-worker:old:service:missing-api',
-          'cloudflare:compatibility-date:old',
-          'cloudflare:node-compat:old',
-          'cloudflare:environment-binding:old:production:services',
-          'cloudflare:binding-shape:old:future_resources',
-        ]),
-      );
+      expect(projectsOf(report)).toMatchObject({
+        'cloudflare:wrangler-range:.:5.0.0': ['new', 'old'],
+        'cloudflare:duplicate-worker:duplicate-worker': ['new', 'old'],
+        'cloudflare:unresolved-worker:old:service:missing-api': ['old'],
+        'cloudflare:compatibility-date:old': ['old'],
+        'cloudflare:node-compat:old': ['old'],
+        'cloudflare:node-compat-flags:new': ['new'],
+        'cloudflare:environment-binding:old:production:services': ['old'],
+        'cloudflare:binding-shape:old:future_resources': ['old'],
+      });
       expect(
         report.findings.find(
           ({ fingerprint }) =>
@@ -1616,6 +1648,7 @@ describe('repository health', () => {
     expect(report.findings).toContainEqual(
       expect.objectContaining({
         fingerprint: 'render:render-next-isr-shared-cache:site:site',
+        projects: ['site'],
         state: 'alignable',
         confidence: 'complete',
       }),
@@ -1634,6 +1667,7 @@ describe('repository health', () => {
               adapter: 'drizzle',
               target: 'packages/shared/schema',
             },
+            nowhere: { adapter: 'prisma' },
           },
         }),
       );
@@ -1652,6 +1686,8 @@ describe('repository health', () => {
         databases: {
           primary: { adapter: 'prisma', project: 'database-primary' },
           events: { adapter: 'drizzle', project: 'database-events' },
+          untargeted: { adapter: 'prisma', project: 'database-primary' },
+          nowhere: { adapter: 'prisma', project: 'database-primary' },
         },
       };
 
@@ -1662,13 +1698,14 @@ describe('repository health', () => {
         documents: [],
         checks: ['spec-drift'],
       });
-      expect(report.findings.map(({ fingerprint }) => fingerprint)).toEqual(
-        expect.arrayContaining([
-          'database:adapter-disagreement:primary',
-          'database:target-outside-project:primary',
-          'database:missing-project:events:database-events',
-        ]),
-      );
+      expect(projectsOf(report)).toMatchObject({
+        'database:adapter-disagreement:primary': ['database-primary'],
+        'database:target-outside-project:primary': ['database-primary'],
+        'database:missing-playstack-target:untargeted': ['database-primary'],
+        'database:invalid-playstack-target:nowhere': ['database-primary'],
+        // It names a project that isn't there.
+        'database:missing-project:events:database-events': [],
+      });
 
       await writeFile(
         join(root, 'playstack.json'),
@@ -1743,9 +1780,9 @@ describe('repository health', () => {
         documents: [],
         checks: ['spec-drift'],
       });
-      expect(missing.findings.map(({ fingerprint }) => fingerprint)).toContain(
-        'database:dialect-disagreement:events',
-      );
+      expect(projectsOf(missing)).toMatchObject({
+        'database:dialect-disagreement:events': ['database-events'],
+      });
 
       await writePlaystack('postgresql');
       const aligned = await runRepositoryHealth({

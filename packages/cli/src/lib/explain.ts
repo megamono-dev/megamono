@@ -23,7 +23,8 @@ export const EXPLAIN_COMMAND = {
   exitCodes: [
     {
       code: 0,
-      description: "It printed the answer. Findings in it don't change this",
+      description:
+        'It printed the answer, even an incomplete one or one with findings',
     },
     { code: 1, description: "Nx couldn't make the project graph" },
     {

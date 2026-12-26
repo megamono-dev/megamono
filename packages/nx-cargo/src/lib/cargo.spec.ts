@@ -338,4 +338,36 @@ describe('collectCargoMetadata', () => {
       }),
     ]);
   });
+
+  it("says on stderr which crates it can't list, for `megamono explain`", async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-cargo-stderr-'));
+    await writeFile(resolve(root, 'Cargo.toml'), '[package]\nname = "x"\n');
+    vi.stubEnv('PATH', root);
+    const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const infer = createNodes[1] as unknown as (
+        files: readonly string[],
+        options: object,
+        context: { workspaceRoot: string },
+      ) => Promise<[unknown, { projects: Record<string, unknown> }][]>;
+      const results = await infer(
+        ['Cargo.toml'],
+        {},
+        {
+          workspaceRoot: root,
+        },
+      );
+      expect(
+        results.flatMap(([, { projects }]) => Object.keys(projects)),
+      ).toEqual([]);
+      expect(written.mock.calls).toEqual([
+        [
+          `@megamono/nx-cargo: cargo metadata failed for ${resolve(root, 'Cargo.toml')}: spawn cargo ENOENT\n`,
+        ],
+      ]);
+    } finally {
+      written.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });

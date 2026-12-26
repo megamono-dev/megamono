@@ -136,6 +136,76 @@ services:
     );
   });
 
+  it.each([
+    [
+      'services:\n  - type: web\n   value: do-not-print\n bad: [',
+      /^@megamono\/nx-render: Cannot parse render\.yaml: .+ at line \d+, column \d+\.\n$/,
+    ],
+    ['- a', '@megamono/nx-render: render.yaml must contain a YAML object.\n'],
+    [
+      undefined,
+      /^@megamono\/nx-render: Cannot read render\.yaml: ENOENT[^\n]*\n$/,
+    ],
+    [
+      'services: [{ name: api, type: nope }]',
+      '@megamono/nx-render: render.yaml: Every Render service requires a unique name and supported type.\n',
+    ],
+    [
+      'services: [{ name: api, type: worker, rootDir: ../api }]',
+      '@megamono/nx-render: render.yaml: Service api has unsafe rootDir ../api.\n',
+    ],
+    [
+      'services: [{ name: api, type: worker, rootDir: gone }]',
+      '@megamono/nx-render: render.yaml: Service api resolves to missing workspace root gone.\n',
+    ],
+  ])('says on stderr what it leaves out: %j', async (source, message) => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-render-left-out-'));
+    if (source) await writeFile(resolve(root, 'render.yaml'), source);
+    const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const infer = createNodes[1] as unknown as (
+        files: readonly string[],
+        options: object,
+        context: { workspaceRoot: string },
+      ) => Promise<[string, { projects: object }][]>;
+      const results = await infer(['render.yaml'], {}, { workspaceRoot: root });
+      expect(results.map(([, { projects }]) => projects)).toEqual([{}]);
+      expect(written.mock.calls).toEqual([
+        [
+          typeof message === 'string'
+            ? message
+            : expect.stringMatching(message),
+        ],
+      ]);
+    } finally {
+      written.mockRestore();
+    }
+  });
+
+  it('writes nothing about a blueprint that it can use', async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-render-quiet-'));
+    await mkdir(resolve(root, 'apps/api'), { recursive: true });
+    // A health check is missing, which is no reason to leave the service out.
+    await writeFile(
+      resolve(root, 'render.yaml'),
+      'services: [{ name: api, type: web, rootDir: apps/api }, { name: site, type: worker }]',
+    );
+    const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const infer = createNodes[1] as unknown as (
+        files: readonly string[],
+        options: object,
+        context: { workspaceRoot: string },
+      ) => Promise<[string, { projects: object }][]>;
+      const results = await infer(['render.yaml'], {}, { workspaceRoot: root });
+      expect(Object.keys(results[0][1].projects)).toEqual(['apps/api']);
+      expect(getRenderDiagnostics()).not.toEqual([]);
+      expect(written).not.toHaveBeenCalled();
+    } finally {
+      written.mockRestore();
+    }
+  });
+
   it('adapts the Nx 18/19 single-file createNodes contract', async () => {
     const root = await mkdtemp(resolve(tmpdir(), 'nx-render-node-'));
     await mkdir(resolve(root, 'apps/api'), { recursive: true });

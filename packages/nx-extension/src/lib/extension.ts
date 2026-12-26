@@ -98,7 +98,7 @@ function recordForConfig(
     } catch (error) {
       diagnostics.push({
         configPath: normalizedConfig,
-        message: `Invalid extension.store.json: ${error instanceof Error ? error.message : String(error)}`,
+        message: `Invalid ${normalizePath(`${root}/extension.store.json`)}: ${error instanceof Error ? error.message : String(error)}`,
       });
     }
   }
@@ -218,7 +218,7 @@ function recordForManifest(
   } catch (error) {
     diagnostics.push({
       configPath: normalizedConfig,
-      message: `Invalid browser extension manifest: ${error instanceof Error ? error.message : String(error)}`,
+      message: `Invalid browser extension manifest ${normalizedConfig}: ${error instanceof Error ? error.message : String(error)}`,
     });
     return null;
   }
