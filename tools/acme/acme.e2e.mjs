@@ -34,6 +34,14 @@ test('the project graph has exactly the expected edges', async () => {
   );
 });
 
+test('no file still asks for text to be filled in', async () => {
+  // `git grep` exits 1 when it finds nothing.
+  await assert.rejects(
+    acme.run('git', ['grep', '-nE', 'Replace this|TODO']),
+    / exited 1 /,
+  );
+});
+
 test('every test passes, and so does megamono:check --ci', async () => {
   await checkAcme(acme);
 });

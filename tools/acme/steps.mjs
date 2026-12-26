@@ -80,6 +80,11 @@ export const steps = [
     run: copyAppCode,
   },
   {
+    id: 'agents-intro',
+    why: 'what acme is, at the top of AGENTS.md',
+    run: describeAcme,
+  },
+  {
     id: 'app-dependencies',
     why: 'the libraries each Next.js app imports, in its package.json',
     async run({ npm }) {
@@ -128,6 +133,19 @@ export async function appCodeFiles() {
     .filter((entry) => entry.isFile())
     .map((entry) => relative(appCode, join(entry.parentPath, entry.name)))
     .sort();
+}
+
+/** Megamono starts AGENTS.md with a paragraph for the owner to replace. */
+async function describeAcme({ root }) {
+  const path = join(root, 'AGENTS.md');
+  const generated = await readFile(path, 'utf8');
+  const described = generated.replace(
+    /^Replace this paragraph with .*$/m,
+    'acme is an example workspace for Megamono, with a website, a web app, an API, an edge worker, a Mac and iPhone app and a Rust daemon. The script in `tools/acme` of `megamono-dev/megamono` builds it with generators and replaces changes made here, so change the script instead.',
+  );
+  if (described === generated)
+    throw new Error("AGENTS.md doesn't start with the paragraph to replace.");
+  await writeFile(path, described);
 }
 
 /** Starter files the code in app/ replaces under another name. */
