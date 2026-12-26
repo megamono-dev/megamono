@@ -17,6 +17,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -440,6 +441,11 @@ try {
   for (const folder of folders) assertLocalRegistry(folder);
   for (const folder of folders) publish(folder);
   for (const name of lanes) lane(name);
+  // Otherwise they went to the machine's own folder, and would stay there.
+  assert.ok(
+    readdirSync(temporary).length > 0,
+    `Nx's temporary installs aren't in ${temporary}`,
+  );
 } finally {
   verdaccio?.kill();
   rmSync(sockets, { recursive: true, force: true });
