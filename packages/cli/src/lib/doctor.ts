@@ -12,35 +12,60 @@ import {
   toolchainFindings,
 } from './doctor-toolchain.js';
 import type { DoctorFinding } from './doctor-types.js';
+import { helpSections, type CommandDefinition } from './command-help.js';
 import { localPackageManifest } from './local-package.js';
 import type { PackageManager } from './package-manager.js';
 import { findTool } from './run-tool.js';
 import { RUNTIME_POLICY } from './runtime-data.js';
 
-export const DOCTOR_HELP = `Usage: megamono doctor [options]
+export const DOCTOR_COMMAND = {
+  summary: 'Check this machine for what the projects need',
+  usage: 'megamono doctor [options]',
+  options: [
+    {
+      name: '--project',
+      type: 'string',
+      syntax: '--project=<name>',
+      description: 'Check only what this project and its dependencies need',
+    },
+    {
+      name: '--json',
+      type: 'boolean',
+      description: 'Print only the report, as JSON',
+    },
+  ],
+  exitCodes: [
+    {
+      code: 0,
+      description: "Nothing needs fixing. Warnings don't change this",
+    },
+    { code: 1, description: 'Something needs fixing' },
+    { code: 2, description: "An option isn't valid" },
+    {
+      code: 3,
+      description:
+        "Doctor couldn't start, for example because there's no package.json",
+    },
+  ],
+  examples: [
+    'megamono doctor',
+    'megamono doctor --project=web',
+    'megamono doctor --json',
+  ],
+} as const satisfies CommandDefinition;
 
-Checks that this machine has what the repository's projects need: Node, the
-package manager, each platform's toolchain, the services, ports and env names in
-their settings. For anything that's missing or the wrong version, it prints the
-command that fixes it.
+export const DOCTOR_HELP = `Usage: ${DOCTOR_COMMAND.usage}
+
+${DOCTOR_COMMAND.summary}.
+
+That's Node, the package manager, each platform's toolchain, and the services,
+ports and env names in their settings. For anything that's missing or the wrong
+version, it prints the command that fixes it.
 
 It only reads. It installs nothing, changes no files and doesn't use the network,
 and it never prints an env value.
 
-Options:
-  --project=<name>     Check only what this project and its dependencies need
-  --json               Print only the report, as JSON
-
-Exit codes:
-  0  Nothing needs fixing. Warnings don't change this
-  1  Something needs fixing
-  2  An option isn't valid
-  3  Doctor couldn't start, for example because there's no package.json
-
-Examples:
-  megamono doctor
-  megamono doctor --project=web
-  megamono doctor --json`;
+${helpSections(DOCTOR_COMMAND)}`;
 
 export interface DoctorArguments {
   readonly json: boolean;

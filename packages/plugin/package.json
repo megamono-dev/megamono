@@ -73,7 +73,8 @@
       "test": {
         "inputs": [
           "...",
-          "{workspaceRoot}/docs/specs/megamono/20-agent-instructions.md"
+          "{workspaceRoot}/docs/specs/megamono/20-agent-instructions.md",
+          "{workspaceRoot}/packages/cli/src/lib/commands.ts"
         ],
         "dependsOn": [
           "^build",

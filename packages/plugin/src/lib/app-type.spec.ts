@@ -81,7 +81,7 @@ describe('app type tags', () => {
     const offered = {
       generator: schema.properties.type.enum,
       'megamono add app': listed(
-        'cli/src/lib/cli.ts',
+        'cli/src/lib/commands.ts',
         /APP_TYPE_CHOICES[^=]*= \[([\s\S]*?)\n\];/,
         /name: '([^']+)'/g,
       ),
