@@ -100,6 +100,8 @@ database. This plugin takes those values out before PHP, Composer or npm starts.
   the variable's name and its file, never the value.
 - **If nothing else names a database, tests use the one in the app's `.env`,** just
   as `php artisan test` does. The plugin can't protect that database.
+- **Don't start tests from an `artisan` command of your own.** Laravel has read
+  the app's `.env` by then and passes it on to them, with or without Nx.
 - **What a command runs decides whether it's a test:** Composer and npm scripts are
   followed, and so are your own PHP files and `artisan` commands. If that doesn't
   say, a target or script name with `test` in it does.
