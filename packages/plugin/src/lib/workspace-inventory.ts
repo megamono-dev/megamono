@@ -406,6 +406,18 @@ function commandReferencesProject(command: string, project: string): boolean {
   );
 }
 
+/**
+ * Where a blueprint goes wrong, in the words of nx-render. The parser's own
+ * message quotes the blueprint, which can hold secrets.
+ */
+function yamlProblem(error: unknown): string {
+  const [start] = (error as Partial<YAMLParseError>).linePos ?? [];
+  if (start) return ` at line ${start.line}, column ${start.col}`;
+  return error instanceof ReferenceError
+    ? ': it uses an alias that has no anchor before it'
+    : '';
+}
+
 function renderBlueprintServices(
   tree: Tree,
   paths: readonly string[],
@@ -418,10 +430,8 @@ function renderBlueprintServices(
     try {
       blueprint = parse(tree.read(path, 'utf8') ?? '', { logLevel: 'error' });
     } catch (error) {
-      // The parser's message quotes the blueprint, which can hold secrets.
-      const [start] = (error as Partial<YAMLParseError>).linePos ?? [];
       ambiguities.push(
-        `Render manifest ${path} could not be parsed${start ? ` at line ${start.line}, column ${start.col}` : ''}.`,
+        `Render manifest ${path} could not be parsed${yamlProblem(error)}.`,
       );
       continue;
     }

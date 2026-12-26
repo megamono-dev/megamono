@@ -262,7 +262,7 @@ function swiftProblem(error: unknown, packageRoot: string): string {
   return (
     reason
       // What the package itself printed can be anything.
-      .replace(/(Fatal error): .*/, '$1')
+      .replace(/((?:Fatal error|(?:Precondition|Assertion) failed)): .*/, '$1')
       .replaceAll(`${packageRoot}/`, '')
       // These differ on each run.
       .replaceAll(
