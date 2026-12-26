@@ -31,6 +31,7 @@ function renameNativePhpPackage(tree: Tree): void {
   if (left) logger.warn(left.message);
   else
     logger.info(
-      `${finding.paths.join(' and ')}: ${finding.from} is now ${finding.to}.`,
+      // Doctor starts with the same words.
+      `${finding.from} was renamed to ${finding.to}. Updated ${finding.paths.join(' and ')}.`,
     );
 }

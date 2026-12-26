@@ -416,6 +416,9 @@ describe('the migration from an earlier 0.1.0 prerelease', () => {
       { plugin: to, options: { scope: 'acme' } },
     ]);
     expect(warnings).toEqual([]);
+    expect(logger.info).toHaveBeenCalledWith(
+      `${from} was renamed to ${to}. Updated package.json and nx.json.`,
+    );
 
     // What a person has to finish, in the words doctor uses.
     tree = repository(
