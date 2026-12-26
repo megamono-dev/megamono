@@ -24,6 +24,22 @@ describe('generated React lint wiring', () => {
       ],
     ).toBe('7.1.1');
   });
+  it('keeps a CommonJS project config in CommonJS', () => {
+    const tree = createTreeWithEmptyWorkspace();
+    tree.write(
+      'libs/ui/eslint.config.cjs',
+      "const baseConfig = require('../../eslint.config.cjs');\nmodule.exports = [...baseConfig];\n",
+    );
+    wireGeneratedReactLint(tree, 'libs/ui', '7.1.1');
+    expect(tree.read('libs/ui/eslint.config.cjs', 'utf8')).toBe(
+      `const megamonoReactPlugin = require('@megamono/plugin/eslint');
+const reactHooks = require('eslint-plugin-react-hooks');
+const baseConfig = require('../../eslint.config.cjs');
+module.exports = megamonoReactPlugin.withReactConfig(reactHooks, [...baseConfig], { files: ['src/**/*.{js,jsx,ts,tsx}'] });
+`,
+    );
+    expect(tree.exists('libs/ui/eslint.config.mjs')).toBe(false);
+  });
   it('retains an existing declared Hooks version instead of rewriting it', () => {
     const tree = createTreeWithEmptyWorkspace();
     writeJson(tree, 'package.json', {

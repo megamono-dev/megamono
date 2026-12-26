@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://megamono.com/schemas/doctor-report.schema.json",
+  "title": "Megamono doctor report",
+  "description": "What `megamono doctor --json` prints. Version 1 can gain optional fields, categories and IDs. Anything else that changes gets a new schemaVersion. It never contains an env value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "type",
+    "status",
+    "complete",
+    "platform",
+    "project",
+    "summary",
+    "results",
+    "notes"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "type": {
+      "const": "megamono.doctor"
+    },
+    "status": {
+      "enum": ["ok", "needs-fixes", "failed"],
+      "description": "`needs-fixes` exits 1. `failed` means doctor couldn't check anything, and `error` says why."
+    },
+    "complete": {
+      "type": "boolean",
+      "description": "False when something kept doctor from checking everything, such as dependencies that aren't installed."
+    },
+    "platform": {
+      "type": "string",
+      "description": "The operating system, as Node's process.platform names it."
+    },
+    "project": {
+      "type": ["string", "null"],
+      "description": "The project from --project, or null for the whole repository."
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "missing", "wrongVersion", "warnings", "toFix"],
+      "properties": {
+        "ok": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wrongVersion": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "toFix": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Missing plus wrong version."
+        }
+      }
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/result"
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/note"
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": ["invalid-options", "preflight", "failed"],
+          "description": "These exit 2, 3 and 1."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "$defs": {
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "status", "message", "neededBy"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable across runs, such as `rustc`, `env:apps/api` or `port:3000`."
+        },
+        "category": {
+          "enum": [
+            "node",
+            "package-manager",
+            "dependencies",
+            "graph",
+            "package",
+            "toolchain",
+            "service",
+            "env",
+            "port"
+          ]
+        },
+        "status": {
+          "enum": ["ok", "missing", "wrong-version", "warning"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "found": {
+          "type": "string",
+          "description": "The version that was found."
+        },
+        "needed": {
+          "type": "string",
+          "description": "The version or range the repository needs."
+        },
+        "neededBy": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The projects that need it. Empty when the whole repository does."
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "description": "Env names that are missing, for `env` results. Never their values."
+        },
+        "unchecked": {
+          "const": true,
+          "description": "Something here could not be checked, so `complete` is false."
+        },
+        "fix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["commands"],
+          "properties": {
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Shell commands to run in order, from the workspace root. Empty when only `note` applies."
+            },
+            "alternative": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Another way to get the same result."
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What to do when there is no command for it, or what to know about the commands."
+            }
+          }
+        }
+      }
+    },
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "message", "neededBy"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "neededBy": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

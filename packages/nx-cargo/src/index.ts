@@ -1,3 +1,6 @@
+import { rustCheck } from './lib/doctor-check-rust.js';
+import type { DoctorCheck } from './lib/doctor-types.js';
+
 export {
   collectCargoMetadata,
   createDependencies,
@@ -16,3 +19,6 @@ export type {
   CargoMetadataRunner,
   CargoPluginOptions,
 } from './lib/cargo';
+
+/** What megamono doctor checks for these projects. */
+export const doctorChecks: readonly DoctorCheck[] = [rustCheck];

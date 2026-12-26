@@ -1,11 +1,12 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 export const PACKAGE_MANAGERS = ['npm', 'pnpm', 'yarn', 'bun'] as const;
 export type PackageManager = (typeof PACKAGE_MANAGERS)[number];
 
 export interface PackageManagerAdapter {
   readonly name: PackageManager;
   readonly lockfiles: readonly string[];
-  readonly minimumVersion: readonly [major: number, minor: number];
-  readonly maximumMajorExclusive: number;
   exec(
     binary: string,
     args: readonly string[],
@@ -13,16 +14,39 @@ export interface PackageManagerAdapter {
   installArgs(): readonly string[];
   addArgs(
     packages: readonly string[],
-    options?: { readonly development?: boolean; readonly exact?: boolean },
+    options?: {
+      readonly development?: boolean;
+      readonly exact?: boolean;
+      /** The folder it runs in, when that may be a workspace root. */
+      readonly root?: string;
+    },
   ): readonly string[];
+}
+
+/** pnpm won't add to a workspace root without `-w`, or take `-w` elsewhere. */
+function pnpmWorkspaceRoot(root: string | undefined): boolean {
+  return root !== undefined && existsSync(join(root, 'pnpm-workspace.yaml'));
+}
+
+/** Yarn 1 won't add to a workspace root without `-W`. Later versions reject it. */
+function classicYarnWorkspaceRoot(root: string | undefined): boolean {
+  if (root === undefined) return false;
+  const read = (file: string) =>
+    existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : '';
+  const manifest = JSON.parse(read('package.json') || '{}') as {
+    packageManager?: unknown;
+    workspaces?: unknown;
+  };
+  if (!manifest.workspaces) return false;
+  return typeof manifest.packageManager === 'string'
+    ? manifest.packageManager.startsWith('yarn@1.')
+    : read('yarn.lock').includes('# yarn lockfile v1');
 }
 
 const adapters: Readonly<Record<PackageManager, PackageManagerAdapter>> = {
   npm: {
     name: 'npm',
     lockfiles: ['package-lock.json', 'npm-shrinkwrap.json'],
-    minimumVersion: [9, 0],
-    maximumMajorExclusive: 12,
     exec: (binary, args) => ['npm', ['exec', binary, '--', ...args]],
     installArgs: () => ['install'],
     addArgs: (packages, options = {}) => [
@@ -35,12 +59,11 @@ const adapters: Readonly<Record<PackageManager, PackageManagerAdapter>> = {
   pnpm: {
     name: 'pnpm',
     lockfiles: ['pnpm-lock.yaml'],
-    minimumVersion: [8, 0],
-    maximumMajorExclusive: 12,
     exec: (binary, args) => ['pnpm', ['exec', binary, ...args]],
     installArgs: () => ['install', '--no-frozen-lockfile'],
     addArgs: (packages, options = {}) => [
       'add',
+      ...(pnpmWorkspaceRoot(options.root) ? ['-w'] : []),
       ...(options.development ? ['--save-dev'] : []),
       ...(options.exact ? ['--save-exact'] : []),
       ...packages,
@@ -49,12 +72,11 @@ const adapters: Readonly<Record<PackageManager, PackageManagerAdapter>> = {
   yarn: {
     name: 'yarn',
     lockfiles: ['yarn.lock'],
-    minimumVersion: [1, 22],
-    maximumMajorExclusive: 5,
     exec: (binary, args) => ['yarn', [binary, ...args]],
     installArgs: () => ['install'],
     addArgs: (packages, options = {}) => [
       'add',
+      ...(classicYarnWorkspaceRoot(options.root) ? ['-W'] : []),
       ...(options.development ? ['--dev'] : []),
       ...(options.exact ? ['--exact'] : []),
       ...packages,
@@ -63,8 +85,6 @@ const adapters: Readonly<Record<PackageManager, PackageManagerAdapter>> = {
   bun: {
     name: 'bun',
     lockfiles: ['bun.lock', 'bun.lockb'],
-    minimumVersion: [1, 1],
-    maximumMajorExclusive: 2,
     exec: (binary, args) => ['bunx', [binary, ...args]],
     installArgs: () => ['install'],
     addArgs: (packages, options = {}) => [

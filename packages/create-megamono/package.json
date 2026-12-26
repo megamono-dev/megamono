@@ -2,10 +2,11 @@
   "name": "create-megamono",
   "version": "0.1.0-next.2",
   "license": "MIT",
-  "description": "Create a new Nx monorepo with Megamono project generators, documentation, project boundaries, and CI conventions.",
+  "description": "Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. This package creates a new Nx monorepo, with your apps, shared code, docs and checks already set up.",
   "keywords": [
     "megamono",
     "nx",
+    "nx-plugin",
     "monorepo",
     "workspace",
     "create",
@@ -172,10 +173,10 @@
     "tslib": "^2.8.1"
   },
   "engines": {
-    "node": ">=24 <25 || >=26 <27",
-    "pnpm": ">=11 <12",
-    "npm": ">=11 <12",
-    "yarn": ">=1.22 <5",
-    "bun": ">=1.1 <2"
+    "node": ">=22",
+    "pnpm": ">=11",
+    "npm": ">=11",
+    "yarn": ">=1.22",
+    "bun": ">=1.1"
   }
 }

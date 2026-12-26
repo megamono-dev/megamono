@@ -596,6 +596,11 @@
           "minLength": 1,
           "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$"
         },
+        "layout": {
+          "enum": ["nested", "flat"],
+          "default": "nested",
+          "description": "Where specs and plans live. \"nested\" gives each project a folder, such as docs/specs/<project>/NN-<slug>.md. \"flat\" puts the project in the filename, such as docs/specs/<project>-NN-<slug>.md. Left out, it means nested. To change it, run the megamono-docs:relayout target, which also moves the files."
+        },
         "reportRetentionDays": {
           "type": "integer",
           "minimum": 1,

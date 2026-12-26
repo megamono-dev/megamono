@@ -6,8 +6,8 @@ Megamono is an MIT-licensed set of Nx development tools for creating, maintainin
 
 ## Scaffold baseline and adoption compatibility
 
-- New workspaces default to Node.js 24 and also support Node.js 26, with Nx 23.2.1 and TypeScript 6.0. npm is the default; pnpm, Yarn, and Bun are supported compatibility options.
-- Existing workspaces retain their package manager and supported toolchain: core adoption accepts Nx 17–24, TypeScript 5.2–6, and Node.js 18.18–24 or 26, subject to the selected Nx release’s Node support. Inference plugins require Nx 18 or newer. Exact ranges are defined in the implementation contract and packaged compatibility registry.
+- New workspaces need Node.js 22 or newer and pin Node.js 26, with Nx 23.2.1 and TypeScript 6.0. npm is the default; pnpm, Yarn, and Bun are supported compatibility options.
+- Existing workspaces retain their package manager and supported toolchain: core adoption accepts Nx 17–24, TypeScript 5.2–6, and Node.js 22 or newer with no upper limit, subject to the selected Nx release’s Node support. Inference plugins require Nx 18 or newer. Node.js 18.18 to 21 is past its end of life: adoption works there with a warning, and CI reports an error. Exact ranges are defined in the implementation contract, the runtime policy (`spec-megamono-0030`) and the packaged compatibility registry.
 - Bootstrap supports macOS and Linux. Platform-neutral adoption also supports Windows; native capability requirements are checked separately.
 - Eight packages: `@megamono/plugin`, `@megamono/cli`, `create-megamono`, and the Apple, Cargo, Cloudflare, extension, and Render Nx plugins. Unimplemented roadmap plugins are not implied to be available.
 - `create-megamono` bootstraps new workspaces. `megamono adopt` surveys established Nx workspaces before an explicitly requested write; `megamono init` and `megamono add` expose the same additive primitives. A missing survey plugin can be staged temporarily without adding a consumer dependency. Mutation requires the local plugin.

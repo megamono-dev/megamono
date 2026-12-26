@@ -1,11 +1,19 @@
 import type { GeneratorCallback, Tree } from '@nx/devkit';
 import {
+  projectDocumentDirectory,
+  projectDocumentPath,
+  projectSlug,
+} from '../../lib/docs-layout';
+import {
   docsIndexCallback,
   listMarkdownPaths,
   normalizeSlug,
+  readDocsGeneratorConfig,
   readRecordId,
+  recordProjectName,
   validateCommonOptions,
   writeRecord,
+  type RecordDefinition,
 } from '../docs-record';
 import type { DocsSpecGeneratorSchema } from './schema';
 
@@ -13,13 +21,22 @@ function normalizeArchitecture(
   projects: readonly string[],
   options: DocsSpecGeneratorSchema,
 ) {
+  // An edge can use the slug of a project that's listed by its full name.
+  const endpoint = (value: string, label: string) => {
+    const name = recordProjectName(value, label);
+    return projects.includes(name)
+      ? name
+      : (projects.find(
+          (project) => projectSlug(project) === projectSlug(name),
+        ) ?? name);
+  };
   const normalizeEdges = (
     edges: DocsSpecGeneratorSchema['allowedDependencies'],
     label: string,
   ) =>
     (edges ?? []).map((edge) => ({
-      from: normalizeSlug(edge.from, `${label} from`),
-      to: normalizeSlug(edge.to, `${label} to`),
+      from: endpoint(edge.from, `${label} from`),
+      to: endpoint(edge.to, `${label} to`),
     }));
   const allowed = normalizeEdges(
     options.allowedDependencies,
@@ -69,27 +86,54 @@ function normalizeArchitecture(
   };
 }
 
-export async function docsSpecGenerator(
+/** The spec that `docs-spec` writes, with its number and path. */
+export function specRecord(
   tree: Tree,
   options: DocsSpecGeneratorSchema,
-): Promise<GeneratorCallback> {
+): RecordDefinition {
   const rawTitle = options.title ?? `${options.project} specification`;
   const common = validateCommonOptions(tree, {
     ...options,
     title: rawTitle,
     topics: options.topics ?? ['architecture'],
   });
-  const projects = (options.projects ?? [common.project]).map((project) =>
-    normalizeSlug(project, 'project'),
+  const projects = (options.projects ?? [common.projectName]).map((project) =>
+    recordProjectName(project),
   );
+  // The project in a spec's ID always belongs in its projects list.
+  if (!projects.map(projectSlug).includes(common.project))
+    projects.unshift(common.projectName);
   if (new Set(projects).size !== projects.length) {
     throw new Error('projects must not contain duplicates.');
   }
   const architecture = normalizeArchitecture(projects, options);
   const slug = normalizeSlug(rawTitle, 'title');
-  const directory = `${common.docsRoot}/specs/${common.project}`;
-  const existingPath = listMarkdownPaths(tree, directory).find((path) =>
-    new RegExp(`/\\d+-${slug}\\.md$`).test(path),
+  const pathFor = (name: string) =>
+    projectDocumentPath({
+      layout: common.layout,
+      type: 'spec',
+      project: common.project,
+      name,
+      docsRoot: common.docsRoot,
+    });
+  const directory = projectDocumentDirectory(
+    common.layout,
+    'spec',
+    common.project,
+    common.docsRoot,
+  );
+  // Both layouts end a name in NN-<slug>.md. What comes before it is the
+  // project's folder or prefix.
+  const pathPrefix = pathFor('');
+  const existingPath = listMarkdownPaths(tree, directory).find(
+    (path) =>
+      path.startsWith(pathPrefix) &&
+      new RegExp(`^(?:.*/)?\\d+-${slug}\\.md$`).test(
+        path.slice(pathPrefix.length),
+      ) &&
+      // A flat prefix can also match a longer project name: web- and web-2-.
+      (common.layout === 'nested' ||
+        readRecordId(tree, path)?.startsWith(`spec-${common.project}-`)),
   );
   let number: number;
   if (existingPath) {
@@ -104,7 +148,8 @@ export async function docsSpecGenerator(
     }
     number = Number(match[1]);
   } else {
-    const numbers = listMarkdownPaths(tree, directory)
+    // Archived specs keep their numbers, wherever either layout put them.
+    const numbers = listMarkdownPaths(tree, common.docsRoot)
       .map((path) => readRecordId(tree, path))
       .flatMap((id) => {
         const match = id?.match(
@@ -116,9 +161,9 @@ export async function docsSpecGenerator(
   }
   const displayNumber = String(number).padStart(2, '0');
   const idNumber = String(number).padStart(4, '0');
-  await writeRecord(tree, {
+  return {
     id: `spec-${common.project}-${idNumber}`,
-    path: existingPath ?? `${directory}/${displayNumber}-${slug}.md`,
+    path: existingPath ?? pathFor(`${displayNumber}-${slug}.md`),
     title: `${displayNumber} — ${common.title}`,
     data: {
       id: `spec-${common.project}-${idNumber}`,
@@ -135,8 +180,15 @@ export async function docsSpecGenerator(
       ...(architecture ? { architecture } : {}),
     },
     sections: ['Intent', 'Scope', 'Failure behavior', 'Acceptance criteria'],
-  });
-  return docsIndexCallback(tree, common.docsRoot);
+  };
+}
+
+export async function docsSpecGenerator(
+  tree: Tree,
+  options: DocsSpecGeneratorSchema,
+): Promise<GeneratorCallback> {
+  await writeRecord(tree, specRecord(tree, options));
+  return docsIndexCallback(tree, readDocsGeneratorConfig(tree).docs.root);
 }
 
 export default docsSpecGenerator;

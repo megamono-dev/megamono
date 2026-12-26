@@ -2,6 +2,7 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { prompt } from 'enquirer';
 import { vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import {
   chmodSync,
   mkdtempSync,
@@ -16,16 +17,20 @@ import { dirname, join } from 'node:path';
 import {
   addProjectConfiguration,
   formatFiles,
+  logger,
   readJson,
   readProjectConfiguration,
   updateProjectConfiguration,
   type Tree,
+  updateJson,
 } from '@nx/devkit';
 import compatibility from '../../../compatibility.json';
 import { readPluginVersion } from '../../lib/managed-skills';
 import { hashArtifactBytes } from '../../lib/managed-artifacts';
 import * as inferenceYalc from '../../lib/inference-yalc';
 
+import { NX_ESLINT_PACKAGES } from '../../lib/eslint-setup';
+import { createWorkspaceInitPlan } from '../../lib/workspace-init-plan';
 import { workspaceInitGenerator } from './workspace-init';
 import { WorkspaceInitGeneratorSchema } from './schema';
 import { workspaceEjectGenerator } from '../workspace-eject/workspace-eject';
@@ -174,16 +179,10 @@ export default [
         const eslint = new ESLint({
           overrideConfigFile: true,
           overrideConfig: [
+            // The repository registers the same plugin as Megamono does.
             {
               plugins: {
-                '@nx': {
-                  rules: {
-                    'enforce-module-boundaries': {
-                      meta: { schema: [{ type: 'object' }] },
-                      create: () => ({}),
-                    },
-                  },
-                },
+                '@nx': createRequire(__filename)('@nx/eslint-plugin'),
               },
             },
             ...entries,
@@ -1218,6 +1217,83 @@ export default [
     });
   });
 
+  // setup-node takes the runner's cached Node when it matches, and that one can
+  // be a version megamono:check rejects.
+  it.each([
+    ['no pin', {}, undefined, '26', true],
+    ['an engines range', {}, '>=22', '>=22', true],
+    ['a major in .nvmrc', { '.nvmrc': '24\n' }, undefined, '24', true],
+    ['an alias in .nvmrc', { '.nvmrc': 'lts/*\n' }, undefined, 'lts/*', true],
+    [
+      'a range in .node-version',
+      { '.node-version': '^24.0.0\n' },
+      undefined,
+      '^24.0.0',
+      true,
+    ],
+    ['an exact .nvmrc', { '.nvmrc': '24.24.0\n' }, '>=22', '24.24.0', false],
+    [
+      'an exact .nvmrc with a v',
+      { '.nvmrc': 'v24.24.0\n' },
+      undefined,
+      'v24.24.0',
+      false,
+    ],
+    [
+      'an exact .node-version',
+      { '.node-version': '24.24.0\n' },
+      undefined,
+      '24.24.0',
+      false,
+    ],
+    ['an exact engines.node', {}, '24.24.0', '24.24.0', false],
+  ] as const)(
+    'asks every generated workflow for the newest matching Node with %s',
+    async (_, files, engine, version, latest) => {
+      for (const [path, content] of Object.entries(files))
+        tree.write(path, content);
+      updateJson(tree, 'package.json', (manifest) => ({
+        ...manifest,
+        ...(engine ? { engines: { node: engine } } : {}),
+        devDependencies: { ...manifest.devDependencies, nx: '23.3.1' },
+      }));
+      addProjectConfiguration(tree, 'core', {
+        root: 'packages/core',
+        projectType: 'library',
+        tags: ['publishable:true'],
+      });
+      tree.write(
+        'packages/core/package.json',
+        JSON.stringify({ name: '@acme/core', version: '0.0.0' }),
+      );
+      await workspaceInitGenerator(tree, {
+        only: 'ci,health,release',
+        packageManager: 'npm',
+        yes: true,
+      });
+      const setups = tree
+        .children('.github/workflows')
+        .flatMap((name) =>
+          Object.values(
+            parseYaml(tree.read(`.github/workflows/${name}`, 'utf8') ?? '')
+              .jobs as Record<
+              string,
+              { steps?: { uses?: string; with?: Record<string, unknown> }[] }
+            >,
+          ).flatMap((job) =>
+            (job.steps ?? [])
+              .filter(({ uses }) => uses?.startsWith('actions/setup-node@'))
+              .map((step) => ({ name, with: step.with })),
+          ),
+        );
+      expect(new Set(setups.map(({ name }) => name)).size).toBe(3);
+      for (const { with: inputs } of setups) {
+        expect(inputs?.['node-version']).toBe(version);
+        expect(inputs?.['check-latest']).toBe(latest ? true : undefined);
+      }
+    },
+  );
+
   it('adapts target metadata and CI toolchains for a legacy Nx workspace', async () => {
     tree.write(
       'package.json',
@@ -1318,6 +1394,16 @@ export default [
     );
   });
 
+  function planOf(planned: Tree): { dependencies: string[] } {
+    return {
+      dependencies: createWorkspaceInitPlan(planned, { only: 'lint' })
+        .operations.map(({ target }) => target)
+        .filter((target) => target.startsWith('package.json#devDependencies.'))
+        .map((target) => target.replace('package.json#devDependencies.', ''))
+        .filter((name) => NX_ESLINT_PACKAGES.includes(name)),
+    };
+  }
+
   it('adds a separator to an existing flat config without a trailing comma', async () => {
     tree.write(
       'eslint.config.mjs',
@@ -1358,21 +1444,235 @@ export default [
     },
   );
 
+  const refusal = (planned: Tree, given: WorkspaceInitGeneratorSchema) =>
+    workspaceInitGenerator(planned, given).then(
+      () => 'no refusal',
+      (reason: Error) => reason.message,
+    );
+
+  it('says how to add the rules to a config it cannot edit, in an order that works', async () => {
+    tree.write('eslint.config.mjs', 'export default antfu();\n');
+    const before = tree.listChanges();
+    expect(
+      await refusal(tree, {
+        only: 'docs,lint,health',
+        defaultPlatform: 'web',
+        docsRoot: "team's docs",
+        yes: true,
+        interactive: false,
+      }),
+    )
+      .toBe(`workspace-init-conflict: Megamono can't edit eslint.config.mjs safely, so nothing was changed. To use its lint rules, add them yourself:
+
+1. Set up everything else first, and commit it:
+
+  megamono init --only=docs,health --defaultPlatform=web '--docsRoot=team'\\''s docs' --yes --interactive=false
+  git add -A
+  git commit -m "Adopt Megamono"
+
+2. In eslint.config.mjs, change \`export default\` to \`const ownConfig =\`.
+
+3. Add these lines at the top of eslint.config.mjs:
+
+import megamonoConfig from './megamono.json' with { type: 'json' };
+import megamonoPlugin from '@megamono/plugin/eslint';
+
+4. Add these lines at the end of eslint.config.mjs. Your own rules come last, so they still win:
+
+export default [
+  megamonoPlugin.createConfig(megamonoConfig),
+  await ownConfig,
+].flat();
+
+5. Commit that, then set up lint:
+
+  git add -A
+  git commit -m "Add Megamono's lint rules"
+  megamono init --only=lint --defaultPlatform=web '--docsRoot=team'\\''s docs' --yes --interactive=false`);
+    expect(tree.listChanges()).toEqual(before);
+  });
+
   it.each([
-    'export default defineConfig([])',
-    'const config = []; export default config',
-    'export default [',
-  ])(
-    'rejects unsupported ESLint exports without writes: %s',
+    ['eslint.config.mjs', 'export default defineConfig([])'],
+    ['eslint.config.mjs', 'let config = []; export default config'],
+    ['eslint.config.mjs', 'export default [].concat([])'],
+    ['eslint.config.mts', 'export default [] satisfies unknown[];\n'],
+    ['eslint.config.cjs', 'module.exports = {}'],
+  ])('leaves an unsupported %s alone: %s', async (path, source) => {
+    tree.write(path, source);
+    const before = tree.listChanges();
+    const message = await refusal(tree, { only: 'lint', yes: true });
+    const cjs = path.endsWith('.cjs');
+    expect(message).toContain('nothing was changed');
+    // Lint can't come first: the lines import megamono.json.
+    expect(message).toContain('  megamono init --only=health --yes\n');
+    expect(message).toContain(
+      cjs ? 'change `module.exports =` to' : 'change `export default` to',
+    );
+    expect(message).toContain(
+      cjs ? "require('@megamono/plugin/eslint')" : 'with { type:',
+    );
+    expect(message.includes('await')).toBe(!cjs);
+    expect(tree.listChanges()).toEqual(before);
+  });
+
+  it.each(['', 'export default []; export default [];'])(
+    'asks for one default export: %s',
     async (source) => {
       tree.write('eslint.config.mjs', source);
       const before = tree.listChanges();
-      await expect(
-        workspaceInitGenerator(tree, { only: 'lint', yes: true }),
-      ).rejects.toThrow('must export a flat config array');
+      const message = await refusal(tree, { only: 'docs,lint', yes: true });
+      expect(message).toContain("doesn't have one default export");
+      expect(message).toContain('  megamono init --only=docs --yes');
       expect(tree.listChanges()).toEqual(before);
     },
   );
+
+  it('leaves out the first step once megamono.json is there', async () => {
+    await workspaceInitGenerator(tree, { only: 'docs', yes: true });
+    tree.write('eslint.config.mjs', 'export default antfu();\n');
+    const message = await refusal(tree, { only: 'docs,lint', yes: true });
+    expect(message).toContain('1. In eslint.config.mjs, change');
+    expect(message).not.toContain('--only=docs');
+  });
+
+  it.each([
+    "import * as nx from '@nx/eslint-plugin';\nexport default [{ plugins: { '@nx': nx } }];\n",
+    "export default [...compat.config({ plugins: ['@nx'] })];\n",
+  ])('leaves a config whose own @nx plugin would clash: %s', async (source) => {
+    tree.write('eslint.config.mjs', source);
+    const before = tree.listChanges();
+    await expect(
+      workspaceInitGenerator(tree, { only: 'lint', yes: true }),
+    ).rejects.toThrow('registers the @nx plugin');
+    expect(tree.listChanges()).toEqual(before);
+  });
+
+  it.each([
+    [
+      'eslint.config.mjs',
+      `import nx from '@nx/eslint-plugin';
+
+const eslintConfig = [
+  ...nx.configs['flat/base'],
+  // keep this
+  { rules: { 'no-console': 'error' } },
+];
+
+export default eslintConfig;
+`,
+    ],
+    [
+      'eslint.config.cjs',
+      `const nx = require('@nx/eslint-plugin');
+
+module.exports = [
+  ...nx.configs['flat/base'],
+  // keep this
+  { rules: { 'no-console': 'error' } },
+];
+`,
+    ],
+    [
+      'eslint.config.js',
+      `import tseslint from 'typescript-eslint';
+
+export default tseslint.config(
+  ...tseslint.configs.recommended,
+  // keep this
+  { rules: { 'no-console': 'error' } },
+);
+`,
+    ],
+  ])(
+    'wires the %s that exists, first, and changes nothing else',
+    async (path, source) => {
+      tree.write(path, source);
+      await workspaceInitGenerator(tree, { only: 'lint', yes: true });
+      const wired = tree.read(path, 'utf8') ?? '';
+      const own = wired
+        .replace(
+          /\/\/ megamono eslint imports start[\s\S]*?imports end\n\n/,
+          '',
+        )
+        .replace(
+          /\n? *\/\/ megamono eslint rules start[\s\S]*?rules end\n/,
+          '\n',
+        );
+      expect(own.replace(/\(\n+/g, '(\n').replace(/\[\n+/g, '[\n')).toBe(
+        source,
+      );
+      expect(wired.indexOf('megamonoPlugin.createConfig')).toBeLessThan(
+        wired.indexOf('...'),
+      );
+      expect(wired.includes('require(')).toBe(path.endsWith('.cjs'));
+      expect(
+        ['js', 'mjs', 'cjs']
+          .map((extension) => `eslint.config.${extension}`)
+          .filter((file) => tree.exists(file)),
+      ).toEqual([path]);
+      expect(
+        readJson(tree, '.megamono/artifacts.json')
+          .artifacts.filter(({ id }: { id: string }) =>
+            id.startsWith('lint.eslint-'),
+          )
+          .map(({ target }: { target: string }) => target),
+      ).toEqual([path, path]);
+      await workspaceInitGenerator(tree, { only: 'lint', yes: true });
+      expect(tree.read(path, 'utf8')).toBe(wired);
+    },
+  );
+
+  it.each([
+    [
+      'eslint.config.mts',
+      `import megamonoPlugin from '@megamono/plugin/eslint';
+import megamonoConfig from './megamono.json' with { type: 'json' };
+export default [megamonoPlugin.createConfig(megamonoConfig)];
+`,
+    ],
+    [
+      'eslint.config.mjs',
+      `import megamono from '@megamono/plugin/eslint';
+import config from './megamono.json' with { type: 'json' };
+export default antfu({}, megamono.createConfig(config));
+`,
+    ],
+  ])('accepts %s once the lines were added by hand', async (path, source) => {
+    tree.write(path, source);
+    await workspaceInitGenerator(tree, { only: 'lint', yes: true });
+    expect(tree.read(path, 'utf8')).toBe(source);
+    expect(tree.exists('eslint.config.mjs')).toBe(path === 'eslint.config.mjs');
+  });
+
+  it('gives a repository without ESLint a config that works, and its packages', async () => {
+    const existing = createTreeWithEmptyWorkspace();
+    for (const target of [tree, existing])
+      target.write(
+        'package.json',
+        JSON.stringify({ devDependencies: { nx: '24.1.1' } }),
+      );
+    existing.write('eslint.config.mjs', 'export default [];\n');
+    // Its own config stays; only the boundary rule's plugin is missing.
+    expect(planOf(existing).dependencies).toEqual(['@nx/eslint-plugin']);
+
+    const plan = planOf(tree);
+    expect(plan.dependencies).toEqual([
+      '@eslint/js',
+      '@nx/eslint-plugin',
+      'eslint',
+      'eslint-config-prettier',
+      'typescript-eslint',
+    ]);
+    await workspaceInitGenerator(tree, { only: 'lint', yes: true });
+    const source = tree.read('eslint.config.mjs', 'utf8') ?? '';
+    expect(source).toContain("import nx from '@nx/eslint-plugin';");
+    expect(source).toContain("...nx.configs['flat/typescript'],");
+    const { devDependencies } = readJson(tree, 'package.json');
+    expect(Object.keys(devDependencies)).toEqual(
+      expect.arrayContaining(plan.dependencies),
+    );
+  });
 
   it('preserves modified managed ESLint wiring', async () => {
     await workspaceInitGenerator(tree, { only: 'lint', yes: true });
@@ -1586,6 +1886,48 @@ export default [
     );
   });
 
+  const TIDY = {
+    executor: '@megamono/plugin:tidy',
+    cache: false,
+    parallelism: false,
+  };
+
+  it('gives a new workspace the tidy target', async () => {
+    await workspaceInitGenerator(tree, options);
+    expect(readProjectConfiguration(tree, 'megamono').targets?.tidy).toEqual(
+      TIDY,
+    );
+  });
+
+  it.each([
+    ['adds the tidy target to a workspace from before it', undefined, TIDY],
+    [
+      "keeps a repository's own tidy target",
+      { executor: 'nx:noop' },
+      { executor: 'nx:noop' },
+    ],
+  ])('%s', async (_, before, after) => {
+    await workspaceInitGenerator(tree, options);
+    const path = '.megamono/project.json';
+    updateJson(tree, path, (project) => {
+      delete project.targets.tidy;
+      if (before) project.targets.tidy = before;
+      return project;
+    });
+    const hash = hashArtifactBytes(tree.read(path) ?? '');
+    updateJson(tree, '.megamono/artifacts.json', (registry) => {
+      const entry = registry.artifacts.find(
+        ({ id }: { id: string }) => id === 'core.project',
+      );
+      entry.templateHash = entry.installedHash = hash;
+      return registry;
+    });
+    await workspaceInitGenerator(tree, options);
+    expect(readProjectConfiguration(tree, 'megamono').targets?.tidy).toEqual(
+      after,
+    );
+  });
+
   it('preserves an edited managed skill on rerun', async () => {
     await workspaceInitGenerator(tree, options);
     const path = '.agents/skills/structure-review/SKILL.md';
@@ -1759,11 +2101,72 @@ export default [
       yes: true,
       bootstrap: true,
       toolchainPin: 'both',
-      toolchainNode: '22.23.1',
+      toolchainNode: '22.24.0',
     });
 
-    expect(tree.read('.nvmrc', 'utf8')).toBe('22.23.1\n');
-    expect(tree.read('.node-version', 'utf8')).toBe('22.23.1\n');
+    expect(tree.read('.nvmrc', 'utf8')).toBe('22.24.0\n');
+    expect(tree.read('.node-version', 'utf8')).toBe('22.24.0\n');
+  });
+
+  it('tags adopted apps with their type only where it is clear', async () => {
+    const add = (
+      name: string,
+      root: string,
+      files: Record<string, string>,
+      tags: string[] = [],
+      projectType: 'application' | 'library' = 'application',
+    ) => {
+      addProjectConfiguration(tree, name, {
+        root,
+        projectType,
+        tags,
+        targets: {},
+      });
+      for (const [path, content] of Object.entries(files))
+        tree.write(`${root}/${path}`, content);
+    };
+    const next = { 'next.config.js': 'module.exports = {};' };
+    add('web', 'apps/web', next);
+    add('portal', 'apps/portal', next);
+    add('site', 'apps/site', next, ['app:web']);
+    add('site-e2e', 'apps/site-e2e', { 'playwright.config.ts': '' });
+    add('ui', 'libs/ui', {}, [], 'library');
+    const appTags = () =>
+      Object.fromEntries(
+        ['web', 'portal', 'site', 'site-e2e', 'ui'].map((name) => [
+          name,
+          (readProjectConfiguration(tree, name).tags ?? []).filter((tag) =>
+            tag.startsWith('app:'),
+          ),
+        ]),
+      );
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    const adopt = { ...options, defaultPlatform: 'web' } as const;
+    try {
+      await workspaceInitGenerator(tree, { ...adopt, dryRun: true });
+      const planned = info.mock.calls
+        .flat()
+        .join('\n')
+        .split('\n')
+        .filter((line) => line.includes('Add missing tags'))
+        .filter((line) => line.includes('app:'));
+      expect(planned).toHaveLength(1);
+      expect(planned[0]).toMatch(/nx-project:web#tags.*\bapp:web\b/);
+    } finally {
+      info.mockRestore();
+    }
+
+    await workspaceInitGenerator(tree, adopt);
+    const expected = {
+      web: ['app:web'],
+      portal: [],
+      site: ['app:web'],
+      'site-e2e': [],
+      ui: [],
+    };
+    expect(appTags()).toEqual(expected);
+    await workspaceInitGenerator(tree, adopt);
+    expect(appTags()).toEqual(expected);
   });
 
   it('emits only the configured platform jobs and toolchains', async () => {
@@ -2192,16 +2595,17 @@ export default [
 
     const updated = tree.read('AGENTS.md', 'utf8') ?? '';
     expect(updated).toContain('# Repository-owned instructions');
-    expect(updated).toContain('## Affected CI');
+    expect(updated).toContain('## Working in this repository');
     expect(updated).not.toContain('## Old managed instructions');
   });
 
   it('preserves a modified managed AGENTS section', async () => {
     await workspaceInitGenerator(tree, { only: 'agents', yes: true });
     const customized = (tree.read('AGENTS.md', 'utf8') ?? '').replace(
-      '## Affected CI',
-      '## Repository-customized CI',
+      '## Working in this repository',
+      '## How we work here',
     );
+    expect(customized).toContain('## How we work here');
     tree.write('AGENTS.md', customized);
 
     await workspaceInitGenerator(tree, { only: 'agents', yes: true });
@@ -2218,6 +2622,145 @@ export default [
     expect(source).toContain('repository-cache/');
     expect(source).toContain('.megamono/health.json');
     expect(source.match(/# megamono ignore entries start/g)).toHaveLength(1);
+  });
+
+  describe('adding one module to an adopted workspace', () => {
+    const everyModule =
+      'docs,agents,ci,release,lint,skills,health,inference' as const;
+    const managedFiles = [
+      '.gitignore',
+      '.prettierignore',
+      '.github/workflows/megamono-ci.yml',
+      '.github/workflows/megamono-health.yml',
+      '.megamono/project.json',
+      'docs/project.json',
+      'megamono.json',
+      'nx.json',
+    ];
+    const snapshot = () =>
+      Object.fromEntries(
+        managedFiles.map((path) => [path, tree.read(path, 'utf8')]),
+      );
+
+    beforeEach(async () => {
+      addProjectConfiguration(tree, 'kit', {
+        root: 'packages/kit',
+        projectType: 'library',
+        tags: ['platform:node', 'scope:acme', 'type:util'],
+      });
+      tree.write(
+        'packages/kit/package.json',
+        JSON.stringify({ name: '@acme/kit', version: '0.0.1' }),
+      );
+      tree.write('crates/tool/Cargo.toml', '[package]\nname = "tool"\n');
+      tree.write('apps/mac/Package.swift', '// swift-tools-version: 6.2\n');
+      await workspaceInitGenerator(tree, {
+        only: everyModule,
+        defaultScope: 'acme',
+        yes: true,
+      });
+    });
+
+    it.each(everyModule.split(','))(
+      'keeps what the other modules wrote when adding %s',
+      async (module) => {
+        const before = snapshot();
+        for (const entry of [
+          '.content-collections/',
+          '.megamono/health.json',
+          '.yalc/',
+          'yalc.lock',
+        ])
+          expect(before['.gitignore']).toContain(`${entry}\n`);
+        expect(before['.github/workflows/megamono-ci.yml']).toContain(
+          'dtolnay/rust-toolchain@stable',
+        );
+        expect(before['.github/workflows/megamono-ci.yml']).toContain(
+          'runs-on: macos-latest',
+        );
+
+        for (let run = 0; run < 2; run += 1) {
+          await workspaceInitGenerator(tree, {
+            only: module,
+            defaultScope: 'acme',
+            yes: true,
+          });
+          expect(snapshot()).toEqual(before);
+        }
+      },
+    );
+
+    it('restores entries an earlier run dropped from an unmodified section', async () => {
+      const complete = tree.read('.gitignore', 'utf8') ?? '';
+      const dropped = complete
+        .replace('.content-collections/\n', '')
+        .replace('.megamono/health.json\n', '');
+      tree.write('.gitignore', dropped);
+      const start = '# megamono ignore entries start';
+      const section = dropped.slice(
+        dropped.indexOf(start) + start.length,
+        dropped.indexOf('# megamono ignore entries end'),
+      );
+      const registry = readJson(tree, '.megamono/artifacts.json');
+      registry.artifacts.find(
+        ({ id }: { id: string }) => id === 'core.gitignore',
+      ).installedHash = hashArtifactBytes(section);
+      tree.write('.megamono/artifacts.json', JSON.stringify(registry));
+
+      await workspaceInitGenerator(tree, { only: 'inference', yes: true });
+
+      expect(tree.read('.gitignore', 'utf8')).toBe(complete);
+    });
+
+    it('updates an ignore section in a CRLF checkout, and keeps its line endings', async () => {
+      const complete = tree.read('.gitignore', 'utf8') ?? '';
+      const [before, rest] = complete.split('# megamono ignore entries start');
+      const [section, after] = rest.split('# megamono ignore entries end');
+      const older = section.replace('.megamono/health.json\n', '');
+      expect(older).not.toBe(section);
+      const registry = readJson(tree, '.megamono/artifacts.json');
+      const entry = registry.artifacts.find(
+        ({ id }: { id: string }) => id === 'core.gitignore',
+      );
+      const { installedHash } = entry;
+      entry.installedHash = hashArtifactBytes(older);
+      tree.write('.megamono/artifacts.json', JSON.stringify(registry));
+      const crlf = (text: string) => text.replaceAll('\n', '\r\n');
+      tree.write(
+        '.gitignore',
+        crlf(
+          `${before}# megamono ignore entries start${older}# megamono ignore entries end${after}`,
+        ),
+      );
+
+      await workspaceInitGenerator(tree, { only: 'inference', yes: true });
+
+      expect(tree.read('.gitignore', 'utf8')).toBe(crlf(complete));
+      expect(
+        readJson(tree, '.megamono/artifacts.json').artifacts.find(
+          ({ id }: { id: string }) => id === 'core.gitignore',
+        ).installedHash,
+      ).toBe(installedHash);
+    });
+
+    it('leaves an ignore section the repository edited alone', async () => {
+      const edited = (tree.read('.gitignore', 'utf8') ?? '')
+        .replace('.megamono/health.json\n', '')
+        .replace('.nx/apple/\n', '.nx/apple/\nlocal-cache/\n');
+      tree.write('.gitignore', edited);
+
+      await workspaceInitGenerator(tree, { only: 'inference', yes: true });
+
+      expect(tree.read('.gitignore', 'utf8')).toBe(edited);
+    });
+
+    it('drops a recorded inferred platform once its manifests are gone', async () => {
+      tree.delete('apps/mac/Package.swift');
+      await workspaceInitGenerator(tree, { only: 'ci', yes: true });
+      const { platforms } = readJson(tree, 'megamono.json');
+      expect(platforms).toContain('rust');
+      expect(platforms).not.toContain('apple');
+    });
   });
 
   it('formats Git-free bootstrap sources without modifying Yalc bytes or lockfiles', async () => {
@@ -2351,6 +2894,205 @@ export default [
       'worker',
     ]);
     expect(JSON.stringify(readJson(tree, 'nx.json'))).not.toContain('go.mod');
+  });
+
+  it('gives every inference plugin it registers the default scope', async () => {
+    tree.write('apps/apple/Package.swift', '// swift-tools-version: 6.2\n');
+    tree.write('crates/tool/Cargo.toml', '[package]\nname = "tool"\n');
+    tree.write('apps/worker/wrangler.jsonc', '{"name":"worker"}\n');
+    tree.write('apps/clipper/wxt.config.ts', 'export default {};\n');
+    tree.write('render.yaml', 'services: []\n');
+
+    await workspaceInitGenerator(tree, {
+      only: 'inference',
+      defaultScope: 'acme',
+      yes: true,
+    });
+
+    const { plugins } = readJson(tree, 'nx.json');
+    expect(plugins).toHaveLength(5);
+    expect(plugins).toEqual(
+      expect.arrayContaining(
+        ['apple', 'cargo', 'cloudflare', 'extension', 'render'].map((name) => ({
+          plugin: `@megamono/nx-${name}`,
+          options: { scope: 'acme' },
+        })),
+      ),
+    );
+
+    await workspaceInitGenerator(tree, {
+      only: 'inference',
+      defaultScope: 'acme',
+      yes: true,
+    });
+    expect(readJson(tree, 'nx.json').plugins).toEqual(plugins);
+  });
+
+  it('keeps the options of a plugin that is already registered', async () => {
+    addProjectConfiguration(tree, 'api', {
+      root: 'apps/api',
+      projectType: 'application',
+      targets: { build: { executor: 'nx:noop' } },
+    });
+    tree.write('crates/tool/Cargo.toml', '[package]\nname = "tool"\n');
+    tree.write(
+      'render.yaml',
+      'services:\n  - type: web\n    name: acme-api\n    buildCommand: nx build api\n',
+    );
+    const nx = readJson(tree, 'nx.json');
+    const cargo = {
+      plugin: '@megamono/nx-cargo',
+      options: { scope: 'tools' },
+    };
+    tree.write(
+      'nx.json',
+      JSON.stringify({
+        ...nx,
+        plugins: [
+          cargo,
+          {
+            plugin: '@megamono/nx-render',
+            exclude: ['examples/**'],
+            options: { scope: 'web', buildTargetName: false },
+          },
+        ],
+      }),
+    );
+
+    await workspaceInitGenerator(tree, {
+      only: 'inference',
+      defaultScope: 'acme',
+      yes: true,
+      renderServiceProjects: '{"acme-api":{"project":"api","root":"apps/api"}}',
+    });
+
+    expect(readJson(tree, 'nx.json').plugins).toEqual([
+      cargo,
+      {
+        plugin: '@megamono/nx-render',
+        exclude: ['examples/**'],
+        options: {
+          scope: 'web',
+          buildTargetName: false,
+          serviceProjects: { 'acme-api': { project: 'api', root: 'apps/api' } },
+        },
+      },
+    ]);
+  });
+
+  describe('--defaultScope with plugins that are already registered', () => {
+    const run = async (
+      plugins: readonly unknown[],
+      overrides: Partial<WorkspaceInitGeneratorSchema> = {},
+    ) => {
+      tree.write('crates/tool/Cargo.toml', '[package]\nname = "tool"\n');
+      tree.write(
+        'nx.json',
+        JSON.stringify({ ...readJson(tree, 'nx.json'), plugins }),
+      );
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      try {
+        await workspaceInitGenerator(tree, {
+          only: 'inference',
+          defaultScope: 'acme',
+          yes: true,
+          ...overrides,
+        });
+        return warn.mock.calls
+          .map(([message]) => String(message))
+          .filter((message) => message.includes('--defaultScope'));
+      } finally {
+        warn.mockRestore();
+      }
+    };
+    const message = (plugin: string, entry: unknown) =>
+      `--defaultScope=acme wasn't applied to ${plugin}, because nx.json already registers it. To use this scope, replace its entry in "plugins" in nx.json with:\n${JSON.stringify(entry, null, 2)}`;
+
+    it.each([
+      'apple',
+      'cargo',
+      'cloudflare',
+      'extension',
+      'laravel',
+      'nativephp',
+      'render',
+    ])('shows the entry to write for a plain nx-%s entry', async (name) => {
+      const plugin = `@megamono/nx-${name}`;
+      expect(await run([plugin, '@megamono/nx-cargo'])).toContain(
+        message(plugin, { plugin, options: { scope: 'acme' } }),
+      );
+    });
+
+    it.each([false, true])(
+      'leaves nx.json unchanged (dry run: %s)',
+      async (dryRun) => {
+        const plugins = [
+          '@nx/js/typescript',
+          '@megamono/nx-cargo',
+          {
+            plugin: '@megamono/nx-apple',
+            exclude: ['examples/**'],
+            options: { scope: 'mobile', testTargetName: 'check' },
+          },
+        ];
+        const messages = await run(plugins, { dryRun });
+        expect(messages).toEqual([
+          message('@megamono/nx-cargo', {
+            plugin: '@megamono/nx-cargo',
+            options: { scope: 'acme' },
+          }),
+          message('@megamono/nx-apple', {
+            plugin: '@megamono/nx-apple',
+            exclude: ['examples/**'],
+            options: { scope: 'acme', testTargetName: 'check' },
+          }),
+        ]);
+        expect(readJson(tree, 'nx.json').plugins).toEqual(plugins);
+      },
+    );
+
+    it('includes a Render service map from the same run', async () => {
+      addProjectConfiguration(tree, 'api', {
+        root: 'apps/api',
+        projectType: 'application',
+      });
+      tree.write(
+        'render.yaml',
+        'services:\n  - type: web\n    name: acme-api\n',
+      );
+      const serviceProjects = {
+        'acme-api': { project: 'api', root: 'apps/api' },
+      };
+      expect(
+        await run(
+          [
+            '@megamono/nx-render',
+            { plugin: '@megamono/nx-cargo', options: { scope: 'acme' } },
+          ],
+          { renderServiceProjects: JSON.stringify(serviceProjects) },
+        ),
+      ).toEqual([
+        message('@megamono/nx-render', {
+          plugin: '@megamono/nx-render',
+          options: { serviceProjects, scope: 'acme' },
+        }),
+      ]);
+    });
+
+    it.each([
+      ['no flag', ['@megamono/nx-cargo'], { defaultScope: undefined }],
+      // Nx passes the schema default when the flag is left out.
+      ['the default scope', ['@megamono/nx-cargo'], { defaultScope: 'shared' }],
+      [
+        'a matching scope',
+        [{ plugin: '@megamono/nx-cargo', options: { scope: 'acme' } }],
+        {},
+      ],
+      ['a plugin this run registers', [], {}],
+      ['a run without inference', ['@megamono/nx-cargo'], { only: 'agents' }],
+    ] as const)('says nothing for %s', async (_, plugins, overrides) => {
+      expect(await run(plugins, overrides)).toEqual([]);
+    });
   });
 
   it('registers a reviewed root-level Render service mapping', async () => {

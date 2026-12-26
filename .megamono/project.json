@@ -6,7 +6,7 @@
   "targets": {
     "check": {
       "executor": "@megamono/plugin:check",
-      "cache": true,
+      "cache": false,
       "inputs": [
         "{workspaceRoot}/megamono.json",
         "{workspaceRoot}/.megamono/artifacts.json",
@@ -15,8 +15,26 @@
         "{workspaceRoot}/nx.json",
         "{workspaceRoot}/docs/**/*.md",
         "{workspaceRoot}/**/package.json",
-        "{workspaceRoot}/.agents/skills/**/*"
+        "{workspaceRoot}/**/.agents/skills/**/*",
+        "{workspaceRoot}/**/.claude/skills/**/*",
+        "{workspaceRoot}/**/.cursor/skills/**/*",
+        "{workspaceRoot}/**/.opencode/skills/**/*",
+        "{workspaceRoot}/.codex/skills/**/*",
+        "{workspaceRoot}/.gemini/settings.json",
+        "{workspaceRoot}/.gemini/skills/**/*",
+        "{workspaceRoot}/.github/skills/**/*",
+        "{workspaceRoot}/**/.grok/skills/**/*"
       ]
+    },
+    "tidy": {
+      "executor": "@megamono/plugin:tidy",
+      "cache": false,
+      "parallelism": false
+    },
+    "agents": {
+      "executor": "@megamono/plugin:agents-sync",
+      "cache": false,
+      "parallelism": false
     },
     "import": {
       "executor": "@megamono/plugin:import",

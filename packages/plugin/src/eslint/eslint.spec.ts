@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import { RuleTester } from 'eslint';
 import { DEFAULT_MEGAMONO_CONFIG } from '../lib/config';
 import { megamonoEslintPlugin } from './plugin';
@@ -413,6 +414,31 @@ tester.run('no-bare-jsx-strings', noBareJsxStrings, {
 });
 
 describe('Megamono ESLint flat config', () => {
+  it('registers the @nx plugin that the repository itself loads', () => {
+    const config = megamonoEslintPlugin.createConfig(DEFAULT_MEGAMONO_CONFIG);
+    expect(config.plugins?.['@nx']).toBe(
+      createRequire(__filename)('@nx/eslint-plugin'),
+    );
+    expect(config.rules).toHaveProperty('@nx/enforce-module-boundaries');
+  });
+
+  it('leaves the boundary rule out when @nx/eslint-plugin is missing', () => {
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(parse(tmpdir()).root);
+    try {
+      const config = megamonoEslintPlugin.createConfig(DEFAULT_MEGAMONO_CONFIG);
+      expect(config.plugins).not.toHaveProperty('@nx');
+      expect(config.rules).not.toHaveProperty('@nx/enforce-module-boundaries');
+      expect(config.rules).toHaveProperty('megamono/platform-boundary');
+    } finally {
+      cwd.mockRestore();
+    }
+  });
+
+  it('does not make ESLint lint files that the repository leaves out', () => {
+    const config = megamonoEslintPlugin.createConfig(DEFAULT_MEGAMONO_CONFIG);
+    expect(config).not.toHaveProperty('files');
+  });
+
   it('maps repository severity overrides into the exported config', () => {
     const config = megamonoEslintPlugin.createConfig({
       conventions: {

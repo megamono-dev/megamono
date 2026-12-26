@@ -11,6 +11,8 @@ import {
   type Tree,
 } from '@nx/devkit';
 import type { ExtensionApplicationSchema } from './schema';
+import { updatesAgentsMap } from '../../lib/agents-map';
+import { appTypeTag, withAppTypeTag } from '../../lib/app-type';
 import { wxtCommand, wxtTargets } from '../../lib/wxt-targets';
 import { join } from 'node:path';
 import { satisfies } from 'semver';
@@ -34,16 +36,19 @@ function slug(value: string, label: string): string {
 }
 
 function tags(options: ExtensionApplicationSchema, scope: string): string[] {
-  return [
-    ...(options.tags
-      ?.split(',')
-      .map((tag) => tag.trim())
-      .filter(Boolean) ?? []),
-    'platform:extension',
-    `scope:${scope}`,
-    'type:app',
-    'visibility:internal',
-  ]
+  return withAppTypeTag(
+    [
+      ...(options.tags
+        ?.split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean) ?? []),
+      'platform:extension',
+      `scope:${scope}`,
+      'type:app',
+      'visibility:internal',
+    ],
+    'extension',
+  )
     .filter((tag, index, values) => values.indexOf(tag) === index)
     .sort();
 }
@@ -110,7 +115,7 @@ function configuredProject(
   };
 }
 
-export async function extensionApplicationGenerator(
+async function generateExtension(
   tree: Tree,
   raw: ExtensionApplicationSchema,
 ): Promise<GeneratorCallback> {
@@ -137,10 +142,11 @@ export async function extensionApplicationGenerator(
   )
     throw new Error('manifestVersion must be 2 or 3.');
   if (
-    !satisfies(process.versions.node, '>=22.12 <23 || >=24 <25 || >=26 <27')
+    // What WXT, Vite and Vitest declare together. Vitest skips 23.
+    !satisfies(process.versions.node, '^22.12.0 || >=24.0.0')
   ) {
     throw new Error(
-      `The WXT ${WXT_VERSION}/Vite/Vitest scaffold requires Node 22.12+ (22.x), 24.x, or 26.x; the active runtime is Node ${process.versions.node}. Existing WXT projects can still be inferred without upgrading the workspace.`,
+      `The WXT ${WXT_VERSION}/Vite/Vitest scaffold requires Node 22.12 or later in 22.x, or 24 and up; the active runtime is Node ${process.versions.node}. Existing WXT projects can still be inferred without upgrading the workspace.`,
     );
   }
   const name = slug(raw.name, 'Extension name');
@@ -169,10 +175,12 @@ export async function extensionApplicationGenerator(
         'Existing extension manifest-version targets differ; review the application-owned configuration rather than regenerating it.',
       );
     const existingTags = new Set(existing.tags ?? []);
+    // Extensions from before `app:` tags, or retagged by hand, still match.
+    const added = appTypeTag('extension');
     if (
       existing.root === directory &&
       existing.projectType === 'application' &&
-      projectTags.every((tag) => existingTags.has(tag))
+      projectTags.every((tag) => tag === added || existingTags.has(tag))
     ) {
       return () => undefined;
     }
@@ -286,5 +294,8 @@ export async function extensionApplicationGenerator(
         verifyExtensionToolchain(join(tree.root, directory));
       };
 }
+
+export const extensionApplicationGenerator =
+  updatesAgentsMap(generateExtension);
 
 export default extensionApplicationGenerator;

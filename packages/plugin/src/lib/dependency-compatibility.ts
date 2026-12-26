@@ -1,5 +1,6 @@
 import type { Tree } from '@nx/devkit';
 import semver = require('semver');
+import { adoptionEslintPackages } from './eslint-setup';
 
 export interface DependencyRequirement {
   readonly name: string;
@@ -145,9 +146,22 @@ export function workspaceInitDependencyRequirements(
 export function workspaceInitDependencyAssessments(
   tree: Tree,
   modules: ReadonlySet<string>,
+  options: { readonly bootstrap?: boolean } = {},
 ): readonly DependencyAssessment[] {
-  return assessDependencyRequirements(
-    tree,
-    workspaceInitDependencyRequirements(modules),
-  );
+  const requirements = workspaceInitDependencyRequirements(modules);
+  // The root ESLint config can't load Megamono's rules without these.
+  // create-megamono has its own pinned packages.
+  const eslint =
+    modules.has('lint') && !options.bootstrap
+      ? adoptionEslintPackages(tree)
+      : {};
+  return assessDependencyRequirements(tree, [
+    ...requirements.filter(({ name }) => !(name in eslint)),
+    ...Object.entries(eslint).map(([name, range]) => ({
+      name,
+      range,
+      installIfMissing: true,
+      reason: 'The root ESLint config needs it.',
+    })),
+  ]);
 }

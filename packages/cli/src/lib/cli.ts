@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { localPackageManifest } from './local-package.js';
 import { resolveDefaultBranch } from './git-default-branch.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import {
   DEFAULT_ARTIFACT_MANIFEST,
   verifyArtifactAlignment,
@@ -19,9 +19,20 @@ import {
 } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { dirname, join, parse, relative, resolve } from 'node:path';
+import { dirname, join, parse, posix, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { satisfies, subset, validRange } from 'semver';
+import { subset, validRange } from 'semver';
+import {
+  minimumNodeIssue,
+  packageManagerActivation,
+} from './runtime-policy.js';
+import {
+  activePackageManager,
+  checkToolchain,
+  selectPackageManager,
+  type ToolchainManifest,
+} from './toolchain-checks.js';
+import { RUNTIME_POLICY } from './runtime-data.js';
 import { surveyOutput } from './survey-output.js';
 import { webSurfaceEvidence } from './web-surface.js';
 import {
@@ -35,6 +46,15 @@ import {
   diagnoseArtifacts,
 } from './artifact-diagnostics.js';
 import {
+  DOCTOR_HELP,
+  doctorArguments,
+  doctorEntry,
+  doctorFailure,
+  doctorRoot,
+  doctorWithoutPlugin,
+  printDoctorReport,
+} from './doctor.js';
+import {
   createFeedbackPayload,
   FEEDBACK_HELP,
   feedbackCommand,
@@ -42,7 +62,6 @@ import {
   sanitizeFeedbackText,
 } from './feedback.js';
 import {
-  isPackageManager,
   packageManagerAdapter,
   type PackageManager,
 } from './package-manager.js';
@@ -54,9 +73,6 @@ import {
 } from './hosted-auth.js';
 
 export type { PackageManager } from './package-manager.js';
-const ADOPTION_NODE_RANGE: string = JSON.parse(
-  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
-).engines.node;
 export type LocalPackageSource = 'registry' | 'yalc';
 
 export interface CommandResult {
@@ -121,11 +137,15 @@ export interface ActiveToolchainState {
   readonly pnpm?: string;
   readonly yarn?: string;
   readonly bun?: string;
+  /** Why the workspace's package manager can't be read. This stops nothing. */
+  readonly unread?: string;
 }
 
 export interface WorkspaceMutationState {
   readonly available: boolean;
   readonly clean: boolean;
+  /** Changed and new files, from the workspace root. */
+  readonly changed?: readonly string[];
   readonly branch?: string;
   readonly defaultBranch?: string;
 }
@@ -252,6 +272,7 @@ Commands:
   init                 Adopt Megamono in an existing Nx workspace
   adopt                Survey first, then selectively adopt with --write
   add app [type]       Add a convention-aligned application
+  add feature <name>   Add a library with its spec and plan, already linked
   add database [name]  Add a named Prisma or Drizzle database project
   add integration      Materialize package-authored Playstack wiring
   add springbar        Preview optional local development configuration
@@ -259,7 +280,9 @@ Commands:
   auth login|status|logout
                        Manage optional hosted-service authentication
   account list|use     List or switch personal and organization accounts
-  health               Run workspace checks with a package-source profile
+  health               Run megamono:check, then the five health checks
+  tidy                 Show how to fix what health finds; --yes applies safe fixes
+  doctor               Check this machine for what the projects need
   verify <kind>        Verify runtime, dependency, or container portability
   diagnostics packages Compare installed, Yalc, source-build and PATH CLI artifacts
   feedback             Create or submit a redacted artifact report
@@ -305,6 +328,7 @@ organization account.`;
 
 const ADD_HELP = `Usage: megamono add app [type] [options]
        megamono add library <name> [--platform=neutral|web|node|mobile|worker] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]
+       megamono add feature <name> --app=<project> [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]
        megamono add database [name] [options]
        megamono add integration --packages=<names> [options]
        megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]
@@ -317,6 +341,7 @@ Examples:
   megamono add app android --applicationId=com.example.app --yes
   megamono add library browser-auth --platform=web --yes
   megamono add library client --publishable --access=public --skipInstall --yes
+  megamono add feature billing --app=acme-api
   megamono add database events --adapter=drizzle
   megamono add database primary --adapter=prisma --interactive=false --yes
   megamono add integration --packages=@playstack/rate-limit --api=apps/api --dry-run
@@ -386,6 +411,38 @@ Options:
 
 Fresh projects default to libs/<adapter>/<name>. Existing Prisma layouts are adopted in place unless an explicit relocation operation is requested.`;
 
+const FEATURE_HELP = `Usage: megamono add feature <name> --app=<project> [options]
+
+Creates a feature library, a draft spec and a backlog plan in one change. The
+spec lists the library and the app, the plan points to the spec, and the
+library's README points to both. It never edits the app: the plan names the
+import to add.
+
+Options:
+  --app=<project>      The app that will use it. Sets the scope, the platform
+                       and the spec's projects
+  --scope=<scope>      Use this scope instead of the app's
+  --platform=neutral|web|node|mobile|worker
+                       Use this platform instead of the app's
+  --with=ui,data       Also create a ui library, a data library or both
+  --no-docs            Create only the libraries
+  --title=<title>      The spec's title. Defaults to the name in sentence case
+  --skipInstall        Don't install dependencies afterwards
+  --dry-run            List every file without writing anything
+
+Without --app, pass both --scope and --platform. That's for a feature that
+several apps will use, and its spec lists only the libraries.
+
+It writes without asking, so it needs a branch of your own with nothing
+uncommitted. If a library, the spec or the plan already exists, or a file is in the
+way, it says so and writes nothing.
+
+Examples:
+  megamono add feature billing --app=acme-api --dry-run
+  megamono add feature billing --app=acme-api
+  megamono add feature checkout --app=acme-web --with=ui,data --title="Checkout and refunds"
+  megamono add feature search --scope=shared --platform=neutral`;
+
 const INIT_HELP = `Usage: megamono init [generator options]
 
 Examples:
@@ -396,7 +453,10 @@ Examples:
   megamono init --playstack-packages=auth --playstack-web=apps/storefront --playstack-api=apps/gateway
   megamono init --playstack --local-packages=yalc
   megamono init --springbar --springbar-candidates=api,site --dry-run
+  megamono init --only=health --ci --yes
 
+--ci stops when the running Node is vulnerable or past its end of life. Without
+it, init warns.
 The workspace must contain local Nx. A read-only survey uses the local plugin
 when present, or stages a matching plugin in a disposable directory from the
 selected registry/Yalc source. Mutation still requires a local plugin.
@@ -419,8 +479,40 @@ workspace-init options are supported.`;
 
 const HEALTH_HELP = `Usage: megamono health [--profile=development|migration|ci|release]
 
-Runs the initialized workspace's structural check target. CI=true selects the
-ci package-source profile when an explicit profile is absent.`;
+Runs megamono:check, then the workspace's health target: dependency alignment,
+spec drift, stale plans, orphaned libraries, and integration template drift.
+Both run even when the first one fails, and the exit code is the worse of the
+two. Health findings are advice, so they don't fail the command on their own.
+CI=true selects the ci package-source profile when an explicit profile is absent.
+
+To fix what they find, run megamono tidy.`;
+
+const TIDY_HELP = `Usage: megamono tidy [options]
+
+Shows a plan for everything that megamono health finds: what tidy can fix
+safely, and what needs you to decide. It changes nothing without --yes.
+
+Options:
+  --yes                Apply the safe fixes, then run the checks again
+  --only=<groups>      Limit it to agents, docs, managed, reports, or tags
+  --allow-dirty        Apply the fixes even with uncommitted changes. They end up
+                       in the same diff as your own work, so undoing them takes
+                       more care. Files with changes of their own are left alone
+  --dry-run            With --yes, list the file changes without writing them
+  --profile=development|migration|ci|release
+                       Use this profile. migration leaves every tag to you
+  --json               Print only the plan, as JSON
+
+Exit codes:
+  0  The plan is complete, or every safe fix was applied
+  1  A check, a fix, or the second run of the checks failed
+  2  An option isn't valid
+  3  Tidy didn't start or didn't apply anything, for example because of
+     uncommitted changes
+
+Examples:
+  megamono tidy
+  megamono tidy --yes --only=docs,tags`;
 
 const VERIFY_HELP = `Usage: megamono verify runtime <project> [options]
        megamono verify artifacts [--artifact-manifest=<file>] [--json]
@@ -447,7 +539,10 @@ function helpForTopic(topic: string | undefined): string {
     adopt: ADOPT_HELP,
     add: ADD_HELP,
     database: DATABASE_HELP,
+    feature: FEATURE_HELP,
     health: HEALTH_HELP,
+    tidy: TIDY_HELP,
+    doctor: DOCTOR_HELP,
     verify: VERIFY_HELP,
     diagnostics: ARTIFACT_HELP,
     feedback: FEEDBACK_HELP,
@@ -487,6 +582,44 @@ async function gitOutput(
   }
 }
 
+/** Every changed file in the Git repo, named from the workspace root. */
+async function changedFiles(root: string): Promise<readonly string[]> {
+  // Git's root may be above the workspace.
+  const prefix = (await gitOutput(root, ['rev-parse', '--show-prefix'])) ?? '';
+  const listed = await Promise.all([
+    gitOutput(root, ['diff', '--name-only', 'HEAD']),
+    gitOutput(root, [
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '--full-name',
+      ':/',
+    ]),
+  ]);
+  return listed.flatMap(
+    (files) =>
+      files
+        ?.split(/\r?\n/)
+        .filter(Boolean)
+        .map((path) => posix.relative(prefix, path)) ?? [],
+  );
+}
+
+/** What to do about uncommitted changes, down to the commands. */
+function commitFirst(changed: readonly string[], command: string): string {
+  if (changed.includes('megamono.json'))
+    return ` Your Megamono setup isn't committed yet. Run:
+
+  git add -A
+  git commit -m "Adopt Megamono"
+  ${command}`;
+  return ` Commit or stash your changes${
+    changed.length > 0
+      ? ` (${changed.slice(0, 3).join(', ')}${changed.length > 3 ? ` and ${changed.length - 3} more` : ''})`
+      : ''
+  }, then run: ${command}`;
+}
+
 async function collectWorkspaceMutationState(
   root: string,
 ): Promise<WorkspaceMutationState> {
@@ -512,24 +645,34 @@ async function collectWorkspaceMutationState(
   return {
     available: true,
     clean: status === '',
+    ...(status ? { changed: await changedFiles(root) } : {}),
     ...(branch ? { branch } : {}),
     ...(defaultBranch ? { defaultBranch } : {}),
   };
+}
+
+function workspaceMutationState(
+  io: MegamonoCliIo,
+  { root }: Workspace,
+): Promise<WorkspaceMutationState> {
+  return io.workspaceMutationState?.() ?? collectWorkspaceMutationState(root);
 }
 
 async function assertWorkspaceMutationPreflight(
   io: MegamonoCliIo,
   workspace: Workspace,
   operation: string,
+  command: string,
 ): Promise<void> {
-  const state = io.workspaceMutationState
-    ? await io.workspaceMutationState()
-    : await collectWorkspaceMutationState(workspace.root);
+  const state = await workspaceMutationState(io, workspace);
   if (!state.available) {
     throw new CliError(`${operation} requires a Git worktree.`, 3);
   }
   if (!state.clean) {
-    throw new CliError(`${operation} requires a clean working tree.`, 3);
+    throw new CliError(
+      `${operation} requires a clean working tree.${commitFirst(state.changed ?? [], command)}`,
+      3,
+    );
   }
   if (!state.branch) {
     throw new CliError(
@@ -545,7 +688,10 @@ async function assertWorkspaceMutationPreflight(
   }
   if (state.branch === state.defaultBranch) {
     throw new CliError(
-      `${operation} must not run on the default branch ${state.defaultBranch}.`,
+      `${operation} must not run on the default branch ${state.defaultBranch}. Create a branch, then run it again:
+
+  git switch -c megamono-changes
+  ${command}`,
       3,
     );
   }
@@ -570,49 +716,42 @@ async function findWorkspaceRoot(start: string): Promise<string> {
   );
 }
 
-async function detectPackageManager(root: string): Promise<PackageManager> {
-  const manifest = JSON.parse(
+async function readManifest(root: string): Promise<ToolchainManifest> {
+  return JSON.parse(
     await readFile(join(root, 'package.json'), 'utf8'),
-  ) as { packageManager?: unknown };
-  const declaredValue =
-    typeof manifest.packageManager === 'string'
-      ? manifest.packageManager.split('@')[0]
-      : undefined;
-  if (declaredValue && !isPackageManager(declaredValue)) {
-    throw new CliError(
-      `package.json declares unsupported package manager ${manifest.packageManager}.`,
-      3,
-    );
+  ) as ToolchainManifest;
+}
+
+function lockedManagers(root: string): readonly PackageManager[] {
+  return (['npm', 'pnpm', 'yarn', 'bun'] as const).filter((manager) =>
+    packageManagerAdapter(manager).lockfiles.some((lockfile) =>
+      existsSync(join(root, lockfile)),
+    ),
+  );
+}
+
+async function detectPackageManager(root: string): Promise<PackageManager> {
+  const { selected, problems } = selectPackageManager(
+    await readManifest(root),
+    lockedManagers(root),
+  );
+  for (const problem of problems) {
+    if (problem.code === 'unsupported')
+      throw new CliError(
+        `package.json declares unsupported package manager ${problem.declaration}.`,
+        3,
+      );
+    if (problem.code === 'conflict')
+      throw new CliError(
+        `Conflicting root package-manager lockfiles are not supported: ${problem.locked.join(', ')}. Nested project lockfiles are ignored.`,
+        3,
+      );
+    if (problem.code === 'disagreement')
+      throw new CliError(
+        `package.json declares ${problem.declaration}, but the root lockfile belongs to ${problem.locked}.`,
+        3,
+      );
   }
-  const declared = declaredValue as PackageManager | undefined;
-  const managers: PackageManager[] = [];
-  for (const manager of ['npm', 'pnpm', 'yarn', 'bun'] as const) {
-    if (
-      (
-        await Promise.all(
-          packageManagerAdapter(manager).lockfiles.map((lockfile) =>
-            exists(join(root, lockfile)),
-          ),
-        )
-      ).some(Boolean)
-    ) {
-      managers.push(manager);
-    }
-  }
-  if (managers.length > 1) {
-    throw new CliError(
-      `Conflicting root package-manager lockfiles are not supported: ${managers.join(', ')}. Nested project lockfiles are ignored.`,
-      3,
-    );
-  }
-  const locked = managers[0];
-  if (declared && locked && declared !== locked) {
-    throw new CliError(
-      `package.json declares ${manifest.packageManager}, but the root lockfile belongs to ${locked}.`,
-      3,
-    );
-  }
-  const selected = locked ?? declared;
   if (!selected) {
     throw new CliError(
       'Declare packageManager in package.json or commit one root lockfile: package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock, or bun.lockb.',
@@ -622,99 +761,56 @@ async function detectPackageManager(root: string): Promise<PackageManager> {
   return selected;
 }
 
-interface VersionNumber {
-  readonly major: number;
-  readonly minor: number;
-  readonly patch: number;
-}
-
-function versionNumber(value: string | undefined): VersionNumber | undefined {
-  const match = value?.match(/(?:^|[^0-9])(\d+)\.(\d+)(?:\.(\d+))?/);
-  return match
-    ? {
-        major: Number(match[1]),
-        minor: Number(match[2]),
-        patch: Number(match[3] ?? 0),
-      }
-    : undefined;
-}
-
-function compareVersion(left: VersionNumber, right: VersionNumber): number {
-  return (
-    left.major - right.major ||
-    left.minor - right.minor ||
-    left.patch - right.patch
-  );
-}
-
-async function collectActiveToolchainState(
-  manager: PackageManager,
-): Promise<ActiveToolchainState> {
-  let managerVersion: string | undefined;
-  try {
-    managerVersion = (
-      await executeFile(manager, ['--version'], { encoding: 'utf8' })
-    ).stdout.trim();
-  } catch {
-    // The structured preflight below reports the missing executable.
-  }
+async function collectActiveToolchainState({
+  root,
+  packageManager,
+}: Workspace): Promise<ActiveToolchainState> {
+  const { version, unread } = await activePackageManager(packageManager, root);
   return {
     node: process.version,
-    ...(managerVersion ? { [manager]: managerVersion } : {}),
+    ...(version ? { [packageManager]: version } : {}),
+    ...(unread ? { unread } : {}),
   };
 }
 
 async function assertActiveToolchainPreflight(
   io: MegamonoCliIo,
   workspace: Workspace,
+  // The plugin's init and check report the same warnings themselves.
+  options: { readonly ci?: boolean; readonly pluginReports?: boolean } = {},
 ): Promise<void> {
   const state = io.activeToolchainState
     ? await io.activeToolchainState()
-    : await collectActiveToolchainState(workspace.packageManager);
-  if (!satisfies(state.node, ADOPTION_NODE_RANGE)) {
+    : await collectActiveToolchainState(workspace);
+  const { packageManager } = workspace;
+  const { policy: findings, declared } = checkToolchain(
+    {
+      node: state.node,
+      packageManager: {
+        name: packageManager,
+        version: state[packageManager],
+        unread: state.unread,
+      },
+      manifest: await readManifest(workspace.root),
+      ci: options.ci,
+    },
+    RUNTIME_POLICY,
+  );
+  const failure = findings.find(({ severity }) => severity === 'error');
+  if (failure) throw new CliError(failure.message, 3);
+  if (!options.pluginReports)
+    for (const { message } of findings) io.stderr(message);
+  // The plugin checks engines.node, and pnpm's exact version is for CI.
+  const mismatch = declared.find(
+    ({ code }) => code === 'package-manager-major-mismatch',
+  );
+  if (mismatch) {
+    const corepack = ['pnpm', 'yarn'].includes(packageManager)
+      ? ' If Corepack is unavailable (including stock Node 26), install it with npm install --global corepack.'
+      : '';
+    const activation = `${corepack} Run: ${packageManagerActivation(packageManager, mismatch.declared.slice(packageManager.length + 1))}`;
     throw new CliError(
-      `Active Node.js ${state.node || 'unknown'} is unsupported for adoption; expected ${ADOPTION_NODE_RANGE}. Switch runtimes before Megamono invokes the workspace package manager. After adoption, --toolchainPin can record the selected runtime.`,
-      3,
-    );
-  }
-  const active = state[workspace.packageManager];
-  const managerVersion = versionNumber(active);
-  const adapter = packageManagerAdapter(workspace.packageManager);
-  const [minimumMajor, minimumMinor] = adapter.minimumVersion;
-  if (
-    !managerVersion ||
-    compareVersion(managerVersion, {
-      major: minimumMajor,
-      minor: minimumMinor,
-      patch: 0,
-    }) < 0 ||
-    managerVersion.major >= adapter.maximumMajorExclusive
-  ) {
-    throw new CliError(
-      `Active ${workspace.packageManager} ${active ?? 'unknown'} cannot execute this adoption; expected >=${minimumMajor}.${minimumMinor} <${adapter.maximumMajorExclusive}. The repository remains eligible—activate its selected package manager, then retry.`,
-      3,
-    );
-  }
-  const manifest = JSON.parse(
-    await readFile(join(workspace.root, 'package.json'), 'utf8'),
-  ) as { packageManager?: unknown };
-  const declared =
-    typeof manifest.packageManager === 'string'
-      ? manifest.packageManager
-      : undefined;
-  const [declaredName, declaredValue] = declared?.split('@') ?? [];
-  const declaredVersion = versionNumber(declaredValue);
-  if (
-    declaredName === workspace.packageManager &&
-    declaredVersion &&
-    declaredVersion.major !== managerVersion.major
-  ) {
-    const activation =
-      workspace.packageManager === 'pnpm'
-        ? ` If Corepack is unavailable (including stock Node 26), install it with npm install --global corepack. Run: corepack enable && corepack prepare ${declared} --activate.`
-        : '';
-    throw new CliError(
-      `Active ${workspace.packageManager} ${active} does not match the workspace-declared ${declared} major.${activation}`,
+      `Active ${packageManager} ${mismatch.active} does not match the workspace-declared ${mismatch.declared} major.${activation}`,
       3,
     );
   }
@@ -1547,7 +1643,7 @@ async function runGenerate(
   }
   if (!localPackageAvailable(root, '@megamono/plugin')) {
     throw new CliError(
-      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(manager, 'registry')}. Commit that dependency change, then rerun megamono generate ${name}.`,
+      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(root, manager, 'registry')}. Commit that dependency change, then rerun megamono generate ${name}.`,
       3,
     );
   }
@@ -1585,6 +1681,7 @@ function playstackInvocation(
 }
 
 function pluginInstallInstruction(
+  root: string,
   manager: PackageManager,
   source: LocalPackageSource,
 ): string {
@@ -1595,6 +1692,7 @@ function pluginInstallInstruction(
     manager,
     ...packageManagerAdapter(manager).addArgs(['@megamono/plugin'], {
       development: true,
+      root,
     }),
   ].join(' ');
 }
@@ -2022,7 +2120,7 @@ async function installPlaystackPackages(
     if (externalPackages.length > 0) {
       const installArgs = packageManagerAdapter(
         workspace.packageManager,
-      ).addArgs(externalPackages);
+      ).addArgs(externalPackages, { root: workspace.root });
       await runRequired(
         io,
         workspace,
@@ -2075,7 +2173,7 @@ async function installPlaystackPackages(
   if (needsCli) {
     const installArgs = packageManagerAdapter(workspace.packageManager).addArgs(
       ['@playstack/cli'],
-      { development: true },
+      { development: true, root: workspace.root },
     );
     await runRequired(
       io,
@@ -2089,6 +2187,7 @@ async function installPlaystackPackages(
   if (products.length > 0) {
     const installArgs = packageManagerAdapter(workspace.packageManager).addArgs(
       products,
+      { root: workspace.root },
     );
     await runRequired(
       io,
@@ -2227,29 +2326,22 @@ async function pluginScaffoldVersions(
 }
 
 async function pluginPlaystackCompatibility(root: string): Promise<{
-  readonly node: string;
   readonly eslint: string;
 }> {
   const manifest = localPackageManifest(root, '@megamono/plugin');
   const compatibility = JSON.parse(
     await readFile(join(dirname(manifest), 'compatibility.json'), 'utf8'),
   ) as {
-    playstackIntegration?: { node?: unknown; eslint?: unknown };
+    playstackIntegration?: { eslint?: unknown };
   };
-  const node = compatibility.playstackIntegration?.node;
   const eslint = compatibility.playstackIntegration?.eslint;
-  if (typeof node !== 'string' || typeof eslint !== 'string') {
+  if (typeof eslint !== 'string') {
     throw new CliError(
       'The local @megamono/plugin does not declare Playstack compatibility.',
       3,
     );
   }
-  return { node, eslint };
-}
-
-function versionMajor(value: string | undefined): number | undefined {
-  const match = value?.match(/(?:^|[^0-9])(\d+)(?:\.\d+)?/);
-  return match ? Number(match[1]) : undefined;
+  return { eslint };
 }
 
 async function assertPlaystackCompatibility(
@@ -2264,24 +2356,12 @@ async function assertPlaystackCompatibility(
     dependencies?: Record<string, unknown>;
     devDependencies?: Record<string, unknown>;
   };
-  const declaredNode = manifest.engines?.node;
-  if (typeof declaredNode === 'string') {
-    const lowerBound = declaredNode.match(/>=\s*(\d+)/)?.[1];
-    const declaredMajor = lowerBound
-      ? Number(lowerBound)
-      : versionMajor(declaredNode);
-    if (declaredMajor === undefined || declaredMajor < 20) {
-      throw new CliError(
-        `Playstack packages require Node ${compatibility.node}, but package.json engines.node is ${declaredNode}. Narrow the workspace engine before enabling Playstack.`,
-        3,
-      );
-    }
-  } else if (Number(process.versions.node.split('.')[0]) < 20) {
-    throw new CliError(
-      `Playstack packages require Node ${compatibility.node}; the current runtime is ${process.version}.`,
-      3,
-    );
-  }
+  const nodeIssue = minimumNodeIssue(
+    manifest.engines?.node,
+    process.version,
+    RUNTIME_POLICY,
+  );
+  if (nodeIssue) throw new CliError(`Playstack packages need ${nodeIssue}`, 3);
   if (packages.includes('@playstack/lint')) {
     const declaredEslint =
       manifest.devDependencies?.eslint ?? manifest.dependencies?.eslint;
@@ -2365,6 +2445,7 @@ async function installAppPlugins(
     await runAddCommand(io, workspace, workspace.packageManager, [
       ...packageManagerAdapter(workspace.packageManager).addArgs(specs, {
         development: true,
+        root: workspace.root,
       }),
     ]);
   }
@@ -2373,7 +2454,7 @@ async function installAppPlugins(
     await runAddCommand(io, workspace, workspace.packageManager, [
       ...packageManagerAdapter(workspace.packageManager).addArgs(
         registry.map((name) => `${name}@${nxVersion}`),
-        { development: true },
+        { development: true, root: workspace.root },
       ),
     ]);
   }
@@ -2514,7 +2595,7 @@ async function addWorkspace(io: MegamonoCliIo): Promise<Workspace> {
   }
   if (!localPackageAvailable(root, '@megamono/plugin')) {
     throw new CliError(
-      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(workspace.packageManager, 'registry')}.`,
+      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(root, workspace.packageManager, 'registry')}.`,
       3,
     );
   }
@@ -2536,6 +2617,11 @@ async function runAdd(
     throw new CliError(ADD_HELP, 2);
   }
   const workspace = await addWorkspace(io);
+  const rerun = `megamono add ${args
+    .map((arg) =>
+      /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`,
+    )
+    .join(' ')}`;
   if (subject === 'springbar') {
     const parsed = parseInitOptions(['--springbar', ...args.slice(1)]);
     if (
@@ -2558,7 +2644,12 @@ async function runAdd(
     }
     const dryRun = parsed.dryRun || !args.includes('--yes');
     if (!dryRun)
-      await assertWorkspaceMutationPreflight(io, workspace, 'Springbar setup');
+      await assertWorkspaceMutationPreflight(
+        io,
+        workspace,
+        'Springbar setup',
+        rerun,
+      );
     const result = await (io.configureSpringbar ?? configureSpringbarWorkspace)(
       {
         workspaceRoot: workspace.root,
@@ -2593,6 +2684,7 @@ async function runAdd(
         io,
         workspace,
         'Playstack integration generation',
+        rerun,
       );
     const [command, commandArgs] = nxInvocation(
       workspace.packageManager,
@@ -2616,7 +2708,12 @@ async function runAdd(
     if (positional && explicitName)
       throw new CliError('Specify the library name only once.', 2);
     if (!parsed.dryRun && parsed.yes)
-      await assertWorkspaceMutationPreflight(io, workspace, 'Library addition');
+      await assertWorkspaceMutationPreflight(
+        io,
+        workspace,
+        'Library addition',
+        rerun,
+      );
     const [command, commandArgs] = nxInvocation(
       workspace.packageManager,
       [
@@ -2633,6 +2730,37 @@ async function runAdd(
       ).exitCode,
     };
   }
+  if (subject === 'feature') {
+    const positional =
+      args[1] && !args[1].startsWith('-') ? args[1] : undefined;
+    const parsed = parseAddOptions(args.slice(positional ? 2 : 1));
+    const explicitName = explicitOption(parsed.args, '--name');
+    if (!positional && !explicitName)
+      throw new CliError(
+        'A feature needs a name. Usage: megamono add feature <name> --app=<project> [options]',
+        2,
+      );
+    if (positional && explicitName)
+      throw new CliError('Specify the feature name only once.', 2);
+    if (!parsed.dryRun)
+      await assertWorkspaceMutationPreflight(
+        io,
+        workspace,
+        'Feature addition',
+        rerun,
+      );
+    const [command, commandArgs] = nxInvocation(
+      workspace.packageManager,
+      [...(positional ? [`--name=${positional}`] : []), ...parsed.args],
+      'feature',
+      workspace.root,
+    );
+    const generated = await io.runCommand(command, commandArgs, {
+      cwd: workspace.root,
+    });
+    suggestFeedback(io, command, commandArgs, generated);
+    return { exitCode: generated.exitCode };
+  }
   if (subject === 'database') {
     const hasPositionalName = Boolean(args[1] && !args[1]?.startsWith('-'));
     const parsed = parseAddOptions(args.slice(hasPositionalName ? 2 : 1));
@@ -2647,6 +2775,7 @@ async function runAdd(
         io,
         workspace,
         'Database addition',
+        rerun,
       );
     }
     const generatorArgs = [
@@ -2690,6 +2819,7 @@ async function runAdd(
       io,
       workspace,
       'Application addition',
+      rerun,
     );
   }
   const required = requiredAppPlugins(type);
@@ -2739,8 +2869,16 @@ async function runAdd(
     'app',
     workspace.root,
   );
+  // The tree was clean before the install, so everything in it now is from there.
+  // The generator accepts the manifest, lockfile and workspace file, no more.
+  const changed = installed.length
+    ? (await workspaceMutationState(io, workspace)).changed
+    : undefined;
   const generated = await io.runCommand(command, commandArgs, {
     cwd: workspace.root,
+    ...(changed?.length
+      ? { env: { MEGAMONO_INSTALL_CHANGES: JSON.stringify(changed) } }
+      : {}),
   });
   suggestFeedback(io, command, commandArgs, generated);
   if (generated.exitCode !== 0 && !parsed.dryRun) {
@@ -2749,14 +2887,14 @@ async function runAdd(
         installed.length > 0
           ? ` Dependencies already installed: ${installed.join(', ')}.`
           : ''
-      } Inspect git diff for partial files, resolve the reported error, then retry: megamono add app ${type}`,
+      } Inspect git diff for partial files, resolve the reported error, commit or discard the changes, then retry: ${rerun}`,
     );
   }
   return { exitCode: generated.exitCode };
 }
 
 function renderPlaystackSurveyPlan(
-  manager: PackageManager,
+  { root, packageManager: manager }: Workspace,
   options: InitOptions,
   surfaces: Readonly<Partial<Record<PlaystackSurfaceKind, string>>>,
 ): string {
@@ -2767,9 +2905,9 @@ function renderPlaystackSurveyPlan(
       ? `yalc add @playstack/cli --dev --no-pure${
           products ? `; yalc add ${products} --no-pure` : ''
         }; ${manager} install`
-      : `${manager} ${adapter.addArgs(['@playstack/cli'], { development: true }).join(' ')}${
+      : `${manager} ${adapter.addArgs(['@playstack/cli'], { development: true, root }).join(' ')}${
           products
-            ? `; ${manager} ${adapter.addArgs(options.playstackPackages).join(' ')}`
+            ? `; ${manager} ${adapter.addArgs(options.playstackPackages, { root }).join(' ')}`
             : ''
         }`;
   const capabilities = options.playstackCapabilities
@@ -2788,12 +2926,12 @@ function renderPlaystackSurveyPlan(
 }
 
 function renderPlaystackDryRunPlan(
-  manager: PackageManager,
+  workspace: Workspace,
   options: InitOptions,
   surfaces: Readonly<Partial<Record<PlaystackSurfaceKind, string>>>,
 ): string {
   return `Playstack dry run: no packages will be installed and no Playstack files will be written. ${renderPlaystackSurveyPlan(
-    manager,
+    workspace,
     options,
     surfaces,
   ).replace(
@@ -2906,7 +3044,12 @@ async function runInit(
     root,
     packageManager: await detectPackageManager(root),
   };
-  await assertActiveToolchainPreflight(io, workspace);
+  await assertActiveToolchainPreflight(io, workspace, {
+    ci: parsedOptions.generatorArgs.some((argument) =>
+      /^--ci(?:=true)?$/.test(argument),
+    ),
+    pluginReports: true,
+  });
   if (!localPackageAvailable(root, 'nx')) {
     throw new CliError('The workspace-local nx package is not installed.', 3);
   }
@@ -2950,6 +3093,7 @@ async function runInit(
   if (!pluginAvailable) {
     throw new CliError(
       `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(
+        root,
         workspace.packageManager,
         options.localPackages,
       )}. Commit that dependency change, then rerun megamono init.`,
@@ -3001,9 +3145,7 @@ async function runInit(
   const playstackAvailable = localPackageAvailable(root, '@playstack/cli');
   const surfaces = await resolvePlaystackSurfaces(io, workspace, options);
   if (options.dryRun) {
-    io.stdout(
-      renderPlaystackDryRunPlan(workspace.packageManager, options, surfaces),
-    );
+    io.stdout(renderPlaystackDryRunPlan(workspace, options, surfaces));
     if (!playstackAvailable) return { exitCode: 0 };
     await addPlaystackCapabilities(io, workspace, options, surfaces, true);
     const [command, commandArgs] = playstackInvocation(
@@ -3018,9 +3160,7 @@ async function runInit(
   }
   if (options.survey) {
     if (!playstackAvailable) {
-      io.stdout(
-        renderPlaystackSurveyPlan(workspace.packageManager, options, surfaces),
-      );
+      io.stdout(renderPlaystackSurveyPlan(workspace, options, surfaces));
       return { exitCode: 0 };
     }
   } else {
@@ -3074,21 +3214,31 @@ async function runAdopt(
   return runInit(generatorArgs, io);
 }
 
+/** The workspace, once Nx and the plugin are known to be ready to run in it. */
+async function readyWorkspace(io: MegamonoCliIo): Promise<Workspace> {
+  const root = await findWorkspaceRoot(io.cwd);
+  const packageManager = await detectPackageManager(root);
+  await assertActiveToolchainPreflight(
+    io,
+    { root, packageManager },
+    { pluginReports: true },
+  );
+  if (!localPackageAvailable(root, 'nx'))
+    throw new CliError('The workspace-local nx package is not installed.', 3);
+  if (!localPackageAvailable(root, '@megamono/plugin'))
+    throw new CliError(
+      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(root, packageManager, 'registry')}.`,
+      3,
+    );
+  return { root, packageManager };
+}
+
 async function runWorkspaceTarget(
   io: MegamonoCliIo,
   target: string,
   args: readonly string[],
 ): Promise<MegamonoCliResult> {
-  const root = await findWorkspaceRoot(io.cwd);
-  const packageManager = await detectPackageManager(root);
-  await assertActiveToolchainPreflight(io, { root, packageManager });
-  if (!localPackageAvailable(root, 'nx'))
-    throw new CliError('The workspace-local nx package is not installed.', 3);
-  if (!localPackageAvailable(root, '@megamono/plugin'))
-    throw new CliError(
-      `@megamono/plugin is not installed locally. Run: ${pluginInstallInstruction(packageManager, 'registry')}.`,
-      3,
-    );
+  const { root } = await readyWorkspace(io);
   const [command, commandArgs] = localNxCommandInvocation(root, [
     'run',
     target,
@@ -3115,13 +3265,271 @@ function suggestFeedback(
   );
 }
 
+async function readOptionalJson(path: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(path, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** `megamono-docs:health` when docs are adopted, otherwise `megamono:health`. */
+async function healthTarget(root: string): Promise<string | undefined> {
+  const config = (await readOptionalJson(join(root, 'megamono.json'))) as
+    { readonly docs?: { readonly root?: unknown } } | undefined;
+  const docsRoot =
+    typeof config?.docs?.root === 'string' ? config.docs.root : 'docs';
+  for (const directory of ['.megamono', docsRoot]) {
+    const project = (await readOptionalJson(
+      join(root, directory, 'project.json'),
+    )) as { readonly name?: unknown; readonly targets?: object } | undefined;
+    if (
+      typeof project?.name === 'string' &&
+      project.targets &&
+      'health' in project.targets
+    )
+      return `${project.name}:health`;
+  }
+  return undefined;
+}
+
+/** An older plugin's health target rejects `--profile`. */
+async function healthTakesProfile(root: string): Promise<boolean> {
+  const schema = (await readOptionalJson(
+    join(
+      dirname(localPackageManifest(root, '@megamono/plugin')),
+      'dist/executors/health/schema.json',
+    ),
+  )) as { readonly properties?: object } | undefined;
+  return Boolean(schema?.properties && 'profile' in schema.properties);
+}
+
+function selectedProfile(args: readonly string[]): string | undefined {
+  for (let index = 0; index < args.length; index += 1) {
+    const selected = optionValue(args, index, '--profile');
+    if (selected) return selected.value;
+  }
+  return args.some((argument) => ['--ci', '--ci=true'].includes(argument))
+    ? 'ci'
+    : undefined;
+}
+
 async function runHealth(
   args: readonly string[],
   io: MegamonoCliIo,
 ): Promise<MegamonoCliResult> {
   if (args.some((argument) => !argument.startsWith('-')))
     throw new CliError(HEALTH_HELP, 2);
-  return runWorkspaceTarget(io, 'megamono:check', args);
+  const check = await runWorkspaceTarget(io, 'megamono:check', args);
+  const { root } = await readyWorkspace(io);
+  const target = await healthTarget(root);
+  if (!target) {
+    io.stderr(
+      'Only megamono:check ran: this workspace has no health target. To add one, run megamono add health.',
+    );
+    return check;
+  }
+  const profile = selectedProfile(args);
+  const [command, commandArgs] = localNxCommandInvocation(root, [
+    'run',
+    target,
+    ...(profile && (await healthTakesProfile(root))
+      ? [`--profile=${profile}`]
+      : []),
+  ]);
+  // --json promises the check's report alone on stdout. Health's own report is
+  // in .megamono/health.json.
+  const json = args.some((argument) =>
+    ['--json', '--json=true'].includes(argument),
+  );
+  const health = await io.runCommand(command, commandArgs, {
+    cwd: root,
+    ...(json ? { capture: true } : {}),
+  });
+  if (json) {
+    if (health.stdout) io.stderr(health.stdout);
+    if (health.stderr) io.stderr(health.stderr);
+  }
+  suggestFeedback(io, command, commandArgs, health);
+  return { exitCode: Math.max(check.exitCode, health.exitCode) };
+}
+
+/** The parts of the plan that decide the exit code. The plugin owns the rest. */
+interface TidyOutcome {
+  readonly status: 'planned' | 'applied' | 'refused' | 'failed';
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+const TIDY_PROFILES = ['development', 'migration', 'ci', 'release'];
+const TIDY_FLAGS = new Set(['--yes', '--json', '--allow-dirty', '--dry-run']);
+
+function tidyArguments(args: readonly string[]): readonly string[] {
+  const forwarded: string[] = [];
+  for (let index = 0; index < args.length;) {
+    const argument = args[index];
+    const selected =
+      optionValue(args, index, '--only') ??
+      optionValue(args, index, '--profile');
+    if (selected) {
+      const [name] = argument.split('=');
+      if (name === '--profile' && !TIDY_PROFILES.includes(selected.value))
+        throw new CliError(
+          `--profile takes ${TIDY_PROFILES.join(', ')}, not ${selected.value || 'an empty value'}.`,
+          2,
+        );
+      forwarded.push(`${name}=${selected.value}`);
+      index += selected.consumed;
+      continue;
+    }
+    if (!TIDY_FLAGS.has(argument))
+      throw new CliError(
+        `megamono tidy doesn't take ${argument}.\n\n${TIDY_HELP}`,
+        2,
+      );
+    forwarded.push(argument);
+    index += 1;
+  }
+  return forwarded;
+}
+
+/** The report for an option the plugin never sees, in the plugin's shape. */
+function invalidTidyOptions(message: string): string {
+  return JSON.stringify(
+    {
+      schemaVersion: 1,
+      type: 'megamono.tidy',
+      status: 'failed',
+      profile: null,
+      only: null,
+      summary: { findings: 0, safe: 0, decisions: 0 },
+      items: [],
+      changes: [],
+      error: { code: 'invalid-options', message },
+    },
+    null,
+    2,
+  );
+}
+
+function tidyExitCode({ status, error }: TidyOutcome): number {
+  if (status === 'refused') return 3;
+  if (status === 'failed') return error?.code === 'invalid-options' ? 2 : 1;
+  return 0;
+}
+
+async function runTidy(
+  args: readonly string[],
+  io: MegamonoCliIo,
+): Promise<MegamonoCliResult> {
+  let options: readonly string[];
+  try {
+    options = tidyArguments(args);
+  } catch (error) {
+    // The first line is the problem, and the help after it is for people.
+    if (args.includes('--json'))
+      io.stdout(invalidTidyOptions((error as CliError).message.split('\n')[0]));
+    throw error;
+  }
+  const { root, packageManager } = await readyWorkspace(io);
+  if ((await localGeneratorAvailability(root, 'tidy'))?.status !== 'available')
+    throw new CliError(
+      `The installed @megamono/plugin doesn't have tidy yet. To update it, run: ${pluginInstallInstruction(root, packageManager, 'registry')}.`,
+      3,
+    );
+  const json = options.includes('--json');
+  const directory = await mkdtemp(join(tmpdir(), 'megamono-tidy-output-'));
+  const outputFile = join(directory, 'report.json');
+  try {
+    const [command, commandArgs] = localNxCommandInvocation(root, [
+      'generate',
+      '@megamono/plugin:tidy',
+      ...options,
+    ]);
+    const result = await io.runCommand(command, commandArgs, {
+      cwd: root,
+      env: { MEGAMONO_TIDY_OUTPUT_FILE: outputFile },
+      ...(json ? { capture: true } : {}),
+    });
+    if (json) {
+      if (result.stdout) io.stderr(result.stdout);
+      if (result.stderr) io.stderr(result.stderr);
+    }
+    const report = (await readOptionalJson(outputFile)) as
+      TidyOutcome | undefined;
+    if (!report) {
+      suggestFeedback(io, command, commandArgs, result);
+      return { exitCode: result.exitCode || 1 };
+    }
+    if (json) io.stdout(JSON.stringify(report, null, 2));
+    const exitCode = tidyExitCode(report);
+    // Nx can fail after the plan is ready, for example while it writes files.
+    return { exitCode: exitCode || result.exitCode };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The repository's plugin does the work, because it can read the project graph.
+ * Node starts it directly: Nx would write to `.nx`, and doctor changes nothing.
+ */
+async function runDoctor(
+  args: readonly string[],
+  io: MegamonoCliIo,
+): Promise<MegamonoCliResult> {
+  const options = doctorArguments(args);
+  if ('invalid' in options) {
+    if (args.includes('--json'))
+      printDoctorReport(
+        doctorFailure('invalid-options', options.invalid),
+        true,
+        io,
+      );
+    throw new CliError(`${options.invalid}\n\n${DOCTOR_HELP}`, 2);
+  }
+  const { json, project } = options;
+  const refuse = (message: string) => ({
+    exitCode: printDoctorReport(
+      doctorFailure('preflight', message, project),
+      json,
+      io,
+    ),
+  });
+  const root = doctorRoot(io.cwd);
+  if (!root)
+    return refuse(
+      'There is no package.json in this folder or above it, so there is nothing to check. Run doctor inside a repository.',
+    );
+  const installPlugin = (manager: PackageManager) =>
+    pluginInstallInstruction(root, manager, 'registry');
+  const entry = doctorEntry(root);
+  if ('path' in entry) {
+    const result = await io.runCommand(
+      process.execPath,
+      [
+        entry.path,
+        `--root=${root}`,
+        ...(json ? ['--json'] : []),
+        ...(project === undefined ? [] : [`--project=${project}`]),
+      ],
+      { cwd: root },
+    );
+    return { exitCode: result.exitCode };
+  }
+  if (entry.missing === 'doctor')
+    return refuse(
+      `The installed @megamono/plugin doesn't have doctor yet. To update it, run: ${installPlugin(await detectPackageManager(root))}.`,
+    );
+  return {
+    exitCode: printDoctorReport(
+      await doctorWithoutPlugin(root, {
+        installPlugin,
+        ...(project === undefined ? {} : { project }),
+      }),
+      json,
+      io,
+    ),
+  };
 }
 
 function alignmentOptions(args: readonly string[]) {
@@ -3548,6 +3956,13 @@ export async function runMegamonoCli(
         io.stdout(DATABASE_HELP);
         return { exitCode: 0 };
       }
+      if (
+        args[1] === 'feature' &&
+        (args.includes('--help') || args.includes('-h'))
+      ) {
+        io.stdout(FEATURE_HELP);
+        return { exitCode: 0 };
+      }
       return await runAdd(args.slice(1), io);
     }
     if (args[0] === 'auth') {
@@ -3562,6 +3977,20 @@ export async function runMegamonoCli(
         return { exitCode: 0 };
       }
       return await runHealth(args.slice(1), io);
+    }
+    if (args[0] === 'tidy') {
+      if (args.includes('--help') || args.includes('-h')) {
+        io.stdout(TIDY_HELP);
+        return { exitCode: 0 };
+      }
+      return await runTidy(args.slice(1), io);
+    }
+    if (args[0] === 'doctor') {
+      if (args.includes('--help') || args.includes('-h')) {
+        io.stdout(DOCTOR_HELP);
+        return { exitCode: 0 };
+      }
+      return await runDoctor(args.slice(1), io);
     }
     if (args[0] === 'verify') {
       if (args[1] === '--help' || args[1] === '-h') {
@@ -3592,7 +4021,8 @@ export async function runMegamonoCli(
       io.stderr(
         `If this looks like a Megamono issue, run: ${feedbackCommand({
           command: ['megamono', ...args].join(' '),
-          error: message,
+          // The rest is what to do next, which would bury this command.
+          error: message.split('\n')[0],
           exitCode,
         })}`,
       );

@@ -1,4 +1,9 @@
-import { readJson, writeJson } from '@nx/devkit';
+import {
+  readJson,
+  readProjectConfiguration,
+  updateProjectConfiguration,
+  writeJson,
+} from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { extensionApplicationGenerator } from './application';
 import { parse } from 'yaml';
@@ -98,7 +103,7 @@ describe('extension application generator', () => {
     expect(callback()).toBeUndefined();
     expect(
       readJson(tree, 'apps/browser/package.json').devDependencies,
-    ).toMatchObject({ typescript: '~5.9.3', vite: '8.2.2', esbuild: '0.28.2' });
+    ).toMatchObject({ typescript: '~5.9.3', vite: '8.3.7', esbuild: '0.28.2' });
     expect(readJson(tree, 'package.json').devDependencies).toEqual({
       typescript: '~5.9.3',
       esbuild: '0.25.0',
@@ -119,6 +124,40 @@ describe('extension application generator', () => {
       '// application-owned',
     );
   });
+
+  it.each([[[]], [['app:storefront']]])(
+    'keeps an extension whose app tags are %j',
+    async (appTags) => {
+      const tree = createTreeWithEmptyWorkspace();
+      const options = { name: 'browser', scope: 'acme', skipFormat: true };
+      await extensionApplicationGenerator(tree, options);
+      const project = readProjectConfiguration(tree, 'acme-browser');
+      const tags = (project.tags ?? []).filter(
+        (tag) => !tag.startsWith('app:'),
+      );
+      expect(tags).toHaveLength((project.tags ?? []).length - 1);
+      updateProjectConfiguration(tree, 'acme-browser', {
+        ...project,
+        tags: [...appTags, ...tags],
+      });
+      const files = () =>
+        tree
+          .listChanges()
+          .map(({ path, content }) => [path, content?.toString()]);
+      const before = files();
+      await extensionApplicationGenerator(tree, options);
+      expect(files()).toEqual(before);
+
+      // Any other missing tag is still a different contract.
+      updateProjectConfiguration(tree, 'acme-browser', {
+        ...project,
+        tags: [],
+      });
+      await expect(
+        extensionApplicationGenerator(tree, options),
+      ).rejects.toThrow('different contract');
+    },
+  );
 
   it('creates page access only for explicit match patterns and rejects empty opt-ins before writes', async () => {
     const tree = createTreeWithEmptyWorkspace();

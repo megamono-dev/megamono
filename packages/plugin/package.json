@@ -2,7 +2,7 @@
   "name": "@megamono/plugin",
   "version": "0.1.0-next.2",
   "license": "MIT",
-  "description": "Nx plugin for adopting Megamono in existing monorepos, generating projects, managing documentation, and enforcing project boundaries.",
+  "description": "Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. This is the part of Megamono that lives in your repo: it creates apps and libraries, and checks that everything stays in its place.",
   "keywords": [
     "megamono",
     "nx",
@@ -31,6 +31,10 @@
       "require": "./dist/lib/webpack-evidence.js",
       "default": "./dist/lib/webpack-evidence.js"
     },
+    "./agents-map": {
+      "types": "./dist/lib/agents/generator.d.ts",
+      "default": "./dist/lib/agents/generator.js"
+    },
     "./package.json": "./package.json",
     "./build-info.json": "./dist/build-info.json",
     "./availability.json": "./availability.json",
@@ -39,6 +43,8 @@
     "./schemas/megamono.schema.json": "./schemas/megamono.schema.json",
     "./schemas/artifacts.schema.json": "./schemas/artifacts.schema.json",
     "./schemas/playstack-integration.schema.json": "./schemas/playstack-integration.schema.json",
+    "./schemas/tidy-plan.schema.json": "./schemas/tidy-plan.schema.json",
+    "./schemas/doctor-report.schema.json": "./schemas/doctor-report.schema.json",
     "./eslint": {
       "types": "./dist/eslint/plugin.d.ts",
       "import": "./dist/eslint.cjs",
@@ -64,6 +70,10 @@
   "nx": {
     "targets": {
       "test": {
+        "inputs": [
+          "...",
+          "{workspaceRoot}/docs/specs/megamono/20-agent-instructions.md"
+        ],
         "dependsOn": [
           "^build",
           {
@@ -96,10 +106,27 @@
         "executor": "nx:run-commands",
         "cache": false,
         "dependsOn": [
-          "build"
+          "build",
+          {
+            "projects": [
+              "@megamono/cli",
+              "nx-apple",
+              "nx-cargo",
+              "nx-cloudflare",
+              "nx-laravel"
+            ],
+            "target": "build"
+          }
         ],
         "options": {
-          "command": "node packages/plugin/e2e/governance.e2e.mjs"
+          "commands": [
+            "node packages/plugin/e2e/governance.e2e.mjs",
+            "node packages/plugin/e2e/tidy.e2e.mjs",
+            "node packages/plugin/e2e/agents.e2e.mjs",
+            "node packages/plugin/e2e/adopt-then-add.e2e.mjs",
+            "node packages/plugin/e2e/doctor.e2e.mjs"
+          ],
+          "parallel": false
         }
       },
       "e2e-prisma-buildable": {
@@ -488,11 +515,11 @@
     }
   },
   "engines": {
-    "node": ">=18.18 <25 || >=26 <27",
-    "pnpm": ">=8 <12",
-    "npm": ">=9 <12",
-    "yarn": ">=1.22 <5",
-    "bun": ">=1.1 <2"
+    "node": ">=22",
+    "pnpm": ">=8",
+    "npm": ">=9",
+    "yarn": ">=1.22",
+    "bun": ">=1.1"
   },
   "executors": "./executors.json",
   "generators": "./generators.json",

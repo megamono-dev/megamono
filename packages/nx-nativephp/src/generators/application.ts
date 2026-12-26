@@ -9,13 +9,14 @@ import {
   registerLaravelProject,
   type ApplicationOptions,
 } from '@megamono/nx-laravel';
+import { updatesAgentsMap } from '../lib/agents-map';
 import { nativeTargets } from '../index';
 
 export interface NativeApplicationOptions extends ApplicationOptions {
   platform: 'desktop' | 'mobile';
   appId: string;
 }
-export default async function nativeApplicationGenerator(
+async function nativeApplicationGenerator(
   tree: Tree,
   options: NativeApplicationOptions,
 ) {
@@ -63,3 +64,5 @@ export default async function nativeApplicationGenerator(
     `Run nx run ${options.name}:setup, review/install Composer dependencies and .env, then explicitly run ${options.name}:native-install. No signing, native builds, devices, or Herd settings were changed.`,
   );
 }
+
+export default updatesAgentsMap(nativeApplicationGenerator);

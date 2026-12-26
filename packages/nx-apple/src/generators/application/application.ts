@@ -16,6 +16,8 @@ import {
   type ApplePlatform,
   type AppleSdkPlatform,
 } from '../../lib/platforms';
+import { updatesAgentsMap } from '../../lib/agents-map';
+import { appTypeTag, withAppTypeTag } from '../../lib/app-type';
 import type { AppleApplicationGeneratorSchema } from './schema';
 
 interface AppTarget {
@@ -138,13 +140,16 @@ function normalizeOptions(
     scope,
     tags: [
       ...new Set(
-        (
-          options.tags ||
-          `platform:apple,scope:${scope},type:app,visibility:internal`
-        )
-          .split(',')
-          .map((tag) => tag.trim())
-          .filter(Boolean),
+        withAppTypeTag(
+          (
+            options.tags ||
+            `platform:apple,scope:${scope},type:app,visibility:internal`
+          )
+            .split(',')
+            .map((tag) => tag.trim())
+            .filter(Boolean),
+          'apple',
+        ),
       ),
     ].sort(),
     skipFormat: options.skipFormat ?? false,
@@ -491,7 +496,7 @@ function ignoreDerivedData(tree: Tree): void {
   );
 }
 
-export async function appleApplicationGenerator(
+async function generateAppleApplication(
   tree: Tree,
   schema: AppleApplicationGeneratorSchema,
 ): Promise<void> {
@@ -525,10 +530,16 @@ export async function appleApplicationGenerator(
     );
     let projectMatches = false;
     try {
-      projectMatches =
-        JSON.stringify(
-          JSON.parse(tree.read(`${root}/project.json`, 'utf8') ?? ''),
-        ) === JSON.stringify(configuration);
+      const existing = JSON.stringify(
+        JSON.parse(tree.read(`${root}/project.json`, 'utf8') ?? ''),
+      );
+      // Apps from before `app:` tags are still the same app.
+      const untagged = options.tags.filter(
+        (tag) => tag !== appTypeTag('apple'),
+      );
+      projectMatches = [options.tags, untagged].some(
+        (tags) => existing === JSON.stringify({ ...configuration, tags }),
+      );
     } catch {
       /* Occupied or malformed projects remain application-owned. */
     }
@@ -545,4 +556,8 @@ export async function appleApplicationGenerator(
   ignoreDerivedData(tree);
   if (!options.skipFormat) await formatFiles(tree);
 }
+export const appleApplicationGenerator = updatesAgentsMap(
+  generateAppleApplication,
+);
+
 export default appleApplicationGenerator;

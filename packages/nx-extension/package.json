@@ -2,7 +2,7 @@
   "name": "@megamono/nx-extension",
   "version": "0.1.0-next.2",
   "license": "MIT",
-  "description": "Nx plugin for browser extensions: generate WXT applications, discover existing extension projects, and build and package Chrome and Firefox extensions.",
+  "description": "Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. This plugin lets Nx run, build and package your WXT browser extensions for Chrome and Firefox, and creates new ones.",
   "keywords": [
     "megamono",
     "nx",
@@ -109,9 +109,9 @@
     "nx": ">=18 <25"
   },
   "engines": {
-    "node": ">=18.18 <25 || >=26 <27",
-    "pnpm": ">=8 <12",
-    "npm": ">=9 <12"
+    "node": ">=22",
+    "pnpm": ">=8",
+    "npm": ">=9"
   },
   "repository": {
     "type": "git",

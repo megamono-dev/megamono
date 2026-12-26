@@ -1,3 +1,6 @@
+import { laravelChecks, phpCheck } from './lib/doctor-check-php.js';
+import type { DoctorCheck } from './lib/doctor-types.js';
+
 export {
   createNodes,
   createNodesV2,
@@ -6,6 +9,7 @@ export {
   composerEdges,
   commandTarget,
   ownedComposer,
+  withInferredAppType,
 } from './lib/laravel';
 export type { LaravelOptions, ComposerManifest } from './lib/laravel';
 export {
@@ -18,3 +22,9 @@ export type {
   ScaffoldPlan,
 } from './generators/application';
 export { materializeLaravel } from './executors/setup';
+
+/** What megamono doctor checks for these projects. */
+export const doctorChecks: readonly DoctorCheck[] = [
+  phpCheck,
+  ...laravelChecks,
+];

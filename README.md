@@ -35,11 +35,11 @@ the Java launcher support Windows paths as well, with cross-host CI qualificatio
 
 ## Development
 
-Use Node 24.22.1 (`nvm use`) or Node 26.13.1+ (26.x), with pnpm 11.28.9,
-to maintain this repository. CI uses the committed pnpm lockfile. Node 24
-remains the default pin; Node 26 also runs blocking build, lint, unit, tooling,
-and fresh-workspace checks. Isolated packed consumers cover Node 20/22/24
-and Node 26 with supported Nx 22–24 anchors. Node 26 users who manage Yarn
+Use the Node in `.nvmrc` (`nvm use`), or any version from 24.22.1 up, with pnpm
+11.28.9, to maintain this repository. CI uses the committed pnpm lockfile. Node
+26 runs blocking build, lint, unit, tooling, and fresh-workspace checks. Packed
+consumers cover Node 22, 24 and 26, and Node 20 past its end of life. Node's
+newest release and nightly run on a schedule and never block. Node 26 users who manage Yarn
 or pnpm through [Corepack](https://github.com/nodejs/corepack#how-to-install)
 must install Corepack explicitly before enabling it; direct manager installs
 remain supported.
@@ -65,8 +65,8 @@ scaffolds stay on Nx 23.2.1 until a newer release includes the patched dependenc
 
 Version-qualified overrides move the reviewed Jest, test-exclude, and Rollup
 CommonJS consumers to glob 14.0.9, and twelve reviewed consumers to minimatch
-11.0.15. svgo and css-select use css-what 8.1.0, and Nx and Verdaccio use semver
-7.8.6. Eight compiled files in Nx, Verdaccio, fork checker, and the CommonJS
+11.0.15. svgo uses css-select 7.0.0, which brings domutils 4.1.2, and css-what
+8.1.0. Nx and Verdaccio use semver 7.8.6. Eight compiled files in Nx, Verdaccio, fork checker, and the CommonJS
 plugin receive guarded compatibility patches for the removed matching APIs and
 glob's named ESM export. `tools/minimatch-consumers.provenance.json` records exact
 owner versions, tarball integrities, manifests, and original/patched file hashes.
@@ -78,7 +78,7 @@ ACL ordering, watch/issue filters, and actual Jest, Vitest, and Rollup consumers
 The Rollup test engine is pinned to 4.67.4. Recheck these overrides and patches
 when upgrading the owning tools. They apply only to this repository's toolchain;
 Megamono does not emit them into adopted workspaces or narrow its published
-Node 18 adoption range. Use the committed lockfile with `pnpm install --frozen-lockfile`; installed
+Node range. Use the committed lockfile with `pnpm install --frozen-lockfile`; installed
 resolutions are verified so stale nested optional dependencies cannot silently
 bypass the scoped overrides.
 
@@ -104,14 +104,24 @@ pnpm exec nx graph
 
 ## Compatibility
 
-New workspaces use pinned Node 24, npm 11 by default (or an explicitly selected
-pnpm, Yarn, or Bun baseline), Nx 23.2.1, and TypeScript 6. `megamono init`
-preserves existing npm 9–11, pnpm 8–11, Yarn 1.22–4, or Bun 1.x workspaces on
-Node 18.18–24 or 26, Nx 17–24, and TypeScript 5.2–6. Node 26 is also
-supported for new workspaces, whose default runtime pin remains Node 24.
-The selected Nx release and application tools must support the active Node version. Read-only survey remains
+Megamono runs on Node 22 and up. There's no upper limit: on a Node or package
+manager newer than the ones Megamono has tested, you get one line that says so.
+New workspaces pin Node 26 and use npm 11 by default (or the pnpm, Yarn, or Bun
+you pick), Nx 23.2.1, and TypeScript 6. `megamono init` keeps an existing
+workspace's npm 9, pnpm 8, Yarn 1.22, or Bun 1.1 or newer, Nx 17–24, and
+TypeScript 5.2–6.
+
+| Node                                        | On your machine                               | In CI (`megamono:check --ci`) |
+| ------------------------------------------- | --------------------------------------------- | ----------------------------- |
+| Has known security problems                 | A warning that names the version to use       | An error                      |
+| Past its end of life, such as 18.18+ and 20 | A warning; `create-megamono` stops below 22   | An error                      |
+| Below 18.18                                 | An error, because Megamono doesn't run there  | An error                      |
+| Pinned in the repository to one of these    | A warning that names the file and the version | An error                      |
+
+The versions and dates ship in the package, and every message says how old they
+are. The selected Nx release and application tools must support the active Node version. Read-only survey remains
 available when mutation toolchains are not ready. Apple, Cargo, Cloudflare, extension, and Render inference plugins require Nx 18 or newer. CI verifies
-packed packages against every supported Nx major and monitors `nx@next` in a
+packed packages against every supported Nx major and monitors Nx's `next` release in a
 non-blocking canary.
 
 New Tauri desktop applications require Rust 1.90 or newer. Their Cargo
@@ -132,8 +142,7 @@ pnpm exec create-megamono <name> \
 ```
 
 Activate the repository's Node pin before publishing. pnpm checks the authoring
-engine range before the script starts: Node 26 requires 26.13.1 or newer within
-26.x; 26.13.0 is below that minimum. The publisher reuses the invoking pnpm CLI
+engine range before the script starts: Node 24.22.1 or newer. The publisher reuses the invoking pnpm CLI
 so an older global pnpm cannot replace the selected repository version.
 
 The guided flow selects applications, a named database adapter, web styling for
@@ -238,10 +247,12 @@ repository chooses to commit those files.
 
 ## Public validation releases
 
-All ten packages publish publicly from `megamono-dev/megamono`. The manual release workflow derives publication behavior from a protected channel rather than accepting independent access, prerelease, or dist-tag values:
+All ten packages publish publicly from `megamono-dev/megamono`. The manual release workflow derives publication behavior from a protected channel rather than accepting independent access, release type, or dist-tag values:
 
-- `next` publishes `X.Y.Z-next.N` packages to npm's `next` dist-tag from `main` or a `release/*` branch and creates a GitHub prerelease.
+- `next` publishes `X.Y.Z-next.N` packages to npm's `next` dist-tag from `main` or a `release/*` branch and creates a GitHub release that isn't marked as the latest.
 - `latest` publishes stable packages to npm's `latest` dist-tag from `main` only and creates the latest GitHub release. Promotion requires a clean checkout, matching published npm `next` versions, and a source tree identical to each package's registry-reported `gitHead`. Missing revision history or changed source requires another evaluated `next` release first.
+
+For early builds, add `@next` to the package name, as in `npx create-megamono@next my-workspace`.
 
 The fixed `megamono` release group contains the nine `@megamono/*` packages. `create-megamono` retains an independent version and tag while participating in the same guarded workflow. The workflow serializes every channel, reruns packed consumer fixtures, derives first-release behavior from Git tags, and publishes with npm trusted publishing rather than a long-lived token.
 
@@ -297,7 +308,7 @@ and the plugin name in `nx.json`; NativePHP application targets remain unchanged
 The GitHub environments `npm-next` and `npm-latest` are already configured.
 `GITHUB_TOKEN` and OIDC credentials are supplied automatically by GitHub.
 
-Dispatch the initial prerelease from clean, synchronized `main` after successful
+Dispatch the first `next` release from clean, synchronized `main` after successful
 CI, native-execution, and supported Nx compatibility checks. The example initial
 version is `0.1.0-next.0` for all ten packages:
 
@@ -311,8 +322,8 @@ registry versions, dist-tags, source revisions, and tarball exports. It then run
 all thirteen packed-consumer gates, followed by the complete app-selection matrix
 and five production/browser cases using packages installed from public npm.
 Consumer verification never publishes to public npm.
-The GitHub prerelease is created only after these checks pass; stable promotion
-requires that completed prerelease and its matching source revision. Stable
+The GitHub release for `next` is created only after these checks pass; stable promotion
+requires that completed `next` release and its matching source revision. Stable
 releases retain full pre-publication qualification and check published artifacts
 plus representative registry consumers afterward.
 
@@ -356,7 +367,7 @@ Git bundle preserves the release commit and tags even if they have not been
 pushed yet. Inspect each package's exact registry version and finish the missing
 publications from that recorded checkout. Never reset a published version or
 reuse it for different bytes. If post-publication consumer checks fail, the
-release commit and tags are already pushed, but no GitHub prerelease is created;
+release commit and tags are already pushed, but no GitHub release is created;
 fix the problem and publish a new `next` version before stable promotion.
 
 Register the publisher for every package with the authenticated npm CLI. Review

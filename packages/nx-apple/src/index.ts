@@ -1,3 +1,6 @@
+import { appleCheck } from './lib/doctor-check-apple.js';
+import type { DoctorCheck } from './lib/doctor-types.js';
+
 export {
   collectAppleManifests,
   createDependencies,
@@ -33,3 +36,6 @@ export type {
   AppleDeviceFamily,
   AppleApplicationConfiguration,
 } from './lib/platforms';
+
+/** What megamono doctor checks for these projects. */
+export const doctorChecks: readonly DoctorCheck[] = [appleCheck];

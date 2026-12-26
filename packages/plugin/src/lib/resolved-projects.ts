@@ -6,6 +6,13 @@ import {
   type Tree,
 } from '@nx/devkit';
 
+/** Graph nodes can include installed or linked packages, which aren't ours. */
+export function isWorkspaceProjectRoot(root: string): boolean {
+  return !root
+    .split('/')
+    .some((part) => ['node_modules', '.yalc', '..'].includes(part));
+}
+
 /** Resolve inferred targets for validation; never persist graph-derived targets. */
 export async function resolvedProjects(
   tree: Tree,
@@ -29,12 +36,7 @@ export async function resolvedProjects(
   const projects = new Map<string, ProjectConfiguration>();
   for (const [name, node] of Object.entries(graph.nodes)) {
     const root = node.data.root;
-    if (
-      root
-        .split('/')
-        .some((part) => ['node_modules', '.yalc', '..'].includes(part))
-    )
-      continue;
+    if (!isWorkspaceProjectRoot(root)) continue;
     if (root === '.' || tree.children(root).length)
       projects.set(name, node.data);
   }

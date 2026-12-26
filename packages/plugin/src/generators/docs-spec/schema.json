@@ -23,7 +23,7 @@
       },
       "minItems": 1,
       "uniqueItems": true,
-      "description": "Project identifiers governed by this specification, including planned projects; defaults to project."
+      "description": "Project identifiers governed by this specification, including planned projects; defaults to project. The project itself is added when you leave it out."
     },
     "title": {
       "type": "string",

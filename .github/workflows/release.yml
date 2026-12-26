@@ -45,6 +45,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          # The runner's cached Node can be older than the newest security fix.
+          check-latest: true
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - uses: dtolnay/rust-toolchain@stable

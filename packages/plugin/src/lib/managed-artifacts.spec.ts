@@ -1,13 +1,25 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { format } from 'prettier';
 import {
   ARTIFACT_REGISTRY_PATH,
   ArtifactRegistryError,
   computeDiskArtifactHash,
   extractManagedSection,
+  hashManagedText,
+  installedArtifactHash,
+  usesCrlf,
   hashArtifactBytes,
   hashArtifactFileSet,
   hashArtifactSymlinkTarget,
@@ -282,6 +294,22 @@ describe('managed artifacts', () => {
           artifacts: entries,
         }).map(({ state }) => state),
       ).toEqual(['current', 'current', 'current', 'current']);
+      // Git can check a shared file out with CRLF; that isn't an edit.
+      for (const [body, state] of [
+        ['owned', 'current'],
+        ['edited', 'modified'],
+      ]) {
+        await writeFile(
+          join(root, 'section.md'),
+          `before\r\n<!-- start -->${body}\r\n<!-- end -->\r\nafter\r\n`,
+        );
+        expect(
+          inspectManagedArtifacts(root, {
+            schemaVersion: 1,
+            artifacts: [entries[1]],
+          })[0].state,
+        ).toBe(state);
+      }
       await writeFile(join(root, 'managed.txt'), 'repository edit');
       expect(
         inspectManagedArtifacts(root, {
@@ -360,6 +388,152 @@ describe('managed artifacts', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  describe('on a checkout with CRLF line endings', () => {
+    const WORKFLOW = '.github/workflows/megamono-ci.yml';
+    const SKILL = '.agents/skills/docs-placement';
+    const git = (root: string, ...args: string[]) =>
+      execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+
+    /** Commits LF files, then checks them out again the way Windows does. */
+    async function checkout(attributes: string | undefined, use: Use) {
+      const root = await mkdtemp(join(tmpdir(), 'megamono-crlf-'));
+      try {
+        const files: Record<string, string> = {
+          [WORKFLOW]: 'name: CI\non: push\n',
+          [`${SKILL}/SKILL.md`]: '# Skill\n\nUse it.\n',
+          [`${SKILL}/references/triggers.md`]: '- One\n- Two\n',
+          'docs/INDEX.md': '# Index\n\n- A\n',
+          'AGENTS.md': 'Ours.\n<start>\nTheirs.\n<end>\n',
+          ...(attributes ? { '.gitattributes': attributes } : {}),
+        };
+        const entry = (content: string, overrides: object) => {
+          const hash = hashArtifactBytes(content);
+          return artifact({
+            templateHash: hash,
+            installedHash: hash,
+            ...overrides,
+          });
+        };
+        const skill = hashArtifactFileSet({
+          'SKILL.md': files[`${SKILL}/SKILL.md`],
+          'references/triggers.md': files[`${SKILL}/references/triggers.md`],
+        });
+        files[ARTIFACT_REGISTRY_PATH] = renderArtifactRegistry({
+          schemaVersion: 1,
+          artifacts: [
+            entry('\nTheirs.\n', {
+              id: 'agents.map',
+              module: 'agents',
+              mode: 'managed-section',
+              target: 'AGENTS.md',
+              startDelimiter: '<start>',
+              endDelimiter: '<end>',
+            }),
+            entry(files[WORKFLOW], {}),
+            entry(files['docs/INDEX.md'], {
+              id: 'docs.index',
+              module: 'docs',
+              mode: 'derived',
+              state: 'derived',
+              target: 'docs/INDEX.md',
+              ejectable: false,
+            }),
+            artifact({
+              id: 'skill.docs-placement',
+              module: 'skills',
+              target: SKILL,
+              files: ['SKILL.md', 'references/triggers.md'],
+              templateHash: skill,
+              installedHash: skill,
+            }),
+          ],
+        });
+        for (const [path, content] of Object.entries(files)) {
+          await mkdir(dirname(join(root, path)), { recursive: true });
+          await writeFile(join(root, path), content);
+        }
+        git(root, 'init', '--quiet');
+        git(root, 'config', 'core.autocrlf', 'false');
+        git(root, 'add', '-A');
+        git(
+          root,
+          '-c',
+          'user.name=Megamono',
+          '-c',
+          'user.email=megamono@example.com',
+          'commit',
+          '--quiet',
+          '--no-verify',
+          '--no-gpg-sign',
+          '-m',
+          'Start',
+        );
+        if (!attributes) git(root, 'config', 'core.autocrlf', 'true');
+        for (const path of Object.keys(files)) await rm(join(root, path));
+        git(root, 'checkout', '--quiet', '--', '.');
+        for (const path of [WORKFLOW, `${SKILL}/SKILL.md`, 'AGENTS.md'])
+          expect(usesCrlf(await readFile(join(root, path), 'utf8'))).toBe(true);
+        await use(root);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+    type Use = (root: string) => Promise<void>;
+
+    it.each([
+      ['core.autocrlf=true', undefined],
+      ['eol=crlf', '* text eol=crlf\n'],
+    ])('accepts unedited files with %s', async (_, attributes) => {
+      await checkout(attributes, async (root) => {
+        expect(validateManagedArtifactRegistry(root)).toEqual([]);
+        const registry = readArtifactRegistryFromDisk(root);
+        refreshDerivedArtifactHashes(root, ['docs.index']);
+        expect(readArtifactRegistryFromDisk(root)).toEqual(registry);
+      });
+    });
+
+    it.each([
+      ['a file', WORKFLOW],
+      ['a skill', `${SKILL}/references/triggers.md`],
+      ['a generated index', 'docs/INDEX.md'],
+    ])('still finds an edit to %s', async (_, path) => {
+      await checkout(undefined, async (root) => {
+        await appendFile(join(root, path), 'Mine.\r\n');
+        expect(validateManagedArtifactRegistry(root)).toEqual([
+          expect.objectContaining({ code: 'managed-artifact-modified' }),
+        ]);
+      });
+    });
+
+    it('still finds an edit inside a section, and ignores one outside it', async () => {
+      await checkout(undefined, async (root) => {
+        const path = join(root, 'AGENTS.md');
+        await appendFile(path, 'Mine.\r\n');
+        expect(validateManagedArtifactRegistry(root)).toEqual([]);
+        const source = await readFile(path, 'utf8');
+        await writeFile(path, source.replace('Theirs.', 'Theirs, edited.'));
+        expect(validateManagedArtifactRegistry(root)).toEqual([
+          expect.objectContaining({ code: 'managed-artifact-modified' }),
+        ]);
+      });
+    });
+
+    it('accepts a hash that was recorded from CRLF bytes', () => {
+      const bytes = Buffer.from('name: CI\r\n');
+      const hash = hashArtifactBytes(bytes);
+      const entry = artifact({ installedHash: hash });
+      expect(installedArtifactHash(entry, () => bytes)).toBe(hash);
+      expect(installedArtifactHash(entry, () => Buffer.from('no\r\n'))).toBe(
+        hashArtifactBytes('no\n'),
+      );
+    });
+
+    it('hashes a file that is not text byte for byte', () => {
+      const bytes = Buffer.from('a\0b\r\n');
+      expect(hashManagedText(bytes)).toBe(hashArtifactBytes(bytes));
+    });
   });
 
   it('validates active managed artifacts while ignoring seeded and ejected drift', async () => {

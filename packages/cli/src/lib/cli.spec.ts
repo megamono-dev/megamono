@@ -1,7 +1,14 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   runMegamonoCli,
@@ -252,7 +259,7 @@ async function workspace(
     await json(
       join(root, 'node_modules', '@megamono', 'plugin', 'compatibility.json'),
       {
-        playstackIntegration: { node: '>=20', eslint: '^9.0.0' },
+        playstackIntegration: { eslint: '^9.0.0' },
         scaffoldPackages: {},
       },
     );
@@ -316,7 +323,7 @@ function io(
       stderr: (message) => stderr.push(message),
       workspaceMutationState: async () => mutationState,
       activeToolchainState: async () => ({
-        node: 'v22.23.1',
+        node: 'v26.15.1',
         npm: '11.5.2',
         pnpm: '11.24.0',
         yarn: '4.9.4',
@@ -562,6 +569,8 @@ describe('@megamono/cli', () => {
     ['feedback', 'Usage: megamono feedback'],
     ['adopt', 'Usage: megamono adopt'],
     ['health', 'Usage: megamono health'],
+    ['tidy', 'Usage: megamono tidy'],
+    ['doctor', 'Usage: megamono doctor'],
     ['verify', 'Usage: megamono verify runtime'],
   ])('renders command-specific help for %s', async (topic, usage) => {
     const root = await workspace('npm');
@@ -702,18 +711,18 @@ describe('@megamono/cli', () => {
     const nodeResult = await runMegamonoCli(['init', '--only=agents'], {
       ...harness.value,
       activeToolchainState: async () => ({
-        node: 'v27.0.0',
-        pnpm: '6.18.0',
+        node: 'v18.17.0',
+        pnpm: '11.24.0',
       }),
     });
     expect(nodeResult.exitCode).toBe(3);
-    expect(harness.stderr.join('\n')).toContain('Node.js v27.0.0');
+    expect(harness.stderr.join('\n')).toContain("Node 18.17.0 can't be used");
     expect(harness.invocations).toEqual([]);
 
     const managerResult = await runMegamonoCli(['init', '--only=agents'], {
       ...harness.value,
       activeToolchainState: async () => ({
-        node: 'v22.23.1',
+        node: 'v26.15.1',
         pnpm: '6.18.0',
       }),
     });
@@ -727,7 +736,7 @@ describe('@megamono/cli', () => {
     const harness = io(root);
     const result = await runMegamonoCli(['init', '--only=agents'], {
       ...harness.value,
-      activeToolchainState: async () => ({ node: 'v26.13.1', pnpm: '11.24.0' }),
+      activeToolchainState: async () => ({ node: 'v26.15.1', pnpm: '11.24.0' }),
     });
     expect(result.exitCode).toBe(0);
     expect(harness.stderr).toEqual([]);
@@ -741,16 +750,67 @@ describe('@megamono/cli', () => {
     ]);
   });
 
-  it('refuses Node 25 before delegating to Nx', async () => {
+  it.each([
+    ['v20.20.2', 'reached end of life'],
+    ['v24.22.0', 'has known security problems'],
+  ])('stops init on Node %s only with --ci', async (node, message) => {
     const root = await workspace('pnpm');
     const harness = io(root);
-    const result = await runMegamonoCli(['init', '--only=agents'], {
+    const active = {
       ...harness.value,
-      activeToolchainState: async () => ({ node: 'v25.0.0', pnpm: '11.24.0' }),
-    });
+      activeToolchainState: async () => ({ node, pnpm: '11.24.0' }),
+    };
+    // The plugin's own preflight reports the warning, so it appears once.
+    const local = await runMegamonoCli(['init', '--only=agents'], active);
+    expect(local.exitCode).toBe(0);
+    expect(harness.stderr).toEqual([]);
+    expect(harness.invocations).toHaveLength(1);
+    const ci = await runMegamonoCli(['init', '--only=agents', '--ci'], active);
+    expect(ci.exitCode).toBe(3);
+    expect(harness.stderr.join('\n')).toContain(message);
+    expect(harness.invocations).toHaveLength(1);
+  });
+
+  it('says what to run when npm is another major than the repository uses', async () => {
+    const root = await workspace('npm');
+    const manifestPath = join(root, 'package.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    await json(manifestPath, { ...manifest, packageManager: 'npm@11.21.1' });
+    const harness = io(root);
+    const result = await runMegamonoCli(
+      ['generate', 'docs-spec', '--title=Example'],
+      {
+        ...harness.value,
+        activeToolchainState: async () => ({
+          node: 'v26.15.1',
+          npm: '10.9.9',
+        }),
+      },
+    );
     expect(result.exitCode).toBe(3);
-    expect(harness.stderr.join('\n')).toContain('Node.js v25.0.0');
-    expect(harness.invocations).toEqual([]);
+    expect(harness.stderr.join('\n')).toContain(
+      'Active npm 10.9.9 does not match the workspace-declared npm@11.21.1 major. Run: npm install --global npm@11.21.1',
+    );
+  });
+
+  it('runs on a newer Node and package manager, with a line for each', async () => {
+    const root = await workspace('pnpm');
+    const harness = io(root);
+    const result = await runMegamonoCli(
+      ['generate', 'docs-spec', '--title=Example'],
+      {
+        ...harness.value,
+        activeToolchainState: async () => ({
+          node: 'v27.0.0',
+          pnpm: '12.30.1',
+        }),
+      },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(harness.stderr).toEqual([
+      expect.stringContaining('Node 27.0.0 is newer than Megamono has tested'),
+      expect.stringContaining('pnpm 12.30.1 is newer than Megamono has tested'),
+    ]);
   });
 
   it('rejects an active package-manager major that differs from the workspace pin', async () => {
@@ -765,7 +825,7 @@ describe('@megamono/cli', () => {
     const harness = io(root);
     const result = await runMegamonoCli(['init', '--only=agents'], {
       ...harness.value,
-      activeToolchainState: async () => ({ node: 'v22.23.1', pnpm: '10.9.0' }),
+      activeToolchainState: async () => ({ node: 'v26.15.1', pnpm: '10.9.0' }),
     });
     expect(result.exitCode).toBe(3);
     expect(harness.stderr.join('\n')).toContain(
@@ -957,6 +1017,57 @@ describe('@megamono/cli', () => {
     expect(missing.invocations).toEqual([]);
   });
 
+  it('adds a feature with its options, and explains it', async () => {
+    const root = await workspace('pnpm');
+    const harness = io(root);
+    expect(
+      (
+        await runMegamonoCli(
+          [
+            'add',
+            'feature',
+            'billing',
+            '--app=acme-api',
+            '--with=ui,data',
+            '--no-docs',
+            '--dry-run',
+          ],
+          harness.value,
+        )
+      ).exitCode,
+    ).toBe(0);
+    expect(harness.invocations.map(({ args }) => args)).toEqual([
+      [
+        expect.stringContaining('/node_modules/nx/bin/cli.js'),
+        'generate',
+        '@megamono/plugin:feature',
+        '--name=billing',
+        '--app=acme-api',
+        '--with=ui,data',
+        '--no-docs',
+        '--dry-run',
+      ],
+    ]);
+    const missing = io(root);
+    expect(
+      (await runMegamonoCli(['add', 'feature', '--app=api'], missing.value))
+        .exitCode,
+    ).toBe(2);
+    expect(missing.invocations).toEqual([]);
+    expect(missing.stderr.join('\n')).toContain(
+      'megamono add feature <name> --app=<project>',
+    );
+    for (const args of [
+      ['add', 'feature', '--help'],
+      ['help', 'feature'],
+    ]) {
+      const help = io(root);
+      expect((await runMegamonoCli(args, help.value)).exitCode).toBe(0);
+      expect(help.stdout.join('\n')).toContain('Usage: megamono add feature');
+      expect(help.invocations).toEqual([]);
+    }
+  });
+
   it('does not install missing application plugins with skipInstall', async () => {
     const root = await workspace('pnpm', ['nx', '@megamono/plugin']);
     const harness = io(root);
@@ -1052,6 +1163,64 @@ describe('@megamono/cli', () => {
         '--yes',
       ],
     });
+  });
+
+  it('tells the generator which files its own install changed', async () => {
+    const root = await workspace('npm');
+    const state = { available: true, branch: 'feat/x', defaultBranch: 'main' };
+    const harness = io(root);
+    let installed = false;
+    const value: MegamonoCliIo = {
+      ...harness.value,
+      workspaceMutationState: async () =>
+        installed
+          ? {
+              ...state,
+              clean: false,
+              changed: ['package.json', 'package-lock.json'],
+            }
+          : { ...state, clean: true },
+      runCommand: async (command, args, options) => {
+        installed ||= args.includes('--save-dev');
+        return harness.value.runCommand(command, args, options);
+      },
+    };
+    expect(
+      (await runMegamonoCli(['add', 'app', 'api', '--yes'], value)).exitCode,
+    ).toBe(0);
+    expect(harness.invocations[0]).not.toHaveProperty('env');
+    expect(harness.invocations[1].env).toEqual({
+      MEGAMONO_INSTALL_CHANGES: '["package.json","package-lock.json"]',
+    });
+  });
+
+  it('says how to commit the adoption before adding an application', async () => {
+    const root = await workspace('npm');
+    const harness = io(
+      root,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        available: true,
+        clean: false,
+        changed: ['megamono.json', 'AGENTS.md'],
+        branch: 'feat/adopt',
+        defaultBranch: 'main',
+      },
+    );
+    await runMegamonoCli(
+      ['add', 'app', 'web', '--name=my shop'],
+      harness.value,
+    );
+    expect(harness.invocations).toEqual([]);
+    expect(harness.stderr.at(-1)).toContain(`Run:
+
+  git add -A
+  git commit -m "Adopt Megamono"
+  megamono add app web '--name=my shop'`);
   });
 
   it('previews missing adapters without installation', async () => {
@@ -1656,6 +1825,318 @@ describe('@megamono/cli', () => {
     );
   });
 
+  describe('health', () => {
+    async function withHealthTarget(profile = true) {
+      const root = await workspace('pnpm');
+      await json(join(root, 'megamono.json'), { docs: { root: 'handbook' } });
+      await json(join(root, 'handbook/project.json'), {
+        name: 'megamono-docs',
+        targets: { health: {} },
+      });
+      if (profile)
+        await json(
+          join(
+            root,
+            'node_modules/@megamono/plugin/dist/executors/health/schema.json',
+          ),
+          { properties: { profile: {} } },
+        );
+      return root;
+    }
+    const targets = (harness: ReturnType<typeof io>) =>
+      harness.invocations.map(({ args }) => args.slice(1).join(' '));
+
+    it('runs check, then the health target, with one profile', async () => {
+      const harness = io(await withHealthTarget());
+      const result = await runMegamonoCli(
+        ['health', '--profile=migration', '--verbose'],
+        harness.value,
+      );
+      expect(result).toEqual({ exitCode: 0 });
+      expect(targets(harness)).toEqual([
+        'run megamono:check --profile=migration --verbose',
+        'run megamono-docs:health --profile=migration',
+      ]);
+    });
+
+    it("leaves out a profile that an older plugin's health doesn't take", async () => {
+      const harness = io(await withHealthTarget(false));
+      await runMegamonoCli(['health', '--profile=ci'], harness.value);
+      expect(targets(harness)[1]).toBe('run megamono-docs:health');
+    });
+
+    it.each([
+      [1, 0, 1],
+      [0, 2, 2],
+      [1, 2, 2],
+    ])(
+      'runs both when check exits %i and health exits %i',
+      async (check, health, exitCode) => {
+        const harness = io(await withHealthTarget(), ({ args }) => ({
+          exitCode: args.includes('megamono:check') ? check : health,
+        }));
+        expect(await runMegamonoCli(['health'], harness.value)).toEqual({
+          exitCode,
+        });
+        expect(harness.invocations).toHaveLength(2);
+      },
+    );
+
+    it('says so when the workspace has no health target', async () => {
+      const harness = io(await workspace('pnpm'));
+      expect(await runMegamonoCli(['health'], harness.value)).toEqual({
+        exitCode: 0,
+      });
+      expect(harness.stderr.join('')).toContain('Only megamono:check ran');
+    });
+  });
+
+  describe('tidy', () => {
+    async function withTidy() {
+      const root = await workspace('pnpm');
+      await json(
+        join(root, 'node_modules/@megamono/plugin/availability.json'),
+        {
+          generators: { tidy: { status: 'available' } },
+        },
+      );
+      return root;
+    }
+    function reporting(root: string, report: object, exitCode = 0) {
+      const harness = io(root);
+      const runCommand = vi.fn(
+        async (
+          _command: string,
+          _args: readonly string[],
+          options: { readonly env?: Readonly<Record<string, string>> },
+        ) => {
+          await writeFile(
+            options.env?.['MEGAMONO_TIDY_OUTPUT_FILE'] ?? '',
+            JSON.stringify(report),
+          );
+          return { exitCode, stdout: 'NX  Generating', stderr: '' };
+        },
+      );
+      return {
+        ...harness,
+        runCommand,
+        value: { ...harness.value, runCommand },
+      };
+    }
+
+    it('prints only the plan on stdout with --json', async () => {
+      const report = { schemaVersion: 1, status: 'planned', items: [] };
+      const harness = reporting(await withTidy(), report);
+      const result = await runMegamonoCli(
+        ['tidy', '--json', '--only', 'docs,tags', '--profile=ci'],
+        harness.value,
+      );
+      expect(result).toEqual({ exitCode: 0 });
+      expect(harness.stdout.map((text) => JSON.parse(text))).toEqual([report]);
+      expect(harness.stderr.join('')).toContain('NX  Generating');
+      expect(harness.runCommand.mock.calls[0][1].slice(1)).toEqual([
+        'generate',
+        '@megamono/plugin:tidy',
+        '--json',
+        '--only=docs,tags',
+        '--profile=ci',
+      ]);
+    });
+
+    it.each([
+      ['applied', undefined, 0],
+      ['refused', 'uncommitted-changes', 3],
+      ['failed', 'invalid-options', 2],
+      ['failed', 'unresolved-findings', 1],
+    ])('exits for %s (%s) with %i %i', async (status, code, exitCode) => {
+      const harness = reporting(
+        await withTidy(),
+        { status, ...(code ? { error: { code, message: 'x' } } : {}) },
+        exitCode && 1,
+      );
+      expect(await runMegamonoCli(['tidy', '--yes'], harness.value)).toEqual({
+        exitCode,
+      });
+    });
+
+    it('fails when Nx stops before there is a plan', async () => {
+      const harness = io(await withTidy(), () => ({ exitCode: 1 }));
+      expect(await runMegamonoCli(['tidy'], harness.value)).toEqual({
+        exitCode: 1,
+      });
+    });
+
+    it.each([
+      [
+        ['--profile=nope'],
+        '--profile takes development, migration, ci, release',
+      ],
+      [['--profile'], '--profile requires a value'],
+      [['--force'], "megamono tidy doesn't take --force"],
+    ])(
+      'prints the problem with %j as JSON too, and exits 2',
+      async (args, text) => {
+        const plain = io(await withTidy());
+        expect(
+          (await runMegamonoCli(['tidy', ...args], plain.value)).exitCode,
+        ).toBe(2);
+        expect(plain.stdout.join('')).toBe('');
+        expect(plain.stderr.join('')).toContain(text);
+        const json = io(await withTidy());
+        expect(
+          (await runMegamonoCli(['tidy', '--json', ...args], json.value))
+            .exitCode,
+        ).toBe(2);
+        expect(JSON.parse(json.stdout.join(''))).toMatchObject({
+          schemaVersion: 1,
+          type: 'megamono.tidy',
+          status: 'failed',
+          error: {
+            code: 'invalid-options',
+            message: expect.stringContaining(text),
+          },
+        });
+      },
+    );
+
+    it('rejects an option it does not have, and an older plugin', async () => {
+      const harness = io(await withTidy());
+      expect(
+        (await runMegamonoCli(['tidy', '--force'], harness.value)).exitCode,
+      ).toBe(2);
+      const old = io(await workspace('pnpm'));
+      await json(
+        join(old.value.cwd, 'node_modules/@megamono/plugin/availability.json'),
+        { generators: {} },
+      );
+      expect((await runMegamonoCli(['tidy'], old.value)).exitCode).toBe(3);
+      expect(old.stderr.join('')).toContain("doesn't have tidy yet");
+      expect([...harness.invocations, ...old.invocations]).toEqual([]);
+    });
+  });
+
+  describe('doctor', () => {
+    async function withDoctor() {
+      const root = await workspace('pnpm');
+      const entry = join(root, 'node_modules/@megamono/plugin/dist/doctor.js');
+      await mkdir(dirname(entry), { recursive: true });
+      await writeFile(entry, '');
+      return { root, entry: await realpath(entry) };
+    }
+
+    it('starts the local plugin without Nx, and passes on its exit code', async () => {
+      const { root, entry } = await withDoctor();
+      const folder = join(root, 'apps/web');
+      await mkdir(folder, { recursive: true });
+      const harness = io(folder, () => ({ exitCode: 1 }));
+      expect(
+        await runMegamonoCli(
+          ['doctor', '--json', '--project', 'web'],
+          harness.value,
+        ),
+      ).toEqual({ exitCode: 1 });
+      expect(harness.invocations).toMatchObject([
+        {
+          command: process.execPath,
+          args: [entry, `--root=${root}`, '--json', '--project=web'],
+          cwd: root,
+        },
+      ]);
+      expect(harness.stdout).toEqual([]);
+    });
+
+    it.each([
+      [['--fix'], "megamono doctor doesn't take --fix."],
+      [['--project'], '--project takes the name of a project.'],
+      [['--project='], '--project takes the name of a project.'],
+      [['--project=a', '--project=b'], '--project can only be given once.'],
+    ])('exits 2 for %j, in JSON too', async (args, message) => {
+      const { root } = await withDoctor();
+      const plain = io(root);
+      expect(
+        (await runMegamonoCli(['doctor', ...args], plain.value)).exitCode,
+      ).toBe(2);
+      expect(plain.stderr.join('')).toContain(message);
+      const json = io(root);
+      expect(
+        (await runMegamonoCli(['doctor', '--json', ...args], json.value))
+          .exitCode,
+      ).toBe(2);
+      expect(JSON.parse(json.stdout.join(''))).toMatchObject({
+        type: 'megamono.doctor',
+        status: 'failed',
+        error: { code: 'invalid-options', message },
+      });
+      expect([...plain.invocations, ...json.invocations]).toEqual([]);
+    });
+
+    async function report(root: string) {
+      const harness = io(root);
+      const { exitCode } = await runMegamonoCli(
+        ['doctor', '--json'],
+        harness.value,
+      );
+      expect(harness.invocations).toEqual([]);
+      return { exitCode, ...JSON.parse(harness.stdout.join('')) };
+    }
+
+    it.each(['npm', 'pnpm', 'yarn', 'bun'] as const)(
+      'says to install the dependencies with %s first',
+      async (manager) => {
+        const root = await workspace(manager);
+        await rm(join(root, 'node_modules'), { recursive: true });
+        const result = await report(root);
+        expect(result.exitCode).toBe(1);
+        expect(result.complete).toBe(false);
+        expect(result.results.map(({ id }: { id: string }) => id)).toEqual([
+          'node',
+          manager,
+          'dependencies',
+        ]);
+        expect(result.results.at(-1).fix.commands).toEqual([
+          `${manager} install`,
+        ]);
+      },
+    );
+
+    it('says how to adopt Megamono, or Nx, in a repository without them', async () => {
+      const root = await workspace('npm', ['nx']);
+      await rm(join(root, 'megamono.json'));
+      expect((await report(root)).notes).toContainEqual(
+        expect.objectContaining({
+          id: 'not-adopted',
+          message: expect.stringContaining('megamono adopt'),
+        }),
+      );
+      await rm(join(root, 'nx.json'));
+      expect((await report(root)).notes).toContainEqual(
+        expect.objectContaining({
+          message: expect.stringContaining('npx nx@latest init'),
+        }),
+      );
+    });
+
+    it('names the update when the installed plugin has no doctor', async () => {
+      const result = await report(await workspace('pnpm'));
+      expect(result).toMatchObject({
+        exitCode: 3,
+        error: {
+          code: 'preflight',
+          message: expect.stringContaining('pnpm add'),
+        },
+      });
+    });
+
+    it('exits 3 where there is nothing to check', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'megamono-cli-'));
+      fixtures.push(root);
+      expect(await report(root)).toMatchObject({
+        exitCode: 3,
+        error: { message: expect.stringContaining('no package.json') },
+      });
+    });
+  });
+
   it('runs composable health and portability targets through local Nx', async () => {
     const root = await workspace('pnpm');
     const harness = io(root);
@@ -1718,6 +2199,70 @@ describe('@megamono/cli', () => {
         '--dockerfile=apps/api/Dockerfile',
       ],
     ]);
+  });
+
+  it('verifies dependencies without running Yarn from the repository', async () => {
+    const root = await workspace('yarn');
+    const bin = await mkdtemp(join(tmpdir(), 'megamono-cli-bin-'));
+    fixtures.push(bin);
+    await writeFile(
+      join(bin, 'yarn'),
+      `#!/bin/sh
+[ -f "\${YARN_RC_FILENAME:-.yarnrc.yml}" ] && echo plugin >> ran
+[ -z "$YARN_IGNORE_PATH" ] && echo yarnPath >> ran
+echo 1.0.0
+`,
+      { mode: 0o755 },
+    );
+    await writeFile(join(root, '.yarnrc.yml'), 'yarnPath: yarn-0.9.0.cjs\n');
+    await writeFile(join(root, 'yarn-0.9.0.cjs'), '');
+    vi.stubEnv('PATH', bin);
+    try {
+      const harness = io(root);
+      const { exitCode } = await runMegamonoCli(['verify', 'dependencies'], {
+        ...harness.value,
+        activeToolchainState: undefined,
+      });
+      expect(exitCode).toBe(3);
+      // The name of the file says which version it is.
+      expect(harness.stderr.join('\n')).toMatch(
+        /yarn 0\.9\.0 is older than Megamono supports/,
+      );
+      expect(existsSync(join(root, 'ran'))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    // The plugin warns about this one.
+    ['yarn-berry.cjs', 0, /^$/],
+    // Yarn can't start without it.
+    ['missing.cjs', 3, /its version can't be read/],
+  ])('init with yarnPath %s exits %i', async (file, expected, stderr) => {
+    const root = await workspace('yarn');
+    const bin = await mkdtemp(join(tmpdir(), 'megamono-cli-bin-'));
+    fixtures.push(bin);
+    await writeFile(
+      join(bin, 'yarn'),
+      '#!/bin/sh\n[ -z "$YARN_IGNORE_PATH" ] && echo yarnPath >> ran\necho 1.22.22\n',
+      { mode: 0o755 },
+    );
+    await writeFile(join(root, '.yarnrc.yml'), `yarnPath: ${file}\n`);
+    await writeFile(join(root, 'yarn-berry.cjs'), '');
+    vi.stubEnv('PATH', bin);
+    try {
+      const harness = io(root);
+      const value = { ...harness.value, activeToolchainState: undefined };
+      const init = await runMegamonoCli(['init', '--dry-run'], value);
+      expect(init.exitCode).toBe(expected);
+      const verify = await runMegamonoCli(['verify', 'dependencies'], value);
+      expect(verify.exitCode).toBe(expected);
+      expect(harness.stderr.join('\n')).toMatch(stderr);
+      expect(existsSync(join(root, 'ran'))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('forwards a named adoption profile to the workspace-local plugin', async () => {
@@ -2003,7 +2548,7 @@ describe('@megamono/cli', () => {
     ).toBe(3);
     expect(playstack.invocations).toEqual([]);
     expect(playstack.stderr.at(-1)).toContain(
-      'Playstack packages require Node >=20',
+      'Playstack packages need Node >=22',
     );
   });
 
@@ -2013,7 +2558,7 @@ describe('@megamono/cli', () => {
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
     await json(manifestPath, {
       ...manifest,
-      engines: { node: '>=20 <25' },
+      engines: { node: '>=22 <25' },
       devDependencies: { ...manifest.devDependencies, eslint: '^8.57.0' },
     });
     const harness = io(root);
@@ -2037,7 +2582,7 @@ describe('@megamono/cli', () => {
       const root = await workspace('npm');
       await json(
         join(root, 'node_modules/@megamono/plugin/compatibility.json'),
-        { playstackIntegration: { node: '>=20', eslint: '>=9 <11' } },
+        { playstackIntegration: { eslint: '>=9 <11' } },
       );
       const manifest = JSON.parse(
         await readFile(join(root, 'package.json'), 'utf8'),
@@ -2445,6 +2990,12 @@ describe('@megamono/cli', () => {
     expect(harness.invocations).toEqual([]);
     expect(harness.stderr.join('\n')).toContain(
       'pnpm add --save-dev @megamono/plugin',
+    );
+
+    await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: []\n');
+    await runMegamonoCli(['init'], harness.value);
+    expect(harness.stderr.at(-1)).toContain(
+      'pnpm add -w --save-dev @megamono/plugin',
     );
   });
 

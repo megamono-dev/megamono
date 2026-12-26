@@ -6,6 +6,8 @@ export {
 export type { AppGeneratorSchema, AppType } from './generators/app/schema';
 export { libraryGenerator } from './generators/library/library';
 export type { LibraryGeneratorSchema } from './generators/library/schema';
+export { featureGenerator } from './generators/feature/feature';
+export type { FeatureGeneratorSchema } from './generators/feature/schema';
 export { adoptionPolicyGenerator } from './generators/adoption-policy/adoption-policy';
 export type { AdoptionPolicyGeneratorSchema } from './generators/adoption-policy/schema';
 export {
@@ -129,6 +131,34 @@ export {
   type ProjectAdoptionType,
 } from './lib/project-adoption';
 export {
+  cappedRangeFix,
+  minimumNodeIssue,
+  minimumNodeRange,
+  nodePinFix,
+  nodePinRefusal,
+  packageManagerActivation,
+  packageManagerMatches,
+  readNodeDeclarations,
+  runtimePolicyIssue,
+  type CappedRangeFix,
+  type NodeDeclarations,
+  type NodeLine,
+  type NodePin,
+  type NodePinFix,
+  type NodeRuntimePolicy,
+  type PackageManagerRuntimePolicy,
+  type RuntimeDenyRule,
+  type RuntimeFinding,
+  type RuntimeFindingCode,
+  type RuntimePolicy,
+  type RuntimeSeverity,
+  type RuntimeState,
+} from './lib/runtime-policy';
+export {
+  RUNTIME_POLICY,
+  workspaceRuntimeFindings,
+} from './lib/workspace-runtime';
+export {
   assessWorkspaceInitHostReadiness,
   assertWorkspaceMutationGitPreflight,
   assertWorkspaceInitPreflight,
@@ -190,6 +220,11 @@ export {
   type PackageManager,
   type PackageManagerAdapter,
 } from './lib/package-manager';
+export {
+  RENAMED_NATIVEPHP_PACKAGE,
+  findRenamedNativePhpPackage,
+  type RenamedPackageFinding,
+} from './lib/renamed-packages';
 export {
   formatDiagnostic,
   hasErrors,
@@ -304,6 +339,26 @@ export {
   type ProjectPreflightTool,
 } from './lib/project-preflight';
 export {
+  DOCS_LAYOUTS,
+  docsLayoutPattern,
+  documentProject,
+  initialDocsLayout,
+  projectDocumentDirectory,
+  projectDocumentName,
+  projectDocumentPath,
+  resolveDocsLayout,
+  type DocsLayout,
+  type ProjectDocumentLocation,
+  type ProjectDocumentType,
+} from './lib/docs-layout';
+export {
+  applyDocsRelayout,
+  docsLayoutDecisions,
+  planDocsRelayout,
+  type DocsLayoutDecision,
+  type RelayoutPlan,
+} from './lib/docs-relayout';
+export {
   findExpiredReports,
   planDocumentArchive,
   type ArchivePlan,
@@ -327,6 +382,14 @@ export {
   type ManagedSkillsHealthState,
   type ManagedSkillTemplate,
 } from './lib/managed-skills';
+export {
+  AGENT_TOOLS,
+  inspectAgentDiscovery,
+  type AgentDiscoveryCode,
+  type AgentDiscoveryFinding,
+  type AgentSkillDirectory,
+  type AgentTool,
+} from './lib/agent-discovery';
 export { megamonoEslintPlugin } from './eslint/plugin';
 export {
   checkExtensionRuntimeBoundary,
@@ -338,3 +401,14 @@ export {
   type WorkspaceDependencyInspection,
   type SingletonInspection,
 } from './lib/workspace-dependency-health';
+export { tidyGenerator } from './generators/tidy/tidy';
+export type { TidyGeneratorSchema } from './generators/tidy/schema';
+export type {
+  TidyChange,
+  TidyDecisionItem,
+  TidyItem,
+  TidyReport,
+  TidySafeItem,
+  TidyStatus,
+  TidySummary,
+} from './lib/tidy-engine/types';

@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          # The runner's cached Node can be older than the newest security fix.
+          check-latest: true
           cache: pnpm
       - name: Use the npm consumer and publishing CLI
         shell: bash
@@ -67,6 +69,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          # The runner's cached Node can be older than the newest security fix.
+          check-latest: true
           cache: pnpm
       - uses: actions/setup-python@v6
         with:

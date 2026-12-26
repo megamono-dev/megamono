@@ -1,16 +1,20 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { describe, expect, it } from 'vitest';
-import { appGenerator, AppGeneratorError } from './app';
+import { describe, expect, it, vi } from 'vitest';
+import { APP_TYPES, appGenerator, AppGeneratorError } from './app';
 import {
   addProjectConfiguration,
+  logger,
   readJson,
   readProjectConfiguration,
   updateJson,
+  updateProjectConfiguration,
   writeJson,
 } from '@nx/devkit';
 import { parse } from 'yaml';
 import { runInNewContext } from 'node:vm';
+import { ModuleKind, transpileModule } from 'typescript';
 import * as nodePath from 'node:path';
+import compatibility from '../../../compatibility.json';
 
 function workspace() {
   const tree = createTreeWithEmptyWorkspace();
@@ -41,6 +45,52 @@ function snapshot(tree: ReturnType<typeof workspace>): string {
     .join('\n');
 }
 
+/** The generated servers ignore a port that isn't an integer; so must e2e. */
+function e2ePortCases(generated: number) {
+  return [
+    [undefined, 41001, '41001'],
+    ['48123', 41001, '48123'],
+    [undefined, '41001', String(generated)],
+    [undefined, undefined, String(generated)],
+  ] as const;
+}
+
+/** Run a generated e2e file against a megamono.json with these ports. */
+function evaluateGenerated(
+  source: string,
+  env: Record<string, string | undefined>,
+  ports: Record<string, unknown>,
+  waited: number[] = [],
+): unknown {
+  const module = { exports: {} as unknown };
+  const { outputText } = transpileModule(
+    source.replace('import.meta.dirname', "'/workspace'"),
+    { compilerOptions: { module: ModuleKind.CommonJS } },
+  );
+  runInNewContext(outputText, {
+    module,
+    exports: module.exports,
+    process: { env },
+    console: { log: () => undefined },
+    require: (name: string) =>
+      ({
+        '@nx/devkit': {
+          workspaceRoot: '/workspace',
+          readJsonFile: () => ({ ports }),
+        },
+        '@nx/node/utils': {
+          waitForPortOpen: async (port: number) => waited.push(port),
+        },
+        '@nx/playwright/preset': { nxE2EPreset: () => ({}) },
+        '@playwright/test': {
+          defineConfig: (config: unknown) => config,
+          devices: {},
+        },
+      })[name],
+  });
+  return module.exports;
+}
+
 describe('app generator', () => {
   it('declares framework runtime packages where they are used and adds a production audit', async () => {
     const tree = workspace();
@@ -60,9 +110,13 @@ describe('app generator', () => {
     ])
       expect(api.dependencies).toHaveProperty(name);
     expect(api.dependencies).not.toHaveProperty('axios');
+    // Only the generated e2e tests use axios, so no production closure has it.
     expect(
-      readJson(tree, 'apps/api-e2e/package.json').devDependencies,
-    ).toHaveProperty('axios');
+      readJson(tree, 'apps/api-e2e/package.json').devDependencies.axios,
+    ).toBe(compatibility.scaffoldPackages.axios);
+    expect(readJson(tree, 'package.json').dependencies).not.toHaveProperty(
+      'axios',
+    );
     expect(
       readJson(tree, 'packages/nest-home/package.json').dependencies,
     ).toHaveProperty('@nestjs/common');
@@ -73,6 +127,57 @@ describe('app generator', () => {
       executor: '@megamono/plugin:audit-production',
       cache: false,
     });
+  });
+
+  it.each([
+    ['.eslintrc.json', 'generate @nx/eslint:convert-to-flat-config\n'],
+    ['.eslintrc.js', 'replace it with an eslint.config.mjs yourself'],
+  ])('says how to replace %s before it writes a web app', async (path, fix) => {
+    const tree = workspace();
+    tree.write(path, '{}');
+    const before = snapshot(tree);
+    await expect(
+      appGenerator(tree, {
+        type: 'web',
+        scope: 'acme',
+        yes: true,
+        interactive: false,
+      }),
+    ).rejects.toThrow(fix);
+    expect(snapshot(tree)).toBe(before);
+  });
+
+  it('gives a second API app its own axios and keeps one the workspace already has', async () => {
+    const generate = (
+      tree: ReturnType<typeof workspace>,
+      name: string,
+      port: number,
+    ) =>
+      appGenerator(tree, {
+        type: 'api',
+        name,
+        scope: 'acme',
+        port,
+        yes: true,
+        interactive: false,
+      });
+    const tree = workspace();
+    await generate(tree, 'one', 4302);
+    await generate(tree, 'two', 4303);
+    for (const name of ['one', 'two'])
+      expect(
+        readJson(tree, `apps/${name}-e2e/package.json`).devDependencies.axios,
+      ).toBe(compatibility.scaffoldPackages.axios);
+
+    const existing = workspace();
+    updateJson(existing, 'package.json', (value) => ({
+      ...value,
+      dependencies: { ...value.dependencies, axios: '1.22.0' },
+    }));
+    await generate(existing, 'api', 4302);
+    expect(readJson(existing, 'package.json').dependencies.axios).toBe(
+      '1.22.0',
+    );
   });
 
   it('gives every generated project inferred, project-relative lint', async () => {
@@ -885,6 +990,21 @@ describe('app generator', () => {
     expect(tree.read('apps/web-e2e/playwright.config.mts', 'utf8')).toContain(
       'pnpm exec nx run fixture-web:serve --port=${port}',
     );
+    expect(tree.read('apps/web-e2e/playwright.config.mts', 'utf8')).toContain(
+      "process.env['PORT'] || String(configuredPort() ?? 45451)",
+    );
+    for (const [port, configured, expected] of e2ePortCases(45451)) {
+      const { default: config } = evaluateGenerated(
+        tree.read('apps/web-e2e/playwright.config.mts', 'utf8') ?? '',
+        { PORT: port },
+        { web: configured },
+      ) as { default: { use: { baseURL: string } } };
+      expect(config.use.baseURL).toBe(`http://localhost:${expected}`);
+    }
+    // The generated platform boundary rejects Node built-ins in web projects.
+    expect(
+      tree.read('apps/web-e2e/playwright.config.mts', 'utf8'),
+    ).not.toContain("from 'node:");
     expect(
       readProjectConfiguration(tree, 'fixture-web').targets?.serve,
     ).toMatchObject({
@@ -892,15 +1012,55 @@ describe('app generator', () => {
       options: { command: 'node scripts/next-server.cjs dev', cwd: 'apps/web' },
     });
 
+    const app = readProjectConfiguration(tree, 'fixture-web');
+    expect(app.tags).toContain('app:web');
+    expect(
+      readProjectConfiguration(tree, 'fixture-web-e2e').tags,
+    ).not.toContain('app:web');
+
+    const again = () =>
+      appGenerator(tree, {
+        type: 'web',
+        scope: 'fixture',
+        workspaceName: 'Fixture',
+        interactive: false,
+        yes: true,
+      });
     const first = snapshot(tree);
-    await appGenerator(tree, {
-      type: 'web',
-      scope: 'fixture',
-      workspaceName: 'Fixture',
-      interactive: false,
-      yes: true,
-    });
+    await again();
     expect(snapshot(tree)).toBe(first);
+
+    // Without the tag, or with one set by hand, it's still the same app.
+    const retag = (type?: string) =>
+      updateProjectConfiguration(tree, 'fixture-web', {
+        ...app,
+        tags: [
+          ...(app.tags ?? []).filter((tag) => tag !== 'app:web'),
+          ...(type ? [type] : []),
+        ],
+      });
+    for (const type of [undefined, 'app:site', 'app:storefront']) {
+      retag(type);
+      const before = snapshot(tree);
+      await again();
+      expect(snapshot(tree)).toBe(before);
+    }
+  });
+
+  it.each(APP_TYPES)('plans one app:%s tag', async (type) => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    try {
+      await appGenerator(workspace(), {
+        type,
+        interactive: false,
+        yes: true,
+        dryRun: true,
+      });
+      const plan = info.mock.calls.flat().join('\n');
+      expect(plan.match(/\bapp:[a-z]+/g)).toEqual([`app:${type}`]);
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it('gives a new Chakra theme peer ownership and bundler typechecking', async () => {
@@ -1050,9 +1210,32 @@ describe('app generator', () => {
     expect(tree.read('apps/api-e2e/jest.config.cjs', 'utf8')).toContain(
       "displayName: 'fixture-api-e2e'",
     );
+    expect(readProjectConfiguration(tree, 'fixture-api').tags).toContain(
+      'app:api',
+    );
+    for (const root of ['apps/api-e2e', 'packages/nest-home'])
+      expect(tree.read(`${root}/package.json`, 'utf8')).not.toContain(
+        'app:api',
+      );
     expect(tree.read('apps/api/src/main.ts', 'utf8')).toContain(
       'process.env.PORT || 45449',
     );
+    expect(
+      readProjectConfiguration(tree, 'fixture-api').targets?.serve,
+    ).toMatchObject({
+      executor: '@megamono/plugin:serve-node',
+      options: { buildTarget: 'fixture-api:build', portName: 'api' },
+    });
+    const setup =
+      tree.read('apps/api-e2e/src/support/global-setup.ts', 'utf8') ?? '';
+    for (const [port, configured, expected] of e2ePortCases(45449)) {
+      const env: Record<string, string | undefined> = { PORT: port };
+      const waited: number[] = [];
+      const run = evaluateGenerated(setup, env, { api: configured }, waited);
+      await (run as () => Promise<void>)();
+      expect(env.PORT).toBe(expected);
+      expect(waited).toEqual([Number(expected)]);
+    }
   });
 
   it.each([

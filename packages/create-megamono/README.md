@@ -19,21 +19,20 @@ For an existing Nx workspace, use
 
 ## Create your first workspace
 
-Use Node 24 or 26 and run the current public prerelease with npm. Generated
-workspaces default to the tested Node 24 pin in `.nvmrc`:
+Use Node 22 or newer and run `create-megamono` with npm. Generated workspaces
+pin the recommended Node 26 version in `.nvmrc`:
 
 ```sh
-npx create-megamono@next my-workspace
+npx create-megamono my-workspace
 ```
 
-The `@next` tag selects the prerelease channel. The default package manager for
-the new workspace is npm; pnpm, Yarn, and Bun are also supported through
-`--package-manager`. Local workspace creation does not require a hosted account
+The default package manager for the new workspace is npm; pnpm, Yarn, and Bun are
+also supported through `--package-manager`. Local workspace creation does not require a hosted account
 or Playstack.
 
 Creation installs the exact Nx baseline with matching Nx plugins and verifies
 the installed versions before generating applications. The workspace records
-its Node runtime in `.nvmrc` and `engines.node`; run `nvm use` after entering
+its Node version in `.nvmrc` and the oldest it accepts in `engines.node`; run `nvm use` after entering
 the repository when using nvm. Source export conditions use the workspace's
 scope rather than Nx's `@org/source` placeholder.
 
@@ -59,7 +58,7 @@ database configuration before connecting services.
 Create a web application and API without the guided prompts:
 
 ```sh
-npx create-megamono@next my-workspace \
+npx create-megamono my-workspace \
   --apps=web,api \
   --database-adapter=prisma \
   --database-name=core \
@@ -72,13 +71,13 @@ npx create-megamono@next my-workspace \
 Use positional `type:name` descriptors for a marketing site and several apps:
 
 ```sh
-npx create-megamono@next studio site:marketing api web:admin web
+npx create-megamono studio site:marketing api web:admin web
 ```
 
 Or start a toolkit with publishable packages and no applications:
 
 ```sh
-npx create-megamono@next toolkit \
+npx create-megamono toolkit \
   --packages=core,client \
   --package-scope=acme \
   --package-access=public \
@@ -87,20 +86,19 @@ npx create-megamono@next toolkit \
 ```
 
 Package creation does not publish anything. Add `--dry-run` to preview a setup.
-Use `npx create-megamono@next --help` for the full command reference.
+Use `npx create-megamono --help` for the full command reference.
 
 ## Create an iOS-first Apple workspace
 
-Use the locally published candidate while reviewing platform support:
+Create one Xcode project for iOS and macOS:
 
 ```sh
-create-megamono indie-int apple \
+npx create-megamono indie-int apple \
   --apple-project-name=Indie \
   --apple-platforms=ios,macos \
   --apple-target-layout=multiplatform \
   --apple-device-family=universal \
   --package-manager=pnpm \
-  --local-packages=yalc \
   --database-adapter=none \
   --interactive=false
 ```
@@ -112,8 +110,6 @@ stay in this one Xcode project. Build with
 `pnpm exec nx run indie-int-apple:build-macos`, test with the corresponding
 `test-ios` or `test-macos` target, or open its `.xcodeproj` in Xcode.
 Use macOS with Xcode and an installed iOS simulator runtime for native execution.
-For registry publication, omit `--local-packages=yalc` after the candidate is
-available from your selected npm release channel.
 
 `--apple-platforms` accepts `ios,ipados,macos,watchos,tvos,visionos`. iOS defaults
 to iPhone and iPad; `ipados` selects iPad only. The default without a platform

@@ -22,12 +22,12 @@ the local plugin for you. Platform inference is available through the separate
 
 ## Get started in an existing workspace
 
-Start from a clean branch and install the current public prerelease at the
-workspace root. Keep your existing package manager; the examples use npm.
+Start from a clean branch and install the plugin at the workspace root. Keep
+your existing package manager; the examples use npm.
 
 ```sh
 git switch -c chore/adopt-megamono
-npm install --save-dev @megamono/plugin@next
+npm install --save-dev @megamono/plugin
 git add package.json package-lock.json
 git commit -m "chore: add Megamono workspace tooling"
 npm exec nx -- generate @megamono/plugin:workspace-init --survey
@@ -53,6 +53,7 @@ coverage information. A generated health report does not certify a deployment.
 | Need                                           | Capability                                                                | Guide                                                                         |
 | ---------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | Consistent applications and shared code        | Application and TypeScript library generators                             | [Generators](https://megamono.com/docs/generators)                            |
+| A feature that starts with its docs            | A library, a draft spec and a backlog plan, already linked                | [Generators](https://megamono.com/docs/generators)                            |
 | Repository rules that can be adopted gradually | Project tags, structural checks, ESLint rules, reviewed warning baselines | [Governance](https://megamono.com/docs/workflows/governance)                  |
 | Documentation people and agents can navigate   | Specs, plans, decisions, indexes, and lifecycle checks                    | [Repository documentation](https://megamono.com/docs/workflows/documentation) |
 | Database projects and generated clients        | Prisma and Drizzle setup                                                  | [Databases](https://megamono.com/docs/generators/database)                    |
@@ -342,6 +343,59 @@ source has a side-effect-only import such as `import './theme.css'`; it does not
 monitor later edits, and bundle-size attribution remains the bundler's job.
 Nothing marks a library side-effect free by default.
 
+### Features with a spec and a plan
+
+`megamono add feature` creates a feature library, a draft spec and a backlog
+plan in one change, and links them. Preview it first:
+
+```sh
+megamono add feature billing --app=acme-api --dry-run
+megamono add feature billing --app=acme-api
+```
+
+`--app` is the Nx project name of the app that will use the feature. The library
+gets that app's scope and platform. For a Nest app in a workspace called `acme`,
+the second command creates:
+
+| What                                          | Where                                                 |
+| --------------------------------------------- | ----------------------------------------------------- |
+| The library `acme-nest-billing`, with a test  | `libs/nest-billing`, imported as `@acme/nest-billing` |
+| A draft spec, which lists the app and library | `docs/specs`, in the place `docs.layout` gives it     |
+| A backlog plan, which references the spec     | `docs/plans`, in the place `docs.layout` gives it     |
+| The library in the map                        | `AGENTS.md`                                           |
+
+- The spec has a "Where the code lives" section with each library's folder and
+  import path. The library's README names the spec and the plan by ID.
+- The plan has a step to build each library, and a last step that names the
+  import to add to the app. The generator never edits the app itself.
+- `--with=ui,data` adds a `ui` library, a `data` library or both, which the
+  feature may import.
+- `--no-docs` creates only the libraries, the same as `megamono add library`.
+- `--title="Billing and refunds"` sets the title of the spec and the plan.
+- For a feature that several apps will use, leave out `--app` and pass both
+  `--scope` and `--platform`. The spec then lists only the libraries.
+- With `--app`, `--scope` and `--platform` replace the app's own, as long as the
+  app may still import the library. `--platform=neutral` is for code that runs
+  anywhere.
+
+Node features are called `nest-<name>` while `conventions.nestFeatureLibraries`
+is on in `megamono.json`, which is what `megamono:check` expects.
+
+The command writes without asking, so it needs a branch of your own with nothing
+uncommitted. If a library, the spec or the plan already exists, a file is in the
+way or a name is too long, it lists what's wrong and writes nothing. It does the same if the docs already have an
+error, because it couldn't update their index. Without the docs module, run
+`megamono add docs` first or use `--no-docs`.
+
+To run the generator directly:
+
+```sh
+npm exec -- nx g @megamono/plugin:feature billing --app=acme-api
+```
+
+If the spec is later retired or deleted, `megamono tidy` asks what to do with the
+library. It never changes either one.
+
 ### Application generation
 
 #### Native Android / Kotlin
@@ -380,12 +434,13 @@ generation-only fixture does not qualify the Android toolchain.
 
 Application and library generation preserve existing `pnpm-workspace.yaml` comments while applying real workspace/dependency-policy changes. Invalid YAML fails before the composed generator runs. Neither wrapper chooses a new pnpm store or changes `.npmrc`.
 
-Framework generators add runtime packages (Nest, `axios`, Next/React) to the
+Framework generators add runtime packages (Nest, Next/React) to the
 root manifest. Application generation also declares each runtime package it
 added in the generated projects that import it (an e2e project gets it as a
 development dependency), or in the application itself for framework peers such
 as `rxjs`. The root declarations remain because Nx plugins resolve framework
-packages from the workspace root. In pnpm workspaces each generated application
+packages from the workspace root. Only an API's generated e2e tests use `axios`,
+so it's declared there and not at the root. In pnpm workspaces each generated application
 also gets an `audit` target (`@megamono/plugin:audit-production`): it lists the
 project's production closure with `pnpm list --prod --json --depth Infinity
 --filter <package>`, including workspace packages it depends on, and checks only
@@ -412,6 +467,18 @@ the invoking directory (Nx from any workspace subdirectory, or
 workspace root with `NX_DAEMON=false`; the launcher forwards shutdown signals.
 Explicitly disabled or ambiguous inference policy requires review.
 Nx 17 retains its legacy generator path.
+
+`ports` in `megamono.json` is the only place a generated development port is
+recorded. Site, web, API and Worker `serve` targets (and `dev`, where the app
+has one) read `ports.<name>` at startup, and a `PORT` environment variable wins
+over it. The generated Playwright config and API e2e setup resolve the port in
+the same order. The API's `serve` target uses `@megamono/plugin:serve-node`, which
+sets `PORT` and runs `@nx/js:node` with the target's other options; a deployed API
+never reads `megamono.json`. The Worker runs
+Wrangler through `scripts/dev-server.cjs`; pass a Wrangler environment as
+`nx dev <project> --env=staging` to keep the port, because the inferred
+per-environment configurations call `wrangler dev` directly. Applications
+generated by earlier releases are not rewritten.
 
 On Nx 18+ with inference enabled, every project an app generator creates
 (including e2e projects, the Nest feature library and the extension) and every
@@ -450,6 +517,42 @@ tokens should live separately. Existing themes are preserved during app addition
 Nx generators, executors, and ESLint rules for Megamono workspaces. The package
 implements versioned workspace configuration, documentation lifecycle tooling,
 repository structural checks, and deterministic repository health reporting.
+
+#### Application types
+
+Every generated application carries one `app:<type>` tag next to its `type:`,
+`scope:`, `platform:` and `visibility:` tags: `app:web`, `app:site`, `app:api`,
+`app:worker`, `app:mobile`, `app:desktop`, `app:apple`, `app:android` or
+`app:extension`. Libraries and e2e projects don't get one. No import rule reads
+the tag, and `megamono:check` doesn't require it.
+
+When you adopt a workspace, `workspace-init` adds the tag to the applications
+whose own folder shows one type. The preview lists each tag first. The
+`@megamono/nx-*` plugins use the same rule for the projects they find.
+
+| Tag             | What the project's folder has to show                                   |
+| --------------- | ----------------------------------------------------------------------- |
+| `app:site`      | A Next.js or Laravel app whose folder or project is named `site`        |
+| `app:web`       | A Next.js or Laravel app whose folder or project is named `web`         |
+| `app:api`       | `src/main.ts` starts a Nest HTTP server, with no frontend bundler       |
+| `app:worker`    | A Wrangler config with a `main` entry, and no static assets or frontend |
+| `app:mobile`    | Expo or React Native, or NativePHP for mobile                           |
+| `app:desktop`   | Tauri, or NativePHP for desktop                                         |
+| `app:apple`     | An Xcode project that builds an app                                     |
+| `app:android`   | An Android manifest in `app/`, with Gradle settings                     |
+| `app:extension` | WXT, or a browser extension manifest                                    |
+
+Nothing is added when the folder shows two types, none of these, or one that
+contradicts the project's `platform:` tag. A Rust command line tool, a Next.js
+app named `portal`, a Next.js app inside Electron and a Laravel app with
+`routes/api.php` all stay untagged. So does a project whose `projectType` is
+`library`, and one with a file that can't be read. The survey that
+`workspace-init` prints says which applications get no tag, and why.
+
+A tag you set yourself wins. If `project.json` or the `nx` section of
+`package.json` already has a tag that starts with `app:`, Megamono keeps it and
+adds no other. To correct a type, or to name one that isn't clear, add the tag
+there.
 
 ### Initialize an existing workspace
 
@@ -523,10 +626,10 @@ package-authored decisions use `--decisions`. Migration work records
 boundary per package integration.
 
 Signed Yalc builds may add SemVer build metadata to the installed package version
-without rewriting its integration manifest. This metadata does not change the
-release/prerelease contract. Plans retain the full installed version and hash
+without rewriting its integration manifest. This metadata does not change
+which release the manifest matches. Plans retain the full installed version and hash
 the installed artifact, so changing a build still invalidates qualified evidence.
-Different releases, prereleases, and invalid versions fail before writes.
+Versions that differ in any other part, and invalid versions, fail before writes.
 Re-running verification wiring accepts Nx's empty `options`/`configurations`
 and default `parallelism: true` graph metadata. Non-default settings and other
 target edits remain conflicts; generated source does not copy graph defaults.
@@ -1051,6 +1154,8 @@ npm exec nx -- run megamono:check
 npm exec nx -- run megamono:check --ci
 npm exec nx -- run megamono:check --profile=migration
 npm exec nx -- run megamono:check --profile=release
+npm exec nx -- run megamono:agents
+npm exec nx -- run megamono:agents --check
 npm exec nx -- run megamono-docs:validate
 npm exec nx -- run megamono-docs:index
 npm exec nx -- run megamono-docs:index --check
@@ -1130,6 +1235,230 @@ Package-source profiles keep local evaluation separate from publication policy.
 also require the selected manager's lockfile. `--ci` remains an alias for the
 `ci` profile, and `CI=true` selects it when no profile is passed.
 
+### Keep AGENTS.md current
+
+With the `agents` module, Megamono writes two sections in `AGENTS.md`: the rules
+for working in the repository, and a map of its projects, generators and
+commands. Everything outside those sections is yours.
+
+Megamono's generators update the map in the same change, and `--dry-run` shows
+how. That includes the generators in the platform packages, such as
+`@megamono/nx-cloudflare`. A dry run can't show the packages and targets that
+Nx's own generators and plugins add, or the skills that Playstack installs. If
+the generator fails, the map stays as it was. If `AGENTS.md` is read-only, the
+generator finishes without the map and says so.
+
+After another tool or a hand edit changes the projects, update both sections:
+
+```sh
+npm exec nx -- run megamono:agents
+npm exec nx -- run megamono:agents --check
+```
+
+`--check` writes nothing, and fails if a section is out of date. So does
+`megamono:check`: it warns on your machine and fails with `--ci` or `CI=true`.
+
+| Finding                        | Meaning                                               |
+| ------------------------------ | ----------------------------------------------------- |
+| `agents-map-stale`             | The projects or settings changed after the map did    |
+| `agents-instructions-outdated` | The rules are from an older version or other settings |
+
+Health reports the same two in `spec-drift`, and `tidy` fixes them.
+
+- If someone edited a section, it stays as it is. The command says so, and
+  `--check` fails until you undo the edit or run
+  `workspace-eject --artifact=agents.map` to make the section yours. For the
+  rules, that's `--artifact=agents.instructions`.
+- An ejected section is never changed or reported.
+- Megamono doesn't write a deleted `AGENTS.md` again. Restore it from Git, or run
+  `workspace-init --only=agents --yes`.
+- Accepting a spec can change the Specs column. Index the docs first, then run
+  `megamono:agents`.
+
+`workspace-init` adds the `megamono:agents` target. In a workspace from before
+it, run `workspace-init --only=agents --yes`. If you've edited
+`.megamono/project.json`, Megamono leaves the file alone, so add the target
+yourself:
+
+```json
+{
+  "targets": {
+    "agents": {
+      "executor": "@megamono/plugin:agents-sync",
+      "cache": false,
+      "parallelism": false
+    }
+  }
+}
+```
+
+#### Add a generator that changes projects
+
+Wrap it in `updatesAgentsMap` from `packages/plugin/src/lib/agents/generator.ts`,
+and pass the projects in its plan to `planAgentsMap` before the dry run returns.
+A platform package uses its own `src/lib/agents-map.ts`, which does nothing in a
+workspace without `@megamono/plugin`. A test fails for a generator that isn't
+wrapped, unless `generator.spec.ts` lists it with a reason.
+
+### Fix what check and health find
+
+`tidy` sorts every finding from `megamono:check` and `megamono:health` into a
+safe fix or a decision for you, and prints the plan. It's the generator behind
+`megamono tidy`, so `--dry-run` works too:
+
+```sh
+npm exec nx -- g @megamono/plugin:tidy
+npm exec nx -- g @megamono/plugin:tidy --yes
+```
+
+Nothing changes without `--yes`. Then it applies only these fixes, and runs the
+checks again to confirm what's left:
+
+| Fix                     | Group     | What it does                                                            |
+| ----------------------- | --------- | ----------------------------------------------------------------------- |
+| `docs-index`            | `docs`    | Writes both docs indexes again                                          |
+| `docs-archive-terminal` | `docs`    | Moves completed and aborted plans to the archive, and updates links     |
+| `docs-prune-expired`    | `reports` | Deletes reports past their retention period, and lists each one first   |
+| `managed-refresh`       | `managed` | Updates managed skills that nobody has edited                           |
+| `tags-infer`            | `tags`    | Adds a platform, app or visibility tag that has only one possible value |
+| `topics-extend`         | `docs`    | Adds a topic to `megamono.json` that an accepted document already uses  |
+| `agents-map`            | `agents`  | Writes the unedited Megamono sections of `AGENTS.md` again              |
+
+- `--yes` refuses over uncommitted changes unless you pass `--allowDirty`. The
+  fixes then end up in the same diff as your own work, so to undo them, restore
+  only the files in the plan. Outside a Git repository, `--yes` always
+  refuses.
+- Tidy only rewrites, moves or deletes a file that Git tracks and that has no
+  changes, staged or not, since the last commit, even with `--allowDirty`. Line
+  endings that Git converts don't count as a change, and each file keeps its own.
+  For any other file, such as one that's ignored, edited, behind a symbolic link
+  or not UTF-8, tidy says why and leaves the change to you.
+- It waits while Git is in the middle of a merge, rebase, cherry-pick or bisect.
+  After a run that was killed, it gives the Git commands that go back.
+- Tidy stages every fix before it writes. If one fails, nothing is written. If a
+  write fails halfway, every file goes back, and tidy names any that couldn't.
+- It never moves docs between the nested and flat layouts. It asks, and names the
+  `megamono-docs:relayout` command that previews the move.
+- If a relayout was interrupted, tidy stops before it plans or writes anything,
+  and says how to recover.
+- It never changes source code, accepted specs or decisions, managed files that
+  you've edited or ejected, or another tool's files.
+- `--profile=migration` leaves every tag to you.
+- `--json` prints the plan in the shape of `schemas/tidy-plan.schema.json`. The
+  schema can gain optional properties, codes, fixes and groups without a new
+  `schemaVersion`.
+
+Health plans the same fixes. Each finding in `.megamono/health.json` that has a
+safe fix names it in `fixable`, and `tidy` holds the counts that open the weekly
+issue. The health workflow never applies them.
+
+`workspace-init` adds the `megamono:tidy` target. In a workspace from before it,
+run `workspace-init` again. If you've edited `.megamono/project.json`, Megamono
+leaves the file alone, so add the target yourself:
+
+```json
+{
+  "targets": {
+    "tidy": {
+      "executor": "@megamono/plugin:tidy",
+      "cache": false,
+      "parallelism": false
+    }
+  }
+}
+```
+
+#### Add a fix to tidy
+
+1. Add `packages/plugin/src/lib/tidy-engine/fixes/<fix-id>.ts`, and export a `TidyFix`:
+   its `id`, its `group`, the finding `codes` it resolves, and a `plan` function.
+2. In `plan`, return `{ safe: true, summary, apply }` when there's one right
+   answer, `{ safe: false, next }` when a person has to choose, or `undefined`
+   when the fix doesn't apply. `apply` changes the tree it's given, never the
+   disk. List each file it deletes or moves in `deletes` or `moves`.
+3. If neither check nor health reports the problem, add a `find` function that
+   returns the findings.
+4. If the fix writes a file that's generated from something other fixes change,
+   add a `follow` function that writes it again. Return the findings that are
+   left when it can't write the file.
+5. Add one line to the list in `fixes/index.ts`.
+6. Add a `describe('<fix-id>')` block with a fixture to `tidy.spec.ts`. A test
+   fails if a fix has none.
+
+A new `group` works with `--only` without any other change.
+
+### Check the machine with doctor
+
+`megamono doctor` compares this machine with what the repository's projects need.
+The CLI finds the repository's own `@megamono/plugin` and starts it directly,
+because running it through Nx would write to `.nx`.
+
+| Checked when                          | What it checks                                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Always                                | Node against the pins, `engines.node` and the runtime policy, and the package manager     |
+| A `platform:apple` project            | The selected Xcode, its SDKs against the deployment targets, and Swift. Only on macOS     |
+| A `platform:rust` project             | `cargo`, and `rustc` against `rust-version` and `rust-toolchain.toml`                     |
+| A `platform:php` project              | PHP against `composer.json`, and Composer. Herd too, for projects that use it             |
+| A `platform:go` project               | Go against the `go` line in `go.mod`                                                      |
+| A `platform:python` project           | `uv`, and a Python that fits `requires-python`                                            |
+| A Laravel app in Rust or Go           | The `laravel` CLI against the version in `megamono-laravel.json`                          |
+| `services` in `megamono.json`         | That Docker is running, or Springbar when it's the runner                                 |
+| A project with an `env.contract.json` | That each required name is set in the project's local env files. Values are never printed |
+| `ports` in `megamono.json`            | That each app's port is free. A port in use is a warning, because it can be the app       |
+| `@megamono/nx-phpnative` in the root  | Its new name, `@megamono/nx-nativephp`, and the commands that replace it                  |
+
+- **One set of checks:** `workspace-init`, `megamono:verify-dependencies` and
+  doctor all call `src/lib/toolchain-checks.ts` for Node and the package manager.
+  Init carries on with any pnpm of the right major, and warns about what the other
+  two report as a problem: another pnpm than `packageManager` names, a
+  `packageManager` with no exact version, and an `engines.node` that isn't a range.
+- **Time limits:** a tool that doesn't answer in 10 seconds becomes a warning, and
+  the other checks carry on. A whole check gets 60 seconds. `complete` is false in the report
+  when something wasn't checked.
+- **No downloads:** Corepack, Go and rustup can fetch a missing version when you
+  ask for theirs. Doctor turns that off and warns that the version isn't there yet.
+- **Your code doesn't run:** doctor reads `Package.swift` as text, and skips a Rust
+  toolchain that `rust-toolchain.toml` names by its folder. Yarn and pnpm load
+  plugins, hooks and `configDependencies` even for `--version`, so doctor turns
+  those off. Init and `megamono verify dependencies` ask for versions the same way.
+  Doctor does run the package manager your shell finds, even one in the repository:
+  from a `node_modules/.bin` on `PATH`, or a `COREPACK_HOME` in `.corepack.env`.
+- **Yarn's version** comes from the file name when `yarnPath` is set, such as
+  `yarn-4.12.0.cjs`. When the name has no version, doctor and init warn that they
+  can't check it, and init carries on.
+- **pnpm's version:** from 9.7, pnpm can switch itself to the version that
+  `package.json` names, and may download it. Doctor doesn't let it, so when the
+  installed version is another one, it warns that it can't tell which one runs here.
+- **On Windows,** doctor can't ask for the version of a tool that's a `.cmd` or
+  `.bat` file, such as npm, pnpm and Yarn. It says so instead of comparing them.
+- **Your own Nx plugins:** doctor reads the project graph with Megamono's plugins
+  only. The others can run config files such as `vite.config.ts`, and they only add
+  targets, which doctor doesn't need.
+
+`--json` prints the report in the shape of `schemas/doctor-report.schema.json`.
+It can gain optional properties, categories and IDs without a new
+`schemaVersion`. Read `status` and `summary.toFix` to decide what to do, and
+`results[].fix.commands` for commands to run in order from the repository root.
+
+#### Add a check to doctor
+
+An Nx plugin brings its own checks by exporting `doctorChecks` from its package:
+
+1. Copy `packages/plugin/src/lib/doctor-types.ts` into the plugin. Megamono's own
+   packages list their copy in `tools/sync-shared-files.mjs`.
+2. Write a `DoctorCheck`: an `id`, the `platform:` tag it's for, the `manifests`
+   that mark such a project, and a `run` function that gets those projects.
+3. In `run`, start tools only with `context.run`, which has the time limit and
+   turns downloads off. Return a result for each thing you check, or a note when
+   the check can't apply on this system.
+4. Put a version or path from a file into a command only through `plainVersion` or
+   `shellPath`, and give each system the command that the tool's own documentation
+   has for it.
+5. Export it: `export const doctorChecks: readonly DoctorCheck[] = [goCheck];`
+
+Doctor uses it once the repository lists the plugin in `nx.json`. A check with the
+same `id` as one of Megamono's replaces it.
+
 ### ESLint rules
 
 The `@megamono/plugin/eslint` flat-config export provides
@@ -1138,6 +1467,32 @@ and `no-bare-jsx-strings`. Public applications may import repository docs only
 from `content-collections/public-repo-docs`; unrestricted entry points remain
 available to internal applications.
 `workspace-init` reads their configured severities from `megamono.json`.
+
+`createConfig` also sets the severity of `@nx/enforce-module-boundaries`, and
+registers the `@nx` plugin from the repo's own `@nx/eslint-plugin`. If that
+package isn't installed, it leaves the rule out.
+
+`workspace-init` adds `createConfig` as the first entry of the root ESLint
+config, so your own rules still win. Your rules, ignores, plugins and comments
+all stay. If the repo has a Prettier or Oxfmt setup, Nx then reformats the whole
+file with it, so the diff can show more than the new lines. It can edit `eslint.config.js`, `.mjs` and `.cjs`
+files that export one of these, directly or through a `const`:
+
+- an array, with or without spreads
+- `defineConfig(...)` from `eslint/config`
+- `tseslint.config(...)` from `typescript-eslint`
+
+With any other shape, such as a config factory, `.concat()` or a TypeScript
+config, it stops before it writes anything and prints the steps to add the rules
+yourself. The lines import `megamono.json`, so you set up the other modules
+first, then add the lines, then run `megamono init --only=lint`. A CommonJS
+config that exports a promise can't follow those steps: move it to `.mjs` first.
+
+It also stops if the config registers `@nx` from `import * as nx` or FlatCompat,
+because ESLint refuses two copies of a plugin.
+
+A repo on Nx 20 or later without ESLint gets a root config with Nx's own rules,
+and the packages it needs. They're listed in the plan.
 
 `no-bare-jsx-strings` checks inline JSX literals; message-catalog expressions and
 localization calls are application-owned, and passing this rule does not establish
@@ -1210,6 +1565,58 @@ explicitly selecting `node` or `jsdom` may import Node built-ins (for example,
 Web Crypto polyfills). Production files and unqualified/browser tests do not
 receive that allowance. Cross-project imports still follow the application platform.
 
+### Choose nested or flat docs
+
+`docs.layout` in `megamono.json` says where specs and plans live. Leave it out and
+docs are nested.
+
+| Layout   | Specs                               | Plans                                   |
+| -------- | ----------------------------------- | --------------------------------------- |
+| `nested` | `docs/specs/<project>/NN-<slug>.md` | `docs/plans/<project>/<date>-<slug>.md` |
+| `flat`   | `docs/specs/<project>-NN-<slug>.md` | `docs/plans/<project>-<date>-<slug>.md` |
+
+A new repository with one product scope starts flat, and one with two or more
+starts nested. `megamono-docs:validate` and `megamono:check` report a spec or plan
+in the wrong place as `docs-project-location`. That's a warning until you set
+`docs.layout`, and an error after.
+
+To switch, look at the plan first, then apply it:
+
+```sh
+npm exec nx -- run megamono-docs:relayout --to=flat
+npm exec nx -- run megamono-docs:relayout --to=flat --yes
+```
+
+The first command changes nothing. The second moves each file with `git mv`,
+updates the Markdown links that point at it, sets `docs.layout`, regenerates the
+indexes, updates the Megamono rules in `AGENTS.md` and stages the result. To go
+back, run it with `--to=nested`.
+
+It needs a clean Git tree and never replaces a file. Links in code blocks stay as
+they are. The plan lists any old path it finds outside a link, and any symlink
+that will stop working. A file Git ignores is updated but not staged.
+
+If a step fails, every file goes back to how it was, including files Git doesn't
+track. If one can't go back, the message names it and says where its copy is.
+Ctrl-C does the same before it exits.
+
+If the process is killed instead, the next `relayout` stops and tells you. Put
+everything back with:
+
+```sh
+npm exec nx -- run megamono-docs:relayout --recover
+```
+
+It checks first. If you changed any of the same files since, it names them and
+changes nothing.
+
+If your repository was set up before this target existed, add it to
+`docs/project.json`:
+
+```json
+"relayout": { "executor": "@megamono/plugin:docs-relayout", "cache": false }
+```
+
 ### Create repository records
 
 ```sh
@@ -1222,7 +1629,9 @@ npm exec nx -- generate @megamono/plugin:docs-audit <target> --project=<project>
 
 Record generators default to internal visibility, validate controlled topics before
 writing, and are no-ops when rerun with identical inputs. Help describes required
-versus inferred options. Documentation project namespaces may describe planned
+versus inferred options. `projects` lists a project by its Nx name, such as
+`@acme/web`, and the ID and path use `acme-web`. A new spec gets the number after
+the project's highest, and archived specs keep theirs. Documentation project namespaces may describe planned
 work; they are not limited to existing Nx projects. Topics come from the built-in
 vocabulary plus `megamono.json` `topics.extend`. Invalid lists, unknown topics and
 unresolved references fail before a new record is written.
@@ -1273,6 +1682,33 @@ npm exec nx -- run @megamono/plugin:test
 npm exec nx -- run @megamono/plugin:lint
 npm exec nx -- run @megamono/plugin:build
 ```
+
+### Build scripts on pnpm 11
+
+pnpm 11 stops an install with `ERR_PNPM_IGNORED_BUILDS` when a new package has a
+build script that you haven't allowed or denied. Megamono never decides that for
+you. Two commands bring such a package:
+
+| When you run                              | Package   |
+| ----------------------------------------- | --------- |
+| `pnpm add -w --save-dev @megamono/plugin` | `esbuild` |
+| `megamono add app worker`                 | `workerd` |
+
+Decide before you run the command. Add the package to `pnpm-workspace.yaml` with
+`true` to allow its script, or `false` to deny it:
+
+```yaml
+allowBuilds:
+  esbuild: false
+  workerd: false
+```
+
+Then commit that. Adopting a repo and adding an app both work with the scripts
+denied. If the install already stopped, set the values and run `pnpm install`.
+
+From pnpm 11.26.0, `--allow-build='!esbuild'` on `pnpm add` denies a script too.
+Don't use it on an older version: pnpm 10 and earlier 11 releases don't record
+the denial, and pnpm 9 rejects the option.
 
 ### Prisma installation policy
 

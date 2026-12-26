@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "license": "MIT",
   "scripts": {
-    "release:check": "node tools/check-release-policy.mjs && node tools/sync-release-pins.mjs --check",
+    "release:check": "node tools/check-release-policy.mjs && node tools/sync-release-pins.mjs --check && node tools/sync-shared-files.mjs --check",
     "release:test": "node --test tools/release-policy.test.mjs tools/release-channel.test.mjs tools/sync-release-pins.test.mjs tools/publishing-setup.test.mjs tools/published-release.test.mjs tools/release-admission.test.mjs tools/publish-yalc.test.mjs tools/security-audit.test.mjs tools/commit-release.test.mjs tools/acme/graph.test.mjs tools/acme/publish.test.mjs",
     "release:check-publishing": "node tools/check-publishing-setup.mjs",
     "release:qualify": "node tools/qualify-release.mjs",
@@ -192,7 +192,7 @@
   },
   "packageManager": "pnpm@11.28.9",
   "engines": {
-    "node": ">=24.22.1 <25 || >=26.13.1 <27",
-    "pnpm": ">=11.28.9 <12"
+    "node": ">=24.22.1",
+    "pnpm": ">=11.28.9"
   }
 }

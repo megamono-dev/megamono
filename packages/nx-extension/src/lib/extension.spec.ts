@@ -66,6 +66,43 @@ describe('WXT project inference', () => {
       }
     },
   );
+  it('tags an extension as one, and keeps a type set by hand', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-extension-type-'));
+    const callback = createNodes[1] as unknown as (
+      file: string,
+      options: Record<string, never>,
+      context: { workspaceRoot: string },
+    ) => Promise<{ projects: Record<string, { tags?: string[] }> }>;
+    try {
+      for (const [name, manifest, expected] of [
+        ['clip', {}, ['app:extension']],
+        ['tagged', { nx: { tags: ['app:web'] } }, ['app:web']],
+      ] as const) {
+        const app = `apps/${name}`;
+        await mkdir(join(root, app, 'static'), { recursive: true });
+        await writeFile(
+          join(root, app, 'package.json'),
+          JSON.stringify({ name, ...manifest }),
+        );
+        // Somewhere only this plugin looks.
+        const source = `${app}/static/manifest.json`;
+        await writeFile(
+          join(root, source),
+          JSON.stringify({ manifest_version: 3, name, version: '1.0' }),
+        );
+        const { projects } = await callback(
+          source,
+          {},
+          { workspaceRoot: root },
+        );
+        expect(
+          projects[app].tags?.filter((tag) => tag.startsWith('app:')),
+        ).toEqual(expected);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('exports the transitional discovery hook required by Nx 21', () => {
     expect(createNodesV2).toBe(createNodes);
   });

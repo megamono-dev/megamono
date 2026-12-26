@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { inferAppTypeTags, workspaceFiles } from './app-type';
 
 const execFileAsync = promisify(execFile);
 
@@ -277,6 +278,9 @@ export function projectsFromCargoMetadata(
         projectType: application ? 'application' : 'library',
         tags: application
           ? [
+              ...inferAppTypeTags(workspaceFiles(workspaceRoot), root, {
+                name,
+              }),
               'platform:rust',
               `scope:${scope}`,
               'type:app',

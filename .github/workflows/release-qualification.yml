@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          # The runner's cached Node can be older than the newest security fix.
+          check-latest: true
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v6

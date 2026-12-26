@@ -9,8 +9,70 @@ import {
   renderWorkspaceInitSurvey,
   surveyWorkspaceInit,
 } from './workspace-init-plan';
+import { RUNTIME_POLICY } from './workspace-runtime';
 
 describe('workspace init survey and plan', () => {
+  it('says which apps get no app tag, why and how to set one', () => {
+    const tree = createTreeWithEmptyWorkspace();
+    for (const [name, root] of [
+      ['store', 'apps/store'],
+      ['web', 'apps/web'],
+    ]) {
+      addProjectConfiguration(tree, name, {
+        root,
+        projectType: 'application',
+        targets: {},
+      });
+      tree.write(`${root}/next.config.js`, 'module.exports = {};');
+    }
+    const lines = renderWorkspaceInitSurvey(surveyWorkspaceInit(tree))
+      .split('\n')
+      .filter((line) => line.includes('no `app:` tag'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(
+      /^- store .*isn't named `site` or `web`\. To set one, .*project\.json/,
+    );
+  });
+
+  it("leaves Megamono's own projects out of the app tag advice", () => {
+    const tree = createTreeWithEmptyWorkspace();
+    for (const name of ['megamono', 'megamono-docs', 'tool'])
+      addProjectConfiguration(tree, name, {
+        root: `tools/${name}`,
+        projectType: 'application',
+        targets: {},
+      });
+    expect(
+      surveyWorkspaceInit(tree)
+        .projects.filter((project) => project.appTypeMissing)
+        .map(({ name }) => name),
+    ).toEqual(['tool']);
+  });
+
+  it('says when the default platform rules out the type an app shows', () => {
+    const tree = createTreeWithEmptyWorkspace();
+    // Without a package.json, only the default can set this app's platform.
+    addProjectConfiguration(tree, 'api', {
+      root: 'apps/api',
+      projectType: 'application',
+      targets: {},
+    });
+    tree.write(
+      'apps/api/src/main.ts',
+      "import { NestFactory } from '@nestjs/core';\nNestFactory.create(AppModule);",
+    );
+    const lines = (defaultPlatform: string) =>
+      renderWorkspaceInitSurvey(surveyWorkspaceInit(tree, { defaultPlatform }))
+        .split('\n')
+        .filter((line) => line.includes('no `app:` tag'));
+    expect(lines('node')).toEqual([]);
+    expect(lines('web')).toEqual([
+      expect.stringMatching(
+        /^- api .*`app:api`, which doesn't fit `platform:web`/,
+      ),
+    ]);
+  });
+
   it.each(['docs', 'handbook'])(
     'recognizes %s design assets without proposing lifecycle migration',
     (docsRoot) => {
@@ -609,7 +671,7 @@ custom_field: preserve-me
     const plan = createWorkspaceInitPlan(tree, {
       only: 'agents',
       toolchainPin: 'both',
-      toolchainNode: '22.23.1',
+      toolchainNode: '24.24.0',
     });
     expect(plan.operations).toEqual(
       expect.arrayContaining([
@@ -622,10 +684,10 @@ custom_field: preserve-me
       createWorkspaceInitPlan(tree, {
         only: 'agents',
         toolchainPin: 'nvmrc',
-        toolchainNode: '22.23.1',
+        toolchainNode: '24.24.0',
       }).conflicts,
     ).toEqual([
-      '.nvmrc already pins repository-owned Node 20.19.0; requested 22.23.1.',
+      '.nvmrc already pins repository-owned Node 20.19.0; requested 24.24.0.',
     ]);
   });
 
@@ -633,7 +695,7 @@ custom_field: preserve-me
     const plan = createWorkspaceInitPlan(createTreeWithEmptyWorkspace(), {
       only: 'agents',
       toolchainPin: 'both',
-      toolchainNode: '26.13.1',
+      toolchainNode: RUNTIME_POLICY.node.recommended,
     });
     expect(plan.operations).toEqual(
       expect.arrayContaining([
@@ -644,7 +706,7 @@ custom_field: preserve-me
     expect(plan.conflicts).toEqual([]);
   });
 
-  it.each(['25.0.0', '27.0.0', '26.0.0-rc.1', '^26.13.1'])(
+  it.each(['24.22.0', '25.0.0', '20.20.2', '26.0.0-rc.1', '^26.15.1'])(
     'rejects an unsupported or inexact Node pin %s without writes',
     (toolchainNode) => {
       const tree = createTreeWithEmptyWorkspace();

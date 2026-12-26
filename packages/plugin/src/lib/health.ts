@@ -6,6 +6,8 @@ import { createRequire } from 'node:module';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { readJsonFile, type ProjectGraph } from '@nx/devkit';
 import { valid as validVersion } from 'semver';
+import { AGENTS_FINDINGS, staleAgentsSections } from './agents/freshness';
+import { AGENTS_PATH } from './agents/types';
 import { repositoryOwnedGraph } from './repository-graph';
 import {
   inspectWorkspaceDependencies,
@@ -24,6 +26,7 @@ import {
 } from './identity-baseline';
 import type { RepositoryDocument } from './docs';
 import { inspectManagedSkills } from './managed-skills';
+import type { TidyDecisionItem, TidySummary } from './tidy-engine/types';
 import {
   inspectManagedArtifacts,
   readArtifactRegistryFromDisk,
@@ -55,6 +58,14 @@ export interface HealthSuppressionResult {
   readonly decision: string;
   readonly expires_at?: string;
   readonly matched: boolean;
+}
+
+export interface HealthTidySummary extends TidySummary {
+  readonly command: string;
+  readonly needsYou: readonly Pick<
+    TidyDecisionItem,
+    'code' | 'summary' | 'next' | 'skill' | 'command'
+  >[];
 }
 
 export interface RepositoryHealthReport {
@@ -91,7 +102,11 @@ export interface RepositoryHealthReport {
   readonly findings: readonly (HealthFinding & {
     readonly severity: 'warning';
     readonly category: 'adoption-debt' | HealthCheck;
+    /** The `megamono tidy` fix that resolves this safely, when there is one. */
+    readonly fixable?: string;
   })[];
+  /** What `megamono tidy` plans, for everything check and health report. */
+  readonly tidy?: HealthTidySummary;
   readonly intentional: readonly HealthSuppressionResult[];
   readonly summary: {
     readonly findings: number;
@@ -1249,6 +1264,22 @@ function specDriftFindings(
             : 'Run the workspace-init generator to reconcile managed skills.',
       });
     }
+  }
+  for (const { id, command } of staleAgentsSections(
+    workspaceRoot,
+    graph,
+    config,
+  )) {
+    const { code, fingerprint, message } = AGENTS_FINDINGS[id];
+    findings.push({
+      check: 'spec-drift',
+      fingerprint,
+      state: code,
+      confidence: 'complete',
+      summary: `${message}.`,
+      evidence: [AGENTS_PATH],
+      recommendation: `Run ${command}.`,
+    });
   }
   try {
     const registry = readArtifactRegistryFromDisk(workspaceRoot);

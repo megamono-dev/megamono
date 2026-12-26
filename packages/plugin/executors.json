@@ -20,6 +20,11 @@
       "schema": "./dist/executors/docs-prune-reports/schema.json",
       "description": "Preview or delete expired repository report records"
     },
+    "docs-relayout": {
+      "implementation": "./dist/executors/docs-relayout/docs-relayout",
+      "schema": "./dist/executors/docs-relayout/schema.json",
+      "description": "Preview or apply a move between nested and flat docs"
+    },
     "health": {
       "implementation": "./dist/executors/health/health",
       "schema": "./dist/executors/health/schema.json",
@@ -59,6 +64,21 @@
       "implementation": "./dist/executors/audit-production/audit-production",
       "schema": "./dist/executors/audit-production/schema.json",
       "description": "Audit one project's production dependency closure against registry security advisories"
+    },
+    "serve-node": {
+      "implementation": "./dist/executors/serve-node/serve-node",
+      "schema": "./dist/executors/serve-node/schema.json",
+      "description": "Serve a Node application with @nx/js:node on its megamono.json port"
+    },
+    "tidy": {
+      "implementation": "./dist/executors/tidy/tidy",
+      "schema": "./dist/executors/tidy/schema.json",
+      "description": "Plan the fixes for what check and health find, and apply the safe ones"
+    },
+    "agents-sync": {
+      "implementation": "./dist/executors/agents-sync/agents-sync",
+      "schema": "./dist/executors/agents-sync/schema.json",
+      "description": "Write Megamono's own sections of AGENTS.md again, or check that they're up to date"
     }
   }
 }

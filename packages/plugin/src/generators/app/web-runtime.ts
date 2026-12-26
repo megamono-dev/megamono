@@ -6,6 +6,7 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
+import { configuredPortSource } from './dev-port';
 
 interface NextRegistration {
   plugin: '@nx/next/plugin';
@@ -89,23 +90,7 @@ export function nextServerSource(
   defaultPort: number,
   portKey?: string,
 ): string {
-  const configured = portKey
-    ? `
-// megamono.json ports.${portKey} wins over the port recorded at generation.
-function configuredPort() {
-  const { existsSync, readFileSync } = require('node:fs');
-  for (let directory = resolve(__dirname, '..'); ; ) {
-    const file = resolve(directory, 'megamono.json');
-    if (existsSync(file)) {
-      const value = JSON.parse(readFileSync(file, 'utf8')).ports?.[${JSON.stringify(portKey)}];
-      return Number.isInteger(value) ? String(value) : undefined;
-    }
-    const parent = resolve(directory, '..');
-    if (parent === directory) return undefined;
-    directory = parent;
-  }
-}`
-    : '';
+  const configured = portKey ? `\n${configuredPortSource(portKey)}` : '';
   return `// Run directly or through Nx; resolution never depends on the invoking directory.
 const { spawn } = require('node:child_process');
 const { resolve } = require('node:path');

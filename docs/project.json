@@ -32,6 +32,10 @@
       "executor": "@megamono/plugin:docs-prune-reports",
       "cache": false
     },
+    "relayout": {
+      "executor": "@megamono/plugin:docs-relayout",
+      "cache": false
+    },
     "health": {
       "executor": "@megamono/plugin:health",
       "cache": false,

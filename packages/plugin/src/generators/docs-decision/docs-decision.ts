@@ -26,7 +26,7 @@ export async function docsDecisionGenerator(
       type: 'decision',
       status: 'proposed',
       visibility: 'internal',
-      projects: [common.project],
+      projects: [common.projectName],
       topics: common.topics,
       summary: common.title,
       date: common.isoDate,

@@ -2,7 +2,7 @@
   "name": "@megamono/nx-apple",
   "version": "0.1.0-next.2",
   "license": "MIT",
-  "description": "Nx plugin for Swift packages and Xcode projects: dependency graphs, native build and test targets, and SwiftUI application generation.",
+  "description": "Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. This plugin lets Nx build and test your Swift packages and Xcode projects alongside everything else, and creates new SwiftUI apps.",
   "keywords": [
     "megamono",
     "nx",
@@ -124,9 +124,9 @@
     "nx": ">=18 <25"
   },
   "engines": {
-    "node": ">=18.18 <25 || >=26 <27",
-    "pnpm": ">=8 <12",
-    "npm": ">=9 <12"
+    "node": ">=22",
+    "pnpm": ">=8",
+    "npm": ">=9"
   },
   "repository": {
     "type": "git",

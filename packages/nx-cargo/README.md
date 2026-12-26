@@ -14,11 +14,11 @@ dependencies; it does not scaffold a new Rust package or replace Cargo.
 
 ## Get started
 
-Install the public prerelease at your workspace root. Have Cargo and the Rust
+Install the plugin at your workspace root. Have Cargo and the Rust
 toolchain available; the `lint` target uses Clippy.
 
 ```sh
-npm install --save-dev @megamono/nx-cargo@next
+npm install --save-dev @megamono/nx-cargo
 ```
 
 Add the plugin to your existing `nx.json` registrations:
@@ -70,6 +70,9 @@ Examples use npm; retain your workspace's established package manager.
 See [requirements and compatibility](https://megamono.com/docs/workflows/requirements)
 for supported Node/Nx versions and platform tools, and the
 [package guide](https://megamono.com/docs/platforms/cargo) for the full workflow.
+The package exports `doctorChecks`, so `megamono doctor` checks `cargo` and `rustc` for
+these projects, and prints the command that fixes each problem.
+
 For problems, [report an issue](https://github.com/megamono-dev/megamono/issues).
 
 MIT licensed. See [LICENSE](./LICENSE).

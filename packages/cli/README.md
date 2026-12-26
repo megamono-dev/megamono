@@ -26,10 +26,10 @@ and feedback submission require a separately configured service.
 
 ## Get started
 
-Install the current public prerelease, then run a survey from your workspace root:
+Install the CLI, then run a survey from your workspace root:
 
 ```sh
-npm install --global @megamono/cli@next
+npm install --global @megamono/cli
 cd my-workspace
 megamono adopt
 ```
@@ -43,7 +43,7 @@ use npm; keep your repository's existing package manager if it uses another one.
 
 ```sh
 git switch -c chore/adopt-megamono
-npm install --save-dev @megamono/plugin@next
+npm install --save-dev @megamono/plugin
 git add package.json package-lock.json
 git commit -m "chore: add Megamono workspace tooling"
 megamono adopt --profile=pilot --dry-run
@@ -68,7 +68,10 @@ adoption changes. Pin CLI and plugin versions together when evaluating a release
 | Survey the workspace                              | `megamono adopt`                                         |
 | Preview an application                            | `megamono add app web --dry-run`                         |
 | Preview a shared library                          | `megamono add library shared --dry-run`                  |
-| Run structural and package-source checks          | `megamono health --profile=ci`                           |
+| Preview a feature with its spec and plan          | `megamono add feature billing --app=acme-api --dry-run`  |
+| Run structural, package-source and health checks  | `megamono health --profile=ci`                           |
+| Preview fixes for what health finds               | `megamono tidy`                                          |
+| Check this machine for what the projects need     | `megamono doctor`                                        |
 | Inspect runtime dependencies in an existing build | `megamono verify runtime api --outputPath=dist/apps/api` |
 | Compare installed package artifacts               | `megamono diagnostics packages --json`                   |
 | Generate a sharing-safe local feedback report     | `megamono feedback --json`                               |
@@ -125,7 +128,7 @@ semantics; it does not mutate real adopters or qualify their application runtime
 Ordinary write/install commands retain the selected package manager.
 
 ```sh
-npm install --global @megamono/cli@next
+npm install --global @megamono/cli
 megamono adopt
 megamono adopt --survey --local-packages=yalc
 megamono adopt --profile=pilot --dry-run
@@ -176,12 +179,68 @@ resources and keeps their semantics package-owned. Mature migrations can select
 The dry run reports existing application references and suggested commit
 boundaries before `--yes` may write ejectable source.
 
-These commands delegate to `megamono:check`, `verify-runtime`,
+`megamono health` runs `megamono:check`, then the workspace's health target
+(`megamono-docs:health` with docs adopted, otherwise `megamono:health`) with the
+same profile. Both run even when the first fails, and the exit code is the worse
+of the two. The verify commands delegate to `verify-runtime`,
 `verify-dependencies`, and `verify-container` respectively. Container
 verification remains static unless `--smoke` is explicitly passed.
 
-`megamono help adopt`, `megamono help health`, and `megamono help verify`
-print the options for that command rather than repeating root help.
+`megamono tidy` plans a fix for everything those two report, and changes nothing
+until you pass `--yes`:
+
+```sh
+megamono tidy
+megamono tidy --yes --only=docs,tags
+```
+
+`--yes` applies only the safe fixes, then runs the checks again. It refuses when
+you have uncommitted changes, unless you pass `--allow-dirty`. The fixes then end
+up in the same diff as your own work, so undoing them takes more care. Either way,
+tidy leaves alone and lists any file that Git couldn't restore as it is now, such
+as one you've edited. With `--json`,
+the plan is the only thing on stdout, in the shape of
+`@megamono/plugin/schemas/tidy-plan.schema.json`.
+
+| Exit code | Meaning                                                                               |
+| --------- | ------------------------------------------------------------------------------------- |
+| 0         | The plan is complete, or every safe fix was applied                                   |
+| 1         | A check, a fix, or the second run of the checks failed                                |
+| 2         | An option isn't valid                                                                 |
+| 3         | Tidy didn't start or apply anything, such as on uncommitted changes or during a merge |
+
+`megamono doctor` says what a repository needs that this machine doesn't have,
+and the command that fixes each one:
+
+```sh
+megamono doctor
+megamono doctor --project=web
+megamono doctor --json
+```
+
+It checks Node and the package manager in every repository. The rest depends on
+the projects: Xcode, Rust, PHP, Go, Python, the services and ports in
+`megamono.json`, and the names in each `env.contract.json`. `--project` limits it
+to one project and what that project depends on.
+
+Doctor only reads. It installs nothing, starts nothing, doesn't change the
+repository and doesn't use the network. It never prints an env value. The tools it
+asks for their versions can still keep records of their own outside the
+repository, as Go does. It works before you install dependencies and before you
+adopt Megamono, but then it can only check Node and the package manager.
+
+| Exit code | Meaning                                                           |
+| --------- | ----------------------------------------------------------------- |
+| 0         | Nothing needs fixing. Warnings don't change this                  |
+| 1         | Something is missing or has the wrong version                     |
+| 2         | An option isn't valid                                             |
+| 3         | Doctor couldn't start, such as in a folder with no `package.json` |
+
+With `--json`, the report is the only thing on stdout, in the shape of
+`@megamono/plugin/schemas/doctor-report.schema.json`.
+
+`megamono help adopt`, `megamono help health`, `megamono help tidy`,
+`megamono help doctor`, and `megamono help verify` print the options for that command rather than repeating root help.
 `megamono --version --json` additionally reports the package version, source
 revision, dirty state, and content-derived build ID. The same identity is
 available from `create-megamono --version --json`.
@@ -318,8 +377,9 @@ belong to personal and organization accounts; switching accounts rotates the
 session and scopes later hosted operations to that account. For a local
 Springbar environment, pass `--service-url=https://app.megamono.test` or set
 `MEGAMONO_SERVICE_URL`. Structural commands never require a login.
-Hosted auth commands require Node.js 20 or newer; this does not narrow the
-Node.js 18.18 baseline for repository-only CLI operations.
+Hosted auth commands need Node.js 22 or newer. Commands that only use your
+repository also run on 18.18 to 21, which are past their end of life, with a
+warning. `megamono init --ci` and `megamono:check --ci` stop there instead.
 
 Hosted commands also require the compatible optional `@playstack/client-auth`
 peer. Its distribution and service configuration are separate from local
@@ -336,6 +396,7 @@ megamono add docs
 megamono add ci --dry-run
 megamono add app web --styling=stylex
 megamono add app api --name=admin-api --interactive=false --yes
+megamono add feature billing --app=acme-api
 megamono add database events --adapter=drizzle
 megamono add database primary --adapter=prisma --interactive=false --yes
 ```

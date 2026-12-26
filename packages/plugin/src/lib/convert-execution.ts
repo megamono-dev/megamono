@@ -16,8 +16,10 @@ import type {
   ConvertPlanOperation,
   ConvertVerifyMode,
 } from './convert';
+import { inferAppTypeTags } from './app-type';
 import { CONVENTION_RULES } from './config';
 import { packageManagerExec } from './package-manager';
+import { treeFiles } from './project-adoption';
 
 interface PackageManifest extends Record<string, unknown> {
   name?: string;
@@ -432,6 +434,12 @@ export function applyConversionPlan(
   }
   writeJson(tree, 'package.json', rootManifest);
 
+  const tags = [
+    `platform:${appPlatform(analysis)}`,
+    `scope:${scope}`,
+    'type:app',
+    'visibility:internal',
+  ];
   addProjectConfiguration(tree, analysis.appName, {
     root: analysis.destination,
     ...(tree.children(`${analysis.destination}/src`).length > 0
@@ -439,10 +447,11 @@ export function applyConversionPlan(
       : {}),
     projectType: 'application',
     tags: [
-      `platform:${appPlatform(analysis)}`,
-      `scope:${scope}`,
-      'type:app',
-      'visibility:internal',
+      ...inferAppTypeTags(treeFiles(tree), analysis.destination, {
+        name: analysis.appName,
+        tags,
+      }),
+      ...tags,
     ],
     targets: projectTargets(analysis),
   });

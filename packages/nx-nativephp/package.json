@@ -2,7 +2,7 @@
   "name": "@megamono/nx-nativephp",
   "version": "0.1.0-next.2",
   "license": "MIT",
-  "description": "Nx plugin for NativePHP: generate Laravel desktop and mobile applications and run native development, build, and packaging tasks.",
+  "description": "Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. This plugin lets Nx run and build your NativePHP desktop and mobile apps, and sets up new ones.",
   "keywords": [
     "megamono",
     "nx",
@@ -91,7 +91,7 @@
     "nx": ">=22 <25"
   },
   "engines": {
-    "node": ">=22 <25 || >=26 <27"
+    "node": ">=22"
   },
   "repository": {
     "type": "git",

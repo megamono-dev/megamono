@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "name": "docs-placement",
   "pluginVersion": "0.0.1",
-  "templateHash": "sha256:3f2e920a2750b925b279bd5a62d98946098f66249f402f5686f7a67a5578ed81",
-  "files": ["SKILL.md", "references/triggers.md"]
+  "templateHash": "sha256:8324ed5476e3cf296a2b27f3043a2152bfdbcf0ef5f09b8860ef1c33218c1e19",
+  "files": ["SKILL.md", "references/layouts.md", "references/triggers.md"]
 }

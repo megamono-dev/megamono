@@ -1,11 +1,29 @@
 import { type GeneratorCallback, type Tree } from '@nx/devkit';
+import { relative, resolve, sep } from 'node:path';
+import matter = require('gray-matter');
 import { format } from 'prettier';
 import {
   getTopicVocabulary,
   megamonoConfigSchema,
   readMegamonoConfig,
+  type MegamonoConfig,
 } from '../lib/config';
-import { generateDocsIndexes, validateRepositoryDocs } from '../lib/docs';
+import { resolveDocsLayout, type DocsLayout } from '../lib/docs-layout';
+import { blockedPath } from '../lib/blocked-path';
+import {
+  DOCS_INDEX_ARTIFACTS,
+  generateDocsIndexes,
+  isDocumentProjectName,
+  renderDocsIndexes,
+  repositoryDocumentSchema,
+  validateRepositoryDocs,
+  type RepositoryDocument,
+} from '../lib/docs';
+import {
+  keepLineEndings,
+  readArtifactRegistry,
+  refreshDerivedArtifactHashesInTree,
+} from '../lib/managed-artifacts';
 
 export interface CommonRecordOptions {
   readonly project: string;
@@ -21,7 +39,13 @@ export interface RecordDefinition {
   readonly path: string;
   readonly title: string;
   readonly data: Readonly<Record<string, unknown>>;
-  readonly sections: readonly string[];
+  readonly sections: readonly (string | RecordSection)[];
+}
+
+/** A section with its text. One without any starts as a TODO. */
+export interface RecordSection {
+  readonly title: string;
+  readonly body: string;
 }
 
 export function normalizeSlug(value: string, label = 'value'): string {
@@ -35,6 +59,17 @@ export function normalizeSlug(value: string, label = 'value'): string {
     .replace(/^-+|-+$/g, '');
   if (!slug) throw new Error(`${label} must contain a letter or number.`);
   return slug;
+}
+
+/**
+ * A project as `projects` lists it, which is the name Nx has for it. IDs and
+ * paths use the slug. A planned project's name, such as `Future Project`, can
+ * only be listed as its slug.
+ */
+export function recordProjectName(value: string, label = 'project'): string {
+  const projectSlug = normalizeSlug(value, label);
+  const name = value.trim();
+  return isDocumentProjectName(name) ? name : projectSlug;
 }
 
 export function dateParts(date = new Date()): {
@@ -60,7 +95,11 @@ export async function renderRecord(
     .map(([key, value]) => `${key}: ${serializeYaml(value)}`)
     .join('\n');
   const sections = definition.sections
-    .map((section) => `## ${section}\n\nTODO`)
+    .map((section) =>
+      typeof section === 'string'
+        ? `## ${section}\n\nTODO`
+        : `## ${section.title}\n\n${section.body}`,
+    )
     .join('\n\n');
   return format(
     `---\n${frontMatter}\n---\n\n# ${definition.title}\n\n${sections}\n`,
@@ -109,7 +148,10 @@ export function validateCommonOptions(
   tree: Tree,
   options: CommonRecordOptions,
 ): {
+  /** The slug, for IDs and paths. */
   readonly project: string;
+  /** The name to list in `projects`. */
+  readonly projectName: string;
   readonly title: string;
   readonly topics: readonly string[];
   readonly references: readonly string[];
@@ -117,6 +159,7 @@ export function validateCommonOptions(
   readonly isoDate: string;
   readonly compactDate: string;
   readonly docsRoot: string;
+  readonly layout: DocsLayout;
 } {
   const config = readDocsGeneratorConfig(tree);
   const project = normalizeSlug(options.project, 'project');
@@ -176,6 +219,7 @@ export function validateCommonOptions(
   const { iso, compact } = dateParts(parsedDate);
   return {
     project,
+    projectName: recordProjectName(options.project),
     title,
     topics,
     references,
@@ -183,6 +227,7 @@ export function validateCommonOptions(
     isoDate: iso,
     compactDate: compact,
     docsRoot: config.docs.root,
+    layout: resolveDocsLayout(config),
   };
 }
 
@@ -197,6 +242,8 @@ export async function writeRecord(
       `Refusing to overwrite existing record ${definition.path}.`,
     );
   }
+  const blocked = blockedPath(tree, definition.path);
+  if (blocked) throw new Error(`Nothing was written: ${blocked}.`);
   const paths = listMarkdownPaths(tree, '');
   const duplicatePath = paths.find(
     (path) => readRecordId(tree, path) === definition.id,
@@ -218,6 +265,49 @@ export async function writeRecord(
   }
   tree.write(definition.path, content);
   return true;
+}
+
+/**
+ * Put current indexes in the tree, with the records a generator just wrote, so
+ * they're part of its change and a dry run lists them. `documents` are the ones
+ * that were there before.
+ */
+export async function stageDocsIndexes(
+  tree: Tree,
+  config: MegamonoConfig,
+  documents: readonly RepositoryDocument[],
+  records: readonly RecordDefinition[],
+): Promise<void> {
+  const docsRoot = resolve(tree.root, config.docs.root);
+  const added = records.map(({ path }): RepositoryDocument => {
+    const source = tree.read(path, 'utf8') ?? '';
+    const { content, data } = matter(source);
+    const absolutePath = resolve(tree.root, path);
+    return {
+      absolutePath,
+      relativePath: relative(docsRoot, absolutePath).split(sep).join('/'),
+      archived: false,
+      content,
+      source,
+      data: repositoryDocumentSchema.parse(data),
+    };
+  });
+  const { artifacts } = readArtifactRegistry(tree);
+  const ejected = new Set(
+    artifacts
+      .filter(({ state }) => state === 'ejected')
+      .map(({ target }) => target),
+  );
+  for (const { path, content } of await renderDocsIndexes(tree.root, config, [
+    ...documents,
+    ...added,
+  ])) {
+    const target = relative(tree.root, path).split(sep).join('/');
+    if (!ejected.has(target))
+      tree.write(target, keepLineEndings(tree.read(target, 'utf8'), content));
+  }
+  if (artifacts.length > 0)
+    refreshDerivedArtifactHashesInTree(tree, DOCS_INDEX_ARTIFACTS);
 }
 
 export function docsIndexCallback(

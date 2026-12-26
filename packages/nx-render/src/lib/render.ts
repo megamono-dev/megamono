@@ -6,6 +6,7 @@ import {
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { parse } from 'yaml';
+import { inferAppTypeTags, workspaceFiles } from './app-type';
 
 const PREFLIGHT_KEY = 'megamono:preflight';
 const RENDER_KEY = 'megamono:render';
@@ -533,11 +534,18 @@ export function projectsFromRenderBlueprint(
     const mappedName = services
       .map(({ name }) => options.serviceProjects?.[name]?.project)
       .find((value): value is string => Boolean(value));
+    const name =
+      mappedName ?? manifestName(workspaceRoot, root) ?? services[0]?.name;
+    // Render's service types say how a service runs, not what the app is: a
+    // Render `worker` isn't a Cloudflare Worker. The app's own files decide.
+    const tags = inferAppTypeTags(workspaceFiles(workspaceRoot), root, {
+      name,
+    });
     result[root] = {
-      name:
-        mappedName ?? manifestName(workspaceRoot, root) ?? services[0]?.name,
+      name,
       root,
       projectType: 'application',
+      ...(tags.length > 0 ? { tags } : {}),
       targets,
       metadata: {
         technologies: ['render'],

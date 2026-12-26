@@ -21,6 +21,7 @@ import {
   resolve,
 } from 'node:path';
 import { promisify } from 'node:util';
+import { inferAppTypeTags, workspaceFiles } from './app-type';
 
 import {
   APPLE_PLATFORM_PROFILES,
@@ -45,8 +46,15 @@ export interface ApplePluginOptions {
   deployTargetName?: string;
   fastlaneLane?: string;
   fastlanePlatform?: string;
+  /**
+   * Extra xcodebuild arguments for the default targets, by action. They go
+   * just before the action. Named targets set their own.
+   */
+  xcodebuildArgs?: Partial<Record<XcodeAction, readonly string[]>>;
   targets?: Readonly<Record<string, AppleNamedTargetOptions>>;
 }
+
+export type XcodeAction = 'build' | 'test' | 'archive';
 
 export interface AppleNamedTargetOptions {
   action: 'build' | 'test' | 'archive' | 'deploy';
@@ -57,6 +65,8 @@ export interface AppleNamedTargetOptions {
   derivedDataPath?: string;
   fastlaneLane?: string;
   fastlanePlatform?: string;
+  /** Extra xcodebuild arguments for this target, just before the action. */
+  xcodebuildArgs?: readonly string[];
   dependsOn?: readonly string[];
 }
 
@@ -445,6 +455,44 @@ function applicableNamedTargets(
     .sort(([left], [right]) => left.localeCompare(right));
 }
 
+const XCODE_ACTIONS: readonly string[] = ['build', 'test', 'archive'];
+
+/** Options come from nx.json, so nothing has checked their types yet. */
+function isArgumentList(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.every((entry) => typeof entry === 'string' && entry !== '')
+  );
+}
+
+function xcodebuildArgsProblem(
+  options: ApplePluginOptions,
+): string | undefined {
+  const byAction: unknown = options.xcodebuildArgs;
+  if (byAction === undefined) return undefined;
+  if (!byAction || typeof byAction !== 'object' || Array.isArray(byAction))
+    return 'xcodebuildArgs must map build, test or archive to a list of arguments.';
+  for (const [action, args] of Object.entries(byAction)) {
+    if (!XCODE_ACTIONS.includes(action))
+      return `xcodebuildArgs has no action named ${action}; use build, test or archive.`;
+    if (!isArgumentList(args))
+      return `xcodebuildArgs.${action} must be a list of non-empty strings, one per argument.`;
+  }
+  return undefined;
+}
+
+function namedXcodebuildArgsProblem(
+  name: string,
+  target: AppleNamedTargetOptions,
+): string | undefined {
+  if (target.xcodebuildArgs === undefined) return undefined;
+  if (target.action === 'deploy')
+    return `Named Apple deploy target ${name} runs Fastlane, so it can't use xcodebuildArgs.`;
+  if (!isArgumentList(target.xcodebuildArgs))
+    return `Named Apple target ${name} needs xcodebuildArgs to be a list of non-empty strings, one per argument.`;
+  return undefined;
+}
+
 function namedTargetDiagnostics(
   record: AppleManifestRecord,
   options: ApplePluginOptions,
@@ -457,6 +505,7 @@ function namedTargetDiagnostics(
     options.lintTargetName ?? 'lint',
   ]);
   return applicableNamedTargets(record, options).flatMap(([name, target]) => {
+    const argsProblem = namedXcodebuildArgsProblem(name, target);
     const messages = [
       ...(!/^[a-z0-9][a-z0-9:_-]*$/.test(name)
         ? [`Named Apple target ${name} is not a valid Nx target name.`]
@@ -472,6 +521,7 @@ function namedTargetDiagnostics(
       ...(target.action === 'deploy' && !target.fastlaneLane
         ? [`Named Apple deploy target ${name} requires fastlaneLane.`]
         : []),
+      ...(argsProblem ? [argsProblem] : []),
     ];
     return messages.map((message) => ({
       severity: 'error' as const,
@@ -493,6 +543,8 @@ function preflightMetadata(
   const diagnostics = [...(record.diagnostics ?? [])];
   const scheme = schemeDiagnostic(record, options);
   if (scheme) diagnostics.push(scheme);
+  const argsProblem =
+    record.kind === 'package' ? undefined : xcodebuildArgsProblem(options);
   const requiredTools: AppleRequiredTool[] = [
     record.kind === 'package'
       ? { executable: 'swift', reason: 'Swift package build and test targets' }
@@ -530,6 +582,16 @@ function preflightMetadata(
           ? workspacePath(workspaceRoot, diagnostic.manifest)
           : normalizePath(diagnostic.manifest),
       })),
+      ...(argsProblem
+        ? [
+            {
+              severity: 'error' as const,
+              code: 'apple-target',
+              message: argsProblem,
+              path: record.manifest,
+            },
+          ]
+        : []),
       ...namedTargetDiagnostics(record, options),
     ],
     requiredTools: requiredTools.sort((left, right) =>
@@ -620,6 +682,7 @@ function platformAwareTarget(
   output: string,
   archive: string,
   options: Pick<ApplePluginOptions, 'configuration' | 'destination'>,
+  xcodebuildArgs: readonly string[] | undefined,
   dependsOn?: readonly string[],
 ): NonNullable<ProjectConfiguration['targets']>[string] {
   return {
@@ -657,6 +720,9 @@ function platformAwareTarget(
       ...(options.destination ? { destination: options.destination } : {}),
       derivedDataPath: output,
       ...(action === 'archive' ? { archivePath: archive } : {}),
+      ...(xcodebuildArgs?.length
+        ? { xcodebuildArgs: [...xcodebuildArgs] }
+        : {}),
     },
     metadata: {
       description: `${action} Xcode scheme ${scheme} for ${platform}.`,
@@ -702,6 +768,7 @@ function createPlatformAwareXcodeTargets(
       output,
       archive,
       options,
+      options.xcodebuildArgs?.build,
     );
     targets[`${options.testTargetName ?? 'test'}${suffix}`] =
       platformAwareTarget(
@@ -712,6 +779,7 @@ function createPlatformAwareXcodeTargets(
         output,
         archive,
         options,
+        options.xcodebuildArgs?.test,
         [build],
       );
     targets[`${options.archiveTargetName ?? 'archive'}${suffix}`] =
@@ -723,6 +791,7 @@ function createPlatformAwareXcodeTargets(
         output,
         archive,
         options,
+        options.xcodebuildArgs?.archive,
       );
   }
   return targets;
@@ -764,13 +833,16 @@ function createXcodeTargets(
   );
   const archivePath = normalizePath(`${outputRoot}/${projectName}.xcarchive`);
   const targets: NonNullable<ProjectConfiguration['targets']> = {};
-  if (record.appleConfiguration) {
+  // Leave the default targets out, as for a bad scheme, so that nothing runs
+  // without the arguments someone asked for.
+  const validArgs = !xcodebuildArgsProblem(options);
+  if (validArgs && record.appleConfiguration) {
     Object.assign(
       targets,
       createPlatformAwareXcodeTargets(record, projectName, options),
     );
   }
-  if (scheme && !record.appleConfiguration) {
+  if (validArgs && scheme && !record.appleConfiguration) {
     const common = [
       ...xcodeSourceArguments(record),
       '-scheme',
@@ -788,7 +860,12 @@ function createXcodeTargets(
       inputs: ['default', '^default'],
       outputs: [`{workspaceRoot}/${outputRoot}`],
       options: {
-        command: command(['xcodebuild', ...common, 'build']),
+        command: command([
+          'xcodebuild',
+          ...common,
+          ...(options.xcodebuildArgs?.build ?? []),
+          'build',
+        ]),
         cwd: '{workspaceRoot}',
       },
       metadata: { description: `Build Xcode scheme ${scheme}.` },
@@ -799,7 +876,12 @@ function createXcodeTargets(
       dependsOn: [options.buildTargetName ?? 'build'],
       inputs: ['default', '^default'],
       options: {
-        command: command(['xcodebuild', ...common, 'test']),
+        command: command([
+          'xcodebuild',
+          ...common,
+          ...(options.xcodebuildArgs?.test ?? []),
+          'test',
+        ]),
         cwd: '{workspaceRoot}',
       },
       metadata: { description: `Test Xcode scheme ${scheme}.` },
@@ -815,6 +897,7 @@ function createXcodeTargets(
           ...common,
           '-archivePath',
           archivePath,
+          ...(options.xcodebuildArgs?.archive ?? []),
           'archive',
         ]),
         cwd: '{workspaceRoot}',
@@ -823,7 +906,7 @@ function createXcodeTargets(
     };
   }
   if (lintTarget) targets[options.lintTargetName ?? 'lint'] = lintTarget;
-  if (scheme && options.fastlaneLane) {
+  if (validArgs && scheme && options.fastlaneLane) {
     targets[options.deployTargetName ?? 'deploy'] = {
       executor: 'nx:run-commands',
       cache: false,
@@ -849,7 +932,8 @@ function createXcodeTargets(
       targets[targetName] ||
       !/^[a-z0-9][a-z0-9:_-]*$/.test(targetName) ||
       (record.schemes.length > 0 && !record.schemes.includes(target.scheme)) ||
-      (target.action === 'deploy' && !target.fastlaneLane)
+      (target.action === 'deploy' && !target.fastlaneLane) ||
+      namedXcodebuildArgsProblem(targetName, target)
     )
       continue;
     if (target.action === 'deploy') {
@@ -893,6 +977,7 @@ function createXcodeTargets(
         namedOutput,
         namedArchive,
         { ...options, ...target },
+        target.xcodebuildArgs,
         target.dependsOn,
       );
       continue;
@@ -925,6 +1010,7 @@ function createXcodeTargets(
           ...(target.action === 'archive'
             ? ['-archivePath', namedArchive]
             : []),
+          ...(target.xcodebuildArgs ?? []),
           target.action,
         ]),
         cwd: '{workspaceRoot}',
@@ -969,6 +1055,11 @@ export function projectsFromAppleManifests(
             projectType: record.application ? 'application' : 'library',
             tags: record.application
               ? [
+                  ...inferAppTypeTags(
+                    workspaceFiles(workspaceRoot),
+                    record.root,
+                    { name },
+                  ),
                   'platform:apple',
                   `scope:${options.scope ?? 'shared'}`,
                   'type:app',

@@ -3,17 +3,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { subset, validRange } from 'semver';
 import { megamonoConfigSchema } from '../lib/config';
-import {
-  parseVersionNumber,
-  workspaceDependencyVersion,
-} from '../lib/workspace-compatibility';
+import { minimumNodeIssue } from '../lib/runtime-policy';
+import { workspaceDependencyVersion } from '../lib/workspace-compatibility';
+import { RUNTIME_POLICY } from '../lib/workspace-runtime';
 
 const playstackCompatibility = (
   JSON.parse(
     readFileSync(join(__dirname, '../../compatibility.json'), 'utf8'),
   ) as {
     readonly playstackIntegration: {
-      readonly node: string;
       readonly eslint: string;
     };
   }
@@ -58,30 +56,20 @@ export function assertInitializedMegamonoWorkspace(tree: Tree): void {
   readInitializedMegamonoWorkspace(tree);
 }
 
-function declaredNodeLowerBound(value: string): number | undefined {
-  const minimum = value.match(/>=\s*(\d+)/)?.[1];
-  if (minimum) return Number(minimum);
-  return parseVersionNumber(value)?.major;
-}
-
 export function assertPlaystackWorkspaceCompatibility(
   tree: Tree,
   options: { readonly eslint?: boolean } = {},
 ): void {
   const manifest = readJson<PackageManifest>(tree, 'package.json');
-  const declaredNode = manifest.engines?.node;
-  if (typeof declaredNode === 'string') {
-    const lowerBound = declaredNodeLowerBound(declaredNode);
-    if (lowerBound === undefined || lowerBound < 20) {
-      throw new PlaystackWorkspaceIntegrationError(
-        `Playstack packages require Node ${playstackCompatibility.node}, but package.json engines.node is ${declaredNode}. Narrow the workspace engine before enabling Playstack.`,
-      );
-    }
-  } else if (Number(process.versions.node.split('.')[0]) < 20) {
+  const nodeIssue = minimumNodeIssue(
+    manifest.engines?.node,
+    process.version,
+    RUNTIME_POLICY,
+  );
+  if (nodeIssue)
     throw new PlaystackWorkspaceIntegrationError(
-      `Playstack packages require Node ${playstackCompatibility.node}; the current runtime is ${process.version}.`,
+      `Playstack packages need ${nodeIssue}`,
     );
-  }
   if (options.eslint) {
     const eslint = workspaceDependencyVersion(tree, 'eslint');
     if (

@@ -6,6 +6,7 @@ import {
 } from '@nx/devkit';
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { updatesAgentsMap } from '../../lib/agents/generator';
 import { resolvedProjects } from '../../lib/resolved-projects';
 
 export interface EmailsAdoptSchema {
@@ -40,7 +41,7 @@ function workspacePath(value: string): string {
 }
 
 /** Adopt application-owned email code; never install, import or run that code. */
-export async function emailsAdoptGenerator(
+async function adoptEmails(
   tree: Tree,
   options: EmailsAdoptSchema,
 ): Promise<void> {
@@ -169,5 +170,7 @@ export async function emailsAdoptGenerator(
   if (!tree.exists(recordPath))
     tree.write(recordPath, `${JSON.stringify(record, null, 2)}\n`);
 }
+
+export const emailsAdoptGenerator = updatesAgentsMap(adoptEmails);
 
 export default emailsAdoptGenerator;

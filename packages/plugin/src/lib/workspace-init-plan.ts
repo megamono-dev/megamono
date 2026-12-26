@@ -1,21 +1,26 @@
 import { getProjects, type ProjectConfiguration, type Tree } from '@nx/devkit';
 import { dirname } from 'node:path';
+import {
+  inspectAgentDiscovery,
+  type AgentDiscoveryFinding,
+} from './agent-discovery';
+import { formatDiagnostic } from './diagnostics';
 import { designHandoffFiles } from './docs-design';
 import { extensionEvidence } from './extension-evidence';
 import ignore = require('ignore');
 import matter = require('gray-matter');
 import { readArtifactRegistry } from './managed-artifacts';
 import { MANAGED_SKILL_NAMES } from './managed-skills';
-import {
-  ADOPTION_NODE_RANGE,
-  nxWorkspaceCapabilities,
-} from './workspace-compatibility';
-import { satisfies } from 'semver';
+import { nxWorkspaceCapabilities } from './workspace-compatibility';
+import { nodePinRefusal } from './runtime-policy';
+import { RUNTIME_POLICY } from './workspace-runtime';
 import { readDocsAdoptionMap } from './docs-adoption';
 import { parsePackageRegistries } from './package-sources';
+import { inferAppTypeTags, missingAppTypeReason } from './app-type';
 import {
   classifyProjectForAdoption,
   readProjectAdoptionResolutions,
+  treeFiles,
   type ProjectAdoptionPlatform,
   type ProjectAdoptionResolutions,
 } from './project-adoption';
@@ -26,7 +31,10 @@ import {
   type PackageManager,
 } from './package-manager';
 import { workspaceInitDependencyAssessments } from './dependency-compatibility';
+import { ESLINT_FLAT_CONFIG_FILES } from './eslint-flat-config';
+import { NX_ESLINT_PACKAGES } from './eslint-setup';
 import { planExpoValidation } from './expo-validation';
+import { findRenamedNativePhpPackage } from './renamed-packages';
 import {
   createWorkspaceInventory,
   type WorkspaceInventory,
@@ -104,6 +112,8 @@ export interface WorkspaceInitSurveyProject {
   readonly evidence: readonly string[];
   readonly targets: readonly string[];
   readonly tags: readonly string[];
+  /** Why adoption can't choose an `app:` tag, when it can't. */
+  readonly appTypeMissing?: string;
 }
 
 export interface WorkspaceInitDocumentationClassification {
@@ -148,6 +158,7 @@ export interface WorkspaceInitSurvey {
   readonly agents: {
     readonly files: readonly string[];
     readonly skillRoots: readonly string[];
+    readonly findings: readonly AgentDiscoveryFinding[];
   };
   readonly existing: {
     readonly ci: readonly string[];
@@ -213,6 +224,8 @@ export interface WorkspaceInitHostReadiness {
   readonly selectedPackageManager: PackageManager | null;
   readonly ready: boolean;
   readonly issues: readonly string[];
+  /** Runtime warnings and information. They don't affect `ready`. */
+  readonly notes?: readonly string[];
   readonly activation: readonly string[];
 }
 
@@ -548,6 +561,14 @@ function configuredRenderServiceProjects(tree: Tree): string | undefined {
 
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function adoptsAgents(tree: Tree): boolean {
+  const adoption = readJsonObject(tree, 'megamono.json').adoption as
+    { modules?: unknown } | undefined;
+  return (
+    Array.isArray(adoption?.modules) && adoption.modules.includes('agents')
+  );
 }
 
 function readJsonObject(tree: Tree, path: string): Record<string, unknown> {
@@ -1037,6 +1058,22 @@ export function surveyWorkspaceInit(
         options.defaultPlatform as ProjectAdoptionPlatform | undefined,
         workspaceProjects,
       );
+      const appTypeMissing =
+        classification.kind === 'application' &&
+        !['megamono', 'megamono-docs'].includes(name)
+          ? missingAppTypeReason(treeFiles(tree), project.root, {
+              name,
+              tags: [
+                ...(project.tags ?? []),
+                `type:${classification.type ?? 'app'}`,
+                // The platform adoption would add, which can rule a type out.
+                ...(classification.platform &&
+                !project.tags?.some((tag) => tag.startsWith('platform:'))
+                  ? [`platform:${classification.platform}`]
+                  : []),
+              ],
+            })
+          : undefined;
       return {
         name,
         root: project.root,
@@ -1046,6 +1083,7 @@ export function surveyWorkspaceInit(
         evidence: classification.evidence,
         targets: Object.keys(project.targets ?? {}).sort(compare),
         tags: [...(project.tags ?? [])].sort(compare),
+        ...(appTypeMissing ? { appTypeMissing } : {}),
       };
     })
     .sort((left, right) => compare(left.name, right.name));
@@ -1149,14 +1187,13 @@ export function surveyWorkspaceInit(
     skillRoots: ['.agents/skills', '.claude/skills'].filter((path) =>
       files.some((file) => file.startsWith(`${path}/`)),
     ),
+    findings: inspectAgentDiscovery(tree.root),
   };
   const existing = {
     ci: workflows.filter((path) => !/health/i.test(path)),
     health: workflows.filter((path) => /health/i.test(path)),
     eslint: [
-      'eslint.config.js',
-      'eslint.config.mjs',
-      'eslint.config.cjs',
+      ...ESLINT_FLAT_CONFIG_FILES,
       '.eslintrc',
       '.eslintrc.json',
       '.eslintrc.js',
@@ -1169,6 +1206,9 @@ export function surveyWorkspaceInit(
       files.includes(path),
     ),
   };
+  const renamedNativePhp = findRenamedNativePhpPackage(tree, {
+    packageManager: options.host?.selectedPackageManager ?? undefined,
+  });
   const recommendations: readonly WorkspaceInitSurveyRecommendation[] = [
     ...(equivalentAffectedCi.length > 0
       ? [
@@ -1203,6 +1243,16 @@ export function surveyWorkspaceInit(
               .flatMap(({ paths }) => paths),
             reason:
               'Review the generated Render service project map and pass it with --renderServiceProjects; root-level Render commands must not be attached to guessed Nx projects.',
+          },
+        ]
+      : []),
+    ...(renamedNativePhp
+      ? [
+          {
+            module: 'inference' as const,
+            action: 'configure' as const,
+            paths: renamedNativePhp.paths,
+            reason: renamedNativePhp.message,
           },
         ]
       : []),
@@ -1298,6 +1348,7 @@ export function createWorkspaceInitPlan(
   const dependencyAssessments = workspaceInitDependencyAssessments(
     tree,
     new Set(modules),
+    { bootstrap: options.bootstrap },
   );
   for (const assessment of dependencyAssessments) {
     if (assessment.action === 'conflict') {
@@ -1418,13 +1469,14 @@ export function createWorkspaceInitPlan(
         `toolchainNode is required when toolchainPin=${toolchainPin}.`,
       );
     } else {
-      const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(options.toolchainNode);
-      if (!match || !satisfies(options.toolchainNode, ADOPTION_NODE_RANGE)) {
+      const refusal = /^\d+\.\d+\.\d+$/.test(options.toolchainNode)
+        ? nodePinRefusal(options.toolchainNode, RUNTIME_POLICY)
+        : `Give an exact version, such as ${RUNTIME_POLICY.node.recommended}.`;
+      if (refusal)
         throw new WorkspaceInitError(
           'options',
-          `toolchainNode ${options.toolchainNode} is unsupported; expected an exact version in ${ADOPTION_NODE_RANGE}.`,
+          `toolchainNode ${options.toolchainNode} can't be pinned. ${refusal}`,
         );
-      }
       const pinPaths = [
         ...(toolchainPin === 'nvmrc' || toolchainPin === 'both'
           ? ['.nvmrc']
@@ -1652,7 +1704,7 @@ export function createWorkspaceInitPlan(
       'agents',
       tree.exists('AGENTS.md') ? 'modify' : 'add',
       'AGENTS.md',
-      'Add the bounded Megamono repository-instructions section.',
+      'Write the Megamono rules and repository map sections.',
     );
     operation(
       operations,
@@ -1667,6 +1719,14 @@ export function createWorkspaceInitPlan(
       tree.exists(`${docsRoot}/DESIGN.md`) ? 'retain' : 'add',
       `${docsRoot}/DESIGN.md`,
       'Seed repository-owned design direction for agents and maintainers.',
+    );
+  } else if (adoptsAgents(tree) && tree.exists('AGENTS.md')) {
+    operation(
+      operations,
+      'baseline',
+      'modify',
+      'AGENTS.md',
+      'Refresh the Megamono rules and repository map sections.',
     );
   }
   if (modules.includes('ci')) {
@@ -1818,6 +1878,15 @@ export function createWorkspaceInitPlan(
         ? 'Retain legacy ESLint configuration; Megamono tags and structural checks remain available.'
         : 'Wire Megamono structural rules.',
     );
+    for (const { name, action, message } of dependencyAssessments)
+      if (action === 'add' && NX_ESLINT_PACKAGES.includes(name))
+        operation(
+          operations,
+          'lint',
+          'modify',
+          `package.json#devDependencies.${name}`,
+          message,
+        );
     if (legacyOnly) {
       reductions.push({
         module: 'lint',
@@ -1871,6 +1940,13 @@ export function createWorkspaceInitPlan(
           ? ['visibility:internal']
           : []),
       ];
+      if (project.type === 'application')
+        additions.push(
+          ...inferAppTypeTags(treeFiles(tree), project.root, {
+            name: project.name,
+            tags: [...project.tags, ...additions],
+          }),
+        );
       if (additions.length === 0) continue;
       operation(
         operations,
@@ -1928,7 +2004,14 @@ export function createWorkspaceInitPlan(
         `${healthTarget} is occupied without Megamono ownership metadata.`,
       );
     }
-    if (!modules.includes('docs')) {
+    const adopted = (
+      readJsonObject(tree, 'megamono.json').adoption as
+        { modules?: unknown } | undefined
+    )?.modules;
+    if (
+      !modules.includes('docs') &&
+      !(Array.isArray(adopted) && adopted.includes('docs'))
+    ) {
       for (const capability of ['spec-drift', 'stale-plans']) {
         reductions.push({
           module: 'health',
@@ -2081,6 +2164,10 @@ ${
 
 ${values(survey.host.issues)}
 
+### Runtime notes
+
+${values(survey.host.notes ?? [])}
+
 ### Activation guidance
 
 ${values(survey.host.activation)}`
@@ -2092,7 +2179,7 @@ ${values(survey.host.activation)}`
 ${values(
   survey.projects.map(
     (project) =>
-      `${project.name} — ${project.type}${project.platform ? ` (${project.platform})` : ''} at ${project.root}; targets: ${project.targets.join(', ') || 'none'}; tags: ${project.tags.join(', ') || 'none'}; evidence: ${project.evidence.join(', ')}`,
+      `${project.name} — ${project.type}${project.platform ? ` (${project.platform})` : ''} at ${project.root}; targets: ${project.targets.join(', ') || 'none'}; tags: ${project.tags.join(', ') || 'none'}; evidence: ${project.evidence.join(', ')}${project.appTypeMissing ? `; no \`app:\` tag, because ${project.appTypeMissing}. To set one, add it to \`tags\` in its project.json, or under \`nx\` in its package.json` : ''}`,
   ),
 )}
 
@@ -2190,6 +2277,10 @@ ${values(survey.documentation.unclassified)}
 ## Agent surfaces
 
 ${values([...survey.agents.files, ...survey.agents.skillRoots])}
+
+### Agent findings
+
+${values(survey.agents.findings.map(formatDiagnostic))}
 
 ## Existing governance
 
@@ -2297,7 +2388,12 @@ ${plan.suggestedCommitBatches
 `;
 }
 
-export function renderWorkspaceInitCompletion(plan: WorkspaceInitPlan): string {
+export function renderWorkspaceInitCompletion(
+  plan: WorkspaceInitPlan,
+  healthTarget = plan.modules.includes('docs')
+    ? 'megamono-docs:health'
+    : 'megamono:health',
+): string {
   const skippedModules = WORKSPACE_INIT_MODULES.filter(
     (module) => !plan.modules.includes(module),
   );
@@ -2319,13 +2415,7 @@ export function renderWorkspaceInitCompletion(plan: WorkspaceInitPlan): string {
     ...(plan.modules.includes('docs')
       ? [`${nx} run megamono-docs:validate`]
       : []),
-    ...(plan.modules.includes('health')
-      ? [
-          plan.modules.includes('docs')
-            ? `${nx} run megamono-docs:health`
-            : `${nx} run megamono:health`,
-        ]
-      : []),
+    ...(plan.modules.includes('health') ? [`${nx} run ${healthTarget}`] : []),
   ];
   const lines = (values: readonly string[]) =>
     values.length > 0

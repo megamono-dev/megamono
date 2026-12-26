@@ -1,12 +1,22 @@
-import { minVersion } from 'semver';
+import { minVersion, valid } from 'semver';
+import { newWorkspaceDocsLayout } from '../../lib/docs-layout-init';
 import { designHandoffFiles } from '../../lib/docs-design';
 import {
   appendEslintFlatConfig,
+  eslintConfigExport,
+  findEslintFlatConfig,
+  hasMegamonoEslintConfig,
   prependEslintFlatConfig,
+  prependEslintImports,
   locateEslintFlatConfig,
+  registersOwnNxPlugin,
   wrapEslintBoundaryAllowances,
   hasBoundaryAllowanceEslintActivation,
 } from '../../lib/eslint-flat-config';
+import {
+  missingNxEslintPackages,
+  NEW_ESLINT_CONFIG,
+} from '../../lib/eslint-setup';
 import {
   addDependenciesToPackageJson,
   addProjectConfiguration,
@@ -43,6 +53,10 @@ import {
 import {
   extractManagedSection,
   hashArtifactBytes,
+  hashManagedText,
+  installedArtifactHash,
+  keepLineEndings,
+  usesCrlf,
   readArtifactRegistry,
   upsertArtifactEntry,
   writeArtifactRegistry,
@@ -55,16 +69,20 @@ import {
   WorkspaceInitError,
   createWorkspaceInitPlan,
   parseRenderServiceProjects,
+  type RenderServiceProjects,
   parseWorkspaceInitModules,
   renderWorkspaceInitCompletion,
   renderWorkspaceInitPlan,
   renderWorkspaceInitSurvey,
   resolveWorkspaceDocsContract,
   surveyWorkspaceInit,
+  type WorkspaceInitModule,
 } from '../../lib/workspace-init-plan';
+import { inferAppTypeTags } from '../../lib/app-type';
 import {
   classifyProjectForAdoption,
   readProjectAdoptionResolutions,
+  treeFiles,
 } from '../../lib/project-adoption';
 import {
   assessWorkspaceInitHostReadiness,
@@ -74,6 +92,7 @@ import {
 import { createWorkspaceInitPostFlushCallback } from '../../lib/workspace-init-execution';
 import { ensureManagedSkillsProjection } from '../../lib/skills-projection';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
+import { RUNTIME_POLICY } from '../../lib/workspace-runtime';
 import {
   applyDocsAdoptionMap,
   readDocsAdoptionMap,
@@ -89,6 +108,16 @@ import {
 } from '../../lib/package-manager';
 import { workspaceInitDependencyAssessments } from '../../lib/dependency-compatibility';
 import { wireExpoValidation } from '../../lib/expo-validation';
+import { readAgentsContext } from '../../lib/agents/context';
+import {
+  AGENTS_SECTIONS,
+  applyAgentsSections,
+  renderAgentsSections,
+} from '../../lib/agents/sections';
+import { previewAgentsMap } from '../../lib/agents/generator';
+import { refreshAgentsSectionsAfterSetup } from '../../lib/agents/refresh';
+import { AGENTS_PATH } from '../../lib/agents/types';
+import { projectsForAgents, workspaceFilesInTree } from '../../lib/agents/tree';
 
 const compatibility = JSON.parse(
   readFileSync(join(__dirname, '../../../compatibility.json'), 'utf8'),
@@ -96,15 +125,22 @@ const compatibility = JSON.parse(
   packageManagers: Record<PackageManager, string>;
 };
 
-function importTarget(tree: Tree) {
+/** These write to the workspace, so none is cached or runs beside others. */
+function writingTarget(tree: Tree, executor: string) {
   return {
-    executor: '@megamono/plugin:import',
+    executor,
     cache: false,
     ...(nxWorkspaceCapabilities(tree).targetParallelism
       ? { parallelism: false }
       : {}),
   };
 }
+
+const importTarget = (tree: Tree) =>
+  writingTarget(tree, '@megamono/plugin:import');
+const tidyTarget = (tree: Tree) => writingTarget(tree, '@megamono/plugin:tidy');
+const agentsTarget = (tree: Tree) =>
+  writingTarget(tree, '@megamono/plugin:agents-sync');
 
 const packagePolicyInputs = [
   ...(['npm', 'pnpm', 'yarn', 'bun'] as const).flatMap((manager) =>
@@ -185,9 +221,6 @@ const verifyContainerTarget = {
   cache: false,
 };
 
-const AGENTS_SECTION_START = '<!-- megamono instructions start -->';
-const AGENTS_SECTION_END = '<!-- megamono instructions end -->';
-const LEGACY_AGENTS_MARKER = '<!-- megamono affected CI -->';
 const IGNORE_SECTION_START = '# megamono ignore entries start';
 const IGNORE_SECTION_END = '# megamono ignore entries end';
 const REGISTRY_SECTION_START = '# megamono package registries start';
@@ -201,6 +234,10 @@ const LEGACY_ESLINT_RULES_MARKER = '// megamono eslint rules';
 const ESLINT_IMPORTS_BODY = `
 import megamonoConfig from './megamono.json' with { type: 'json' };
 import megamonoPlugin from '@megamono/plugin/eslint';
+`;
+const ESLINT_REQUIRES_BODY = `
+const megamonoConfig = require('./megamono.json');
+const megamonoPlugin = require('@megamono/plugin/eslint');
 `;
 const ESLINT_RULES_BODY = `
   megamonoPlugin.createConfig(megamonoConfig),
@@ -331,9 +368,11 @@ function managedArtifactCanUpdate(
   const current = artifactEntry(tree, id);
   if (!current) return !tree.exists(target);
   if (current.state === 'ejected' || current.mode !== 'managed') return false;
-  const source = tree.read(target);
-  if (source === null) return allowMissing;
-  return hashArtifactBytes(source) === current.installedHash;
+  if (!tree.exists(target)) return allowMissing;
+  return (
+    installedArtifactHash({ ...current, target }, (path) => tree.read(path)) ===
+    current.installedHash
+  );
 }
 
 function applyManagedFileTemplate(
@@ -352,7 +391,9 @@ function applyManagedFileTemplate(
     }
     return false;
   }
-  if (tree.read(target, 'utf8') !== template) tree.write(target, template);
+  const source = tree.read(target, 'utf8');
+  const updated = keepLineEndings(source, template);
+  if (source !== updated) tree.write(target, updated);
   return true;
 }
 
@@ -367,6 +408,8 @@ function applyManagedSectionTemplate(
   const current = artifactEntry(tree, id);
   if (current?.state === 'ejected') return false;
   const source = tree.read(target, 'utf8') ?? '';
+  const newline = usesCrlf(source) ? '\r\n' : '\n';
+  const body = template.replaceAll('\n', newline);
   const section = extractManagedSection(source, startDelimiter, endDelimiter);
   if (!current) {
     if (section !== undefined) {
@@ -375,16 +418,17 @@ function applyManagedSectionTemplate(
       );
       return false;
     }
-    const separator = source.length === 0 || source.endsWith('\n') ? '' : '\n';
+    const separator =
+      source.length === 0 || source.endsWith('\n') ? '' : newline;
     tree.write(
       target,
-      `${source}${separator}${startDelimiter}${template}${endDelimiter}\n`,
+      `${source}${separator}${startDelimiter}${body}${endDelimiter}${newline}`,
     );
     return true;
   }
   if (
     section === undefined ||
-    hashArtifactBytes(section) !== current.installedHash
+    hashManagedText(section) !== current.installedHash
   ) {
     logger.warn(
       `Megamono artifact ${id} is modified; left its ${target} section unchanged. Run workspace-eject to make it repository-owned.`,
@@ -394,7 +438,7 @@ function applyManagedSectionTemplate(
   const start = source.indexOf(startDelimiter);
   const bodyStart = start + startDelimiter.length;
   const end = source.indexOf(endDelimiter, bodyStart);
-  const updated = `${source.slice(0, bodyStart)}${template}${source.slice(end)}`;
+  const updated = `${source.slice(0, bodyStart)}${body}${source.slice(end)}`;
   if (updated !== source) tree.write(target, updated);
   return true;
 }
@@ -418,13 +462,14 @@ function registerFileArtifact(
         )
       : source;
   if (ownedContent === undefined) return;
-  const installedHash = hashArtifactBytes(ownedContent);
-  const templateHash = hashArtifactBytes(
+  const installedHash = hashManagedText(ownedContent);
+  const templateHash = hashManagedText(
     registration.templateContent ?? ownedContent,
   );
   if (
     current &&
     current.installedHash !== installedHash &&
+    current.installedHash !== hashArtifactBytes(ownedContent) &&
     !registration.allowManagedUpdate
   ) {
     logger.warn(
@@ -488,6 +533,20 @@ function ensureImportTarget(tree: Tree): boolean {
     targets: { ...project.targets, import: expected },
   });
   return true;
+}
+
+/** Adds each target, unless the repository has its own with that name. */
+function ensureTidyAndAgentsTargets(tree: Tree): void {
+  const project = getProjects(tree).get('megamono');
+  if (!project || (project.targets?.tidy && project.targets.agents)) return;
+  updateProjectConfiguration(tree, 'megamono', {
+    ...project,
+    targets: {
+      ...project.targets,
+      tidy: project.targets?.tidy ?? tidyTarget(tree),
+      agents: project.targets?.agents ?? agentsTarget(tree),
+    },
+  });
 }
 
 function ensureVerifyRuntimeTarget(tree: Tree): boolean {
@@ -990,7 +1049,12 @@ function workflowToolchain(
       ? manifest.engines.node
       : undefined);
   const nxMajor = nxWorkspaceCapabilities(tree).major;
-  const defaultNode = nxMajor >= 23 ? '24' : nxMajor >= 21 ? '22' : '20';
+  // A major, so CI takes its newest patch. Older Nx stays on the oldest line
+  // that still gets security fixes.
+  const defaultNode =
+    RUNTIME_POLICY.node[nxMajor >= 23 ? 'recommended' : 'minimum'].split(
+      '.',
+    )[0];
   const declaredManager =
     typeof manifest.packageManager === 'string'
       ? manifest.packageManager.split('@')[1]
@@ -1045,6 +1109,11 @@ function renderPackageManagerSetup(
   const nodeVersion = /^\d+\.\d+\.\d+$/.test(toolchain.node)
     ? toolchain.node
     : `'${toolchain.node.replaceAll("'", "''")}'`;
+  // setup-node takes the runner's cached Node when it matches, and that one can
+  // be older than the security fix megamono:check asks for in CI.
+  const checkLatest = valid(toolchain.node)
+    ? ''
+    : '\n          check-latest: true';
   const yarnSetup =
     packageManager === 'yarn'
       ? '\n      - run: corepack --version || npm install --global corepack\n      - run: corepack enable'
@@ -1059,7 +1128,7 @@ function renderPackageManagerSetup(
         : `\n          cache: ${packageManager}`;
   return `${pnpmSetup}${bunSetup}      - uses: actions/setup-node@v5
         with:
-          node-version: ${nodeVersion}${cache}${yarnSetup}`;
+          node-version: ${nodeVersion}${checkLatest}${cache}${yarnSetup}`;
 }
 
 function renderCiWorkflow(
@@ -1195,10 +1264,136 @@ interface EslintWiringResult {
   readonly rules: boolean;
 }
 
-function wireEslintConfig(tree: Tree, policyVersion = 1): EslintWiringResult {
-  const path = 'eslint.config.mjs';
-  let current = tree.read(path, 'utf8') ?? 'export default [\n];\n';
-  if (!tree.exists(path)) tree.write(path, current);
+/** The root config that Megamono wires, or the one it creates. */
+function rootEslintConfig(tree: Tree): string {
+  return (
+    artifactEntry(tree, 'lint.eslint-imports')?.target ??
+    artifactEntry(tree, 'lint.eslint-rules')?.target ??
+    findEslintFlatConfig((path) => tree.exists(path)) ??
+    'eslint.config.mjs'
+  );
+}
+
+/** Options that say how to run init, not what to set up. */
+const RUN_OPTIONS = new Set([
+  'only',
+  'profile',
+  'survey',
+  'dryRun',
+  'format',
+  'report',
+  'bootstrap',
+]);
+
+/** The command that repeats this init for other modules. */
+function initCommand(
+  options: WorkspaceInitGeneratorSchema,
+  modules: readonly WorkspaceInitModule[],
+): string {
+  const defaults: Record<string, unknown> = {
+    localPackages: 'registry',
+    interactive: true,
+    yes: false,
+    ci: false,
+    ciMode: 'auto',
+    docsRoot: 'docs',
+    defaultScope: 'shared',
+    toolchainPin: 'none',
+  };
+  const flags = Object.entries(options)
+    .filter(
+      ([name, value]) =>
+        !RUN_OPTIONS.has(name) &&
+        ['string', 'number', 'boolean'].includes(typeof value) &&
+        value !== defaults[name],
+    )
+    .map(([name, value]) => {
+      if (value === true) return `--${name}`;
+      const flag = `--${name}=${value}`;
+      return /^[\w@%+=:,./-]+$/.test(flag)
+        ? flag
+        : `'${flag.replaceAll("'", "'\\''")}'`;
+    });
+  return ['megamono init', `--only=${modules.join(',')}`, ...flags].join(' ');
+}
+
+/**
+ * What to do by hand when a config can't be edited without guessing. The lines
+ * import megamono.json, so the rest of init has to come first. Renaming the
+ * export works for any shape, and `await` and `flat` for whatever it returns.
+ */
+function eslintByHand(
+  tree: Tree,
+  path: string,
+  source: string,
+  options: WorkspaceInitGeneratorSchema,
+  modules: readonly WorkspaceInitModule[],
+): string {
+  const exported = eslintConfigExport(source);
+  const others = modules.filter((module) => module !== 'lint');
+  const first = others.length > 0 ? others : (['health'] as const);
+  if (!exported)
+    return `${path} doesn't have one default export that Megamono can read. Nothing was changed. Fix the file, commit it and run init again, or leave lint out:
+
+  ${initCommand(options, first)}`;
+  const cjs = exported === 'module.exports =';
+  const own = /\bownConfig\b/.test(source) ? 'repoConfig' : 'ownConfig';
+  const steps = [
+    ...(tree.exists('megamono.json')
+      ? []
+      : [
+          `${others.length > 0 ? 'Set up everything else' : 'Lint needs megamono.json, so set up one other part'} first, and commit it:
+
+  ${initCommand(options, first)}
+  git add -A
+  git commit -m "Adopt Megamono"`,
+        ]),
+    `In ${path}, change \`${exported}\` to \`const ${own} =\`.`,
+    `Add these lines at the top of ${path}:
+${cjs ? ESLINT_REQUIRES_BODY : ESLINT_IMPORTS_BODY}`.trimEnd(),
+    `Add these lines at the end of ${path}. Your own rules come last, so they still win:
+
+${exported} [
+  megamonoPlugin.createConfig(megamonoConfig),
+  ${cjs ? '' : 'await '}${own},
+].flat();`,
+    `Commit that, then set up lint:
+
+  git add -A
+  git commit -m "Add Megamono's lint rules"
+  ${initCommand(options, ['lint'])}`,
+  ];
+  return `Megamono can't edit ${path} safely, so nothing was changed. To use its lint rules, add them yourself:
+
+${steps.map((step, index) => `${index + 1}. ${step}`).join('\n\n')}`;
+}
+
+function wireEslintConfig(
+  tree: Tree,
+  policyVersion: number,
+  bootstrap: boolean,
+): EslintWiringResult {
+  const path = rootEslintConfig(tree);
+  if (!tree.exists(path))
+    tree.write(
+      path,
+      !bootstrap && '@nx/eslint-plugin' in missingNxEslintPackages(tree)
+        ? NEW_ESLINT_CONFIG
+        : 'export default [\n];\n',
+    );
+  let current = tree.read(path, 'utf8') ?? '';
+  const repositoryWired =
+    !artifactEntry(tree, 'lint.eslint-imports') &&
+    !artifactEntry(tree, 'lint.eslint-rules') &&
+    !current.includes(ESLINT_IMPORTS_START) &&
+    !current.includes(LEGACY_ESLINT_IMPORTS_MARKER) &&
+    hasMegamonoEslintConfig(current);
+  if (repositoryWired && policyVersion !== 2)
+    return { imports: false, rules: false };
+  const importsBody =
+    locateEslintFlatConfig(current)?.module === 'cjs'
+      ? ESLINT_REQUIRES_BODY
+      : ESLINT_IMPORTS_BODY;
   let migratedImports = false;
   let migratedRules = false;
   const legacyImports = `${LEGACY_ESLINT_IMPORTS_MARKER}${ESLINT_IMPORTS_BODY}`;
@@ -1227,17 +1422,20 @@ function wireEslintConfig(tree: Tree, policyVersion = 1): EslintWiringResult {
         tree,
         'lint.eslint-imports',
         path,
-        ESLINT_IMPORTS_BODY,
+        importsBody,
         ESLINT_IMPORTS_START,
         ESLINT_IMPORTS_END,
       );
     }
-    if (!registered && source.includes(ESLINT_IMPORTS_BODY.trim())) {
+    if (!registered && source.includes(importsBody.trim())) {
       return false;
     }
     tree.write(
       path,
-      `${ESLINT_IMPORTS_START}${ESLINT_IMPORTS_BODY}${ESLINT_IMPORTS_END}\n\n${source}`,
+      prependEslintImports(
+        source,
+        `${ESLINT_IMPORTS_START}${importsBody}${ESLINT_IMPORTS_END}\n\n`,
+      ),
     );
     return true;
   };
@@ -1288,7 +1486,7 @@ function wireEslintConfig(tree: Tree, policyVersion = 1): EslintWiringResult {
     if (updated === undefined) {
       throw new WorkspaceInitError(
         'conflict',
-        'eslint.config.mjs must export a flat config array before workspace-init can wire Megamono rules.',
+        `Megamono can't edit ${path} safely.`,
       );
     }
     tree.write(path, updated);
@@ -1381,9 +1579,15 @@ function delimiterCount(source: string, delimiter: string): number {
   return source.split(delimiter).length - 1;
 }
 
-function preflightEslintConfig(tree: Tree, policyVersion = 1): void {
-  const current = tree.read('eslint.config.mjs', 'utf8');
-  if (!current) return;
+function preflightEslintConfig(
+  tree: Tree,
+  options: WorkspaceInitGeneratorSchema,
+  modules: readonly WorkspaceInitModule[],
+  policyVersion = 1,
+): void {
+  const path = rootEslintConfig(tree);
+  const current = tree.read(path, 'utf8');
+  if (current === null) return;
   if (
     policyVersion === 2 &&
     (current.includes(ESLINT_RULES_START) ||
@@ -1407,13 +1611,13 @@ function preflightEslintConfig(tree: Tree, policyVersion = 1): void {
     if (starts !== ends || starts > 1) {
       throw new WorkspaceInitError(
         'conflict',
-        `eslint.config.mjs contains malformed ownership delimiters for ${id}.`,
+        `${path} contains malformed ownership delimiters for ${id}.`,
       );
     }
     if (starts === 1 && !artifactEntry(tree, id)) {
       throw new WorkspaceInitError(
         'conflict',
-        `eslint.config.mjs contains unregistered ownership delimiters for ${id}.`,
+        `${path} contains unregistered ownership delimiters for ${id}.`,
       );
     }
   }
@@ -1423,15 +1627,24 @@ function preflightEslintConfig(tree: Tree, policyVersion = 1): void {
   if (legacyImports !== legacyRules) {
     throw new WorkspaceInitError(
       'conflict',
-      'eslint.config.mjs contains a partial legacy Megamono ESLint configuration.',
+      `${path} contains a partial legacy Megamono ESLint configuration.`,
     );
   }
-  const repositoryImports = current.includes(ESLINT_IMPORTS_BODY.trim());
-  const repositoryRules = current.includes(ESLINT_RULES_BODY.trim());
   const hasRegisteredWiring = Boolean(
     artifactEntry(tree, 'lint.eslint-imports') ||
     artifactEntry(tree, 'lint.eslint-rules'),
   );
+  // Whoever wired it by hand owns it, in any file and any shape.
+  if (
+    !legacyImports &&
+    !hasRegisteredWiring &&
+    hasMegamonoEslintConfig(current)
+  )
+    return;
+  const repositoryImports =
+    current.includes(ESLINT_IMPORTS_BODY.trim()) ||
+    current.includes(ESLINT_REQUIRES_BODY.trim());
+  const repositoryRules = current.includes(ESLINT_RULES_BODY.trim());
   if (
     repositoryImports !== repositoryRules &&
     !legacyImports &&
@@ -1439,15 +1652,20 @@ function preflightEslintConfig(tree: Tree, policyVersion = 1): void {
   ) {
     throw new WorkspaceInitError(
       'conflict',
-      'eslint.config.mjs contains partial repository-owned Megamono ESLint wiring.',
+      `${path} contains partial repository-owned Megamono ESLint wiring.`,
     );
   }
-  if (!legacyImports && !repositoryRules && !locateEslintFlatConfig(current)) {
+  if (legacyImports || repositoryRules) return;
+  if (/\.[cm]?ts$/.test(path) || !locateEslintFlatConfig(current))
     throw new WorkspaceInitError(
       'conflict',
-      'eslint.config.mjs must export a flat config array before workspace-init can wire Megamono rules.',
+      eslintByHand(tree, path, current, options, modules),
     );
-  }
+  if (!hasRegisteredWiring && registersOwnNxPlugin(current))
+    throw new WorkspaceInitError(
+      'conflict',
+      `${path} registers the @nx plugin from a namespace import or FlatCompat, which would clash with Megamono's rules. Megamono didn't change anything. Use \`import nx from '@nx/eslint-plugin'\` and \`plugins: { '@nx': nx }\` instead, commit that and run init again. Or run init without the lint module.`,
+    );
 }
 
 function parseConfiguredPlatforms(source?: string): readonly string[] {
@@ -1557,6 +1775,7 @@ function docsProjectConfiguration(
         executor: '@megamono/plugin:docs-prune-reports',
         cache: false,
       },
+      relayout: { executor: '@megamono/plugin:docs-relayout', cache: false },
       ...(includeHealth ? { health: healthTarget } : {}),
     },
   };
@@ -1595,9 +1814,88 @@ function projectGraphFromTree(
   };
 }
 
-export async function workspaceInitGenerator(
+/** The plugins that take a `scope` option for the projects they infer. */
+const SCOPED_PLUGINS = new Set([
+  '@megamono/nx-apple',
+  '@megamono/nx-cargo',
+  '@megamono/nx-cloudflare',
+  '@megamono/nx-extension',
+  '@megamono/nx-laravel',
+  '@megamono/nx-nativephp',
+  '@megamono/nx-render',
+]);
+
+interface PluginRegistration {
+  readonly plugin?: unknown;
+  readonly options?: Readonly<Record<string, unknown>>;
+}
+
+function pluginRegistration(entry: unknown): PluginRegistration {
+  if (typeof entry === 'string') return { plugin: entry };
+  return entry && typeof entry === 'object' ? entry : {};
+}
+
+function readNxPlugins(tree: Tree): readonly unknown[] {
+  const { plugins } = readJson<{ plugins?: unknown }>(tree, 'nx.json');
+  return Array.isArray(plugins) ? plugins : [];
+}
+
+/** Add the reviewed service map to a Render plugin that's already registered. */
+function withRenderMapping(
+  plugins: readonly unknown[],
+  serviceProjects: RenderServiceProjects,
+): readonly unknown[] {
+  if (Object.keys(serviceProjects).length === 0) return plugins;
+  return plugins.map((entry) => {
+    const registration = pluginRegistration(entry);
+    return registration.plugin === '@megamono/nx-render'
+      ? {
+          ...registration,
+          options: { ...registration.options, serviceProjects },
+        }
+      : entry;
+  });
+}
+
+/**
+ * An existing registration keeps its scope, so say when the requested one
+ * wasn't used. Nx fills in `shared` when the flag is left out.
+ */
+function reportUnappliedScope(
+  plugins: readonly unknown[],
+  scope = 'shared',
+): void {
+  if (scope === 'shared') return;
+  for (const entry of plugins) {
+    const registration = pluginRegistration(entry);
+    if (
+      typeof registration.plugin !== 'string' ||
+      !SCOPED_PLUGINS.has(registration.plugin) ||
+      registration.options?.scope === scope
+    )
+      continue;
+    const replacement = {
+      ...registration,
+      options: { ...registration.options, scope },
+    };
+    logger.warn(
+      `--defaultScope=${scope} wasn't applied to ${registration.plugin}, because nx.json already registers it. To use this scope, replace its entry in "plugins" in nx.json with:\n${JSON.stringify(replacement, null, 2)}`,
+    );
+  }
+}
+
+export function workspaceInitGenerator(
   tree: Tree,
   options: WorkspaceInitGeneratorSchema,
+): Promise<GeneratorCallback> {
+  return initializeWorkspace(tree, options);
+}
+
+/** With `preview`, the tree is a copy that shows what a dry run would change. */
+export async function initializeWorkspace(
+  tree: Tree,
+  options: WorkspaceInitGeneratorSchema,
+  preview = false,
 ): Promise<GeneratorCallback> {
   const outputFormat = options.format ?? 'markdown';
   const hostState =
@@ -1611,6 +1909,8 @@ export async function workspaceInitGenerator(
       ? {
           host: assessWorkspaceInitHostReadiness(tree, hostState, {
             packageManager: options.packageManager,
+            ci: options.ci,
+            bootstrap: options.bootstrap,
           }),
         }
       : {}),
@@ -1644,14 +1944,18 @@ export async function workspaceInitGenerator(
   }
   if (
     tree.root !== '/virtual' &&
+    !preview &&
     !options.dryRun &&
     process.env.NX_DRY_RUN !== 'true'
   ) {
-    assertWorkspaceInitPreflight(
+    const runtime = assertWorkspaceInitPreflight(
       tree,
       hostState ?? (await collectWorkspaceInitHostState(tree.root)),
-      { bootstrap: options.bootstrap, packageManager },
+      { bootstrap: options.bootstrap, packageManager, ci: options.ci },
     );
+    // The survey below lists the information; a warning also needs to stand out.
+    for (const { message, severity } of runtime)
+      if (severity === 'warning') logger.warn(message);
   }
   let existingConfig: ReturnType<typeof megamonoConfigSchema.parse> | undefined;
   if (tree.exists('megamono.json')) {
@@ -1775,7 +2079,12 @@ export async function workspaceInitGenerator(
     throw new WorkspaceInitError('conflict', adoptionPlan.conflicts.join(' '));
   }
   if (requestedModules.includes('lint') && lintCanWire)
-    preflightEslintConfig(tree, existingConfig?.version);
+    preflightEslintConfig(
+      tree,
+      { ...options, ...(defaultPlatform ? { defaultPlatform } : {}) },
+      requestedModules,
+      existingConfig?.version,
+    );
   logger.info(renderWorkspaceInitPlan(adoptionPlan, outputFormat));
   const inferenceNames =
     requestedModules.includes('inference') &&
@@ -1805,7 +2114,33 @@ export async function workspaceInitGenerator(
         2,
       ),
     );
-  if (options.dryRun || process.env.NX_DRY_RUN === 'true') {
+  const renderServiceProjects = options.renderServiceProjects
+    ? parseRenderServiceProjects(
+        tree,
+        options.renderServiceProjects,
+        workspaceSurvey.inventory,
+      )
+    : {};
+  if (requestedModules.includes('inference'))
+    reportUnappliedScope(
+      withRenderMapping(readNxPlugins(tree), renderServiceProjects),
+      options.defaultScope,
+    );
+  if (!preview && (options.dryRun || process.env.NX_DRY_RUN === 'true')) {
+    await previewAgentsMap(tree, (copy) =>
+      initializeWorkspace(
+        copy,
+        {
+          ...options,
+          only: requestedModules.join(','),
+          profile: undefined,
+          defaultPlatform,
+          dryRun: false,
+          yes: true,
+        },
+        true,
+      ),
+    );
     return () => undefined;
   }
   if (!options.yes) {
@@ -1819,6 +2154,12 @@ export async function workspaceInitGenerator(
   }
   const planConfirmed = true;
   const modules = new Set(requestedModules);
+  // Shared files describe the whole workspace, so render them from every
+  // adopted module. `modules` holds only the ones this run was asked for.
+  const adoptedModules = new Set([
+    ...(existingConfig?.adoption.modules ?? []),
+    ...requestedModules,
+  ]);
   const docsAdoptionEntries = modules.has('docs')
     ? readDocsAdoptionMap(tree, options.docsAdoptionMap)
     : [];
@@ -1902,7 +2243,7 @@ export async function workspaceInitGenerator(
     docsIndex: !tree.exists(`${docsRoot}/INDEX.md`),
     docsArchiveIndex: !tree.exists(`${docsRoot}/archives/INDEX.md`),
     design: !tree.exists(`${docsRoot}/DESIGN.md`),
-    eslint: lintCanWire && !tree.exists('eslint.config.mjs'),
+    eslint: lintCanWire && !tree.exists(rootEslintConfig(tree)),
     agents: !tree.exists('AGENTS.md'),
     claude: !tree.exists('CLAUDE.md'),
     ci: ciShouldGenerate && !tree.exists(ciTarget),
@@ -2073,6 +2414,11 @@ export async function workspaceInitGenerator(
       if (![...tags].some((tag) => tag.startsWith('visibility:'))) {
         tags.add('visibility:internal');
       }
+      for (const tag of inferAppTypeTags(treeFiles(tree), project.root, {
+        name,
+        tags: [...tags],
+      }))
+        tags.add(tag);
     }
     if (modules.has('lint')) {
       updateProjectConfiguration(tree, name, {
@@ -2094,6 +2440,11 @@ export async function workspaceInitGenerator(
         'Expo validation uses a locally installed expo-doctor compatible with each app SDK and Node version. Megamono does not install or upgrade it. Run each app’s expo-doctor target before building; direct EAS commands need their own checks.',
       );
   }
+  const docsProjectHasHealth = Boolean(
+    projects.get('megamono-docs')?.targets?.health,
+  );
+  const coreProjectNeedsHealth =
+    modules.has('health') && !modules.has('docs') && !docsProjectHasHealth;
   const coreProjectCanUpdate = managedArtifactCanUpdate(
     tree,
     'core.project',
@@ -2128,22 +2479,23 @@ export async function workspaceInitGenerator(
             '{workspaceRoot}/.agents/skills/**/*',
           ],
         },
+        tidy: tidyTarget(tree),
+        agents: agentsTarget(tree),
         import: importTarget(tree),
         'verify-runtime': verifyRuntimeTarget,
         'verify-dependencies': verifyDependenciesTarget,
         'verify-container': verifyContainerTarget,
-        ...(modules.has('health') && !modules.has('docs')
-          ? { health: healthTarget }
-          : {}),
+        ...(coreProjectNeedsHealth ? { health: healthTarget } : {}),
       },
     });
   } else if (coreProjectCanUpdate) {
     ensureCheckInputs(tree);
+    ensureTidyAndAgentsTargets(tree);
     ensureImportTarget(tree);
     ensureVerifyRuntimeTarget(tree);
     ensureVerifyDependenciesTarget(tree);
     ensureVerifyContainerTarget(tree);
-    if (modules.has('health') && !modules.has('docs')) ensureHealthTarget(tree);
+    if (coreProjectNeedsHealth) ensureHealthTarget(tree);
   } else {
     logger.warn(
       'Megamono artifact core.project is modified or repository-owned; left .megamono/project.json unchanged. Set megamono:check cache to false: cached governance checks are not qualified for all graph, source, and installed-artifact changes. Restore managed ownership explicitly before retrying automatic updates.',
@@ -2167,7 +2519,7 @@ export async function workspaceInitGenerator(
         'megamono-docs',
         docsProjectConfiguration(
           docsRoot,
-          modules.has('health'),
+          modules.has('health') || docsProjectHasHealth,
           docsContract.loader,
           docsContract.output,
         ),
@@ -2178,7 +2530,7 @@ export async function workspaceInitGenerator(
         'megamono-docs',
         docsProjectConfiguration(
           docsRoot,
-          modules.has('health'),
+          modules.has('health') || docsProjectHasHealth,
           docsContract.loader,
           docsContract.output,
         ),
@@ -2235,37 +2587,16 @@ export async function workspaceInitGenerator(
           : {}),
       }
     : {};
-  const renderServiceProjects = options.renderServiceProjects
-    ? parseRenderServiceProjects(
-        tree,
-        options.renderServiceProjects,
-        workspaceSurvey.inventory,
-      )
-    : {};
   if (modules.has('inference') && Object.keys(inference).length > 0) {
     updateJson(tree, 'nx.json', (value) => {
       const plugins: unknown[] = Array.isArray(value.plugins)
         ? value.plugins
         : [];
-      const renderPlugin =
-        Object.keys(renderServiceProjects).length > 0
-          ? {
-              plugin: '@megamono/nx-render',
-              options: { serviceProjects: renderServiceProjects },
-            }
-          : '@megamono/nx-render';
-      const configuredPlugins = plugins.map((plugin) => {
-        const name =
-          typeof plugin === 'string'
-            ? plugin
-            : plugin && typeof plugin === 'object' && 'plugin' in plugin
-              ? String(plugin.plugin)
-              : null;
-        return name === '@megamono/nx-render' &&
-          Object.keys(renderServiceProjects).length > 0
-          ? renderPlugin
-          : plugin;
-      });
+      const hasRenderMapping = Object.keys(renderServiceProjects).length > 0;
+      const configuredPlugins = withRenderMapping(
+        plugins,
+        renderServiceProjects,
+      );
       const pluginNames = new Set(
         configuredPlugins.flatMap((plugin) =>
           typeof plugin === 'string'
@@ -2277,15 +2608,34 @@ export async function workspaceInitGenerator(
       );
       const additions = Object.values(inference)
         .filter(({ plugin }) => !pluginNames.has(plugin))
-        .map(({ plugin }) =>
-          plugin === '@megamono/nx-render' ? renderPlugin : plugin,
-        );
+        .map(({ plugin }) => {
+          const pluginOptions = {
+            // The plugins use `shared` themselves when no scope is set.
+            ...(defaultScope === 'shared' ? {} : { scope: defaultScope }),
+            ...(plugin === '@megamono/nx-render' && hasRenderMapping
+              ? { serviceProjects: renderServiceProjects }
+              : {}),
+          };
+          return Object.keys(pluginOptions).length > 0
+            ? { plugin, options: pluginOptions }
+            : plugin;
+        });
       return { ...value, plugins: [...configuredPlugins, ...additions] };
     });
-    if ('apple' in inference) configuredPlatforms.add('apple');
-    if ('cargo' in inference) configuredPlatforms.add('rust');
-    if ('cloudflare' in inference) configuredPlatforms.add('worker');
-    if ('extension' in inference) configuredPlatforms.add('extension');
+  }
+  // Inferred projects have no tags to read here. Unless this run registers
+  // their plugin, keep the platforms megamono.json already records for them.
+  for (const [manifest, platform] of [
+    ['apple', 'apple'],
+    ['cargo', 'rust'],
+    ['cloudflare', 'worker'],
+    ['extension', 'extension'],
+  ] as const) {
+    if (
+      manifest in inference &&
+      (modules.has('inference') || existingConfig?.platforms.includes(platform))
+    )
+      configuredPlatforms.add(platform);
   }
   if (configuredPlatforms.size === 0) {
     configuredPlatforms.add(defaultPlatform ?? 'node');
@@ -2296,8 +2646,6 @@ export async function workspaceInitGenerator(
       configuredPlatforms.add(platform);
   }
 
-  const adoptedModules = new Set(existingConfig?.adoption.modules ?? []);
-  for (const module of requestedModules) adoptedModules.add(module);
   const reductions = [
     ...(existingConfig?.adoption.reductions ?? []).filter(
       ({ module }) => !requestedModules.includes(module),
@@ -2342,6 +2690,7 @@ export async function workspaceInitGenerator(
       module: docsContract.module,
       output: docsContract.output,
       loaderMode: docsContract.loaderMode,
+      ...newWorkspaceDocsLayout(tree, existingConfig, docsRoot),
     },
     adoption: {
       ...(existingConfig?.adoption ?? DEFAULT_MEGAMONO_CONFIG.adoption),
@@ -2440,9 +2789,16 @@ export async function workspaceInitGenerator(
   }
   tree.write('megamono.json', `${JSON.stringify(config, null, 2)}\n`);
   await applyDocsAdoptionMap(tree, docsAdoptionEntries);
+  // Before the ESLint config is written: a new one brings its packages.
+  const dependencyAssessments = workspaceInitDependencyAssessments(
+    tree,
+    modules,
+    { bootstrap: options.bootstrap },
+  );
+  const eslintConfigPath = rootEslintConfig(tree);
   const eslintWiring =
     modules.has('lint') && lintCanWire
-      ? wireEslintConfig(tree, config.version)
+      ? wireEslintConfig(tree, config.version, options.bootstrap === true)
       : { imports: false, rules: false };
   if (options.bootstrap && modules.has('lint') && lintCanWire)
     addDeclarationMergingDefaults(tree);
@@ -2460,10 +2816,12 @@ export async function workspaceInitGenerator(
       : false;
   const ignored = [
     '.nx/apple/',
-    ...(modules.has('docs') ? [`${docsContract.output}/`] : []),
+    ...(adoptedModules.has('docs') ? [`${docsContract.output}/`] : []),
     '.megamono/graph.json',
-    ...(modules.has('health') ? ['.megamono/health.json'] : []),
-    ...(configuredReleaseProjects.length > 0 ? ['.yalc/', 'yalc.lock'] : []),
+    ...(adoptedModules.has('health') ? ['.megamono/health.json'] : []),
+    ...(adoptedModules.has('release') && releaseProjects(tree).length > 0
+      ? ['.yalc/', 'yalc.lock']
+      : []),
   ];
   const ignoreTemplate = `\n${ignored.join('\n')}\n`;
   const gitignoreCanUpdate = applyManagedSectionTemplate(
@@ -2560,9 +2918,13 @@ export async function workspaceInitGenerator(
     }
   }
   if (modules.has('skills')) logManagedSkills(applyManagedSkillTemplates(tree));
+  const healthTargetName =
+    modules.has('docs') || docsProjectHasHealth
+      ? 'megamono-docs:health'
+      : 'megamono:health';
   const healthWorkflow = renderHealthWorkflow(
     config.health.cadence === 'disabled' ? 'weekly' : config.health.cadence,
-    modules.has('docs') ? 'megamono-docs:health' : 'megamono:health',
+    healthTargetName,
     packageManager,
     workflowToolchain(tree, packageManager),
   );
@@ -2621,69 +2983,24 @@ export async function workspaceInitGenerator(
           planConfirmed,
         )
       : false;
-  if (
-    modules.has('agents') &&
-    !artifactIsEjected(tree, 'agents.instructions') &&
-    !tree.exists('AGENTS.md')
-  ) {
-    const documentationGuidance = tree.exists(`${docsRoot}/INDEX.md`)
-      ? `Read ${docsRoot}/INDEX.md, accepted specs, decisions, and in-progress plans`
-      : `Read ${docsRoot}/DESIGN.md and existing repository guidance`;
-    tree.write(
-      'AGENTS.md',
-      `# Repository instructions\n\n${documentationGuidance} before changing the repository. Use Megamono generators instead of hand-rolling repository structure.\n\nBefore UI work, read ${docsRoot}/DESIGN.md and any ${docsRoot}/design/ handoff. Follow accepted specs when visual references disagree, and report the discrepancy.\n`,
-    );
-  }
-  const agentsPath = 'AGENTS.md';
-  const agents = tree.read(agentsPath, 'utf8') ?? '';
-  const agentsBody =
-    '\n## Affected CI\n\nCI checks out full history and runs `nrwl/nx-set-shas@v5` before `nx affected`. Preserve that base/head convention when changing workflows so pull requests, merge queues, and default-branch runs compute the correct project set.\n';
-  let agentsSectionCanUpdate = false;
-  if (
-    modules.has('agents') &&
-    !artifactIsEjected(tree, 'agents.instructions') &&
-    !artifactEntry(tree, 'agents.instructions') &&
-    !agents.includes(AGENTS_SECTION_START)
-  ) {
-    if (agents.includes(LEGACY_AGENTS_MARKER)) {
-      tree.write(
-        agentsPath,
-        `${agents.replace(LEGACY_AGENTS_MARKER, AGENTS_SECTION_START)}${agents.endsWith('\n') ? '' : '\n'}${AGENTS_SECTION_END}\n`,
-      );
-    } else {
-      tree.write(
-        agentsPath,
-        `${agents}${agents.endsWith('\n') || agents.length === 0 ? '' : '\n'}\n${AGENTS_SECTION_START}${agentsBody}${AGENTS_SECTION_END}\n`,
-      );
-    }
-    agentsSectionCanUpdate = true;
-  } else if (
-    modules.has('agents') &&
-    !artifactIsEjected(tree, 'agents.instructions')
-  ) {
-    const current = artifactEntry(tree, 'agents.instructions');
-    const section = extractManagedSection(
-      agents,
-      AGENTS_SECTION_START,
-      AGENTS_SECTION_END,
-    );
-    if (current && section !== undefined) {
-      if (hashArtifactBytes(section) === current.installedHash) {
-        const start = agents.indexOf(AGENTS_SECTION_START);
-        const bodyStart = start + AGENTS_SECTION_START.length;
-        const end = agents.indexOf(AGENTS_SECTION_END, bodyStart);
-        tree.write(
-          agentsPath,
-          `${agents.slice(0, bodyStart)}${agentsBody}${agents.slice(end)}`,
-        );
-        agentsSectionCanUpdate = true;
-      } else {
-        logger.warn(
-          'Megamono artifact agents.instructions is modified; left its AGENTS.md section unchanged. Run workspace-eject to make it repository-owned.',
-        );
-      }
-    }
-  }
+  // The rules depend on which modules are adopted, and the map on the whole
+  // workspace, so every run refreshes them once `agents` is adopted.
+  const agentsSource = tree.read(AGENTS_PATH, 'utf8');
+  const agents =
+    modules.has('agents') ||
+    (adoptedModules.has('agents') && agentsSource !== null)
+      ? applyAgentsSections(
+          agentsSource,
+          renderAgentsSections(
+            readAgentsContext(
+              workspaceFilesInTree(tree),
+              await projectsForAgents(tree),
+            ),
+          ),
+          readArtifactRegistry(tree).artifacts,
+        )
+      : undefined;
+  for (const warning of agents?.warnings ?? []) logger.warn(warning);
   if (
     modules.has('agents') &&
     !artifactIsEjected(tree, 'agents.claude-pointer') &&
@@ -2692,10 +3009,6 @@ export async function workspaceInitGenerator(
     tree.write('CLAUDE.md', '@AGENTS.md\n');
   }
   const pluginVersion = readPluginVersion();
-  const dependencyAssessments = workspaceInitDependencyAssessments(
-    tree,
-    modules,
-  );
   const developmentDependencies = {
     ...(modules.has('inference') && 'extension' in inference
       ? {
@@ -2756,6 +3069,8 @@ export async function workspaceInitGenerator(
   await formatFiles(tree);
   for (const [path, bytes] of existingDesignAssets) tree.write(path, bytes);
   for (const [path, bytes] of existingExpoConfigs) tree.write(path, bytes);
+  // Written after formatting: the text around the sections is the repository's.
+  if (agents && agents.written.size > 0) tree.write(AGENTS_PATH, agents.source);
 
   registerFileArtifact(
     tree,
@@ -2843,7 +3158,7 @@ export async function workspaceInitGenerator(
           id,
           module: 'lint',
           mode: 'managed-section',
-          target: 'eslint.config.mjs',
+          target: eslintConfigPath,
           ejectable: true,
           startDelimiter,
           endDelimiter,
@@ -2860,7 +3175,7 @@ export async function workspaceInitGenerator(
           id: 'lint.eslint-config-file',
           module: 'lint',
           mode: 'seeded',
-          target: 'eslint.config.mjs',
+          target: eslintConfigPath,
           ejectable: false,
           claimExisting: true,
         },
@@ -2950,23 +3265,27 @@ export async function workspaceInitGenerator(
       );
     }
   }
+  if (agents) {
+    for (const { id, startDelimiter, endDelimiter } of AGENTS_SECTIONS) {
+      if (!agents.written.has(id)) continue;
+      registerFileArtifact(
+        tree,
+        {
+          id,
+          module: 'agents',
+          mode: 'managed-section',
+          target: AGENTS_PATH,
+          ejectable: true,
+          startDelimiter,
+          endDelimiter,
+          claimExisting: true,
+          allowManagedUpdate: true,
+        },
+        pluginVersion,
+      );
+    }
+  }
   if (modules.has('agents')) {
-    registerFileArtifact(
-      tree,
-      {
-        id: 'agents.instructions',
-        module: 'agents',
-        mode: 'managed-section',
-        target: 'AGENTS.md',
-        ejectable: true,
-        startDelimiter: AGENTS_SECTION_START,
-        endDelimiter: AGENTS_SECTION_END,
-        templateContent: agentsBody,
-        claimExisting: agentsSectionCanUpdate,
-        allowManagedUpdate: agentsSectionCanUpdate,
-      },
-      pluginVersion,
-    );
     if (created.agents) {
       registerFileArtifact(
         tree,
@@ -3074,7 +3393,10 @@ export async function workspaceInitGenerator(
     );
   }
 
-  const completion = renderWorkspaceInitCompletion(adoptionPlan);
+  const completion = renderWorkspaceInitCompletion(
+    adoptionPlan,
+    healthTargetName,
+  );
   logger.info(completion);
   if (options.report) tree.write(options.report, completion);
 
@@ -3102,12 +3424,15 @@ export async function workspaceInitGenerator(
     tree.root,
     postFlushTasks,
   );
-  return modules.has('skills')
-    ? runTasksInSerial(
-        externalCommands,
-        linkSkillsCallback(tree.root, pluginVersion, planConfirmed),
-      )
-    : externalCommands;
+  return runTasksInSerial(
+    externalCommands,
+    ...(modules.has('skills')
+      ? [linkSkillsCallback(tree.root, pluginVersion, planConfirmed)]
+      : []),
+    ...(agents && agents.written.size > 0
+      ? [() => refreshAgentsSectionsAfterSetup(tree.root)]
+      : []),
+  );
 }
 
 export default workspaceInitGenerator;

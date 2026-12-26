@@ -6,6 +6,8 @@ import {
   updateJson,
   type Tree,
 } from '@nx/devkit';
+import { appTypeTag } from '../lib/app-type';
+import { updatesAgentsMap } from '../lib/agents-map';
 import { commandTarget, ownedComposer } from '../lib/laravel';
 
 export interface ApplicationOptions {
@@ -83,6 +85,7 @@ export function registerLaravelProject(
     sourceRoot: `${plan.root}/app`,
     projectType: 'application',
     tags: [
+      appTypeTag(plan.native?.platform ?? 'web'),
       'platform:php',
       `scope:${options.scope ?? 'shared'}`,
       'type:app',
@@ -123,7 +126,7 @@ export function registerLaravelProject(
     ],
   }));
 }
-export default async function laravelApplicationGenerator(
+async function laravelApplicationGenerator(
   tree: Tree,
   options: ApplicationOptions,
 ) {
@@ -132,3 +135,5 @@ export default async function laravelApplicationGenerator(
     `Review the generated project, then run nx run ${options.name}:setup to fetch the official Laravel skeleton. Dependencies, .env, keys, migrations, Herd registration and native installation are separate explicit steps.`,
   );
 }
+
+export default updatesAgentsMap(laravelApplicationGenerator);

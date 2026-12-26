@@ -11,6 +11,15 @@ import {
   type MegamonoConfig,
 } from './config';
 import type { Diagnostic } from './diagnostics';
+import {
+  documentProjects,
+  isProjectDocumentType,
+  misplacedDocumentMessage,
+  PROJECT_DOCUMENT_DIRECTORIES,
+  RESERVED_DOCUMENT_NAMES,
+  resolveDocsLayout,
+  undeclaredProjectMessage,
+} from './docs-layout';
 import { refreshDerivedArtifactHashes } from './managed-artifacts';
 
 const DOCUMENT_DIRECTORIES = new Set([
@@ -21,10 +30,11 @@ const DOCUMENT_DIRECTORIES = new Set([
   'research',
   'reports',
 ]);
-const EXCLUDED_NAMES = new Set(['README.md', 'OVERVIEW.md', 'INDEX.md']);
+export const DOCS_PROJECT_LOCATION = 'docs-project-location';
 const externalReferencePattern = /^[a-z][a-z0-9-]*:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const slugPattern = '[a-z0-9]+(?:-[a-z0-9]+)*';
 const projectPattern = `(?:${slugPattern}|@${slugPattern}/${slugPattern})`;
+const projectNamePattern = new RegExp(`^${projectPattern}$`);
 const execFileAsync = promisify(execFile);
 const IGNORED_PACKAGE_DIRECTORIES = new Set([
   '.content-collections',
@@ -45,8 +55,8 @@ const dateTimeSchema = z.preprocess(
 
 export const architectureDependencySchema = z
   .object({
-    from: z.string().regex(new RegExp(`^${projectPattern}$`)),
-    to: z.string().regex(new RegExp(`^${projectPattern}$`)),
+    from: z.string().regex(projectNamePattern),
+    to: z.string().regex(projectNamePattern),
   })
   .strict();
 
@@ -69,9 +79,7 @@ export const repositoryDocumentSchema = z
     status: z.string().min(1),
     visibility: z.enum(['internal', 'public']),
     visibility_reviewed_at: dateTimeSchema.optional(),
-    projects: z
-      .array(z.string().regex(new RegExp(`^${projectPattern}$`)))
-      .min(1),
+    projects: z.array(z.string().regex(projectNamePattern)).min(1),
     topics: z.array(z.string().regex(new RegExp(`^${slugPattern}$`))),
     summary: z.string().min(1),
     date: dateSchema,
@@ -111,6 +119,11 @@ export interface RepositoryDocument {
   readonly content: string;
   readonly source?: string;
   readonly data: z.infer<typeof repositoryDocumentSchema>;
+}
+
+/** Whether `projects` can hold a name: `web` or `@acme/web`. */
+export function isDocumentProjectName(name: string): boolean {
+  return projectNamePattern.test(name);
 }
 
 interface ContentPackageManifest {
@@ -173,7 +186,7 @@ async function walkMarkdown(directory: string): Promise<string[]> {
     if (
       entry.isFile() &&
       entry.name.endsWith('.md') &&
-      !EXCLUDED_NAMES.has(entry.name)
+      !RESERVED_DOCUMENT_NAMES.has(entry.name)
     ) {
       paths.push(path);
     }
@@ -528,6 +541,40 @@ function validateTypeSpecificFields(
   }
 }
 
+/**
+ * The `docs-project-location` rule, for specs and plans in either layout. It's a
+ * warning until the repository sets docs.layout, so an upgrade can't fail a
+ * build over a layout nobody chose.
+ */
+function documentLocationDiagnostics(
+  documents: readonly RepositoryDocument[],
+  config: MegamonoConfig,
+  docsRoot: string,
+): readonly Diagnostic[] {
+  const layout = resolveDocsLayout(config);
+  const severity: Diagnostic['severity'] = config.docs.layout
+    ? 'error'
+    : 'warning';
+  const projects = documentProjects(documents);
+  return documents.flatMap((document) =>
+    [
+      misplacedDocumentMessage(document, layout, docsRoot, projects),
+      undeclaredProjectMessage(document.data),
+    ].flatMap((message) =>
+      message
+        ? [
+            {
+              severity,
+              code: DOCS_PROJECT_LOCATION,
+              message,
+              path: document.relativePath,
+            },
+          ]
+        : [],
+    ),
+  );
+}
+
 export async function validateRepositoryDocs(
   workspaceRoot: string,
   config: MegamonoConfig,
@@ -621,6 +668,7 @@ export async function validateRepositoryDocs(
           code: 'docs-topic-vocabulary',
           message: `Unknown topic "${topic}". Add it to megamono.json topics.extend.`,
           path: relativePath,
+          subject: topic,
         });
       }
     }
@@ -636,6 +684,10 @@ export async function validateRepositoryDocs(
     validateTypeSpecificFields(document, diagnostics);
     documents.push(document);
   }
+
+  diagnostics.push(
+    ...documentLocationDiagnostics(documents, config, normalizePath(docsRoot)),
+  );
 
   const documentsById = new Map<string, RepositoryDocument>();
   const externalSystems = new Set(
@@ -669,6 +721,7 @@ export async function validateRepositoryDocs(
           code: 'docs-reference-integrity',
           message: `Reference ${reference} does not resolve in the hot or archived corpus.`,
           path: document.relativePath,
+          subject: reference,
         });
       }
     }
@@ -680,6 +733,7 @@ export async function validateRepositoryDocs(
           code: 'docs-supersedes-integrity',
           message: `Superseded ID ${document.data.supersedes} does not resolve.`,
           path: document.relativePath,
+          subject: document.data.supersedes,
         });
       } else if (target.data.type !== document.data.type) {
         diagnostics.push({
@@ -807,13 +861,15 @@ async function writeIfChanged(
   return true;
 }
 
-export async function generateDocsIndexes(
+export const DOCS_INDEX_ARTIFACTS = ['docs.index', 'docs.archive-index'];
+
+/** The text of both indexes, by absolute path. */
+export async function renderDocsIndexes(
   workspaceRoot: string,
   config: MegamonoConfig,
   documents: readonly RepositoryDocument[],
   docsRoot = config.docs.root,
-  write = true,
-): Promise<readonly string[]> {
+): Promise<readonly { readonly path: string; readonly content: string }[]> {
   if (!isSafeWorkspaceRelativePath(docsRoot)) {
     throw new Error(
       'Documentation root must be a safe workspace-relative path.',
@@ -822,7 +878,6 @@ export async function generateDocsIndexes(
   const absoluteDocsRoot = resolve(workspaceRoot, docsRoot);
   const hotPath = join(absoluteDocsRoot, 'INDEX.md');
   const archivePath = join(absoluteDocsRoot, 'archives', 'INDEX.md');
-  const changed: string[] = [];
   const hot = documents.filter((document) => !document.archived);
   const archived = documents.filter((document) => document.archived);
   const designHandoff = await stat(
@@ -841,22 +896,34 @@ export async function generateDocsIndexes(
     renderIndex('Archived documentation index', archived, archivePath),
     { parser: 'markdown' },
   );
-  if (await writeIfChanged(hotPath, hotContent, write)) {
-    changed.push(normalizePath(relative(workspaceRoot, hotPath)));
-  }
-  if (await writeIfChanged(archivePath, archiveContent, write)) {
-    changed.push(normalizePath(relative(workspaceRoot, archivePath)));
-  }
-  if (write) {
-    refreshDerivedArtifactHashes(workspaceRoot, [
-      'docs.index',
-      'docs.archive-index',
-    ]);
-  }
+  return [
+    { path: hotPath, content: hotContent },
+    { path: archivePath, content: archiveContent },
+  ];
+}
+
+export async function generateDocsIndexes(
+  workspaceRoot: string,
+  config: MegamonoConfig,
+  documents: readonly RepositoryDocument[],
+  docsRoot = config.docs.root,
+  write = true,
+): Promise<readonly string[]> {
+  const changed: string[] = [];
+  for (const { path, content } of await renderDocsIndexes(
+    workspaceRoot,
+    config,
+    documents,
+    docsRoot,
+  ))
+    if (await writeIfChanged(path, content, write))
+      changed.push(normalizePath(relative(workspaceRoot, path)));
+  if (write) refreshDerivedArtifactHashes(workspaceRoot, DOCS_INDEX_ARTIFACTS);
   return changed;
 }
 
 export function getDocumentDirectory(type: RepositoryDocumentType): string {
+  if (isProjectDocumentType(type)) return PROJECT_DOCUMENT_DIRECTORIES[type];
   return type === 'research' ? 'research' : `${type}s`;
 }
 

@@ -1,13 +1,19 @@
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
+  cappedRangeFix,
+  minimumNodeRange,
+  runtimePolicyIssue,
+} from '@megamono/cli/runtime-policy';
+import {
+  assertCreationRuntime,
   compatibility,
   configurePublishablePackages,
   CREATION_STATE_FILE,
   CreateMegamonoError,
-  createMegamono,
+  createMegamono as createWithProbe,
   createPlan,
   executePlan,
   normalizeCreateOptions,
@@ -578,6 +584,7 @@ describe('createPlan', () => {
       'generate-web',
       'initialize-megamono',
       'configure-workspace-identity',
+      'update-agents-map',
       'sync-workspace',
       'format',
       'validate-docs',
@@ -666,6 +673,7 @@ describe('createPlan', () => {
       'generate-desktop',
       'initialize-megamono',
       'configure-workspace-identity',
+      'update-agents-map',
       'commit-workspace',
     ]);
     const rendered = renderPlan(plan);
@@ -691,6 +699,7 @@ describe('createPlan', () => {
       'generate-apple',
       'initialize-megamono',
       'configure-workspace-identity',
+      'update-agents-map',
       'sync-workspace',
       'format',
       'validate-docs',
@@ -750,6 +759,7 @@ describe('createPlan', () => {
       'generate-worker',
       'initialize-megamono',
       'configure-workspace-identity',
+      'update-agents-map',
       'sync-workspace',
       'format',
       'validate-docs',
@@ -769,6 +779,19 @@ describe('createPlan', () => {
     expect(rendered).not.toContain('@nx/vitest');
   });
 
+  it('assigns every Worker a distinct recorded port', () => {
+    const plan = createPlan(
+      options('/workspace', {
+        apps: ['worker', 'worker:events'],
+        verify: 'none',
+      }),
+    );
+    const rendered = renderPlan(plan);
+    expect(rendered).toContain('--port=8787');
+    expect(rendered).toContain('--port=8790');
+    expect(rendered).toContain('--ports={\\"worker\\":8787,\\"events\\":8790}');
+  });
+
   it('initializes governance once before composing each shared app preset', () => {
     const plan = createPlan(
       options('/workspace', {
@@ -786,6 +809,7 @@ describe('createPlan', () => {
       'generate-worker',
       'initialize-megamono',
       'configure-workspace-identity',
+      'update-agents-map',
       'commit-workspace',
     ]);
     expect(renderPlan(plan)).toContain('--platforms=mobile,rust,worker');
@@ -867,6 +891,99 @@ describe('createPlan', () => {
     expect(renderPlan(plan)).toContain(
       'Springbar MCP inspect_candidates -> setup_workspace',
     );
+  });
+});
+
+// The unit tests don't depend on the npm installed here.
+const createMegamono: typeof createWithProbe = (
+  input,
+  runner,
+  springbar,
+  yalcStore,
+  versionProbe = async () => undefined,
+) => createWithProbe(input, runner, springbar, yalcStore, versionProbe);
+
+describe('creation runtime', () => {
+  it.each(['v18.17.1', 'v20.20.2'])('stops on Node %s', (node) => {
+    expect(() => assertCreationRuntime({ node })).toThrow(
+      `Use Node ${compatibility.runtimePolicy.node.recommended}.`,
+    );
+  });
+
+  it.each([
+    ['v24.22.0', 'warning'],
+    ['v27.0.0', 'information'],
+  ])('continues on Node %s with a %s', (node, severity) => {
+    expect(assertCreationRuntime({ node })).toEqual([
+      expect.objectContaining({ severity }),
+    ]);
+  });
+
+  it.each([
+    // A newer patch, the npm that Node 22 bundles, and a newer major.
+    ['npm', '11.21.3', undefined],
+    ['npm', '10.9.9', undefined],
+    ['npm', '12.2.3', '12.2.3'],
+    ['bun', undefined, undefined],
+  ])('creates with %s %s', async (packageManager, version, recorded) => {
+    const cwd = await fixture();
+    const plan = await createMegamono(
+      { name: 'Acme Tools', apps: [], cwd, packageManager, verify: 'none' },
+      async ({ cwd: commandCwd }) => {
+        const staging = resolve(commandCwd, 'megamono-acme-tools-staging');
+        if (commandCwd !== cwd) return;
+        await mkdir(staging);
+        await writeFile(resolve(staging, 'package.json'), '{}');
+      },
+      undefined,
+      undefined,
+      async () => version,
+    );
+    const manifest = JSON.parse(
+      await readFile(resolve(plan.options.destination, 'package.json'), 'utf8'),
+    );
+    const manager = plan.options.packageManager;
+    expect(manifest.packageManager).toBe(
+      `${manager}@${recorded ?? compatibility.packageManagers[manager]}`,
+    );
+    expect(plan.runtimeNotes ?? []).toHaveLength(recorded ? 1 : 0);
+  });
+
+  it('refuses an npm older than the minimum before writing anything', async () => {
+    const cwd = await fixture();
+    const runner = vi.fn();
+    await expect(
+      createMegamono(
+        { name: 'Acme Tools', apps: [], cwd, packageManager: 'npm' },
+        runner,
+        undefined,
+        undefined,
+        async () => '8.19.4',
+      ),
+    ).rejects.toMatchObject({ exitCode: 3 });
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  it('writes engines with a minimum only, and a pin its own policy accepts', () => {
+    const range = minimumNodeRange(compatibility.runtimePolicy);
+    expect(cappedRangeFix(range)).toBeUndefined();
+    expect(
+      runtimePolicyIssue(
+        {
+          today: compatibility.runtimePolicy.node.dataAsOf,
+          declarations: {
+            range,
+            pins: [
+              {
+                path: '.nvmrc',
+                value: compatibility.runtimePolicy.node.recommended,
+              },
+            ],
+          },
+        },
+        compatibility.runtimePolicy,
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -1005,7 +1122,7 @@ describe('executePlan', () => {
     expect(manifest).toMatchObject({
       name: '@acme-tools/source',
       description: 'Keep @org/source in ordinary text',
-      engines: { npm: '>=11', node: '>=24 <25 || >=26 <27' },
+      engines: { npm: '>=11', node: '>=22' },
       exports: {
         '.': {
           '@acme-tools/source': './src/index.ts',
@@ -1015,7 +1132,7 @@ describe('executePlan', () => {
     });
     expect(
       await readFile(resolve(plan.options.destination, '.nvmrc'), 'utf8'),
-    ).toBe('24.22.1\n');
+    ).toBe(`${compatibility.runtimePolicy.node.recommended}\n`);
     const config = await readFile(
       resolve(plan.options.destination, 'tsconfig.base.json'),
       'utf8',
@@ -1234,7 +1351,7 @@ describe('executePlan', () => {
     ).toMatchObject({
       packageManager: 'npm@11.21.1',
       name: '@acme-tools/source',
-      engines: { node: '>=24 <25 || >=26 <27' },
+      engines: { node: '>=22' },
     });
   });
 
@@ -1376,7 +1493,7 @@ describe('executePlan', () => {
     ).toMatchObject({
       packageManager: 'npm@11.21.1',
       name: '@acme-tools/source',
-      engines: { node: '>=24 <25 || >=26 <27' },
+      engines: { node: '>=22' },
     });
     expect(
       JSON.parse(
@@ -1537,7 +1654,13 @@ describe('executePlan', () => {
       }),
     );
     let first = true;
-    const runner: CommandRunner = async ({ args }) => {
+    let configured = false;
+    const updatedAfter: string[] = [];
+    const runner: CommandRunner = async ({ args, cwd }) => {
+      if (configured) {
+        updatedAfter.push(`${cwd}: ${args.join(' ')}`);
+        throw new Error('The workspace is kept, whatever happens here.');
+      }
       if (args.includes('@megamono/plugin:workspace-init')) {
         await writeFile(
           resolve(plan.options.stagingDirectory, 'megamono.json'),
@@ -1576,13 +1699,70 @@ describe('executePlan', () => {
           dependentApps: ['api'],
         },
       ]);
+      configured = true;
       return { configured: true, message: 'configured' };
     });
+    // The map names springbar.toml, so it's updated once more.
+    expect(updatedAfter).toEqual([
+      expect.stringMatching(
+        new RegExp(`^${plan.options.destination}: .*run megamono:agents$`),
+      ),
+    ]);
     expect(plan.springbarResult).toEqual({
       configured: true,
       message: 'configured',
     });
   });
+
+  it.each([true, false])(
+    'updates the map before it removes the packages of an install-free workspace, with Springbar set up: %s',
+    async (configured) => {
+      const cwd = await fixture();
+      const plan = createPlan(
+        options(cwd, {
+          serviceRunner: 'springbar',
+          verify: 'none',
+          install: false,
+        }),
+      );
+      const { stagingDirectory, destination } = plan.options;
+      const packages = resolve(destination, 'node_modules');
+      const exists = (path: string) =>
+        access(path).then(
+          () => true,
+          () => false,
+        );
+      const updated: boolean[] = [];
+      let first = true;
+      await executePlan(
+        plan,
+        async ({ args, cwd: directory }) => {
+          if (directory === destination && args.includes('megamono:agents'))
+            updated.push(await exists(packages));
+          if (!first) return;
+          first = false;
+          await mkdir(resolve(stagingDirectory, 'node_modules'), {
+            recursive: true,
+          });
+          for (const [file, value] of [
+            ['package.json', {}],
+            ['megamono.json', { version: 1 }],
+          ] as const)
+            await writeFile(
+              resolve(stagingDirectory, file),
+              JSON.stringify(value),
+            );
+        },
+        async () => {
+          if (!configured) throw new Error('springbar-mcp ENOENT');
+          return { configured, message: 'configured' };
+        },
+      );
+      expect(updated).toEqual(configured ? [true] : []);
+      expect(await exists(packages)).toBe(false);
+      expect(plan.springbarResult?.configured).toBe(configured);
+    },
+  );
 
   it('keeps a committed workspace and retry payload when the MCP is unavailable', async () => {
     const cwd = await fixture();

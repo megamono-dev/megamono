@@ -5,9 +5,11 @@ import {
   type GeneratorCallback,
   type Tree,
 } from '@nx/devkit';
+import { previewAgentsMap, updatesAgentsMap } from '../../lib/agents/generator';
 import {
   analyzeConversion,
   assertConversionReady,
+  type ConvertAnalysis,
   collectConvertGitState,
   renderConvertReport,
   renderPersistedConvertReport,
@@ -24,7 +26,7 @@ import {
 } from '../../lib/convert-execution';
 import { readPluginVersion } from '../../lib/managed-skills';
 import { docsDecisionGenerator } from '../docs-decision/docs-decision';
-import { workspaceInitGenerator } from '../workspace-init/workspace-init';
+import { initializeWorkspace } from '../workspace-init/workspace-init';
 import type { ConvertGeneratorSchema } from './schema';
 
 export interface ConvertGeneratorDependencies {
@@ -47,7 +49,7 @@ function normalizedMarkerPaths(options: ConvertGeneratorSchema): {
   };
 }
 
-export async function convertGenerator(
+async function convertRepository(
   tree: Tree,
   options: ConvertGeneratorSchema,
   dependencies: ConvertGeneratorDependencies = {},
@@ -78,9 +80,32 @@ export async function convertGenerator(
   const report = renderConvertReport(analysis);
   const persistedReport = renderPersistedConvertReport(analysis);
   logger.info(report.trimEnd());
-  if (dryRun) return;
+  const convert = (target: Tree, preview = false) =>
+    applyConversion(
+      target,
+      options,
+      analysis,
+      persistedReport,
+      dependencies,
+      preview,
+    );
+  if (dryRun) {
+    await previewAgentsMap(tree, (copy) => convert(copy, true));
+    return;
+  }
   assertConversionReady(analysis);
+  return convert(tree);
+}
 
+/** With `preview`, the tree is a copy that shows what a dry run would change. */
+async function applyConversion(
+  tree: Tree,
+  options: ConvertGeneratorSchema,
+  analysis: ConvertAnalysis,
+  persistedReport: string,
+  dependencies: ConvertGeneratorDependencies,
+  preview: boolean,
+): Promise<GeneratorCallback> {
   const scope = normalizedConvertScope(options.scope);
   const execution = applyConversionPlan(tree, analysis, scope);
   const pluginVersion = dependencies.pluginVersion ?? readPluginVersion();
@@ -92,13 +117,17 @@ export async function convertGenerator(
       execution.installedPlugins.map((plugin) => [plugin, pluginVersion]),
     ),
   );
-  const initializeWorkspace = await workspaceInitGenerator(tree, {
-    only: 'docs,agents,ci,lint,skills,health,inference',
-    yes: true,
-    packageManager: analysis.detection.packageManager,
-    defaultPlatform: convertDefaultPlatform(analysis),
-    defaultScope: scope,
-  });
+  const finishInitialization = await initializeWorkspace(
+    tree,
+    {
+      only: 'docs,agents,ci,lint,skills,health,inference',
+      yes: true,
+      packageManager: analysis.detection.packageManager,
+      defaultPlatform: convertDefaultPlatform(analysis),
+      defaultScope: scope,
+    },
+    preview,
+  );
   setConvertWarningMode(tree, analysis);
   const indexDecision = await docsDecisionGenerator(tree, {
     title: 'Adopt Megamono repository structure',
@@ -115,9 +144,11 @@ export async function convertGenerator(
   return createConvertPostFlushCallback(
     tree.root,
     analysis,
-    [...(wasInitialized ? [updateDependencies] : []), initializeWorkspace],
+    [...(wasInitialized ? [updateDependencies] : []), finishInitialization],
     indexDecision,
   );
 }
+
+export const convertGenerator = updatesAgentsMap(convertRepository);
 
 export default convertGenerator;

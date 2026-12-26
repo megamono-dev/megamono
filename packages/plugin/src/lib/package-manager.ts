@@ -7,9 +7,12 @@ export interface PackageManagerAdapter {
   readonly frozenInstall: string;
   readonly install: string;
   readonly nx: string;
+  /**
+   * The Nx prefix for commands that people and agents copy and extend. npm needs
+   * `--` before `nx`, or it takes flags such as `-t` and `--type` for itself.
+   */
+  readonly agentNx: string;
   readonly runPrefix: string;
-  readonly minimumVersion: readonly [major: number, minor: number];
-  readonly maximumMajorExclusive: number;
   exec(executable: string, args?: readonly string[]): string;
   workspaceDependency(version: string): string;
 }
@@ -21,9 +24,8 @@ const adapters: Readonly<Record<PackageManager, PackageManagerAdapter>> = {
     frozenInstall: 'npm ci',
     install: 'npm install',
     nx: 'npm exec nx --',
+    agentNx: 'npm exec -- nx',
     runPrefix: 'npm run',
-    minimumVersion: [9, 0],
-    maximumMajorExclusive: 12,
     exec: (executable, args = []) =>
       `npm exec ${executable} --${args.length ? ` ${args.join(' ')}` : ''}`,
     workspaceDependency: (version) => version,
@@ -34,9 +36,8 @@ const adapters: Readonly<Record<PackageManager, PackageManagerAdapter>> = {
     frozenInstall: 'pnpm install --frozen-lockfile',
     install: 'pnpm install --no-frozen-lockfile',
     nx: 'pnpm exec nx',
+    agentNx: 'pnpm exec nx',
     runPrefix: 'pnpm run',
-    minimumVersion: [8, 0],
-    maximumMajorExclusive: 12,
     exec: (executable, args = []) =>
       `pnpm exec ${executable}${args.length ? ` ${args.join(' ')}` : ''}`,
     workspaceDependency: (version) => `workspace:${version}`,
@@ -47,9 +48,8 @@ const adapters: Readonly<Record<PackageManager, PackageManagerAdapter>> = {
     frozenInstall: 'yarn install --immutable',
     install: 'yarn install',
     nx: 'yarn nx',
+    agentNx: 'yarn nx',
     runPrefix: 'yarn run',
-    minimumVersion: [1, 22],
-    maximumMajorExclusive: 5,
     exec: (executable, args = []) =>
       `yarn ${executable}${args.length ? ` ${args.join(' ')}` : ''}`,
     workspaceDependency: (version) => version,
@@ -60,9 +60,8 @@ const adapters: Readonly<Record<PackageManager, PackageManagerAdapter>> = {
     frozenInstall: 'bun install --frozen-lockfile',
     install: 'bun install',
     nx: 'bunx nx',
+    agentNx: 'bunx nx',
     runPrefix: 'bun run',
-    minimumVersion: [1, 1],
-    maximumMajorExclusive: 2,
     exec: (executable, args = []) =>
       `bunx ${executable}${args.length ? ` ${args.join(' ')}` : ''}`,
     workspaceDependency: (version) => version,

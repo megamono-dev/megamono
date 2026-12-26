@@ -9,6 +9,7 @@ import { analyzeWorkspaceStructure } from '../../lib/structural-check';
 import type { Diagnostic } from '../../lib/diagnostics';
 import type { DependencyFindingIdentity } from '../../lib/dependency-policy-contract';
 import { inspectWorkspaceDependencies } from '../../lib/workspace-dependency-health';
+import { workspaceRuntimeFindings } from '../../lib/workspace-runtime';
 import check from './check';
 
 vi.mock('../../lib/config', async (original) => ({
@@ -29,6 +30,9 @@ vi.mock('../../lib/managed-artifacts', () => ({
 }));
 vi.mock('../../lib/package-sources', () => ({
   validatePackageSources: vi.fn(async () => []),
+}));
+vi.mock('../../lib/workspace-runtime', () => ({
+  workspaceRuntimeFindings: vi.fn(() => []),
 }));
 vi.mock('../../lib/workspace-dependency-health', () => ({
   inspectWorkspaceDependencies: vi.fn(() => ({
@@ -359,6 +363,76 @@ describe('public checker identity reports', () => {
     expect(report.policy.ratchets).toEqual(config.adoption.ratchets);
     expect(report.new).toEqual([]);
     expect(report.baselined).toEqual([]);
+  });
+});
+
+describe('Node policy', () => {
+  const context = {
+    root: '/fixture',
+    projectGraph: { nodes: {}, dependencies: {} },
+  } as unknown as ExecutorContext;
+  const structure = () => {
+    vi.mocked(readMegamonoConfig).mockResolvedValue(
+      megamonoConfigSchema.parse(DEFAULT_MEGAMONO_CONFIG),
+    );
+    vi.mocked(analyzeWorkspaceStructure).mockResolvedValue({
+      diagnostics: [],
+      rawDiagnostics: [],
+      allowed: [],
+    });
+  };
+
+  it.each([
+    [{}, '', false],
+    [{ ci: true }, '', true],
+    [{}, 'true', true],
+    [{ profile: 'release' as const }, '', true],
+    [{ profile: 'migration' as const }, 'true', false],
+  ])('asks for errors with %j and CI=%s: %s', async (options, ci, expected) => {
+    structure();
+    vi.stubEnv('CI', ci);
+    vi.mocked(workspaceRuntimeFindings).mockClear();
+    await check({ skipDocs: true, ...options }, context);
+    expect(workspaceRuntimeFindings).toHaveBeenCalledWith('/fixture', {
+      ci: expected,
+    });
+  });
+
+  it('fails on an error, passes with a warning and prints information', async () => {
+    structure();
+    vi.stubEnv('CI', '');
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    const finding = {
+      code: 'node-pin-insecure' as const,
+      path: '.nvmrc',
+      message: 'Change it.',
+    };
+    vi.mocked(workspaceRuntimeFindings).mockReturnValueOnce([
+      { ...finding, severity: 'warning' },
+      {
+        code: 'node-newer-than-tested',
+        severity: 'information',
+        message: 'It should work.',
+      },
+    ]);
+    expect(await check({ skipDocs: true }, context)).toEqual({ success: true });
+    expect(warn).toHaveBeenCalledWith(
+      'WARNING node-pin-insecure .nvmrc: Change it.',
+    );
+    expect(info).toHaveBeenCalledWith(
+      'INFO node-newer-than-tested It should work.',
+    );
+    vi.mocked(workspaceRuntimeFindings).mockReturnValueOnce([
+      { ...finding, severity: 'error' },
+    ]);
+    expect(await check({ skipDocs: true }, context)).toEqual({
+      success: false,
+    });
+    expect(error).toHaveBeenCalledWith(
+      'ERROR node-pin-insecure .nvmrc: Change it.',
+    );
   });
 });
 

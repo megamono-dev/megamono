@@ -4,6 +4,7 @@ import {
   type GeneratorCallback,
   type Tree,
 } from '@nx/devkit';
+import { updatesAgentsMap } from '../../lib/agents-map';
 import type { DurableObjectGeneratorSchema } from './schema';
 import {
   assertFileCanWrite,
@@ -50,7 +51,7 @@ function classSource(className: string): string {
 `;
 }
 
-export async function durableObjectGenerator(
+async function addDurableObject(
   tree: Tree,
   options: DurableObjectGeneratorSchema,
 ): Promise<GeneratorCallback | void> {
@@ -192,5 +193,7 @@ export async function durableObjectGenerator(
     typegenTask(tree.root, current.configPath),
   ]);
 }
+
+export const durableObjectGenerator = updatesAgentsMap(addDurableObject);
 
 export default durableObjectGenerator;

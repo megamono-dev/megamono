@@ -1,6 +1,12 @@
+import {
+  planAgentsMap,
+  updatesAgentsMap,
+  type PlannedProject,
+} from '../../lib/agents/generator';
 import { preserveWorkspaceYaml } from '../../lib/preserve-workspace-yaml';
 import { wireGeneratedReactLint } from '../../lib/generated-react-lint';
 import { wireExpoValidation } from '../../lib/expo-validation';
+import { configureApiDevPort, configureWorkerDevPort } from './dev-port';
 import { prepareNextInference, configureNextRuntime } from './web-runtime';
 import {
   canInferGeneratedLibrary,
@@ -9,8 +15,13 @@ import {
 } from '../../lib/generated-library-inference';
 import {
   appendEslintFlatConfig,
+  findEslintFlatConfig,
   prependEslintFlatConfig,
 } from '../../lib/eslint-flat-config';
+import {
+  legacyEslintConfig,
+  missingNxEslintPackages,
+} from '../../lib/eslint-setup';
 import { createAndroidApp, validateAndroidApplicationId } from './android';
 import {
   addDependenciesToPackageJson,
@@ -44,6 +55,7 @@ import {
 } from './expo-sdk';
 import {
   assertWorkspaceMutationGitPreflight,
+  cliInstallChanges,
   collectWorkspaceInitHostState,
 } from '../../lib/workspace-init-preflight';
 import type { AppGeneratorSchema, AppType } from './schema';
@@ -61,23 +73,14 @@ import {
   type ResolvedWebStyling,
   type WebStyling,
 } from '../../lib/web-styling';
+import { APP_TYPES, appTypeTag, isAppTypeTag } from '../../lib/app-type';
 import {
   billboardCss,
   billboardGlobalCss,
   billboardSource as styledBillboardSource,
 } from './web-billboard';
 
-export const APP_TYPES = [
-  'web',
-  'site',
-  'api',
-  'worker',
-  'mobile',
-  'desktop',
-  'apple',
-  'android',
-  'extension',
-] as const satisfies readonly AppType[];
+export { APP_TYPES };
 
 const APP_TYPE_SET = new Set<string>(APP_TYPES);
 const APP_LABELS: Record<AppType, string> = {
@@ -494,6 +497,7 @@ async function normalizeOptions(
     packageName: `@${scope}/${name}`,
     platform: selectedPlatform,
     tags: [
+      appTypeTag(type),
       `platform:${selectedPlatform}`,
       `scope:${scope}`,
       'type:app',
@@ -581,10 +585,12 @@ function projectMatches(
   options: NormalizedAppOptions,
 ): boolean {
   const tags = new Set(project.tags ?? []);
+  // Apps from before `app:` tags, or retagged by hand, are still the same app.
+  const added = appTypeTag(options.type);
   return (
     project.root === options.directory &&
     project.projectType === 'application' &&
-    options.tags.every((tag) => tags.has(tag))
+    options.tags.every((tag) => tag === added || tags.has(tag))
   );
 }
 
@@ -624,6 +630,30 @@ function assertProjectPreflight(
     );
   }
   return 'create';
+}
+
+/** Next's lint rules only come as a flat config. */
+function assertFlatEslintConfig(
+  tree: Tree,
+  options: NormalizedAppOptions,
+): void {
+  if (options.type !== 'web' && options.type !== 'site') return;
+  const legacy = legacyEslintConfig(tree);
+  if (!legacy) return;
+  const convert = /\.(?:json|ya?ml)$/.test(legacy)
+    ? `Convert it with Nx and commit that:
+
+  ${packageManagerAdapter(options.packageManager).agentNx} generate @nx/eslint:convert-to-flat-config
+  git add -A
+  git commit -m "Move to a flat ESLint config"
+
+Then run`
+    : 'Nx can only convert JSON and YAML files, so replace it with an eslint.config.mjs yourself and commit that. Then run';
+  throw new AppGeneratorError(
+    `A ${options.type} app needs a flat ESLint config, and this repo has ${legacy}. Megamono wrote no app files. ${convert} the same command again.`,
+    3,
+    'plugin-incompatible',
+  );
 }
 
 function renderPlan(options: NormalizedAppOptions): string {
@@ -702,7 +732,10 @@ function updatePackage(
       ...((value.nx as Record<string, unknown> | undefined) ?? {}),
       ...(e2e ? { name: `${options.projectName}-e2e` } : {}),
       projectType: 'application',
-      tags: options.tags,
+      // An e2e project isn't an app, so it doesn't say which kind it is.
+      tags: e2e
+        ? options.tags.filter((tag) => !isAppTypeTag(tag))
+        : options.tags,
     },
   });
   if (tree.exists(path)) updateJson(tree, path, update);
@@ -908,6 +941,19 @@ module.exports = {
           );
         }
       }
+      const setup = `${e2eRoot}/src/support/global-setup.ts`;
+      if (tree.exists(setup))
+        // Teardown and the test workers inherit the PORT this sets.
+        tree.write(
+          setup,
+          `import { readJsonFile, workspaceRoot } from '@nx/devkit';\n${(
+            tree.read(setup, 'utf8') ?? ''
+          ).replace(
+            /module\.exports = async function\s*\(\) \{\n/,
+            (start) =>
+              `${start}  // Resolve the port as the development server does: PORT, then megamono.json.\n  const configured = readJsonFile(\`\${workspaceRoot}/megamono.json\`).ports?.['${options.name}'];\n  process.env.PORT ||= String(Number.isInteger(configured) ? configured : ${options.port});\n\n`,
+          )}`,
+        );
     }
     return;
   }
@@ -917,10 +963,20 @@ module.exports = {
   tree.write(
     `${e2eRoot}/playwright.config.mts`,
     `import { defineConfig, devices } from '@playwright/test';
-import { workspaceRoot } from '@nx/devkit';
+import { readJsonFile, workspaceRoot } from '@nx/devkit';
 import { nxE2EPreset } from '@nx/playwright/preset';
 
-const port = process.env['PORT'] || '${port}';
+// Resolve the port as the development server does: PORT, then megamono.json.
+function configuredPort(): number | undefined {
+  try {
+    const value = readJsonFile(\`\${workspaceRoot}/megamono.json\`).ports?.['${options.name}'];
+    return Number.isInteger(value) ? value : undefined;
+  } catch {
+    // Nx also loads this file while a new workspace has no megamono.json yet.
+    return undefined;
+  }
+}
+const port = process.env['PORT'] || String(configuredPort() ?? ${port});
 const baseURL = process.env['BASE_URL'] || \`http://localhost:\${port}\`;
 
 export default defineConfig({
@@ -942,12 +998,32 @@ export default defineConfig({
   );
 }
 
+/** The shared Chakra theme, which the first app that needs it adds. */
+const themeLibrary = ({ scope }: NormalizedAppOptions) => ({
+  name: `${scope}-theme`,
+  root: 'packages/theme',
+  tags: ['platform:web', `scope:${scope}`, 'type:ui'],
+});
+
+/** The library that a new API's first route lives in. */
+function apiFeature({ name, scope }: NormalizedAppOptions) {
+  const featureName = name === 'api' ? 'nest-home' : `nest-${name}-home`;
+  return {
+    name: `${scope}-${featureName}`,
+    root: `packages/${featureName}`,
+    tags: ['platform:node', `scope:${scope}`, 'type:feature'],
+  };
+}
+
 async function ensureTheme(
   tree: Tree,
   options: NormalizedAppOptions,
 ): Promise<GeneratorCallback | void> {
-  const themeRoot = 'packages/theme';
-  const themeProject = `${options.scope}-theme`;
+  const {
+    name: themeProject,
+    root: themeRoot,
+    tags: themeTags,
+  } = themeLibrary(options);
   const existing = getProjects(tree).get(themeProject);
   if (existing) return;
   if (tree.exists(themeRoot)) {
@@ -968,7 +1044,7 @@ async function ensureTheme(
     unitTestRunner: 'none',
     strict: true,
     minimal: true,
-    tags: `platform:web,scope:${options.scope},type:ui`,
+    tags: themeTags.join(','),
     skipFormat: true,
     addPlugin: infer,
   });
@@ -1113,7 +1189,7 @@ async function createWebApp(
   if (nextInference)
     scopeGeneratedLibraryInference(tree, options.directory, pluginsBefore);
   // Next rewrites its declaration and creates app-local output during development.
-  const eslintPath = `${options.directory}/eslint.config.mjs`;
+  const eslintPath = projectEslintConfig(tree, options.directory);
   const eslintConfig = prependEslintFlatConfig(
     tree.read(eslintPath, 'utf8') ?? '',
     "  { ignores: ['**/next-env.d.ts', '**/.next/**'] },",
@@ -1242,7 +1318,7 @@ async function createWebApp(
     );
   }
   if (styling === 'panda') {
-    const eslintPath = `${options.directory}/eslint.config.mjs`;
+    const eslintPath = projectEslintConfig(tree, options.directory);
     const eslintSource = tree.read(eslintPath, 'utf8') ?? '';
     const eslintConfig = prependEslintFlatConfig(
       eslintSource,
@@ -1363,16 +1439,18 @@ async function createApiApp(
       skipFormat: true,
     }),
   );
-  const featureName =
-    options.name === 'api' ? 'nest-home' : `nest-${options.name}-home`;
-  const featureRoot = `packages/${featureName}`;
-  const featureProject = `${options.scope}-${featureName}`;
+  const {
+    name: featureProject,
+    root: featureRoot,
+    tags: featureTags,
+  } = apiFeature(options);
+  const featureName = posix.basename(featureRoot);
   callbacks.push(
     await (libraryGenerator as ComposedGenerator)(tree, {
       name: featureProject,
       directory: featureRoot,
       importPath: `@${options.scope}/${featureName}`,
-      tags: `platform:node,scope:${options.scope},type:feature`,
+      tags: featureTags.join(','),
       linter: 'eslint',
       unitTestRunner: 'jest',
       skipFormat: true,
@@ -1388,7 +1466,7 @@ async function createApiApp(
     nx: {
       ...((value.nx as Record<string, unknown> | undefined) ?? {}),
       projectType: 'library',
-      tags: ['platform:node', `scope:${options.scope}`, 'type:feature'],
+      tags: featureTags,
     },
   });
   if (tree.exists(`${featureRoot}/package.json`))
@@ -1437,6 +1515,7 @@ async function createApiApp(
       ),
     );
   }
+  configureApiDevPort(tree, options.projectName, options.name);
   configureE2ePackage(tree, options);
   return callbacks;
 }
@@ -1779,12 +1858,19 @@ async function createDelegatedApp(
     return [];
   }
   if (options.type === 'worker') {
-    return [
-      await generator('@megamono/nx-cloudflare', 'workerGenerator')(
+    const callback = await generator(
+      '@megamono/nx-cloudflare',
+      'workerGenerator',
+    )(tree, common);
+    if (options.port)
+      configureWorkerDevPort(
         tree,
-        common,
-      ),
-    ];
+        options.projectName,
+        options.directory,
+        options.port,
+        options.name,
+      );
+    return [callback];
   }
   if (options.type === 'apple') {
     return [
@@ -2210,6 +2296,34 @@ function declareGeneratedRuntimeDependencies(
   }
 }
 
+/**
+ * Nx adds axios to the root's production dependencies, with a range that still
+ * allows vulnerable versions. Only the generated e2e tests import it, so when
+ * this run added it, keep it there alone, at the reviewed version.
+ */
+function declareApiTestClient(
+  tree: Tree,
+  before: ReadonlySet<string>,
+  directory: string,
+): void {
+  const path = `${directory}-e2e/package.json`;
+  if (before.has('axios') || !tree.exists(path)) return;
+  const declared = readJson<DependencyManifest>(tree, path);
+  if (!declared.devDependencies?.axios) return;
+  updateJson(tree, path, (manifest: DependencyManifest) => ({
+    ...manifest,
+    devDependencies: {
+      ...manifest.devDependencies,
+      axios: packageVersion('axios'),
+    },
+  }));
+  updateJson(tree, 'package.json', (manifest: DependencyManifest) => {
+    const dependencies = { ...manifest.dependencies };
+    delete dependencies.axios;
+    return { ...manifest, dependencies };
+  });
+}
+
 /** pnpm workspaces: audit only this application's production closure. */
 function addProductionAuditTarget(tree: Tree, projectName: string): void {
   const project = getProjects(tree).get(projectName);
@@ -2223,9 +2337,33 @@ function addProductionAuditTarget(tree: Tree, projectName: string): void {
   });
 }
 
+/** Nx writes a project's config in the same format as the root one. */
+function projectEslintConfig(tree: Tree, root: string): string {
+  return (
+    findEslintFlatConfig((path) => tree.exists(path), root) ??
+    `${root}/eslint.config.mjs`
+  );
+}
+
+/** Nx leaves out the packages a new project's config loads when a root config exists. */
+function addMissingEslintPackages(
+  tree: Tree,
+  existingProjects: ReadonlySet<string>,
+): void {
+  const needed = [...getProjects(tree)].some(
+    ([name, { root }]) =>
+      !existingProjects.has(name) &&
+      tree
+        .read(projectEslintConfig(tree, root), 'utf8')
+        ?.includes('@nx/eslint-plugin'),
+  );
+  if (needed)
+    addDependenciesToPackageJson(tree, {}, missingNxEslintPackages(tree));
+}
+
 /** Inferred lint runs `eslint .`; keep WXT output and generated types out. */
 function ignoreExtensionBuildOutput(tree: Tree, root: string): void {
-  const path = `${root}/eslint.config.mjs`;
+  const path = projectEslintConfig(tree, root);
   const source = tree.read(path, 'utf8');
   if (!source || source.includes('.output/')) return;
   const updated = prependEslintFlatConfig(
@@ -2259,7 +2397,57 @@ async function confirm(options: AppGeneratorSchema): Promise<boolean> {
   return answer.confirmed;
 }
 
-export async function appGenerator(
+/** Every project that the app comes with, for a plan that changes nothing. */
+function plannedProjects(
+  tree: Tree,
+  options: NormalizedAppOptions,
+): readonly PlannedProject[] {
+  const theme = themeLibrary(options);
+  const usesTheme =
+    (options.type === 'web' || options.type === 'site') &&
+    options.styling === 'chakra';
+  const targets = (names: readonly string[]) =>
+    Object.fromEntries(names.map((name) => [name, {}]));
+  return [
+    {
+      name: options.projectName,
+      root: options.directory,
+      projectType: 'application',
+      tags: [...options.tags],
+      targets: targets([
+        ...(usesTheme ? ['build'] : []),
+        ...(APP_TARGETS[options.type] ?? []),
+      ]),
+    },
+    ...(usesTheme && !getProjects(tree).has(theme.name)
+      ? [{ ...theme, projectType: 'library' as const }]
+      : []),
+    ...(options.type === 'api'
+      ? [
+          {
+            ...apiFeature(options),
+            projectType: 'library' as const,
+            targets: targets(['test']),
+          },
+        ]
+      : []),
+  ];
+}
+
+/**
+ * The targets that the map can list under Verify and that a new app has in its
+ * own configuration. Nx plugins infer others once the app is there.
+ */
+const APP_TARGETS: Partial<
+  Record<NormalizedAppOptions['type'], readonly string[]>
+> = {
+  api: ['build'],
+  mobile: ['lint', 'test', 'build'],
+  android: ['lint', 'test', 'build'],
+  extension: ['typecheck', 'test', 'build'],
+};
+
+async function generateApp(
   tree: Tree,
   rawOptions: AppGeneratorSchema,
 ): Promise<GeneratorCallback> {
@@ -2268,10 +2456,19 @@ export async function appGenerator(
     assertWorkspaceMutationGitPreflight(
       await collectWorkspaceInitHostState(tree.root),
       'Application addition',
+      { allowedChanges: cliInstallChanges() },
     );
   }
   const state = assertProjectPreflight(tree, options);
+  if (state === 'create') assertFlatEslintConfig(tree, options);
   logger.info(renderPlan(options));
+  if (state === 'create')
+    await planAgentsMap(tree, {
+      projects: plannedProjects(tree, options),
+      ...(options.port
+        ? { settings: { ports: { [options.name]: options.port } } }
+        : {}),
+    });
   if (state === 'noop' || options.dryRun) return () => undefined;
   if (!(await confirm(rawOptions))) return () => undefined;
 
@@ -2295,12 +2492,15 @@ export async function appGenerator(
     if (options.type === 'extension' && inferred.includes(options.directory))
       ignoreExtensionBuildOutput(tree, options.directory);
   }
+  addMissingEslintPackages(tree, existingProjects);
   declareGeneratedRuntimeDependencies(
     tree,
     rootDependenciesBefore,
     existingProjects,
     options.projectName,
   );
+  if (options.type === 'api')
+    declareApiTestClient(tree, rootDependenciesBefore, options.directory);
   if (options.packageManager === 'pnpm')
     addProductionAuditTarget(tree, options.projectName);
 
@@ -2341,5 +2541,7 @@ export async function appGenerator(
     ),
   );
 }
+
+export const appGenerator = updatesAgentsMap(generateApp);
 
 export default appGenerator;

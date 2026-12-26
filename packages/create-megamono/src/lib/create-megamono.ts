@@ -11,7 +11,14 @@ import {
 } from 'node:fs/promises';
 import { constants, readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import {
+  minimumNodeRange,
+  runtimePolicyIssue,
+  type RuntimeFinding,
+  type RuntimePolicy,
+  type RuntimeState,
+} from '@megamono/cli/runtime-policy';
 import {
   configureSpringbarWithMcp,
   createSpringbarIntent,
@@ -166,6 +173,10 @@ export interface CreationPlan {
   options: NormalizedCreateOptions;
   steps: PlanStep[];
   springbarResult?: SpringbarSetupResult;
+  /** The npm or Bun version running this creation. */
+  activePackageManager?: string;
+  /** What's worth knowing about that version. */
+  runtimeNotes?: readonly string[];
   /** Step IDs already completed by an earlier, failed run (set by --resume). */
   resumedSteps?: readonly string[];
 }
@@ -202,8 +213,8 @@ export class CreateMegamonoError extends Error {
 }
 
 interface CompatibilityRegistry {
-  toolchains: { node: string; nx: string };
-  runtimePins: { node: string };
+  runtimePolicy: RuntimePolicy;
+  toolchains: { nx: string };
   packageManagers: Record<PackageManager, string>;
   pnpmAllowBuilds: string[];
   databaseAdapters: Record<string, { pnpmAllowBuilds?: string[] }>;
@@ -666,9 +677,17 @@ function generatedE2eProjects(options: NormalizedCreateOptions): string[] {
     .map(({ name }) => `${options.scope}-${name}-e2e`);
 }
 
+type PortedAppInstance = AppInstance & {
+  type: 'api' | 'site' | 'web' | 'worker';
+};
+
+function hasPort(app: AppInstance): app is PortedAppInstance {
+  return ['api', 'site', 'web', 'worker'].includes(app.type);
+}
+
 function scaffoldPort(
   options: NormalizedCreateOptions,
-  app: AppInstance & { type: 'api' | 'site' | 'web' },
+  app: PortedAppInstance,
 ): number {
   const hash = [...options.scope].reduce(
     (value, character) => (value * 31 + (character.codePointAt(0) ?? 0)) >>> 0,
@@ -680,12 +699,12 @@ function scaffoldPort(
   const instanceOffset = siblings.findIndex(
     (candidate) => candidate.name === app.name,
   );
-  return (
-    40_000 +
-    (hash % 8_000) +
-    { api: 0, site: 1, web: 2 }[app.type] +
-    instanceOffset * 3
-  );
+  // Workers keep Wrangler's familiar default, outside the hashed range.
+  const base =
+    app.type === 'worker'
+      ? 8787
+      : 40_000 + (hash % 8_000) + { api: 0, site: 1, web: 2 }[app.type];
+  return base + instanceOffset * 3;
 }
 
 function requestedPorts(
@@ -693,10 +712,7 @@ function requestedPorts(
 ): Readonly<Record<string, number>> {
   return Object.fromEntries(
     options.appInstances
-      .filter(
-        (app): app is AppInstance & { type: 'api' | 'site' | 'web' } =>
-          app.type === 'api' || app.type === 'site' || app.type === 'web',
-      )
+      .filter(hasPort)
       .map((app) => [app.name, scaffoldPort(options, app)]),
   );
 }
@@ -828,12 +844,7 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
   });
 
   for (const app of options.appInstances) {
-    const port =
-      app.type === 'api' || app.type === 'site' || app.type === 'web'
-        ? [
-            `--port=${scaffoldPort(options, app as AppInstance & { type: 'api' | 'site' | 'web' })}`,
-          ]
-        : [];
+    const port = hasPort(app) ? [`--port=${scaffoldPort(options, app)}`] : [];
     steps.push(
       commandStep(
         `generate-${app.name}`,
@@ -950,6 +961,15 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
   }
 
   steps.push({ kind: 'configure', id: 'configure-workspace-identity' });
+  // The map in AGENTS.md was written before the database was there.
+  steps.push(
+    commandStep(
+      'update-agents-map',
+      options.packageManager,
+      nxArgs(options.packageManager, ['run', 'megamono:agents']),
+      'staging',
+    ),
+  );
 
   if (options.verify !== 'none') {
     steps.push(
@@ -1031,7 +1051,8 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
   }
   if (options.packageManager === 'pnpm')
     steps.push({ kind: 'configure', id: 'prune-build-approvals' });
-  if (!options.install) {
+  // Springbar's own step does this last, because the map needs Nx once more.
+  if (!options.install && options.serviceRunner !== 'springbar') {
     steps.push({ kind: 'configure', id: 'dehydrate-workspace' });
   }
   steps.push({ kind: 'commit', id: 'commit-workspace' });
@@ -1138,10 +1159,38 @@ async function preflightYalcPackages(
   );
 }
 
+export type VersionProbe = (
+  manager: PackageManager,
+) => Promise<string | undefined>;
+
+export const probeVersion: VersionProbe = (manager) =>
+  new Promise((resolvePromise) => {
+    execFile(
+      manager,
+      ['--version'],
+      { encoding: 'utf8', timeout: 10_000 },
+      (error, output) => resolvePromise(error ? undefined : output.trim()),
+    );
+  });
+
+/** What the policy says about creating a workspace here. Throws when it can't. */
+export function assertCreationRuntime(
+  state: Pick<RuntimeState, 'node' | 'packageManager'>,
+): RuntimeFinding[] {
+  const findings = runtimePolicyIssue(
+    { ...state, creating: true },
+    compatibility.runtimePolicy,
+  );
+  const failure = findings.find(({ severity }) => severity === 'error');
+  if (failure) throw new CreateMegamonoError(failure.message, 3);
+  return findings;
+}
+
 export async function preflightPlan(
   plan: CreationPlan,
   yalcStoreResolver: YalcStoreResolver = resolveYalcStore,
 ): Promise<void> {
+  assertCreationRuntime({ node: process.version });
   const { destination, stagingDirectory } = plan.options;
   if (plan.resumedSteps === undefined && (await pathExists(stagingDirectory))) {
     const resumable = await pathExists(
@@ -1235,7 +1284,7 @@ function renderPlanStep(
     return `${index + 1}. [staging] remove bootstrap node_modules for an install-free destination`;
   }
   if (step.kind === 'springbar') {
-    return `${index + 1}. [destination] Springbar MCP inspect_candidates -> setup_workspace`;
+    return `${index + 1}. [destination] Springbar MCP inspect_candidates -> setup_workspace, then update AGENTS.md${plan.options.install ? '' : ' and remove bootstrap node_modules for an install-free destination'}`;
   }
   return `${index + 1}. [${step.cwd}] ${renderCommand(step)}`;
 }
@@ -1350,7 +1399,7 @@ async function configureWorkspaceIdentity(plan: CreationPlan): Promise<void> {
           manifest.name = condition;
           manifest.engines = {
             ...manifest.engines,
-            node: compatibility.toolchains.node,
+            node: minimumNodeRange(compatibility.runtimePolicy),
           };
         }
         if (manifest.exports !== undefined)
@@ -1372,9 +1421,25 @@ async function configureWorkspaceIdentity(plan: CreationPlan): Promise<void> {
   await walk(root);
   await writeFile(
     resolve(root, '.nvmrc'),
-    `${compatibility.runtimePins.node}\n`,
+    `${compatibility.runtimePolicy.node.recommended}\n`,
     'utf8',
   );
+}
+
+/**
+ * The tested version, unless npm or Bun is running with a newer major: they
+ * don't switch to the recorded version the way pnpm and Corepack do, so the
+ * new workspace has to match what created it.
+ */
+function recordedPackageManagerVersion(plan: CreationPlan): string {
+  const manager = plan.options.packageManager;
+  const tested = compatibility.packageManagers[manager];
+  const active = plan.activePackageManager;
+  return active &&
+    /^\d+\.\d+\.\d+$/.test(active) &&
+    Number.parseInt(active, 10) > Number.parseInt(tested, 10)
+    ? active
+    : tested;
 }
 
 async function configurePackageManager(plan: CreationPlan): Promise<void> {
@@ -1394,7 +1459,7 @@ async function configurePackageManager(plan: CreationPlan): Promise<void> {
             compatibility.scaffoldPackages[name] ?? nxVersion;
     }
   }
-  packageJson.packageManager = `${plan.options.packageManager}@${compatibility.packageManagers[plan.options.packageManager]}`;
+  packageJson.packageManager = `${plan.options.packageManager}@${recordedPackageManagerVersion(plan)}`;
   await writeFile(
     packagePath,
     `${JSON.stringify(packageJson, null, 2)}\n`,
@@ -1829,6 +1894,10 @@ export async function executePlan(
             `Springbar handoff was not applied: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
+        if (plan.springbarResult.configured)
+          await updateCommittedAgentsMap(plan, runner);
+        if (!plan.options.install)
+          await removeInstalledDependencies(plan.options.destination);
       } else {
         await runner({
           command: step.command,
@@ -1854,6 +1923,21 @@ export async function executePlan(
   }
 }
 
+/**
+ * The map names springbar.toml, which only exists now. The workspace is done,
+ * so a failure here doesn't undo it: megamono:check says what to run.
+ */
+async function updateCommittedAgentsMap(
+  { options }: CreationPlan,
+  runner: CommandRunner,
+): Promise<void> {
+  await runner({
+    command: options.packageManager,
+    args: nxArgs(options.packageManager, ['run', 'megamono:agents']),
+    cwd: options.destination,
+  }).catch(() => undefined);
+}
+
 export async function readRecovery(path: string): Promise<string> {
   return readFile(resolve(path, 'MEGAMONO-RECOVERY.md'), 'utf8');
 }
@@ -1863,10 +1947,22 @@ export async function createMegamono(
   runner: CommandRunner = runCommand,
   springbarConfigurator: SpringbarConfigurator = configureSpringbarWithMcp,
   yalcStoreResolver: YalcStoreResolver = resolveYalcStore,
+  versionProbe: VersionProbe = probeVersion,
 ): Promise<CreationPlan> {
   const plan = input.resume
     ? await loadResumePlan(input)
     : createPlan(normalizeCreateOptions(input));
+  const manager = plan.options.packageManager;
+  // pnpm and Corepack switch to the version the workspace records.
+  if (!plan.options.dryRun && (manager === 'npm' || manager === 'bun')) {
+    const version = await versionProbe(manager);
+    if (version) {
+      plan.runtimeNotes = assertCreationRuntime({
+        packageManager: { name: manager, version },
+      }).map(({ message }) => message);
+      plan.activePackageManager = version;
+    }
+  }
   await executePlan(plan, runner, springbarConfigurator, yalcStoreResolver);
   return plan;
 }

@@ -1,17 +1,67 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "schemaVersion": 1,
+  "runtimePolicy": {
+    "node": {
+      "dataAsOf": "2026-12-22",
+      "minimum": "22.0.0",
+      "testedThrough": 26,
+      "recommended": "26.15.1",
+      "lines": {
+        "18": {
+          "eol": "2025-04-30",
+          "minimumSecure": "18.20.6",
+          "codename": "hydrogen"
+        },
+        "19": { "eol": "2023-06-01", "minimumSecure": "19.6.1" },
+        "20": {
+          "eol": "2026-04-30",
+          "minimumSecure": "20.20.2",
+          "codename": "iron"
+        },
+        "21": { "eol": "2024-06-01", "minimumSecure": "21.7.3" },
+        "22": {
+          "eol": "2027-04-30",
+          "minimumSecure": "22.24.0",
+          "codename": "jod"
+        },
+        "23": { "eol": "2025-06-01", "minimumSecure": "23.11.1" },
+        "24": {
+          "eol": "2028-04-30",
+          "minimumSecure": "24.24.0",
+          "codename": "krypton"
+        },
+        "25": { "eol": "2026-06-01", "minimumSecure": "25.8.2" },
+        "26": {
+          "eol": "2029-04-30",
+          "minimumSecure": "26.15.1",
+          "codename": "lithium"
+        }
+      },
+      "deny": [
+        {
+          "range": "<18.18",
+          "reason": "Megamono doesn't run on it",
+          "severity": "error"
+        }
+      ]
+    },
+    "packageManagers": {
+      "pnpm": { "minimum": "8.0.0", "testedThrough": 11, "deny": [] },
+      "npm": { "minimum": "9.0.0", "testedThrough": 11, "deny": [] },
+      "yarn": { "minimum": "1.22.0", "testedThrough": 4, "deny": [] },
+      "bun": { "minimum": "1.1.0", "testedThrough": 1, "deny": [] }
+    }
+  },
   "toolchains": {
-    "node": ">=24 <25 || >=26 <27",
-    "pnpm": ">=11 <12",
-    "npm": ">=11 <12",
-    "yarn": ">=1.22 <5",
-    "bun": ">=1.1 <2",
+    "pnpm": ">=11",
+    "npm": ">=11",
+    "yarn": ">=1.22",
+    "bun": ">=1.1",
     "nx": ">=23.1 <24",
     "typescript": ">=6.0 <6.1",
     "prisma": ">=6.7"
   },
-  "runtimePins": { "node": "24.22.1" },
   "databaseAdapters": {
     "prisma": {
       "provider": "postgresql",
@@ -26,11 +76,6 @@
     }
   },
   "adoptionToolchains": {
-    "node": ">=18.18 <25 || >=26 <27",
-    "pnpm": ">=8 <12",
-    "npm": ">=9 <12",
-    "yarn": ">=1.22 <5",
-    "bun": ">=1.1 <2",
     "nx": ">=17 <25",
     "typescript": ">=5.2 <7"
   },
@@ -45,14 +90,13 @@
     "@megamono/nx-nativephp": { "nx": ">=22 <25" }
   },
   "playstackIntegration": {
-    "node": ">=20",
     "eslint": ">=9 <11"
   },
   "compatibilityTests": {
     "stable": [
-      { "nx": "17.1.2", "typescript": "5.2.2", "node": "20" },
-      { "nx": "18.3.5", "typescript": "5.4.5", "node": "20" },
-      { "nx": "19.8.14", "typescript": "5.5.4", "node": "20" },
+      { "nx": "17.1.2", "typescript": "5.2.2", "node": "22" },
+      { "nx": "18.3.5", "typescript": "5.4.5", "node": "22" },
+      { "nx": "19.8.14", "typescript": "5.5.4", "node": "22" },
       { "nx": "20.0.1", "typescript": "5.6.2", "node": "20" },
       { "nx": "21.6.11", "typescript": "5.9.3", "node": "22" },
       { "nx": "22.2.3", "typescript": "5.9.3", "node": "22" },
@@ -98,11 +142,12 @@
     "jest-util": "30.5.1",
     "ts-jest": "29.4.15",
     "ts-node": "10.9.2",
+    "axios": "1.21.1",
     "@chakra-ui/react": "3.37.0",
     "@emotion/react": "11.14.0",
     "tailwindcss": "4.3.3",
     "@tailwindcss/postcss": "4.3.3",
-    "@pandacss/dev": "1.12.1",
+    "@pandacss/dev": "1.12.3",
     "@stylexjs/stylex": "0.19.1",
     "@stylexjs/babel-plugin": "0.19.1",
     "@stylexjs/postcss-plugin": "0.19.1",

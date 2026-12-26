@@ -1,11 +1,24 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import { execFileSync } from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   assessWorkspaceInitHostReadiness,
   assertWorkspaceMutationGitPreflight,
+  cliInstallChanges,
+  collectWorkspaceInitHostState,
   assertWorkspaceInitPreflight,
   resolveWorkspaceDefaultBranch,
   type WorkspaceInitHostState,
 } from './workspace-init-preflight';
+import { RUNTIME_POLICY } from './workspace-runtime';
 
 describe('default branch discovery', () => {
   function git(values: Record<string, string | undefined>) {
@@ -190,6 +203,72 @@ describe('workspace init preflight', () => {
     ).toThrow('Database addition must not run on the default branch main.');
   });
 
+  it('accepts only the manifest and lockfiles that the CLI install changed', () => {
+    const check = (dirtyPaths: string[], passed: string[]) => () =>
+      assertWorkspaceMutationGitPreflight(
+        {
+          ...featureBranch,
+          git: { ...featureBranch.git, clean: false, dirtyPaths },
+        },
+        'Application addition',
+        { allowedChanges: cliInstallChanges(JSON.stringify(passed)) },
+      );
+    const install = ['package.json', 'pnpm-lock.yaml'];
+    expect(check(install, install)).not.toThrow();
+    expect(check(install, [])).toThrow('requires a clean working tree');
+    expect(check([...install, 'src/own.ts'], install)).toThrow('(src/own.ts)');
+    // Another kind of file doesn't pass, even when it's listed.
+    expect(check(['src/own.ts'], ['src/own.ts'])).toThrow('(src/own.ts)');
+    expect(check(['package.json'], ['pnpm-lock.yaml'])).toThrow(
+      '(package.json)',
+    );
+    expect(cliInstallChanges('not json')).toEqual([]);
+    expect(cliInstallChanges('{}')).toEqual([]);
+  });
+
+  it('names changes from a workspace below the Git root', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'megamono-nested-')));
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+    const add = async () =>
+      assertWorkspaceMutationGitPreflight(
+        await collectWorkspaceInitHostState(join(root, 'web')),
+        'Application addition',
+        { allowedChanges: cliInstallChanges('["package.json"]') },
+      );
+    try {
+      git('init', '-q', '-b', 'feature');
+      git('config', 'init.defaultBranch', 'main');
+      mkdirSync(join(root, 'web'));
+      writeFileSync(join(root, 'web/package.json'), '{}');
+      await expect(add()).resolves.toBeUndefined();
+      // The Git root's own manifest isn't what the install changed.
+      writeFileSync(join(root, 'package.json'), '{}');
+      await expect(add()).rejects.toThrow('(../package.json)');
+      rmSync(join(root, 'package.json'));
+      writeFileSync(join(root, 'web/own.ts'), '');
+      await expect(add()).rejects.toThrow('(own.ts)');
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  });
+
+  it('says how to commit an adoption that is not committed yet', () => {
+    expect(() =>
+      assertWorkspaceMutationGitPreflight(
+        {
+          ...featureBranch,
+          git: {
+            ...featureBranch.git,
+            clean: false,
+            dirtyPaths: ['megamono.json', 'AGENTS.md'],
+          },
+        },
+        'Application addition',
+      ),
+    ).toThrow('git commit -m "Adopt Megamono"');
+  });
+
   it('guides activation when supported Node differs from the repository range', () => {
     const tree = supportedTree();
     const manifest = JSON.parse(tree.read('package.json', 'utf8') ?? '{}');
@@ -227,6 +306,104 @@ describe('workspace init preflight', () => {
     },
   );
 
+  it.each([
+    ['v18.18.0', 'warning', 'end of life'],
+    ['v20.20.2', 'warning', 'end of life'],
+    ['v24.22.0', 'warning', 'known security problems'],
+    ['v27.0.0', 'information', 'newer than Megamono has tested'],
+  ])('runs on Node %s with a %s', (node, severity, message) => {
+    const tree = supportedTree();
+    const host = { ...featureBranch, node };
+    const readiness = assessWorkspaceInitHostReadiness(tree, host);
+    expect(readiness.ready).toBe(true);
+    expect(readiness.notes).toEqual([expect.stringContaining(message)]);
+    expect(assertWorkspaceInitPreflight(tree, host)).toEqual([
+      expect.objectContaining({
+        severity,
+        message: expect.stringContaining(message),
+      }),
+    ]);
+  });
+
+  it.each(['v18.18.0', 'v20.20.2', 'v24.22.0'])(
+    'stops on Node %s with --ci',
+    (node) => {
+      const tree = supportedTree();
+      const host = { ...featureBranch, node };
+      expect(
+        assessWorkspaceInitHostReadiness(tree, host, { ci: true }).ready,
+      ).toBe(false);
+      expect(() =>
+        assertWorkspaceInitPreflight(tree, host, { ci: true }),
+      ).toThrow('workspace-init-preflight');
+    },
+  );
+
+  it("suggests a safe Node instead of the repository's own insecure pin", () => {
+    const tree = supportedTree();
+    const host = { ...featureBranch, node: 'v18.17.0' };
+    tree.write('.nvmrc', '24.22.0');
+    expect(assessWorkspaceInitHostReadiness(tree, host).activation).toEqual([
+      expect.stringContaining('Switch to Node'),
+    ]);
+    tree.write('.nvmrc', '24');
+    expect(assessWorkspaceInitHostReadiness(tree, host).activation).toEqual([
+      'Run `nvm use` from the workspace root.',
+    ]);
+  });
+
+  it('accepts a newer npm than the repository declares', () => {
+    const tree = supportedTree();
+    const host = {
+      ...featureBranch,
+      node: `v${RUNTIME_POLICY.node.recommended}`,
+      npm: '11.21.3',
+    };
+    expect(assessWorkspaceInitHostReadiness(tree, host).ready).toBe(true);
+    expect(assertWorkspaceInitPreflight(tree, host)).toEqual([]);
+  });
+
+  it('lets create-megamono run with another npm major than the one it records', () => {
+    const tree = supportedTree();
+    for (const npm of ['10.9.9', '12.2.3']) {
+      const host = { ...featureBranch, npm };
+      expect(() => assertWorkspaceInitPreflight(tree, host)).toThrow(
+        'npm@11.5.2',
+      );
+      expect(assessWorkspaceInitHostReadiness(tree, host).activation).toEqual([
+        'Run `npm install --global npm@11.5.2`.',
+      ]);
+      expect(() =>
+        assertWorkspaceInitPreflight(tree, host, { bootstrap: true }),
+      ).not.toThrow();
+    }
+  });
+
+  it('honors a range the repository chose, but not a cap Megamono wrote', () => {
+    const tree = supportedTree();
+    const manifest = JSON.parse(tree.read('package.json', 'utf8') ?? '{}');
+    const host = { ...featureBranch, node: 'v27.0.0' };
+    const declare = (node: string) =>
+      tree.write(
+        'package.json',
+        JSON.stringify({ ...manifest, engines: { node } }),
+      );
+    declare('>=24 <25 || >=26 <27');
+    expect(() => assertWorkspaceInitPreflight(tree, host)).not.toThrow();
+    expect(assessWorkspaceInitHostReadiness(tree, host).ready).toBe(true);
+    declare('27.0.0-alpha.0.4.0');
+    expect(() =>
+      assertWorkspaceInitPreflight(tree, {
+        ...host,
+        node: 'v27.0.0-alpha.0.4.0',
+      }),
+    ).not.toThrow();
+    declare('>=22 <27');
+    expect(() => assertWorkspaceInitPreflight(tree, host)).toThrow(
+      'does not satisfy the repository declaration >=22 <27',
+    );
+  });
+
   it('does not reject core adoption based on the host operating system', () => {
     expect(() =>
       assertWorkspaceInitPreflight(supportedTree(), {
@@ -239,10 +416,9 @@ describe('workspace init preflight', () => {
   it.each([
     [{ git: { ...featureBranch.git, clean: false } }, 'clean working tree'],
     [{ git: { ...featureBranch.git, branch: 'main' } }, 'default branch main'],
-    [{ node: 'v18.17.0' }, 'Node.js v18.17.0'],
-    [{ node: 'v25.0.0' }, 'Node.js v25.0.0'],
-    [{ node: 'v27.0.0' }, 'Node.js v27.0.0'],
+    [{ node: 'v18.17.0' }, "Node 18.17.0 can't be used"],
     [{ npm: '8.19.4' }, 'npm 8.19.4'],
+    [{ npm: undefined }, 'npm unknown'],
   ] satisfies readonly [Partial<WorkspaceInitHostState>, string][])(
     'refuses unsupported host state %#',
     (override, message) => {

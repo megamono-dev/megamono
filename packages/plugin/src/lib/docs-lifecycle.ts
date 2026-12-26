@@ -1,3 +1,5 @@
+import matter = require('gray-matter');
+import { format } from 'prettier';
 import type { MegamonoConfig } from './config';
 import type { RepositoryDocument } from './docs';
 
@@ -13,6 +15,13 @@ export interface ArchivePlan {
   readonly document: RepositoryDocument;
   readonly destinationRelativePath: string;
   readonly data: RepositoryDocument['data'];
+}
+
+export async function renderDocument(
+  content: string,
+  data: Readonly<Record<string, unknown>>,
+): Promise<string> {
+  return format(matter.stringify(content, data), { parser: 'markdown' });
 }
 
 export function planDocumentArchive(

@@ -6,6 +6,7 @@ import {
 } from '@nx/devkit';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve, isAbsolute } from 'node:path';
+import { inferAppTypeTags, workspaceFiles } from './app-type';
 
 export interface LaravelOptions {
   runtime?: 'system' | 'herd';
@@ -92,6 +93,24 @@ export function composerProject(
     },
   };
 }
+/** Adds the `app:<type>` tag when the application's own files make it clear. */
+export function withInferredAppType(
+  context: { readonly workspaceRoot: string },
+  project: ProjectConfiguration,
+): ProjectConfiguration {
+  const tags = project.tags ?? [];
+  if (project.projectType !== 'application') return project;
+  return {
+    ...project,
+    tags: [
+      ...inferAppTypeTags(workspaceFiles(context.workspaceRoot), project.root, {
+        name: project.name,
+        tags,
+      }),
+      ...tags,
+    ],
+  };
+}
 export const createNodes: CreateNodes<LaravelOptions> = [
   '**/composer.json',
   async (
@@ -107,17 +126,16 @@ export const createNodes: CreateNodes<LaravelOptions> = [
         const manifest = JSON.parse(
           readFileSync(resolve(context.workspaceRoot, file), 'utf8'),
         ) as ComposerManifest;
+        const project = composerProject(
+          root,
+          manifest,
+          existsSync(resolve(context.workspaceRoot, root, 'artisan')),
+          options,
+        );
         return [
           [file],
           {
-            projects: {
-              [root]: composerProject(
-                root,
-                manifest,
-                existsSync(resolve(context.workspaceRoot, root, 'artisan')),
-                options,
-              ),
-            },
+            projects: { [root]: withInferredAppType(context, project) },
           },
         ] as const;
       });

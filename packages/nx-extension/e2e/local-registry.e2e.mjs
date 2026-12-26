@@ -384,7 +384,7 @@ try {
     'Repository TypeScript selection was not preserved.',
   );
   assert(
-    generatedManifest.devDependencies.vite === '8.2.2' &&
+    generatedManifest.devDependencies.vite === '8.3.7' &&
       generatedManifest.devDependencies.esbuild === '0.28.2',
     'Qualified app-local peers were not declared.',
   );

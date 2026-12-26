@@ -18,7 +18,7 @@ Swift package and Xcode references become project dependencies in the Nx graph.
 From your existing Nx workspace root:
 
 ```sh
-npm install --save-dev @megamono/nx-apple@next
+npm install --save-dev @megamono/nx-apple
 ```
 
 Add the plugin to the existing `plugins` array in `nx.json`:
@@ -81,6 +81,9 @@ Examples use npm; retain your workspace's established package manager.
 See [requirements and compatibility](https://megamono.com/docs/workflows/requirements)
 for supported Node/Nx versions and platform tools, and the
 [package guide](https://megamono.com/docs/platforms/apple) for the full workflow.
+The package exports `doctorChecks`, so `megamono doctor` checks Xcode, its SDKs and Swift for
+these projects, and prints the command that fixes each problem.
+
 For problems, [report an issue](https://github.com/megamono-dev/megamono/issues).
 
 MIT licensed. See [LICENSE](./LICENSE).
@@ -147,6 +150,38 @@ Repositories with several shared schemes can map each one to an independently na
   }
 }
 ```
+
+#### Extra xcodebuild arguments
+
+`xcodebuildArgs` passes any other flag to `xcodebuild`. Set it by action (`build`, `test` or `archive`) for the default targets, and as a list on a named target. This one sets how many test runners run at once:
+
+```json
+{
+  "plugin": "@megamono/nx-apple",
+  "options": {
+    "scheme": "MyApp",
+    "xcodebuildArgs": {
+      "test": ["-parallel-testing-worker-count", "3"]
+    },
+    "targets": {
+      "test-ios": {
+        "action": "test",
+        "scheme": "MyApp iOS",
+        "destination": "platform=iOS Simulator,name=iPhone 17",
+        "xcodebuildArgs": ["-parallel-testing-worker-count", "2"]
+      }
+    }
+  }
+}
+```
+
+- Write each argument as its own entry. Entries aren't split on spaces.
+- They go just before the action, and changing them changes the target's cache key.
+- Named targets don't inherit the arguments for the default targets.
+- Swift packages don't use them, and a named `deploy` target can't, because it runs Fastlane.
+- Use `scheme`, `configuration`, `destination` and `derivedDataPath` for those settings instead of repeating their flags here. Nx caches the output folder from `derivedDataPath`.
+
+`megamono:check` reports a value of the wrong shape as `apple-target`. On a named target, that target is left out. In the plugin's own options, the default `build`, `test`, `archive` and `deploy` targets are all left out until it's fixed.
 
 ### Application generator
 

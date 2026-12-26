@@ -31,6 +31,11 @@
     "codeSigningAllowed": {
       "type": "boolean",
       "description": "Explicitly enable or disable signing, for example false for unsigned build qualification."
+    },
+    "xcodebuildArgs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Extra xcodebuild arguments, one per entry, passed just before the action."
     }
   },
   "required": ["action", "container", "scheme", "platform", "derivedDataPath"],

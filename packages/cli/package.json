@@ -2,10 +2,11 @@
   "name": "@megamono/cli",
   "version": "0.1.0-next.2",
   "license": "MIT",
-  "description": "Adopt and maintain existing Nx monorepos with the Megamono CLI: workspace setup, project generators, documentation, and repository health checks.",
+  "description": "Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. This package gives you the megamono command, which surveys the repo you have, adds apps and libraries, and runs health checks.",
   "keywords": [
     "megamono",
     "nx",
+    "nx-plugin",
     "monorepo",
     "workspace",
     "cli",
@@ -33,6 +34,12 @@
       "import": "./dist/lib/springbar.js",
       "default": "./dist/lib/springbar.js"
     },
+    "./runtime-policy": {
+      "@megamono/source": "./src/lib/runtime-policy.ts",
+      "types": "./dist/lib/runtime-policy.d.ts",
+      "import": "./dist/lib/runtime-policy.js",
+      "default": "./dist/lib/runtime-policy.js"
+    },
     "./package.json": "./package.json",
     "./build-info.json": "./dist/build-info.json",
     ".": {
@@ -46,6 +53,7 @@
     "dist",
     "src",
     "!**/*.tsbuildinfo",
+    "compatibility.json",
     "README.md"
   ],
   "nx": {
@@ -86,13 +94,18 @@
           "build",
           {
             "projects": [
-              "@megamono/plugin"
+              "@megamono/plugin",
+              "nx-cloudflare"
             ],
             "target": "build"
           }
         ],
         "options": {
-          "command": "node packages/cli/e2e/ephemeral-survey.e2e.mjs"
+          "commands": [
+            "node packages/cli/e2e/ephemeral-survey.e2e.mjs",
+            "node packages/plugin/e2e/adopt-then-add.e2e.mjs 24.1.1:npm:eslint"
+          ],
+          "parallel": false
         }
       },
       "build": {
@@ -152,11 +165,11 @@
     }
   },
   "engines": {
-    "node": ">=18.18 <25 || >=26 <27",
-    "pnpm": ">=8 <12",
-    "npm": ">=9 <12",
-    "yarn": ">=1.22 <5",
-    "bun": ">=1.1 <2"
+    "node": ">=22",
+    "pnpm": ">=8",
+    "npm": ">=9",
+    "yarn": ">=1.22",
+    "bun": ">=1.1"
   },
   "repository": {
     "type": "git",

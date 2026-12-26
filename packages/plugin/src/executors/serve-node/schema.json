@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "MegamonoServeNode",
+  "title": "Serve a Node application on its megamono.json port",
+  "description": "Run @nx/js:node with PORT set from megamono.json `ports`, unless the environment already sets PORT. Every other option belongs to @nx/js:node.",
+  "outputCapture": "direct-nodejs",
+  "type": "object",
+  "properties": {
+    "portName": {
+      "type": "string",
+      "description": "The application's key in megamono.json `ports`."
+    }
+  },
+  "required": ["portName"],
+  "additionalProperties": true
+}

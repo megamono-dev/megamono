@@ -7,4 +7,5 @@ export interface HealthExecutorSchema {
   readonly output?: string;
   readonly failOnFindings?: boolean;
   readonly now?: string;
+  readonly profile?: 'development' | 'migration' | 'ci' | 'release';
 }

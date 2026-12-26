@@ -24,6 +24,7 @@ export interface AppleXcodeOptions {
   derivedDataPath: string;
   archivePath?: string;
   codeSigningAllowed?: boolean;
+  xcodebuildArgs?: readonly string[];
 }
 interface SimulatorDevice {
   udid: string;
@@ -122,6 +123,14 @@ export function appleXcodeArguments(
     !['project', 'workspace'].includes(options.containerType)
   )
     throw new Error('containerType must be project or workspace.');
+  if (
+    options.xcodebuildArgs !== undefined &&
+    (!Array.isArray(options.xcodebuildArgs) ||
+      options.xcodebuildArgs.some(
+        (entry) => typeof entry !== 'string' || !entry,
+      ))
+  )
+    throw new Error('xcodebuildArgs must be a list of non-empty strings.');
   return [
     options.containerType === 'workspace' ? '-workspace' : '-project',
     options.container,
@@ -140,6 +149,7 @@ export function appleXcodeArguments(
     ...(options.codeSigningAllowed === undefined
       ? []
       : [`CODE_SIGNING_ALLOWED=${options.codeSigningAllowed ? 'YES' : 'NO'}`]),
+    ...(options.xcodebuildArgs ?? []),
     options.action,
   ];
 }

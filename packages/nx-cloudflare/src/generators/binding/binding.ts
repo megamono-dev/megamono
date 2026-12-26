@@ -1,4 +1,5 @@
 import type { GeneratorCallback, Tree } from '@nx/devkit';
+import { updatesAgentsMap } from '../../lib/agents-map';
 import type { WranglerConfig } from '../../lib/wrangler-config';
 import type { BindingGeneratorSchema, CloudflareBindingType } from './schema';
 import {
@@ -198,7 +199,7 @@ function plannedDocument(
   };
 }
 
-export async function bindingGenerator(
+async function addBinding(
   tree: Tree,
   options: BindingGeneratorSchema,
 ): Promise<GeneratorCallback | void> {
@@ -239,5 +240,7 @@ export async function bindingGenerator(
     typegenTask(tree.root, current.configPath),
   ]);
 }
+
+export const bindingGenerator = updatesAgentsMap(addBinding);
 
 export default bindingGenerator;

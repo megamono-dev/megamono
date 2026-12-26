@@ -9,6 +9,7 @@ export interface WorkspaceInitGeneratorSchema {
   readonly yes?: boolean;
   readonly report?: string;
   readonly bootstrap?: boolean;
+  readonly ci?: boolean;
   readonly platforms?: string;
   readonly ports?: string;
   readonly serviceRunner?: 'none' | 'springbar';

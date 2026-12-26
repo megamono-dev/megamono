@@ -18,7 +18,7 @@ Install at the workspace root and register the plugin alongside your existing
 `nx.json` plugins:
 
 ```sh
-npm install --save-dev @megamono/nx-render@next
+npm install --save-dev @megamono/nx-render
 ```
 
 ```json

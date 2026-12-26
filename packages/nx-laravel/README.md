@@ -17,10 +17,10 @@ For PHP desktop or mobile applications, pair this package with
 
 ## Get started
 
-Install the public prerelease at the root of a compatible Nx workspace:
+Install the plugin at the root of a compatible Nx workspace:
 
 ```sh
-npm install --save-dev @megamono/nx-laravel@next
+npm install --save-dev @megamono/nx-laravel
 ```
 
 To discover existing applications and packages, merge this registration into
@@ -84,6 +84,9 @@ Examples use npm; retain your workspace's established package manager.
 See [requirements and compatibility](https://megamono.com/docs/workflows/requirements)
 for supported Node/Nx versions and platform tools, and the
 [package guide](https://megamono.com/docs/platforms/laravel) for the full workflow.
+The package exports `doctorChecks`, so `megamono doctor` checks PHP, Composer, Herd and the `laravel` CLI for
+these projects, and prints the command that fixes each problem.
+
 For problems, [report an issue](https://github.com/megamono-dev/megamono/issues).
 
 MIT licensed. See [LICENSE](./LICENSE).
@@ -93,7 +96,7 @@ MIT licensed. See [LICENSE](./LICENSE).
 <details>
 <summary>Configuration, execution details, and maintainer qualification</summary>
 
-Initial Laravel/Composer inference and staged application generation for Nx 22–24 and Node 22/24/26. Composer and PHP remain application-owned. Laravel 13 is the new-app default (PHP 8.3+); `--laravelVersion=^12.0` selects Laravel 12.
+Initial Laravel/Composer inference and staged application generation for Nx 22–24 and Node 22 or newer. Composer and PHP remain application-owned. Laravel 13 is the new-app default (PHP 8.3+); `--laravelVersion=^12.0` selects Laravel 12.
 
 ### Generate applications
 
