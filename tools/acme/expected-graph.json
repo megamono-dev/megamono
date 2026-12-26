@@ -1,0 +1,25 @@
+{
+  "projects": {
+    "apps/site": ["type:app", "platform:web"],
+    "apps/web": ["type:app", "platform:web"],
+    "apps/api": ["type:app", "platform:node"],
+    "apps/edge": ["type:app", "platform:worker"],
+    "apps/apple": ["type:app", "platform:apple"],
+    "apps/syncd": ["type:app", "platform:rust"],
+    "libs/ui": ["type:ui"],
+    "libs/api-client": ["type:data"],
+    "libs/sync-core": ["type:util", "platform:rust"]
+  },
+  "edges": [
+    ["apps/site", "libs/ui"],
+    ["apps/web", "libs/ui"],
+    ["apps/web", "libs/api-client"],
+    ["apps/edge", "libs/api-client"],
+    ["apps/syncd", "libs/sync-core"]
+  ],
+  "e2e": {
+    "apps/site-e2e": "apps/site",
+    "apps/web-e2e": "apps/web",
+    "apps/api-e2e": "apps/api"
+  }
+}

@@ -389,6 +389,34 @@ with provenance before promoting to `latest`. See npm's
 [trusted publishing guide](https://docs.npmjs.com/trusted-publishers/) and
 [CLI trust reference](https://docs.npmjs.com/cli/v11/commands/npm-trust/).
 
+## Example workspace
+
+`tools/acme` builds acme, the example workspace at
+[megamono.com/platforms](https://megamono.com/platforms), from scratch with
+Megamono's generators. It needs macOS with Xcode, Rust and the network.
+
+```sh
+pnpm exec nx run @megamono/workspace:acme
+pnpm exec nx run @megamono/workspace:acme-e2e
+```
+
+The first command packs this checkout, builds acme in a temporary folder and
+checks its project graph and tests. The second also starts the API and the
+daemon and checks that the web app and the Mac app reach them. Both put about
+1.2 GB in your home folder and leave it there: Playwright's browsers (1.1 GB) and
+the tools' own caches and settings.
+
+Publishing acme is waiting: `megamono-dev/acme` doesn't exist yet, and no
+workflow runs these commands. Once it does, they build acme from npm and put it
+there. The last one only shows what would be pushed until you add `--push`:
+
+```sh
+node tools/acme/build.mjs --version=<version> --out=<folder>
+node tools/acme/publish.mjs --from=<folder>
+```
+
+To add something to acme, start in `tools/acme/steps.mjs`.
+
 ## Specifications
 
 The canonical implementation specifications live in [`docs/specs/megamono`](docs/specs/megamono).
