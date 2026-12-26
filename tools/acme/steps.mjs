@@ -47,21 +47,8 @@ export const steps = [
   {
     id: 'inference',
     why: 'Cargo support, now that there are crates to find',
-    // Naming every module keeps the settings the earlier ones made. `megamono
-    // add inference` on its own drops their .gitignore entries.
     run: ({ megamono }) =>
-      megamono(
-        'init',
-        '--only=docs,agents,ci,release,lint,skills,health,inference',
-        '--defaultScope=acme',
-        '--interactive=false',
-        '--yes',
-      ),
-  },
-  {
-    id: 'crate-tags',
-    why: "the crates' scope: the generator registers Cargo without one",
-    run: tagCrates,
+      megamono('add', 'inference', '--defaultScope=acme', '--yes'),
   },
   {
     id: 'api-tests',
@@ -109,11 +96,13 @@ export const steps = [
   },
   {
     id: 'tidy',
-    why: 'the lockfile, TypeScript references and formatting',
+    why: 'the lockfile, TypeScript references, formatting and AGENTS.md map',
     async run({ npm, nx }) {
       await npm('install');
       await nx('sync');
       await nx('format:write', '--all');
+      // Megamono keeps the map current itself, but Nx removed the starter.
+      await nx('run', 'megamono:agents');
     },
   },
 ];
@@ -128,20 +117,6 @@ export async function appCodeFiles() {
     .filter((entry) => entry.isFile())
     .map((entry) => relative(appCode, join(entry.parentPath, entry.name)))
     .sort();
-}
-
-/** The Cargo plugin tags every crate with the scope in its options. */
-async function tagCrates({ root }) {
-  const path = join(root, 'nx.json');
-  const nx = JSON.parse(await readFile(path, 'utf8'));
-  const index = nx.plugins.indexOf('@megamono/nx-cargo');
-  // Once the generator sets the scope itself, this step has nothing to do.
-  if (index === -1) return;
-  nx.plugins[index] = {
-    plugin: '@megamono/nx-cargo',
-    options: { scope: 'acme' },
-  };
-  await writeFile(path, `${JSON.stringify(nx, null, 2)}\n`);
 }
 
 /** Starter files the code in app/ replaces under another name. */

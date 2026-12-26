@@ -127,29 +127,19 @@ export async function buildAcme({
     log(`Building acme with Megamono ${registry.version} from ${registry.url}`);
     await mkdir(cli, { recursive: true });
     await writeFile(join(cli, 'package.json'), '{"private":true}\n');
-    const install = (...args) =>
-      run(
-        'npm',
-        ['install', '--save-exact', '--no-audit', '--no-fund', ...args],
-        {
-          cwd: cli,
-        },
-      );
-    for (const name of ['@megamono/cli', 'create-megamono'])
-      await install(
+    await run(
+      'npm',
+      [
+        'install',
+        '--save-exact',
+        '--no-audit',
+        '--no-fund',
         `--registry=${registry.url}`,
-        `${name}@${registry.version}`,
-      );
-    // The workspace pins one npm version and Megamono's generators insist on
-    // it, so use that one here whatever the machine has.
-    const { packageManagers } = JSON.parse(
-      await readFile(
-        join(cli, 'node_modules/create-megamono/compatibility.json'),
-        'utf8',
-      ),
+        `@megamono/cli@${registry.version}`,
+        `create-megamono@${registry.version}`,
+      ],
+      { cwd: cli },
     );
-    await install(`npm@${packageManagers.npm}`);
-    env.PATH = `${join(cli, 'node_modules/.bin')}:${process.env.PATH}`;
     log('- create: the workspace, with its five apps');
     await run(
       process.execPath,

@@ -22,7 +22,7 @@ While they're running, `web` and `apple` call `api` over HTTP, and the Mac app t
 
 ## Try it
 
-You need Node 24 and Rust. The Mac and iPhone app needs a Mac with Xcode.
+You need Rust and the Node version in `.nvmrc`. The Mac and iPhone app needs a Mac with Xcode.
 
 ```sh
 npm install
