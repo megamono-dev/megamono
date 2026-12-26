@@ -1387,6 +1387,78 @@ leaves the file alone, so add the target yourself:
 
 A new `group` works with `--only` without any other change.
 
+### Check the machine with doctor
+
+`megamono doctor` compares this machine with what the repository's projects need.
+The CLI finds the repository's own `@megamono/plugin` and starts it directly,
+because running it through Nx would write to `.nx`.
+
+| Checked when                          | What it checks                                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Always                                | Node against the pins, `engines.node` and the runtime policy, and the package manager     |
+| A `platform:apple` project            | The selected Xcode, its SDKs against the deployment targets, and Swift. Only on macOS     |
+| A `platform:rust` project             | `cargo`, and `rustc` against `rust-version` and `rust-toolchain.toml`                     |
+| A `platform:php` project              | PHP against `composer.json`, and Composer. Herd too, for projects that use it             |
+| A `platform:go` project               | Go against the `go` line in `go.mod`                                                      |
+| A `platform:python` project           | `uv`, and a Python that fits `requires-python`                                            |
+| A Laravel app in Rust or Go           | The `laravel` CLI against the version in `megamono-laravel.json`                          |
+| `services` in `megamono.json`         | That Docker is running, or Springbar when it's the runner                                 |
+| A project with an `env.contract.json` | That each required name is set in the project's local env files. Values are never printed |
+| `ports` in `megamono.json`            | That each app's port is free. A port in use is a warning, because it can be the app       |
+| `@megamono/nx-phpnative` in the root  | Its new name, `@megamono/nx-nativephp`, and the commands that replace it                  |
+
+- **One set of checks:** `workspace-init`, `megamono:verify-dependencies` and
+  doctor all call `src/lib/toolchain-checks.ts` for Node and the package manager.
+  Init carries on with any pnpm of the right major, and warns about what the other
+  two report as a problem: another pnpm than `packageManager` names, a
+  `packageManager` with no exact version, and an `engines.node` that isn't a range.
+- **Time limits:** a tool that doesn't answer in 10 seconds becomes a warning, and
+  the other checks carry on. A whole check gets 60 seconds. `complete` is false in the report
+  when something wasn't checked.
+- **No downloads:** Corepack, Go and rustup can fetch a missing version when you
+  ask for theirs. Doctor turns that off and warns that the version isn't there yet.
+- **Your code doesn't run:** doctor reads `Package.swift` as text, and skips a Rust
+  toolchain that `rust-toolchain.toml` names by its folder. Yarn and pnpm load
+  plugins, hooks and `configDependencies` even for `--version`, so doctor turns
+  those off. Init and `megamono verify dependencies` ask for versions the same way.
+  Doctor does run the package manager your shell finds, even one in the repository:
+  from a `node_modules/.bin` on `PATH`, or a `COREPACK_HOME` in `.corepack.env`.
+- **Yarn's version** comes from the file name when `yarnPath` is set, such as
+  `yarn-4.12.0.cjs`. When the name has no version, doctor and init warn that they
+  can't check it, and init carries on.
+- **pnpm's version:** from 9.7, pnpm can switch itself to the version that
+  `package.json` names, and may download it. Doctor doesn't let it, so when the
+  installed version is another one, it warns that it can't tell which one runs here.
+- **On Windows,** doctor can't ask for the version of a tool that's a `.cmd` or
+  `.bat` file, such as npm, pnpm and Yarn. It says so instead of comparing them.
+- **Your own Nx plugins:** doctor reads the project graph with Megamono's plugins
+  only. The others can run config files such as `vite.config.ts`, and they only add
+  targets, which doctor doesn't need.
+
+`--json` prints the report in the shape of `schemas/doctor-report.schema.json`.
+It can gain optional properties, categories and IDs without a new
+`schemaVersion`. Read `status` and `summary.toFix` to decide what to do, and
+`results[].fix.commands` for commands to run in order from the repository root.
+
+#### Add a check to doctor
+
+An Nx plugin brings its own checks by exporting `doctorChecks` from its package:
+
+1. Copy `packages/plugin/src/lib/doctor-types.ts` into the plugin. Megamono's own
+   packages list their copy in `tools/sync-shared-files.mjs`.
+2. Write a `DoctorCheck`: an `id`, the `platform:` tag it's for, the `manifests`
+   that mark such a project, and a `run` function that gets those projects.
+3. In `run`, start tools only with `context.run`, which has the time limit and
+   turns downloads off. Return a result for each thing you check, or a note when
+   the check can't apply on this system.
+4. Put a version or path from a file into a command only through `plainVersion` or
+   `shellPath`, and give each system the command that the tool's own documentation
+   has for it.
+5. Export it: `export const doctorChecks: readonly DoctorCheck[] = [goCheck];`
+
+Doctor uses it once the repository lists the plugin in `nx.json`. A check with the
+same `id` as one of Megamono's replaces it.
+
 ### ESLint rules
 
 The `@megamono/plugin/eslint` flat-config export provides

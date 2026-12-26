@@ -96,7 +96,8 @@ function projectRows(context: AgentsContext, projects: AgentProject[]): string {
     .map((project) => {
       const type = projectType(project);
       const visibility = tagValues(project, 'visibility').join(', ');
-      const port = projectPort(context, project);
+      const portName = projectPortName(context.ports, project);
+      const port = portName === undefined ? undefined : context.ports[portName];
       return [
         project.name,
         project.root,
@@ -131,10 +132,10 @@ function projectRows(context: AgentsContext, projects: AgentProject[]): string {
  * `ports` in megamono.json uses the app's short name: its folder under `apps/`,
  * or its project name without the scope.
  */
-function projectPort(
-  { ports }: AgentsContext,
+export function projectPortName(
+  ports: AgentsContext['ports'],
   project: AgentProject,
-): number | undefined {
+): string | undefined {
   if (projectType(project) !== 'app') return undefined;
   const scope = projectScope(project);
   const names = [
@@ -144,8 +145,7 @@ function projectPort(
       : []),
     project.root.split('/').at(-1) ?? '',
   ];
-  const name = names.find((candidate) => Object.hasOwn(ports, candidate));
-  return name === undefined ? undefined : ports[name];
+  return names.find((candidate) => Object.hasOwn(ports, candidate));
 }
 
 function scopeRows(context: AgentsContext, projects: AgentProject[]): string {

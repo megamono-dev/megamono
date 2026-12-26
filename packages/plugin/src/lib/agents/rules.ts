@@ -149,6 +149,11 @@ export const RULE_PARTS: readonly RulePart[] = [
         text: () => 'Run the commands under Verify in the map, in order.',
       },
       {
+        id: 'doctor',
+        text: () =>
+          'If a task fails because a tool, service or env name is missing, run `megamono doctor` first.',
+      },
+      {
         id: 'tidy',
         text: () =>
           'After structural work, run `megamono tidy`. Add `--yes` only if its plan is what you expect.',

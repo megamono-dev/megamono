@@ -161,6 +161,12 @@ describe('the rules section', () => {
     expect(rules).toContain('`docs-*` generators.');
   });
 
+  it('sends environment failures to doctor first', () => {
+    expect(lineText('doctor')).toBe(
+      'If a task fails because a tool, service or env name is missing, run `megamono doctor` first.',
+    );
+  });
+
   it('asks for a tidy preview after structural work', () => {
     expect(lineText('tidy')).toBe(
       'After structural work, run `megamono tidy`. Add `--yes` only if its plan is what you expect.',

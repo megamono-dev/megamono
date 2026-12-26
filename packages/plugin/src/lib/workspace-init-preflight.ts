@@ -13,19 +13,28 @@ import {
   type VersionNumber,
 } from './workspace-compatibility';
 import {
-  isPackageManager,
   lockfileManagers,
   PACKAGE_MANAGERS,
   packageManagerAdapter,
   type PackageManager,
 } from './package-manager';
 import {
-  cappedRangeFix,
   packageManagerActivation,
-  packageManagerMatches,
   runtimePolicyIssue,
   type RuntimeFinding,
 } from './runtime-policy';
+import {
+  activePackageManager,
+  checkToolchain,
+  declarationWarnings,
+  selectPackageManager,
+  type DeclarationIssue,
+  type DeclarationIssueCode,
+  type DeclarationWarning,
+  type PackageManagerProblem,
+  type ToolchainCheck,
+  type ToolchainManifest,
+} from './toolchain-checks';
 import { RUNTIME_POLICY, treeNodeDeclarations } from './workspace-runtime';
 
 const executeFile = promisify(execFile);
@@ -37,6 +46,8 @@ export interface WorkspaceInitHostState {
   readonly pnpm?: string;
   readonly yarn?: string;
   readonly bun?: string;
+  /** Why an installed one's version can't be read. This doesn't stop init. */
+  readonly unread?: Readonly<Partial<Record<PackageManager, string>>>;
   readonly git: {
     readonly available: boolean;
     readonly clean: boolean;
@@ -227,18 +238,23 @@ export async function collectWorkspaceInitHostState(
     'rev-parse',
     '--is-inside-work-tree',
   ]);
-  const npm = await commandOutput(workspaceRoot, 'npm', ['--version']);
-  const pnpm = await commandOutput(workspaceRoot, 'pnpm', ['--version']);
-  const yarn = await commandOutput(workspaceRoot, 'yarn', ['--version']);
-  const bun = await commandOutput(workspaceRoot, 'bun', ['--version']);
+  // A read-only survey must stay bounded when a tool hangs.
+  const managers: Partial<Record<PackageManager, string>> = {};
+  const unread: Partial<Record<PackageManager, string>> = {};
+  for (const name of ['npm', 'pnpm', 'yarn', 'bun'] as const) {
+    const active = await activePackageManager(name, workspaceRoot, 5_000);
+    if (active.version) managers[name] = active.version;
+    if (active.unread) unread[name] = active.unread;
+  }
+  const active = {
+    ...managers,
+    ...(Object.keys(unread).length > 0 ? { unread } : {}),
+  };
   if (inside !== 'true') {
     return {
       platform: process.platform,
       node: process.version,
-      ...(npm ? { npm } : {}),
-      ...(pnpm ? { pnpm } : {}),
-      ...(yarn ? { yarn } : {}),
-      ...(bun ? { bun } : {}),
+      ...active,
       git: { available: false, clean: false },
     };
   }
@@ -263,10 +279,7 @@ export async function collectWorkspaceInitHostState(
   return {
     platform: process.platform,
     node: process.version,
-    ...(npm ? { npm } : {}),
-    ...(pnpm ? { pnpm } : {}),
-    ...(yarn ? { yarn } : {}),
-    ...(bun ? { bun } : {}),
+    ...active,
     git: {
       available: true,
       clean: status === '',
@@ -321,23 +334,14 @@ function requireVersionRange(
   }
 }
 
-/** A prerelease counts as its release, or matches a range that names it. */
-function satisfiesNode(active: string, range: string): boolean {
-  const release = semver.coerce(active);
-  return (
-    !release ||
-    semver.satisfies(release, range) ||
-    semver.satisfies(active, range)
-  );
-}
-
 /** The running Node and package manager. `megamono:check` covers the pins. */
-function hostRuntimeFindings(
+function checkHost(
   state: WorkspaceInitHostState,
+  manifest: ToolchainManifest,
   packageManager: PackageManager | null,
   ci: boolean | undefined,
-): RuntimeFinding[] {
-  return runtimePolicyIssue(
+): ToolchainCheck {
+  return checkToolchain(
     {
       node: state.node,
       ...(packageManager
@@ -345,23 +349,22 @@ function hostRuntimeFindings(
             packageManager: {
               name: packageManager,
               version: state[packageManager],
+              unread: state.unread?.[packageManager],
             },
           }
         : {}),
+      manifest,
       ci,
     },
     RUNTIME_POLICY,
   );
 }
 
-/**
- * The repository's own `engines.node`. An upper bound an earlier Megamono wrote
- * isn't the owner's choice, so it doesn't stop a newer Node.
- */
-function declaredNodeRange(value: unknown): string | undefined {
-  if (typeof value !== 'string' || !semver.validRange(value)) return undefined;
-  const capped = cappedRangeFix(value);
-  return capped?.writtenByMegamono ? capped.to : value;
+function declaredIssue(
+  { declared }: ToolchainCheck,
+  code: DeclarationIssueCode,
+): DeclarationIssue | undefined {
+  return declared.find((issue) => issue.code === code);
 }
 
 function nodeActivationGuidance(tree: Tree, declaredNode: string): string {
@@ -394,21 +397,15 @@ export function assessWorkspaceInitHostReadiness(
       return {};
     }
   })();
-  const declaration =
-    typeof manifest.packageManager === 'string'
-      ? manifest.packageManager
-      : undefined;
-  const declaredName = declaration?.split('@')[0];
   const detected = lockfileManagers((path) => tree.exists(path));
+  const selection = selectPackageManager(manifest, detected);
+  const { declaration } = selection;
+  const problem = (code: PackageManagerProblem['code']) =>
+    selection.problems.some((entry) => entry.code === code);
   const selectedPackageManager =
-    options.packageManager ??
-    detected[0] ??
-    (declaredName && isPackageManager(declaredName) ? declaredName : null);
-  const runtime = hostRuntimeFindings(
-    state,
-    selectedPackageManager,
-    options.ci,
-  );
+    options.packageManager ?? selection.selected ?? null;
+  const host = checkHost(state, manifest, selectedPackageManager, options.ci);
+  const runtime = host.policy;
   const nodeIssue = runtime.find(
     ({ code, severity }) => code.startsWith('node-') && severity === 'error',
   );
@@ -418,22 +415,17 @@ export function assessWorkspaceInitHostReadiness(
   );
   const issues: string[] = [];
   const activation: string[] = [];
-  if (detected.length > 1) {
+  if (problem('conflict')) {
     issues.push(
       `Conflicting root package-manager lockfiles are present: ${detected.join(', ')}.`,
     );
   }
-  if (declaredName && !isPackageManager(declaredName)) {
+  if (problem('unsupported')) {
     issues.push(
       `The repository declares unsupported package manager ${declaration}.`,
     );
   }
-  if (
-    declaredName &&
-    isPackageManager(declaredName) &&
-    detected.length === 1 &&
-    detected[0] !== declaredName
-  ) {
+  if (problem('disagreement')) {
     issues.push(
       `The repository declares ${declaration}, but its root lockfile belongs to ${detected[0]}.`,
     );
@@ -453,8 +445,8 @@ export function assessWorkspaceInitHostReadiness(
         `Switch to Node ${nodeIssue.safeVersion ?? RUNTIME_POLICY.node.recommended}. To record it in the repository, rerun init with \`--toolchainPin\` and \`--toolchainNode\`.`,
       );
   }
-  const declaredNode = declaredNodeRange(manifest.engines?.node);
-  if (declaredNode && !satisfiesNode(state.node, declaredNode)) {
+  const declaredNode = declaredIssue(host, 'node-range-mismatch')?.range;
+  if (declaredNode) {
     issues.push(
       `Active Node ${state.node} does not satisfy the repository declaration ${declaredNode}.`,
     );
@@ -468,16 +460,15 @@ export function assessWorkspaceInitHostReadiness(
   } else {
     const activeVersion = state[selectedPackageManager];
     if (managerIssue) issues.push(managerIssue.message);
-    const declaredVersion =
-      declaredName === selectedPackageManager
-        ? declaration?.slice(declaredName.length + 1)
-        : undefined;
+    const declaredVersion = declaration?.startsWith(
+      `${selectedPackageManager}@`,
+    )
+      ? declaration.slice(selectedPackageManager.length + 1)
+      : undefined;
     // create-megamono writes the declaration itself, for the pinned Node.
     const managerDeclarationIssue =
       !options.bootstrap &&
-      activeVersion &&
-      declaredVersion &&
-      !packageManagerMatches(activeVersion, declaredVersion);
+      declaredIssue(host, 'package-manager-major-mismatch');
     if (managerDeclarationIssue) {
       issues.push(
         `Active ${selectedPackageManager} ${activeVersion} does not satisfy the repository declaration ${declaration}.`,
@@ -511,9 +502,10 @@ export function assessWorkspaceInitHostReadiness(
     selectedPackageManager,
     ready: issues.length === 0,
     issues,
-    notes: runtime
-      .filter(({ severity }) => severity !== 'error')
-      .map(({ message }) => message),
+    notes: [
+      ...runtime.filter(({ severity }) => severity !== 'error'),
+      ...declarationWarnings(host.declared, options),
+    ].map(({ message }) => message),
     activation,
   };
 }
@@ -526,35 +518,30 @@ export function assertWorkspaceInitPreflight(
     readonly packageManager?: PackageManager;
     readonly ci?: boolean;
   } = {},
-): readonly RuntimeFinding[] {
+): readonly (RuntimeFinding | DeclarationWarning)[] {
   const manifestSource = tree.read('package.json', 'utf8');
   if (!manifestSource) {
     throw new WorkspaceInitError('preflight', 'package.json is missing.');
   }
-  let declaredPackageManager: string | undefined;
+  let manifest: ToolchainManifest;
   try {
-    const manifest = JSON.parse(manifestSource) as {
-      packageManager?: unknown;
-      engines?: Record<string, unknown>;
-    };
-    declaredPackageManager =
-      typeof manifest.packageManager === 'string'
-        ? manifest.packageManager
-        : undefined;
-    const declaredNode = declaredNodeRange(manifest.engines?.node);
-    if (declaredNode && !satisfiesNode(state.node, declaredNode)) {
-      throw new WorkspaceInitError(
-        'preflight',
-        `Active Node ${state.node} does not satisfy the repository declaration ${declaredNode}.`,
-      );
-    }
-  } catch (error) {
-    if (error instanceof WorkspaceInitError) throw error;
+    manifest = JSON.parse(manifestSource) as ToolchainManifest;
+    if (!manifest) throw new Error('package.json is empty.');
+  } catch {
     throw new WorkspaceInitError(
       'preflight',
       'package.json is not valid JSON.',
     );
   }
+  const declaredNode = declaredIssue(
+    checkHost(state, manifest, null, options.ci),
+    'node-range-mismatch',
+  );
+  if (declaredNode)
+    throw new WorkspaceInitError(
+      'preflight',
+      `Active Node ${state.node} does not satisfy the repository declaration ${declaredNode.range}.`,
+    );
   if (!tree.exists('nx.json')) {
     throw new WorkspaceInitError(
       'preflight',
@@ -562,61 +549,51 @@ export function assertWorkspaceInitPreflight(
     );
   }
   assertValidPackageLock(tree);
-  const detectedManagers = lockfileManagers((path) => tree.exists(path));
-  const declaredName = declaredPackageManager?.split('@')[0];
-  if (declaredName && !isPackageManager(declaredName)) {
-    throw new WorkspaceInitError(
-      'preflight',
-      `package.json declares unsupported package manager ${declaredPackageManager}. Survey remains available, but mutation requires an npm, pnpm, Yarn, or Bun workspace.`,
-    );
+  const { selected, declaration, problems } = selectPackageManager(
+    manifest,
+    lockfileManagers((path) => tree.exists(path)),
+  );
+  for (const problem of problems) {
+    if (problem.code === 'unsupported')
+      throw new WorkspaceInitError(
+        'preflight',
+        `package.json declares unsupported package manager ${problem.declaration}. Survey remains available, but mutation requires an npm, pnpm, Yarn, or Bun workspace.`,
+      );
+    if (problem.code === 'conflict')
+      throw new WorkspaceInitError(
+        'preflight',
+        `Conflicting root package-manager lockfiles are not supported: ${problem.locked.join(', ')}. Nested project lockfiles do not participate in root detection.`,
+      );
+    if (problem.code === 'disagreement')
+      throw new WorkspaceInitError(
+        'preflight',
+        `package.json declares ${problem.declaration}, but the root lockfile belongs to ${problem.locked}.`,
+      );
   }
-  if (detectedManagers.length > 1) {
-    throw new WorkspaceInitError(
-      'preflight',
-      `Conflicting root package-manager lockfiles are not supported: ${detectedManagers.join(', ')}. Nested project lockfiles do not participate in root detection.`,
-    );
-  }
-  const lockedManager = detectedManagers[0];
-  const packageManager =
-    lockedManager ??
-    (declaredName && isPackageManager(declaredName) ? declaredName : undefined);
-  if (!packageManager) {
+  if (!selected) {
     throw new WorkspaceInitError(
       'preflight',
       'Mutation requires a declared packageManager or one root lockfile: package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock, or bun.lockb. Survey remains available without either.',
     );
   }
-  if (declaredName && lockedManager && declaredName !== lockedManager) {
-    throw new WorkspaceInitError(
-      'preflight',
-      `package.json declares ${declaredPackageManager}, but the root lockfile belongs to ${lockedManager}.`,
-    );
-  }
+  const packageManager: PackageManager = selected;
   if (options.packageManager && options.packageManager !== packageManager) {
     throw new WorkspaceInitError(
       'preflight',
       `Requested ${options.packageManager}, but the workspace owns ${packageManager}. Package-manager migration is a separate explicit operation.`,
     );
   }
-  const runtime = hostRuntimeFindings(state, packageManager, options.ci);
+  const host = checkHost(state, manifest, packageManager, options.ci);
+  const runtime = host.policy;
   const runtimeError = runtime.find(({ severity }) => severity === 'error');
   if (runtimeError)
     throw new WorkspaceInitError('preflight', runtimeError.message);
-  const declaredVersion =
-    declaredName === packageManager
-      ? declaredPackageManager?.slice(declaredName.length + 1)
-      : undefined;
-  const activePackageManagerVersion = state[packageManager];
-  if (
-    // create-megamono writes the declaration itself, for the pinned Node.
-    !options.bootstrap &&
-    declaredVersion &&
-    activePackageManagerVersion &&
-    !packageManagerMatches(activePackageManagerVersion, declaredVersion)
-  ) {
+  const managerIssue = declaredIssue(host, 'package-manager-major-mismatch');
+  // create-megamono writes the declaration itself, for the pinned Node.
+  if (!options.bootstrap && managerIssue) {
     throw new WorkspaceInitError(
       'preflight',
-      `Active ${packageManager} ${activePackageManagerVersion} does not satisfy the repository declaration ${declaredPackageManager}.`,
+      `Active ${packageManager} ${managerIssue.active} does not satisfy the repository declaration ${declaration}.`,
     );
   }
   requireVersionRange(
@@ -634,5 +611,5 @@ export function assertWorkspaceInitPreflight(
 
   if (!options.bootstrap)
     assertWorkspaceMutationGitPreflight(state, 'Initialization');
-  return runtime;
+  return [...runtime, ...declarationWarnings(host.declared, options)];
 }

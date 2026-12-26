@@ -255,6 +255,26 @@ describe('declared Node', () => {
     ]);
   });
 
+  it.each([
+    ['>=22 <24 || 25', 'v25.8.2', 'Change it to 22.'],
+    ['>=22 <24', 'lts/gallium', 'Use a version such as 22.'],
+    ['>=22 <24', undefined, 'Add .nvmrc with 22.'],
+    // Megamono wrote this limit, so it isn't the owner's choice.
+    ['>=24 <25', undefined, 'Add .nvmrc with 26.'],
+    ['25', 'v25.8.2', 'allows no supported version'],
+    ['25', undefined, 'allows no supported version'],
+  ])(
+    'suggests only what engines.node %s allows for %s',
+    (range, value, text) => {
+      const [finding] = check({
+        declarations: { pins: value ? [{ path: '.nvmrc', value }] : [], range },
+      });
+      expect(finding.message).toContain(text);
+      if (range !== '>=24 <25')
+        expect(finding.message).not.toContain('26.14.0');
+    },
+  );
+
   it('suggests a pin when there is none', () => {
     expect(check({ declarations: { pins: [] }, ci: true })).toEqual([
       expect.objectContaining({
