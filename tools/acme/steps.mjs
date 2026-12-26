@@ -42,6 +42,11 @@ export const steps = [
         '--manifest-path=apps/syncd/Cargo.toml',
         '--path=libs/sync-core',
       ]);
+      // Cargo writes this on the first build, which leaves an untracked file.
+      await run('cargo', [
+        'generate-lockfile',
+        '--manifest-path=libs/sync-core/Cargo.toml',
+      ]);
     },
   },
   {
@@ -53,15 +58,21 @@ export const steps = [
   {
     id: 'api-tests',
     why: "Jest for the API, which doesn't get tests of its own",
-    run: ({ nx }) =>
-      nx(
+    async run({ nx, root }) {
+      await nx(
         'generate',
         '@nx/jest:configuration',
         '--project=acme-api',
         '--testEnvironment=node',
         '--compiler=swc',
         '--no-interactive',
-      ),
+      );
+      // Nx's generator leaves out this reference, and `nx typecheck` fails.
+      const path = join(root, 'apps/api/tsconfig.spec.json');
+      const config = JSON.parse(await readFile(path, 'utf8'));
+      config.references = [{ path: './tsconfig.app.json' }];
+      await writeFile(path, `${JSON.stringify(config, null, 2)}\n`);
+    },
   },
   {
     id: 'app-code',
