@@ -1904,7 +1904,9 @@ describe('@megamono/cli', () => {
             // Nothing goes to the terminal on its own.
             expect(options.capture).toBe(true);
             const isCheck = args.includes('megamono:check');
-            if (isCheck)
+            // A repository can cache the check, and Nx then only repeats what
+            // the last one printed.
+            if (isCheck && args.includes('--skip-nx-cache'))
               await writeFile(
                 options.env?.['MEGAMONO_CHECK_OUTPUT_FILE'] ?? '',
                 JSON.stringify(report),
@@ -1936,13 +1938,18 @@ describe('@megamono/cli', () => {
         { exitCode: 1 },
       );
       expect(stopped.stdout).toEqual([]);
+      expect(stopped.stderr.join('')).toMatch(
+        /too old for --json\. To update it, run: /,
+      );
 
       const older = io(await withHealthTarget());
       expect(await runMegamonoCli(['health', '--json'], older.value)).toEqual({
         exitCode: 3,
       });
       expect(older.stdout).toEqual([]);
-      expect(older.stderr.join('')).toContain('To update it, run: ');
+      expect(older.stderr.join('')).toMatch(
+        /too old for --json\. To update it, run: /,
+      );
     });
 
     it('says so when the workspace has no health target', async () => {
@@ -3797,6 +3804,10 @@ describe('the exit codes in the help', () => {
       // Tidy has no plan here, so it exits 1.
       expect(await exitWith(values)).toBe(path === 'tidy' ? 1 : 0);
       expect(await exitWith([...values, 'extra'])).toBe(refused);
+      expect(
+        COMMANDS[path].exitCodes?.find(({ code }) => code === refused)
+          ?.description,
+      ).toMatch(/argument|another word/);
       for (const [index, { required }] of takes.entries()) {
         const without = await exitWith(values.slice(0, index));
         if (required) expect(without).toBe(refused);
@@ -3843,6 +3854,17 @@ describe('the exit codes in the help', () => {
     });
     expect(harness.stderr.join('')).toContain("doesn't take --local-packages");
     expect(harness.invocations).toEqual([]);
+  });
+
+  it('says that an add target is unknown before it looks at its options', async () => {
+    const harness = io(await folder(undefined));
+    expect(
+      await runMegamonoCli(
+        ['add', 'nope', '--local-packages=yalc'],
+        harness.value,
+      ),
+    ).toEqual({ exitCode: 2 });
+    expect(harness.stderr.join('')).toContain('Unknown add target nope');
   });
 
   it.each([

@@ -72,7 +72,7 @@ export const FEEDBACK_COMMAND = {
     {
       code: 1,
       description:
-        "The report couldn't be made or submitted, or an option isn't valid",
+        "The report couldn't be made or submitted, or an argument or option isn't valid",
     },
   ],
 } as const satisfies CommandDefinition;

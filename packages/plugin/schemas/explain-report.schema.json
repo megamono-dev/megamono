@@ -2,9 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://megamono.com/schemas/explain-report.schema.json",
   "title": "Megamono explain report",
-  "description": "What `megamono explain --json` prints. Version 1 can gain optional fields. Anything else that changes gets a new schemaVersion. It never contains an env value.",
+  "description": "What `megamono explain --json` prints. Version 1 can gain optional fields, so ignore the ones you don't know. Anything else that changes gets a new schemaVersion. It never contains an env value.",
   "type": "object",
-  "additionalProperties": false,
   "required": ["schemaVersion", "type", "status"],
   "properties": {
     "schemaVersion": { "const": 1 },
@@ -21,7 +20,6 @@
     "workspace": { "$ref": "#/$defs/workspace" },
     "error": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["code", "message"],
       "properties": {
         "code": {
@@ -50,7 +48,6 @@
     "strings": { "type": "array", "items": { "type": "string" } },
     "neighbor": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["name", "root", "typeTags", "edges"],
       "properties": {
         "name": { "type": "string" },
@@ -67,7 +64,6 @@
     },
     "dependent": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["name", "root", "typeTags", "edges", "declaredIn", "e2e"],
       "properties": {
         "name": { "type": "string" },
@@ -89,7 +85,6 @@
     },
     "task": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["name", "continuous"],
       "properties": {
         "name": { "type": "string" },
@@ -110,7 +105,6 @@
     },
     "services": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["appliesTo", "runner", "names"],
       "properties": {
         "appliesTo": {
@@ -123,7 +117,6 @@
     },
     "document": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["id", "type", "status", "title", "date", "path"],
       "properties": {
         "id": { "type": "string" },
@@ -172,7 +165,6 @@
     },
     "project": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "name",
         "root",
@@ -221,7 +213,6 @@
         "docs": {
           "description": "Null when the repository doesn't use Megamono's documents.",
           "type": ["object", "null"],
-          "additionalProperties": false,
           "required": ["index", "indexStatus", "unreadable", "entries"],
           "properties": {
             "index": { "$ref": "#/$defs/index" },
@@ -232,7 +223,6 @@
         },
         "health": {
           "type": "object",
-          "additionalProperties": false,
           "required": ["path", "status", "incompleteChecks", "findings"],
           "properties": {
             "path": { "type": "string" },
@@ -244,7 +234,6 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "additionalProperties": false,
                 "required": ["check", "label", "state", "summary"],
                 "properties": {
                   "check": { "type": "string" },
@@ -272,7 +261,6 @@
     },
     "workspace": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "name",
         "projectCount",
@@ -296,7 +284,6 @@
           "type": "array",
           "items": {
             "type": "object",
-            "additionalProperties": false,
             "required": ["scope", "types"],
             "properties": {
               "scope": {
@@ -307,7 +294,6 @@
                 "type": "array",
                 "items": {
                   "type": "object",
-                  "additionalProperties": false,
                   "required": ["type", "projects"],
                   "properties": {
                     "type": {
@@ -326,7 +312,6 @@
         "docs": {
           "description": "Null when the repository doesn't use Megamono's documents.",
           "type": ["object", "null"],
-          "additionalProperties": false,
           "required": [
             "index",
             "indexStatus",
@@ -349,7 +334,6 @@
         },
         "health": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "path",
             "status",
@@ -368,7 +352,6 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "additionalProperties": false,
                 "required": ["check", "label", "findingCount"],
                 "properties": {
                   "check": { "type": "string" },
@@ -381,7 +364,6 @@
         },
         "startWith": {
           "type": "object",
-          "additionalProperties": false,
           "required": ["doctor", "dev", "explain"],
           "properties": {
             "doctor": { "type": "string" },

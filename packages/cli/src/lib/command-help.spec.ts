@@ -537,7 +537,7 @@ describe('the definitions and the code', () => {
     `--dev --exact --exclude-standard --full-name --get --ignore-scripts
      --is-inside-work-tree --localPackages --name-only --no-audit --no-frozen-lockfile
      --no-fund --no-package-lock --no-pure --others --planOnly --porcelain --quiet
-     --root --save-dev --save-exact --short --show-prefix --symref --type
+     --root --save-dev --save-exact --short --show-prefix --skip-nx-cache --symref --type
      --untracked-files`.split(/\s+/),
   );
   /** Other ways to write an option that has help. */

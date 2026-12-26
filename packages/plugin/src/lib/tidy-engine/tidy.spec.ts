@@ -16,8 +16,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { logger, type ProjectGraph } from '@nx/devkit';
-import Ajv2020 from 'ajv/dist/2020';
 import { flushChanges, FsTree } from 'nx/src/generators/tree';
+import { expectReportsToMatch } from '../../../tests/report-schema';
 import { executeTidy } from '../../executors/tidy/tidy';
 import { tidyGenerator } from '../../generators/tidy/tidy';
 import type { TidyGeneratorSchema } from '../../generators/tidy/schema';
@@ -64,12 +64,6 @@ import type {
 } from './types';
 import { writePlan } from './write';
 
-const tidySchema = JSON.parse(
-  readFileSync(
-    join(__dirname, '../../../schemas/tidy-plan.schema.json'),
-    'utf8',
-  ),
-) as object;
 const NOW = '2026-12-22T12:00:00.000Z';
 
 const roots: string[] = [];
@@ -617,8 +611,7 @@ describe('megamono tidy', () => {
     }
     for (const { path } of json.changes)
       if (path !== '.megamono/artifacts.json') expect(text).toContain(path);
-    const validate = new Ajv2020({ allowUnionTypes: true }).compile(tidySchema);
-    expect(validate(json), JSON.stringify(validate.errors)).toBe(true);
+    expectReportsToMatch('tidy-plan.schema.json', [json]);
   });
 
   it('applies exactly the safe fixes, then has nothing left to apply', async () => {
@@ -1766,7 +1759,8 @@ describe('files Git could not restore', () => {
     for (const path of [PLAN, PROJECT])
       appendFileSync(join(fixture.root, path), '\n');
     const before = hashes(fixture.root);
-    expect(await tidy(fixture, { yes: true })).toMatchObject({
+    const refused = await tidy(fixture, { yes: true });
+    expect(refused).toMatchObject({
       status: 'refused',
       error: { code: 'uncommitted-changes' },
     });
@@ -1781,8 +1775,14 @@ describe('files Git could not restore', () => {
     }
     expect(after[REPORT]).toBeUndefined();
     expect(applied.warnings?.join()).toContain('restore only the files');
-    const validate = new Ajv2020({ allowUnionTypes: true }).compile(tidySchema);
-    expect(validate(applied), JSON.stringify(validate.errors)).toBe(true);
+    const matches = expectReportsToMatch('tidy-plan.schema.json', [
+      refused,
+      applied,
+    ]);
+    const error = { code: 'added-later', message: 'Something new.' };
+    expect(matches(JSON.parse(JSON.stringify({ ...refused, error })))).toBe(
+      true,
+    );
   });
 
   const lineEndings = (root: string) =>

@@ -37,7 +37,8 @@ export const EXPLAIN_COMMAND = {
     { code: 1, description: "Nx couldn't make the project graph" },
     {
       code: 2,
-      description: "An option isn't valid, or there's no such project",
+      description:
+        "An argument or option isn't valid, or there's no such project",
     },
     {
       code: 3,

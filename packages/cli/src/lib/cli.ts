@@ -2387,7 +2387,9 @@ async function runAdd(
   else if (target) refuseExtraWords(`add ${target}`, args.slice(1));
   // Everywhere else it would do nothing, so say so instead.
   if (
-    (target ? target !== 'app' : subject !== 'inference') &&
+    (target
+      ? target !== 'app'
+      : ADD_MODULE_SET.has(subject) && subject !== 'inference') &&
     args.some((arg) => /^--local-?[pP]ackages(?:=|$)/.test(arg))
   )
     throw new CliError(
@@ -3096,7 +3098,8 @@ function printOnStderr(io: MegamonoCliIo, result: CommandResult): void {
 /**
  * `megamono:check --json` with only its report on stdout. The report comes in a
  * file, because Nx prints lines of its own around it, or leaves it out: under an
- * AI agent, Nx only prints a summary when a task passes.
+ * AI agent, Nx only prints a summary when a task passes. A repository can cache
+ * the target, and a result from the cache writes no file, so this skips the cache.
  */
 async function runCheckAsJson(
   args: readonly string[],
@@ -3109,6 +3112,7 @@ async function runCheckAsJson(
     const [command, commandArgs] = localNxCommandInvocation(root, [
       'run',
       'megamono:check',
+      '--skip-nx-cache',
       ...args,
     ]);
     const result = await io.runCommand(command, commandArgs, {
@@ -3120,12 +3124,18 @@ async function runCheckAsJson(
     suggestFeedback(io, command, commandArgs, result);
     const report = await readOptionalJson(outputFile);
     if (report) io.stdout(JSON.stringify(report, null, 2));
-    // Nx says why when it fails before the check starts.
-    else if (result.exitCode === 0)
-      throw new CliError(
-        `The installed @megamono/plugin can't give its report to this version of the CLI. To update it, run: ${pluginInstallInstruction(root, packageManager, 'registry')}.`,
-        3,
+    else {
+      const update = `To update it, run: ${pluginInstallInstruction(root, packageManager, 'registry')}.`;
+      if (result.exitCode === 0)
+        throw new CliError(
+          `The installed @megamono/plugin is too old for --json. ${update}`,
+          3,
+        );
+      // Nx can also fail before the check starts, and then it says why.
+      io.stderr(
+        `There's no report. Either the check didn't start, or the installed @megamono/plugin is too old for --json. ${update}`,
       );
+    }
     return { exitCode: result.exitCode };
   } finally {
     await rm(directory, { recursive: true, force: true });

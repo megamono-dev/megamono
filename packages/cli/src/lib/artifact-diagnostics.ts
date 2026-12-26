@@ -57,7 +57,8 @@ const PACKAGES_COMMAND = {
     { code: 0, description: 'Nothing needs review' },
     {
       code: 1,
-      description: "An artifact needs review, or an option isn't valid",
+      description:
+        "An artifact needs review, or an argument or option isn't valid",
     },
   ],
 } as const satisfies CommandDefinition;

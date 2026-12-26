@@ -1209,7 +1209,7 @@ exports[`--help --json > prints the help of \`megamono add springbar\`, and noth
     },
     {
       "code": 2,
-      "description": "An option isn't valid",
+      "description": "An argument or option isn't valid",
     },
     {
       "code": 3,
@@ -1703,7 +1703,7 @@ exports[`--help --json > prints the help of \`megamono diagnostics packages\`, a
     },
     {
       "code": 1,
-      "description": "An artifact needs review, or an option isn't valid",
+      "description": "An artifact needs review, or an argument or option isn't valid",
     },
   ],
   "name": "megamono diagnostics packages",
@@ -1792,7 +1792,7 @@ exports[`--help --json > prints the help of \`megamono doctor\`, and nothing els
     },
     {
       "code": 2,
-      "description": "An option isn't valid",
+      "description": "An argument or option isn't valid",
     },
     {
       "code": 3,
@@ -1857,7 +1857,7 @@ exports[`--help --json > prints the help of \`megamono explain\`, and nothing el
     },
     {
       "code": 2,
-      "description": "An option isn't valid, or there's no such project",
+      "description": "An argument or option isn't valid, or there's no such project",
     },
     {
       "code": 3,
@@ -1908,7 +1908,7 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
     },
     {
       "code": 1,
-      "description": "The report couldn't be made or submitted, or an option isn't valid",
+      "description": "The report couldn't be made or submitted, or an argument or option isn't valid",
     },
   ],
   "name": "megamono feedback",
@@ -2073,7 +2073,7 @@ exports[`--help --json > prints the help of \`megamono health\`, and nothing els
     },
     {
       "code": 3,
-      "description": "It couldn't start, for example because @megamono/plugin isn't installed",
+      "description": "It couldn't start, for example because @megamono/plugin isn't installed or is too old for --json",
     },
   ],
   "name": "megamono health",
@@ -2382,7 +2382,7 @@ exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 
     },
     {
       "code": 2,
-      "description": "An option isn't valid",
+      "description": "An argument or option isn't valid",
     },
     {
       "code": 3,
@@ -2480,7 +2480,7 @@ exports[`--help --json > prints the help of \`megamono verify artifacts\`, and n
     },
     {
       "code": 2,
-      "description": "An option isn't valid",
+      "description": "An argument or option isn't valid",
     },
     {
       "code": 3,
@@ -2657,7 +2657,7 @@ exports[`--help --json > prints the help of \`megamono verify runtime\`, and not
     },
     {
       "code": 2,
-      "description": "You didn't name a project, or --artifact-manifest has no value",
+      "description": "You didn't name a project, you added another word before the options, or --artifact-manifest has no value",
     },
     {
       "code": 3,
@@ -3154,7 +3154,7 @@ Options:
 Exit codes:
   0  It showed the plan or wrote the configuration, or springbar.toml already
      exists
-  2  An option isn't valid
+  2  An argument or option isn't valid
   3  It couldn't start, or Springbar couldn't be reached
   4  You need to choose a candidate first
 
@@ -3407,7 +3407,7 @@ Options:
 
 Exit codes:
   0  Nothing needs review
-  1  An artifact needs review, or an option isn't valid"
+  1  An artifact needs review, or an argument or option isn't valid"
 `;
 
 exports[`plain help > \`megamono diagnostics\` prints this 1`] = `
@@ -3450,7 +3450,7 @@ Options:
 Exit codes:
   0  Nothing needs fixing. Warnings don't change this
   1  Something needs fixing
-  2  An option isn't valid
+  2  An argument or option isn't valid
   3  Doctor couldn't start, for example because there's no package.json
 
 Examples:
@@ -3484,7 +3484,7 @@ Options:
 Exit codes:
   0  It printed the answer, even an incomplete one or one with findings
   1  Nx couldn't make the project graph
-  2  An option isn't valid, or there's no such project
+  2  An argument or option isn't valid, or there's no such project
   3  Explain couldn't start, for example because there's no megamono.json
 
 Examples:
@@ -3526,7 +3526,8 @@ them before submitting.
 
 Exit codes:
   0  It printed or submitted the report
-  1  The report couldn't be made or submitted, or an option isn't valid"
+  1  The report couldn't be made or submitted, or an argument or option isn't
+     valid"
 `;
 
 exports[`plain help > \`megamono generate\` prints this 1`] = `
@@ -3578,7 +3579,8 @@ Exit codes:
   1  A check failed or refused an option. If it returns another code, you get
      that one
   2  It takes no arguments, and --profile needs a value
-  3  It couldn't start, for example because @megamono/plugin isn't installed"
+  3  It couldn't start, for example because @megamono/plugin isn't installed or
+     is too old for --json"
 `;
 
 exports[`plain help > \`megamono help\` prints this 1`] = `
@@ -3689,7 +3691,7 @@ Exit codes:
   0  The plan is complete, or every safe fix was applied
   1  A check, a fix, or the second run of the checks failed. If Nx returns
      another code, you get that one
-  2  An option isn't valid
+  2  An argument or option isn't valid
   3  Tidy didn't start or didn't apply anything, for example because of
      uncommitted changes
 
@@ -3712,7 +3714,7 @@ Options:
 Exit codes:
   0  Every package matches
   1  A package doesn't match or couldn't be verified, or there's no baseline
-  2  An option isn't valid
+  2  An argument or option isn't valid
   3  There's no Nx workspace here"
 `;
 
@@ -3805,7 +3807,8 @@ Exit codes:
   0  The project declares what it uses
   1  The check failed or refused an option. If it returns another code, you get
      that one
-  2  You didn't name a project, or --artifact-manifest has no value
+  2  You didn't name a project, you added another word before the options, or
+     --artifact-manifest has no value
   3  It couldn't start, for example because installed packages don't match the
      baseline"
 `;

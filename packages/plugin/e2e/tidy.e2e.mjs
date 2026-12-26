@@ -430,6 +430,18 @@ try {
   assert.equal(again.status, 0, again.output);
   assert.deepEqual(JSON.parse(again.stdout).changes, []);
   assert.deepEqual(snapshot(), fixed);
+
+  // A repository with its own project file can cache the check, and Nx then only
+  // repeats what it printed.
+  const managed = json('.megamono/artifacts.json');
+  put('.megamono/artifacts.json', {
+    ...managed,
+    artifacts: managed.artifacts.filter(({ id }) => id !== 'core.project'),
+  });
+  const project = json('.megamono/project.json');
+  project.targets.check.cache = true;
+  put('.megamono/project.json', project);
+  healthReport(0);
   console.log(
     'Packed tidy previews, refuses, rolls back, applies its plan once, and leaves megamono:check passing.',
   );

@@ -48,7 +48,7 @@
           "name": {
             "type": "string",
             "pattern": "^megamono( [^ ]+)+$",
-            "description": "The `name` in that command's help."
+            "description": "The `name` in that command's help. In `megamono add <module>`, `<module>` stands for a module's name, such as docs."
           },
           "summary": {
             "type": "string",

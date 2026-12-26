@@ -866,7 +866,7 @@ const definitions = {
         description:
           'It showed the plan or wrote the configuration, or springbar.toml already exists',
       },
-      { code: 2, description: "An option isn't valid" },
+      { code: 2, description: "An argument or option isn't valid" },
       {
         code: 3,
         description: "It couldn't start, or Springbar couldn't be reached",
@@ -1037,7 +1037,7 @@ const definitions = {
       {
         code: 3,
         description:
-          "It couldn't start, for example because @megamono/plugin isn't installed",
+          "It couldn't start, for example because @megamono/plugin isn't installed or is too old for --json",
       },
     ],
   },
@@ -1090,7 +1090,7 @@ const definitions = {
         description:
           'A check, a fix, or the second run of the checks failed. If Nx returns another code, you get that one',
       },
-      { code: 2, description: "An option isn't valid" },
+      { code: 2, description: "An argument or option isn't valid" },
       {
         code: 3,
         description:
@@ -1139,7 +1139,7 @@ const definitions = {
       {
         code: 2,
         description:
-          "You didn't name a project, or --artifact-manifest has no value",
+          "You didn't name a project, you added another word before the options, or --artifact-manifest has no value",
       },
       { code: 3, description: VERIFY_COULD_NOT_START },
     ],
@@ -1162,7 +1162,7 @@ const definitions = {
         description:
           "A package doesn't match or couldn't be verified, or there's no baseline",
       },
-      { code: 2, description: "An option isn't valid" },
+      { code: 2, description: "An argument or option isn't valid" },
       { code: 3, description: "There's no Nx workspace here" },
     ],
   },

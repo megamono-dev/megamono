@@ -186,9 +186,17 @@ boundaries before `--yes` may write ejectable source.
 same profile. Both run even when the first fails, and the exit code is the worse
 of the two. With `--json`, the report of `megamono:check` is the only thing on
 stdout, in a terminal and in a pipe. Everything else goes to stderr, and health's
-own report is in `.megamono/health.json`. The verify commands delegate to `verify-runtime`,
-`verify-dependencies`, and `verify-container` respectively. Container
-verification remains static unless `--smoke` is explicitly passed.
+own report is in `.megamono/health.json`. The check always runs again for `--json`,
+even in a repository that caches it.
+
+An older `@megamono/plugin` can't give health that report. Then stdout is empty,
+stderr has the command that updates the plugin, and the exit code is 3, or 1 when
+the check fails.
+
+The verify commands delegate to `verify-runtime`, `verify-dependencies`, and
+`verify-container` respectively. Container verification remains static unless
+`--smoke` is explicitly passed. `verify runtime` takes one project, and exits 2
+for another word after it.
 
 `megamono tidy` plans a fix for everything those two report, and changes nothing
 until you pass `--yes`:
@@ -210,7 +218,7 @@ the plan is the only thing on stdout, in the shape of
 | --------- | ------------------------------------------------------------------------------------- |
 | 0         | The plan is complete, or every safe fix was applied                                   |
 | 1         | A check, a fix, or the second run of the checks failed                                |
-| 2         | An option isn't valid                                                                 |
+| 2         | An argument or option isn't valid                                                     |
 | 3         | Tidy didn't start or apply anything, such as on uncommitted changes or during a merge |
 
 `megamono doctor` says what a repository needs that this machine doesn't have,
@@ -237,7 +245,7 @@ adopt Megamono, but then it can only check Node and the package manager.
 | --------- | ----------------------------------------------------------------- |
 | 0         | Nothing needs fixing. Warnings don't change this                  |
 | 1         | Something is missing or has the wrong version                     |
-| 2         | An option isn't valid                                             |
+| 2         | An argument or option isn't valid                                 |
 | 3         | Doctor couldn't start, such as in a folder with no `package.json` |
 
 With `--json`, the report is the only thing on stdout, in the shape of
@@ -270,7 +278,7 @@ about a project, use `nx show project`.
 | --------- | ------------------------------------------------------------------- |
 | 0         | It printed the answer, even an incomplete one or one with findings  |
 | 1         | Nx couldn't make the project graph                                  |
-| 2         | An option isn't valid, or there's no such project                   |
+| 2         | An argument or option isn't valid, or there's no such project       |
 | 3         | Explain couldn't start, such as in a folder with no `megamono.json` |
 
 Every command and subcommand has its own help, such as `megamono add app --help`
@@ -303,8 +311,10 @@ stdout, with these fields:
 | `exitCodes`     | A `code` and a `description` for each one. The description says when Nx's or a generator's own code passes through                                                                               |
 
 A command with subcommands, such as `megamono add`, lists no arguments, options or
-exit codes of its own. Ask each of its `commands` for those. A command that
-doesn't exist exits 2, with the reason on stderr and nothing on stdout.
+exit codes of its own. Ask each of its `commands` for those. In
+`megamono add <module>`, `<module>` stands for a module's name, such as `docs`. A
+command that doesn't exist exits 2, with the reason on stderr and nothing on
+stdout.
 
 The JSON Schema is `@megamono/cli/schemas/command-help.schema.json`. Version 1 of
 the format can gain optional fields, so ignore the ones you don't know. Anything
@@ -490,11 +500,12 @@ not guessed Nx names. A sole candidate can be selected automatically; zero,
 multiple, or unmatched candidates exit `4` with the candidates to review.
 Use the exact reported names in `--springbar-candidates`.
 
-`add springbar` previews unless `--yes` is supplied. `init --springbar`
-preflights the selection before core initialization, then calls Springbar's
-transactional `setup_workspace` only after core init succeeds. `--survey` and
-`--dry-run` never call setup. Springbar diagnostics from init go to stderr,
-keeping survey JSON stdout parseable. Add emits a JSON plan/result.
+`add springbar` previews unless `--yes` is supplied. It takes options only, and
+exits 2 for any other word. `init --springbar` preflights the selection before
+core initialization, then calls Springbar's transactional `setup_workspace` only
+after core init succeeds. `--survey` and `--dry-run` never call setup. Springbar
+diagnostics from init go to stderr, keeping survey JSON stdout parseable. Add
+emits a JSON plan/result.
 
 Existing `springbar.toml` files (including symlinks) are left untouched. Commands,
 working directories, fixed-port requirements, and dependencies remain owned by
