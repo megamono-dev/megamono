@@ -84,18 +84,16 @@ describe('writing the AGENTS.md sections', () => {
   });
 
   it('keeps an edited section, reports it, and still adds the map after it', () => {
-    const edited = '\nour own rules\n';
-    const kept = `${rulesSection.startDelimiter}${edited}${rulesSection.endDelimiter}`;
-    const { source, written, warnings } = applyAgentsSections(
+    const ours = '\nour own rules\n';
+    const kept = `${rulesSection.startDelimiter}${ours}${rulesSection.endDelimiter}`;
+    const { source, written, edited } = applyAgentsSections(
       `${kept}\n\nOurs\n`,
       sections,
       [entry(rulesSection, `\n${AFFECTED_CI}`)],
     );
     expect(source).toBe(`${kept}\n\n${text(mapSection)}\n\nOurs\n`);
     expect([...written]).toEqual(['agents.map']);
-    expect(warnings).toEqual([
-      expect.stringContaining('workspace-eject --artifact=agents.instructions'),
-    ]);
+    expect(edited).toEqual(['agents.instructions']);
   });
 
   it.each(sections)('never touches $id once it is ejected', (section) => {
@@ -133,7 +131,7 @@ describe('writing the AGENTS.md sections', () => {
     const edited = first.source.replace('new agents.map', 'our map');
     const kept = applyAgentsSections(edited, sections, installed);
     expect(kept.source).toBe(edited);
-    expect(kept.warnings).toHaveLength(1);
+    expect(kept.edited).toEqual(['agents.map']);
   });
 
   it('leaves the line endings around a section alone when a file mixes them', () => {
@@ -154,7 +152,7 @@ describe('writing the AGENTS.md sections', () => {
 
     const removed = applyAgentsSections('# Ours\n', sections, installed);
     expect(removed.source).toBe('# Ours\n');
-    expect(removed.warnings).toHaveLength(2);
+    expect(removed.edited).toEqual(sections.map(({ id }) => id));
   });
 
   it('replaces the old marker and its text, and keeps what follows', () => {

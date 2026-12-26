@@ -1,3 +1,5 @@
+import type { Tree } from '@nx/devkit';
+
 export const PACKAGE_MANAGERS = ['npm', 'pnpm', 'yarn', 'bun'] as const;
 export type PackageManager = (typeof PACKAGE_MANAGERS)[number];
 
@@ -112,4 +114,13 @@ export function packageManagerExec(
     args: invocation[1],
     display: [invocation[0], ...invocation[1]].join(' '),
   };
+}
+
+/** `agentNx` for the package manager that megamono.json names. */
+export function agentNxInTree(tree: Tree): string {
+  const config = JSON.parse(tree.read('megamono.json', 'utf8') ?? '{}') as {
+    conventions?: { packageManager?: PackageManager };
+  };
+  return packageManagerAdapter(config.conventions?.packageManager ?? 'npm')
+    .agentNx;
 }

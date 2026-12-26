@@ -65,7 +65,8 @@
     "emissions.json",
     "schemas",
     "executors.json",
-    "generators.json"
+    "generators.json",
+    "migrations.json"
   ],
   "nx": {
     "targets": {
@@ -113,7 +114,10 @@
               "nx-apple",
               "nx-cargo",
               "nx-cloudflare",
-              "nx-laravel"
+              "nx-extension",
+              "nx-laravel",
+              "nx-nativephp",
+              "nx-render"
             ],
             "target": "build"
           }
@@ -124,7 +128,8 @@
             "node packages/plugin/e2e/tidy.e2e.mjs",
             "node packages/plugin/e2e/agents.e2e.mjs",
             "node packages/plugin/e2e/adopt-then-add.e2e.mjs",
-            "node packages/plugin/e2e/doctor.e2e.mjs"
+            "node packages/plugin/e2e/doctor.e2e.mjs",
+            "node packages/plugin/e2e/upgrade.e2e.mjs"
           ],
           "parallel": false
         }
@@ -523,6 +528,19 @@
   },
   "executors": "./executors.json",
   "generators": "./generators.json",
+  "nx-migrations": {
+    "migrations": "./migrations.json",
+    "packageGroup": [
+      "@megamono/cli",
+      "@megamono/nx-apple",
+      "@megamono/nx-cargo",
+      "@megamono/nx-cloudflare",
+      "@megamono/nx-extension",
+      "@megamono/nx-laravel",
+      "@megamono/nx-nativephp",
+      "@megamono/nx-render"
+    ]
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/megamono-dev/megamono.git",

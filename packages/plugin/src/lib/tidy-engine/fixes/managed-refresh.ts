@@ -3,6 +3,7 @@ import { readArtifactRegistry } from '../../managed-artifacts';
 import {
   applyManagedSkillTemplates,
   loadManagedSkillTemplates,
+  skillFilesInTheWay,
 } from '../../managed-skills';
 import type { TidyFix } from '../types';
 
@@ -28,20 +29,18 @@ export const managedRefresh: TidyFix = {
     // Without a registry entry, the skill predates the registry. Moving it over
     // is a migration, which is workspace-init's job.
     if (!artifact?.files) return;
-    const listed = new Set(artifact.files);
     const wanted = Object.keys(template.files);
-    const inTheWay = wanted.filter(
-      (file) =>
-        !listed.has(file) && context.tree.exists(`${directory}/${file}`),
-    );
-    const dropped = artifact.files.filter((file) => !wanted.includes(file));
+    const inTheWay = skillFilesInTheWay(context.tree, template, artifact);
+    const dropped = artifact.files
+      .filter((file) => !wanted.includes(file))
+      .map((file) => posix.join(directory, file));
     const [blocker] = [...inTheWay, ...dropped];
     const summary = `${directory} is behind the installed plugin`;
     if (blocker)
       return {
         safe: false,
         summary,
-        next: `The new version ${inTheWay.length ? 'would overwrite' : 'no longer has'} ${posix.join(directory, blocker)}. Move or delete that file yourself, then run workspace-init.`,
+        next: `The new version ${inTheWay.length ? 'would overwrite' : 'no longer has'} ${blocker}. Move or delete that file yourself, then run workspace-init.`,
         command: `${context.nx} g @megamono/plugin:workspace-init --dry-run`,
       };
     return {

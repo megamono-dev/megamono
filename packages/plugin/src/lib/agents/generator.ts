@@ -6,17 +6,18 @@ import {
 } from '@nx/devkit';
 import { accessSync, constants, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { FsTree } from 'nx/src/generators/tree';
 import {
   ARTIFACT_REGISTRY_PATH,
   extractManagedSection,
   readArtifactRegistry,
   writeArtifactRegistry,
 } from '../managed-artifacts';
-import { packageManagerAdapter, type PackageManager } from '../package-manager';
+import { agentNxInTree } from '../package-manager';
 import { resolvedProjects } from '../resolved-projects';
+import { runOnCopy } from '../tree-copy';
 import {
   agentsFreshness,
+  agentsLinkProblem,
   editedSectionMessage,
   hasUneditedAgentsSection,
   type AgentsFreshness,
@@ -120,20 +121,13 @@ export async function previewAgentsMap(
   tree: Tree,
   generate: (copy: Tree) => Promise<unknown>,
 ): Promise<void> {
-  const copy = new FsTree(tree.root, false);
-  const { info, warn } = logger;
+  let copy: Tree;
   try {
     if (!canUpdateMap(tree)) return;
-    for (const { path, content, type } of tree.listChanges())
-      if (type === 'DELETE') copy.delete(path);
-      else if (content) copy.write(path, content);
-    logger.info = logger.warn = () => undefined;
-    await generate(copy);
+    copy = await runOnCopy(tree, generate);
   } catch {
     // The real run stops with this error, and says why.
     return;
-  } finally {
-    Object.assign(logger, { info, warn });
   }
   show(
     {
@@ -161,6 +155,14 @@ async function updateAgentsMap(
     const next = await plannedMap(tree, run.plan);
     if (!next) return undefined;
     const changes = next.source !== null && next.source !== next.original;
+    const problem = changes ? agentsLinkProblem(tree.root) : undefined;
+    if (problem) {
+      warnOnce(
+        tree,
+        `The repository map in ${AGENTS_PATH} wasn't updated. ${problem}, then run the megamono:agents target.`,
+      );
+      return undefined;
+    }
     const readOnly = readOnlyFiles(tree.root);
     if (readOnly.length > 0) {
       if (changes)
@@ -245,12 +247,10 @@ function warnOnce(tree: Tree, message: string): void {
 }
 
 function editedMessage(tree: Tree, id: AgentsSectionId): string {
-  const config = JSON.parse(tree.read('megamono.json', 'utf8') ?? '{}') as {
-    conventions?: { packageManager?: PackageManager };
-  };
   return editedSectionMessage(
     id,
-    packageManagerAdapter(config.conventions?.packageManager ?? 'npm').agentNx,
+    agentNxInTree(tree),
+    tree.read(AGENTS_PATH, 'utf8'),
   );
 }
 

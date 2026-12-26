@@ -107,6 +107,36 @@ describe('the NativePHP package rename', () => {
     );
   });
 
+  it('finds generator defaults under the old name', () => {
+    const generators = { [`${OLD}:application`]: { platform: 'mobile' } };
+    const nx = (value: object) =>
+      fixture({ devDependencies: { [NEW]: '*' } }, [], {
+        'nx.json': JSON.stringify(value),
+      });
+    expect(findRenamedNativePhpPackage(nx({ generators }))).toMatchObject({
+      paths: ['nx.json'],
+      nxDefaults: [`${OLD}:application`],
+      commands: [RENAME_IN_NX_JSON],
+    });
+    // The replacement would leave two entries with one name.
+    const both = findRenamedNativePhpPackage(
+      nx({
+        plugins: [OLD],
+        generators: {
+          ...generators,
+          [`${NEW}:application`]: {},
+          [OLD]: { application: {} },
+        },
+      }),
+    );
+    expect(both?.commands).toEqual([]);
+    expect(both?.message).toContain(
+      `defaults for both ${OLD}:application and ${NEW}:application`,
+    );
+    expect(both?.message).toContain(`Rename ${OLD} in the plugins`);
+    expect(both?.message).toContain(`Rename ${OLD} in the generators`);
+  });
+
   const pnpmWorkspace = { 'pnpm-workspace.yaml': "packages:\n  - 'libs/*'\n" };
   const workspaces = { workspaces: ['libs/*'] };
   it.each<

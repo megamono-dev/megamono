@@ -1689,6 +1689,55 @@ export default antfu({}, megamono.createConfig(config));
     expect(tree.read('eslint.config.mjs', 'utf8')).toBe(formattedCustomization);
   });
 
+  it('says how to own a section, also when its markers are gone', async () => {
+    const init = () =>
+      workspaceInitGenerator(tree, {
+        only: 'agents',
+        packageManager: 'pnpm',
+        yes: true,
+      });
+    await init();
+    const eject = (id: string) =>
+      `pnpm exec nx g @megamono/plugin:workspace-eject --artifact=${id}.`;
+    const sections = [
+      ['.gitignore', 'core.gitignore'],
+      ['AGENTS.md', 'agents.instructions'],
+    ] as const;
+    const whole = sections.map(([path]) => tree.read(path, 'utf8') ?? '');
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const said = (id: string) =>
+      warn.mock.calls
+        .map(([text]) => String(text))
+        .find((text) => text.includes(eject(id)));
+    try {
+      for (const lost of [false, true]) {
+        for (const [index, [path, id]] of sections.entries()) {
+          const { startDelimiter } = readJson(
+            tree,
+            '.megamono/artifacts.json',
+          ).artifacts.find((entry: { id: string }) => entry.id === id);
+          tree.write(
+            path,
+            whole[index].replace(
+              startDelimiter,
+              lost ? '' : `${startDelimiter}\nOurs`,
+            ),
+          );
+        }
+        warn.mockClear();
+        await init();
+        for (const [, id] of sections) {
+          expect(said(id)).toBeDefined();
+          expect(said(id)?.includes('Restore the section from Git, with')).toBe(
+            lost,
+          );
+        }
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('updates pristine managed ESLint wiring from its installed hash', async () => {
     await workspaceInitGenerator(tree, { only: 'lint', yes: true });
     const oldBody = '\n  megamonoPlugin.createConfig({ ...megamonoConfig }),\n';

@@ -6,10 +6,14 @@ import {
   readArtifactRegistryFromDisk,
   type ManagedArtifactEntry,
   type ManagedArtifactRegistry,
+  hasMarkers,
+  lostMarkersMessage,
+  ARTIFACT_REGISTRY_PATH,
 } from '../managed-artifacts';
 import { readPluginVersion } from '../managed-skills';
 import { packageManagerAdapter } from '../package-manager';
 import { isWorkspaceProjectRoot } from '../resolved-projects';
+import { outsideLinkProblem } from '../workspace-links';
 import { readAgentsContext, workspaceFilesOnDisk } from './context';
 import {
   AGENTS_SECTIONS,
@@ -75,7 +79,14 @@ export const AGENTS_FINDINGS: Readonly<
 };
 
 /** What to do about a section that Megamono leaves alone. */
-export function editedSectionMessage(id: AgentsSectionId, nx: string): string {
+export function editedSectionMessage(
+  id: AgentsSectionId,
+  nx: string,
+  original: string | null,
+): string {
+  const section = AGENTS_SECTIONS.find((candidate) => candidate.id === id);
+  if (section && !hasMarkers(original, section))
+    return lostMarkersMessage({ ...section, target: AGENTS_PATH }, nx);
   return `Someone edited ${AGENTS_FINDINGS[id].label} in ${AGENTS_PATH} by hand, so Megamono leaves that section alone. To make it yours, run ${nx} g @megamono/plugin:workspace-eject --artifact=${id}. To go back to Megamono's version, restore the section from Git.`;
 }
 
@@ -187,9 +198,17 @@ export function agentsFreshness(
   };
 }
 
+/** Why the two files can't be written, as `outsideLinkProblem` says it. */
+export function agentsLinkProblem(workspaceRoot: string): string | undefined {
+  return (
+    outsideLinkProblem(workspaceRoot, AGENTS_PATH) ??
+    outsideLinkProblem(workspaceRoot, ARTIFACT_REGISTRY_PATH)
+  );
+}
+
 /**
- * The sections of a workspace that are out of date, with the command that
- * updates them. `megamono:check` and health report these. A repository that
+ * The sections of a workspace that are out of date, with what to do to update
+ * them. `megamono:check` and health report these. A repository that
  * never adopted the sections has none, and neither does one whose registry
  * can't be read, which the check reports by itself.
  */
@@ -197,7 +216,7 @@ export function staleAgentsSections(
   workspaceRoot: string,
   graph: ProjectGraph,
   config: MegamonoConfig,
-): readonly { readonly id: AgentsSectionId; readonly command: string }[] {
+): readonly { readonly id: AgentsSectionId; readonly advice: string }[] {
   const disk = workspaceFilesOnDisk(workspaceRoot);
   let registry: ManagedArtifactRegistry;
   try {
@@ -217,7 +236,11 @@ export function staleAgentsSections(
     packageManagerAdapter(config.conventions.packageManager).agentNx,
     Boolean(projects.get('megamono')?.targets?.agents),
   );
+  const problem = agentsLinkProblem(workspaceRoot);
+  const advice = problem
+    ? `${problem}, then run ${command}.`
+    : `Run ${command}.`;
   return agentsFreshness(files, registry, projects)
     .sections.filter(({ state }) => state === 'stale')
-    .map(({ id }) => ({ id, command }));
+    .map(({ id }) => ({ id, advice }));
 }

@@ -34,7 +34,7 @@ import {
 } from '@nx/devkit';
 import { prompt } from 'enquirer';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   ADOPTION_STRUCTURAL_RULES,
   DEFAULT_MEGAMONO_CONFIG,
@@ -51,13 +51,16 @@ import {
   type ManagedSkillInstallResult,
 } from '../../lib/managed-skills';
 import {
+  ARTIFACT_REGISTRY_PATH,
   extractManagedSection,
   hashArtifactBytes,
   hashManagedText,
   installedArtifactHash,
   keepLineEndings,
+  lostMarkersMessage,
   usesCrlf,
   readArtifactRegistry,
+  replaceManagedSection,
   upsertArtifactEntry,
   writeArtifactRegistry,
   type ArtifactMode,
@@ -90,7 +93,12 @@ import {
   collectWorkspaceInitHostState,
 } from '../../lib/workspace-init-preflight';
 import { createWorkspaceInitPostFlushCallback } from '../../lib/workspace-init-execution';
-import { ensureManagedSkillsProjection } from '../../lib/skills-projection';
+import {
+  ensureManagedSkillsProjection,
+  SKILLS_PROJECTION_PATH,
+  skillsProjectionIsMissing,
+} from '../../lib/skills-projection';
+import { leadsOutside } from '../../lib/workspace-links';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
 import { RUNTIME_POLICY } from '../../lib/workspace-runtime';
 import {
@@ -102,6 +110,7 @@ import {
   renderPackageRegistrySection,
 } from '../../lib/package-sources';
 import {
+  agentNxInTree,
   lockfileManagers,
   packageManagerAdapter,
   type PackageManager,
@@ -114,6 +123,7 @@ import {
   applyAgentsSections,
   renderAgentsSections,
 } from '../../lib/agents/sections';
+import { editedSectionMessage } from '../../lib/agents/freshness';
 import { previewAgentsMap } from '../../lib/agents/generator';
 import { refreshAgentsSectionsAfterSetup } from '../../lib/agents/refresh';
 import { AGENTS_PATH } from '../../lib/agents/types';
@@ -430,15 +440,20 @@ function applyManagedSectionTemplate(
     section === undefined ||
     hashManagedText(section) !== current.installedHash
   ) {
+    const nx = agentNxInTree(tree);
     logger.warn(
-      `Megamono artifact ${id} is modified; left its ${target} section unchanged. Run workspace-eject to make it repository-owned.`,
+      section === undefined
+        ? lostMarkersMessage({ id, target, startDelimiter, endDelimiter }, nx)
+        : `Megamono artifact ${id} is modified; left its ${target} section unchanged. To make it yours, run ${nx} g @megamono/plugin:workspace-eject --artifact=${id}.`,
     );
     return false;
   }
-  const start = source.indexOf(startDelimiter);
-  const bodyStart = start + startDelimiter.length;
-  const end = source.indexOf(endDelimiter, bodyStart);
-  const updated = `${source.slice(0, bodyStart)}${body}${source.slice(end)}`;
+  const updated = replaceManagedSection(
+    source,
+    startDelimiter,
+    endDelimiter,
+    body,
+  );
   if (updated !== source) tree.write(target, updated);
   return true;
 }
@@ -1884,6 +1899,25 @@ function reportUnappliedScope(
   }
 }
 
+/** Nx writes through symbolic links, also to files that aren't this repository's. */
+function assertStaysInside(tree: Tree, writtenLater: readonly string[]): void {
+  const outside = [
+    ...new Set([
+      ...tree.listChanges().map(({ path }) => path),
+      ...writtenLater,
+    ]),
+  ].filter((path) => leadsOutside(tree.root, path));
+  // Every run refreshes an adopted AGENTS.md, so no module can be left out for it.
+  const leaveOut = outside.includes(AGENTS_PATH)
+    ? ''
+    : ' If only one module writes there, you can leave it out of --only instead.';
+  if (outside.length > 0)
+    throw new WorkspaceInitError(
+      'conflict',
+      `Nothing was changed, because symbolic links lead these paths outside the repository: ${outside.join(', ')}. Replace the links with files of this repository, then run workspace-init again.${leaveOut}`,
+    );
+}
+
 export function workspaceInitGenerator(
   tree: Tree,
   options: WorkspaceInitGeneratorSchema,
@@ -1891,15 +1925,20 @@ export function workspaceInitGenerator(
   return initializeWorkspace(tree, options);
 }
 
-/** With `preview`, the tree is a copy that shows what a dry run would change. */
+/**
+ * With `preview`, the tree is a copy that shows what a dry run would change.
+ * Without `checkHost`, the versions running now don't matter: an upgrade only
+ * renders files.
+ */
 export async function initializeWorkspace(
   tree: Tree,
   options: WorkspaceInitGeneratorSchema,
   preview = false,
+  checkHost = true,
 ): Promise<GeneratorCallback> {
   const outputFormat = options.format ?? 'markdown';
   const hostState =
-    tree.root === '/virtual'
+    tree.root === '/virtual' || !checkHost
       ? undefined
       : await collectWorkspaceInitHostState(tree.root);
   const initialSurvey = surveyWorkspaceInit(tree, {
@@ -3001,6 +3040,8 @@ export async function initializeWorkspace(
         )
       : undefined;
   for (const warning of agents?.warnings ?? []) logger.warn(warning);
+  for (const id of agents?.edited ?? [])
+    logger.warn(editedSectionMessage(id, agentNxInTree(tree), agentsSource));
   if (
     modules.has('agents') &&
     !artifactIsEjected(tree, 'agents.claude-pointer') &&
@@ -3397,6 +3438,14 @@ export async function initializeWorkspace(
     adoptionPlan,
     healthTargetName,
   );
+  if (!preview)
+    assertStaysInside(tree, [
+      // The callback below writes these after the tree is on disk.
+      ...(modules.has('skills') &&
+      skillsProjectionIsMissing(tree.root, readArtifactRegistry(tree))
+        ? [dirname(SKILLS_PROJECTION_PATH), ARTIFACT_REGISTRY_PATH]
+        : []),
+    ]);
   logger.info(completion);
   if (options.report) tree.write(options.report, completion);
 

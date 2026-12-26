@@ -3,6 +3,7 @@ import { workspaceFilesOnDisk } from '../../lib/agents/context';
 import {
   AGENTS_FINDINGS,
   agentsFreshness,
+  agentsLinkProblem,
   agentsProjectsInGraph,
   editedSectionMessage,
   type AgentsFreshness,
@@ -39,12 +40,17 @@ export async function executeAgentsSync(
     );
     return { success: false, exitCode: PREFLIGHT_REFUSAL };
   }
-  const { sections } = freshness;
+  const { sections, original, source } = freshness;
   if (sections.length === 0) {
     logger.info(
       `Megamono has no sections in ${AGENTS_PATH} here. To add them, run ${agentsCommand(nx, false)}.`,
     );
     return { success: true };
+  }
+  const problem = source !== original ? agentsLinkProblem(root) : undefined;
+  if (!check && problem) {
+    logger.error(`${problem}, then run ${agentsCommand(nx, true)}.`);
+    return { success: false, exitCode: 1 };
   }
   if (!check)
     try {
@@ -58,7 +64,7 @@ export async function executeAgentsSync(
   let success = true;
   for (const section of sections) {
     if (section.state === 'ejected') continue;
-    const line = describe(section, nx, check);
+    const line = describe(section, nx, check, original, problem);
     if (section.state === 'current') logger.info(line);
     else if (check) {
       logger.error(line);
@@ -74,15 +80,17 @@ function describe(
   { id, state }: AgentsSectionStatus,
   nx: string,
   check: boolean,
+  original: string | null,
+  problem: string | undefined,
 ): string {
   const { label, message } = AGENTS_FINDINGS[id];
   switch (state) {
     case 'stale':
       return check
-        ? `${message}. To update it, run ${agentsCommand(nx, true)}.`
+        ? `${message}. ${problem ?? 'To update it'}, ${problem ? 'then ' : ''}run ${agentsCommand(nx, true)}.`
         : `Updated ${label} in ${AGENTS_PATH}.`;
     case 'edited':
-      return editedSectionMessage(id, nx);
+      return editedSectionMessage(id, nx, original);
     case 'missing':
       return `There is no ${AGENTS_PATH} to hold ${label}. Restore the file from Git, or run ${agentsCommand(nx, false)} to write a new one.`;
     default:
