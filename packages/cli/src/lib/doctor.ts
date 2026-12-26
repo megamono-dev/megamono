@@ -25,7 +25,7 @@ export const DOCTOR_COMMAND = {
     {
       name: '--project',
       type: 'string',
-      syntax: '--project=<name>',
+      value: '<name>',
       description: 'Check only what this project and its dependencies need',
     },
     {

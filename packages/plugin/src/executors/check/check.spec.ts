@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { logger, type ExecutorContext } from '@nx/devkit';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
@@ -333,6 +336,44 @@ describe('public checker identity reports', () => {
     });
     expect(error).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'puts the report in the file that a caller names, and prints none (success: %s)',
+    async (success) => {
+      const directory = mkdtempSync(join(tmpdir(), 'megamono-check-'));
+      const file = join(directory, 'report.json');
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+      vi.stubEnv('MEGAMONO_CHECK_OUTPUT_FILE', file);
+      if (success) {
+        vi.mocked(readMegamonoConfig).mockResolvedValue(
+          megamonoConfigSchema.parse({
+            ...DEFAULT_MEGAMONO_CONFIG,
+            adoption: { modules: ['lint'] },
+          }),
+        );
+        vi.mocked(analyzeWorkspaceStructure).mockResolvedValue({
+          diagnostics: [],
+          rawDiagnostics: [],
+          allowed: [],
+        } as Awaited<ReturnType<typeof analyzeWorkspaceStructure>>);
+      } else vi.mocked(readMegamonoConfig).mockRejectedValue(new Error('No'));
+      try {
+        expect(
+          await check({ json: true }, {
+            root: '/fixture',
+            projectGraph: { nodes: {}, dependencies: {} },
+          } as ExecutorContext),
+        ).toEqual({ success });
+        expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
+          schemaVersion: 1,
+          success,
+        });
+        expect(info).not.toHaveBeenCalled();
+      } finally {
+        rmSync(directory, { recursive: true });
+      }
+    },
+  );
 
   it('does not label accepted legacy count-budget warnings as new identities', async () => {
     const config = megamonoConfigSchema.parse({

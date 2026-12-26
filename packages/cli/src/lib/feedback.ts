@@ -24,7 +24,7 @@ const FEEDBACK_OPTIONS = [
   {
     name: '--description',
     type: 'string',
-    syntax: '--description=<text>',
+    value: '<text>',
     description: 'Explain what happened and what you expected',
   },
   {
@@ -35,19 +35,19 @@ const FEEDBACK_OPTIONS = [
   {
     name: '--command',
     type: 'string',
-    syntax: '--command=<text>',
+    value: '<text>',
     description: 'Command that failed (normally supplied by the CLI)',
   },
   {
     name: '--error',
     type: 'string',
-    syntax: '--error=<text>',
+    value: '<text>',
     description: 'Sanitized failure message (normally supplied by the CLI)',
   },
   {
     name: '--exit-code',
     type: 'number',
-    syntax: '--exit-code=<number>',
+    value: '<number>',
     description: 'Exit code associated with the failure',
   },
   {

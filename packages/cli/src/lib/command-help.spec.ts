@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runMegamonoCli } from './cli.js';
 import { commandHelp, type CommandHelp } from './command-help.js';
-import { COMMANDS } from './commands.js';
+import { ADD_MODULES, COMMANDS } from './commands.js';
 
 type Path = keyof typeof COMMANDS;
 const PATHS = Object.keys(COMMANDS) as Path[];
-const helpFor = (path: Path) => commandHelp(path, COMMANDS[path]);
+const helpFor = (path: Path) => commandHelp(path, COMMANDS);
 
 async function run(...args: readonly string[]) {
   const stdout: string[] = [];
@@ -74,10 +74,44 @@ describe('--help --json', () => {
       'megamono verify runtime',
     ],
     [['generate', 'app', '--help', '--json'], 'megamono generate'],
+    [['help', '--json'], 'megamono'],
+    [['help', '--json', 'tidy'], 'megamono tidy'],
+    [['help', 'database', '--json'], 'megamono add database'],
+    [['help', '--help', '--json'], 'megamono help'],
   ])('%j is about %s', async (args, name) => {
     const { exitCode, stdout } = await run(...args);
     expect(exitCode).toBe(0);
     expect(JSON.parse(stdout)).toMatchObject({ name });
+  });
+
+  it.each(PATHS)('is the same from `megamono help %s --json`', async (path) => {
+    expect(await run('help', ...wordsOf(path), '--json')).toEqual(
+      await run(...wordsOf(path), '--help', '--json'),
+    );
+  });
+
+  it('leads from the first page to the help of every command', async () => {
+    const found: string[] = [];
+    const visit = async (name: string) => {
+      const { stdout } = await run(
+        ...name.split(' ').slice(1),
+        '--help',
+        '--json',
+      );
+      const help: CommandHelp = JSON.parse(stdout);
+      expect(help.name).toBe(name);
+      found.push(name);
+      for (const command of help.commands) {
+        await visit(command.name);
+        expect(command.summary).toBe(
+          COMMANDS[command.name.replace('megamono ', '') as Path].summary,
+        );
+      }
+    };
+    await visit('megamono');
+    expect(found.sort()).toEqual(
+      PATHS.map((path) => helpFor(path).name).sort(),
+    );
   });
 
   it.each([
@@ -124,14 +158,43 @@ describe('--help --json', () => {
         true,
       );
 
-    const [option] = helpFor('tidy').options;
-    for (const options of [
-      [{ ...option, description: undefined }],
-      [{ ...option, description: '' }],
+    const help = helpFor('add app');
+    const [option] = help.options;
+    const [argument] = help.arguments;
+    for (const wrong of [
+      { options: [{ ...option, description: undefined }] },
+      { options: [{ ...option, description: '' }] },
+      { options: [{ ...option, value: undefined }] },
+      { arguments: [{ ...argument, name: '--type' }] },
+      { commands: [{ name: 'add app' }] },
+      { commands: undefined },
+      { arguments: undefined },
+      { schemaVersion: 2 },
+      { type: undefined },
     ])
       expect(
-        validate(JSON.parse(JSON.stringify({ ...helpFor('tidy'), options }))),
+        validate(JSON.parse(JSON.stringify({ ...help, ...wrong }))),
+        JSON.stringify(wrong),
       ).toBe(false);
+    // Version 1 can gain fields, so a copy of this schema has to allow them.
+    expect(
+      validate({ ...help, added: 1, options: [{ ...option, added: 1 }] }),
+    ).toBe(true);
+
+    // And it describes every field that there is now.
+    const { properties } = schema;
+    const { commands } = helpFor('add');
+    const { exitCodes } = help;
+    for (const [fields, described] of [
+      [help, schema],
+      [commands[0], properties.commands.items],
+      [argument, properties.arguments.items],
+      [option, properties.options.items],
+      [exitCodes[0], properties.exitCodes.items],
+    ]) {
+      expect(Object.keys(described.properties)).toEqual(Object.keys(fields));
+      expect(described.required).toEqual(Object.keys(fields));
+    }
 
     const { exports, files } = read('package.json');
     expect(exports['./schemas/command-help.schema.json']).toBe(
@@ -162,24 +225,31 @@ function rowsOf(text: string, heading: string): [string, string][] {
   return rows;
 }
 
+/** The words of a description, and the facts in brackets after it. */
+function factsIn(text: string) {
+  const [, words, facts = ''] =
+    text.match(/^(.*?)(?: \(((?:required|any of: |default: ).*)\))?$/) ?? [];
+  const fact = (name: string) =>
+    facts
+      .split('; ')
+      .find((entry) => entry.startsWith(name))
+      ?.slice(name.length)
+      .trim();
+  return { words, facts, fact };
+}
+
 /** What a row of options says, read back from the text alone. */
 function optionsOf(rows: readonly [string, string][]): CommandHelp['options'] {
   const options = new Map<string, CommandHelp['options'][number]>();
   for (const [syntax, text] of rows) {
-    const [, words, facts = ''] =
-      text.match(/^(.*?)(?: \(((?:required|any of: |default: ).*)\))?$/) ?? [];
-    const fact = (name: string) =>
-      facts
-        .split('; ')
-        .find((entry) => entry.startsWith(name))
-        ?.slice(name.length)
-        .trim();
+    const { words, facts, fact } = factsIn(text);
     const flags = syntax.split(/ (?=--)|\|(?=--)/);
     // `--version --json` is about --json, once --version has a row of its own.
     const after = options.has(flags[0]) ? flags.shift() : undefined;
     const shared = syntax.includes('|--') ? flags.at(-1)?.split('=')[1] : '';
     for (const flag of flags) {
-      const [, name, own] = flag.match(/^(--[a-zA-Z-]+)\[?=?(.*?)\]?$/) ?? [];
+      const [, name, open, own] =
+        flag.match(/^(--[a-zA-Z-]+)(\[?)=?(.*?)\]?$/) ?? [];
       const value = own || shared;
       const listed = words.match(/\w+(?:, \w+)+, (?:or|and) \w+/)?.[0];
       const choices = !value
@@ -205,6 +275,9 @@ function optionsOf(rows: readonly [string, string][]): CommandHelp['options'] {
       options.set(name, {
         name,
         type,
+        value: value
+          ? `${open}${value.replaceAll("'", '')}${open && ']'}`
+          : null,
         default: type === 'boolean' ? written === 'true' : (written ?? null),
         choices,
         required: facts.split('; ').includes('required'),
@@ -217,16 +290,47 @@ function optionsOf(rows: readonly [string, string][]): CommandHelp['options'] {
   return [...options.values()];
 }
 
+/** What the rows of arguments say. */
+const argumentsOf = (
+  rows: readonly [string, string][],
+): CommandHelp['arguments'] =>
+  rows.map(([syntax, text]) => {
+    const { words, fact } = factsIn(text);
+    const name = syntax.slice(1, -1);
+    return {
+      name,
+      type: 'string',
+      value: `<${name}>`,
+      default: null,
+      choices: fact('any of:')?.split(', ') ?? null,
+      required: syntax === `<${name}>`,
+      description: words,
+    };
+  });
+
+/** The commands that a page lists, and `add`'s on the first page. */
+const commandsOf = (path: Path, rows: readonly [string, string][]) =>
+  rows
+    .filter(([left]) => path || !left.startsWith('add '))
+    .map(([left, summary]) => ({
+      name: `${helpFor(path).name} ${left.split(' ')[0]}`,
+      summary,
+    }));
+
 /** Every field of a command's help, read back from its own page alone. */
 function readBack(path: Path, text: string): CommandHelp {
   const [usage, summary] = text.split('\n\n');
   return {
+    schemaVersion: 1,
+    type: 'megamono.help',
     name: path ? `megamono ${path}` : 'megamono',
     summary: flat(summary).replace(/\.$/, ''),
     usage: usage
       .replace('Usage: ', '')
       .replace(/\n +(?=\[)/g, ' ')
       .replace(/\n +/g, '\n'),
+    commands: commandsOf(path, rowsOf(text, 'Commands')),
+    arguments: argumentsOf(rowsOf(text, 'Arguments')),
     options: optionsOf(rowsOf(text, path ? 'Options' : 'Global options')),
     examples: linesOf(text, 'Examples').map((line) => line.trim()),
     exitCodes: rowsOf(text, 'Exit codes').map(([code, description]) => ({
@@ -270,6 +374,48 @@ describe('plain help', () => {
         `${said} -> ${instead}`,
       ).not.toEqual(same);
     }
+    for (const [path, said, instead] of [
+      ['auth', '  logout ', '  leave '],
+      ['auth', / {2}logout .*\n/, ''],
+      ['', / {2}tidy .*\n/, ''],
+      ['', '  tidy ', '  new   It is new\n  tidy '],
+      ['add app', /Arguments:\n(?: .*\n)+\n/, ''],
+      ['add app', '  [type] ', '  <type> '],
+      ['add app', 'web, site, ', 'web, '],
+      ['verify runtime', '  <project> ', '  <name> '],
+    ] as const) {
+      const before = await page(path);
+      const changed = before.replace(said, instead);
+      expect(changed).not.toBe(before);
+      expect(readBack(path, changed), `${said}`).not.toEqual(helpFor(path));
+    }
+  });
+
+  it('gives the same facts about `add` on the first page', async () => {
+    const rows = rowsOf(await page(''), 'Commands')
+      .filter(([left]) => left.startsWith('add '))
+      .map(([left, summary]): [string, string] => [left.slice(4), summary]);
+    expect(rows).toEqual(rowsOf(await page('add'), 'Commands'));
+  });
+
+  it.each(PATHS.filter((path) => path && !helpFor(path).commands.length))(
+    '`megamono %s` has the same arguments in its usage',
+    (path) => {
+      const { name, usage, arguments: takes } = helpFor(path);
+      const typed = usage
+        .slice(name.replace(/ <module>$/, '').length)
+        .replace(/\[[^\]]*--[^\]]*\]|--\S+/g, '')
+        .match(/<[^>]+>|\[(?!(?:generator )?options\])[^\]]+\]/g);
+      expect(typed ?? []).toEqual(
+        takes.map((it) => (it.required ? it.value : `[${it.name}]`)),
+      );
+    },
+  );
+
+  it('shows what the value of an option looks like', () => {
+    for (const path of PATHS)
+      for (const { name, type, value } of helpFor(path).options)
+        expect(value === null, `${path} ${name}`).toBe(type === 'boolean');
   });
 
   it('gives the same facts on the pages that list options of others', async () => {
@@ -280,9 +426,9 @@ describe('plain help', () => {
     ] as const) {
       const rows = optionsOf(rowsOf(await page(on), heading));
       expect(rows.length).toBeGreaterThan(1);
-      for (const { name, type, choices, description } of rows)
+      for (const { name, type, value, choices, description } of rows)
         expect(helpFor(about).options).toContainEqual(
-          expect.objectContaining({ name, type, choices, description }),
+          expect.objectContaining({ name, type, value, choices, description }),
         );
     }
   });
@@ -304,7 +450,7 @@ describe('plain help', () => {
     '`megamono %s` keeps its lists to 80 columns',
     async (path) => {
       const lists = (await page(path)).match(
-        /^(?:.*[Oo]ptions(?: of [a-z ]+)?|Exit codes):\n(?: .*\n?)*/gm,
+        /^(?:.*[Oo]ptions(?: of [a-z ]+)?|Arguments|Exit codes):\n(?: .*\n?)*/gm,
       );
       // An example has to stay on one line to be copied.
       for (const line of (lists ?? []).join('\n').split('\n'))
@@ -318,7 +464,6 @@ describe('plain help', () => {
     ['--help tidy', ''],
     ['help', ''],
     ['help tidy', 'tidy'],
-    ['help tidy --json', 'tidy'],
     ['help add app', 'add app'],
     ['help database', 'add database'],
     ['help feature', 'add feature'],
@@ -367,15 +512,6 @@ describe('plain help', () => {
       );
     // It's for people to paste, so nothing but a name goes in.
     expect((await run('generate', '$(id)', '--help')).stdout).toBe(text);
-  });
-
-  it('list every command on the first page', async () => {
-    const [, commands] = (await page('')).split(/Commands:\n|\n\nGlobal/);
-    const listed = new Set(commands.match(/(?<=^ {2})[a-z]+/gm));
-    const all = new Set(
-      PATHS.filter(Boolean).map((path) => path.split(' ')[0]),
-    );
-    expect([...listed].sort()).toEqual([...all].sort());
   });
 
   it('only use documented options in examples', () => {
@@ -432,87 +568,10 @@ describe('the definitions and the code', () => {
         /\b(?:args\[\d\]|action|subject|word|below) [!=]== '([a-z][\w-]*)'/g,
       ),
     ].map(([, word]) => word);
-    const words = new Set(PATHS.flatMap((path) => path.split(' ')));
+    const words = new Set([
+      ...PATHS.flatMap((path) => path.split(' ')),
+      ...ADD_MODULES,
+    ]);
     expect(compared.filter((word) => !words.has(word))).toEqual([]);
   });
-
-  /** Where the options that a command passes on are defined. */
-  const PLUGIN = join(__dirname, '../../../plugin/src');
-  const SPRINGBAR_AND_PLAYSTACK = [
-    '--springbar',
-    '--springbar-candidates',
-    '--playstack',
-    '--playstack-packages',
-    '--playstack-web',
-    '--playstack-api',
-  ];
-  const FORWARDED: Partial<
-    Record<Path, { readonly schema: string; readonly own?: readonly string[] }>
-  > = {
-    init: {
-      schema: 'generators/workspace-init',
-      own: SPRINGBAR_AND_PLAYSTACK,
-    },
-    adopt: {
-      schema: 'generators/workspace-init',
-      own: [...SPRINGBAR_AND_PLAYSTACK, '--write', '--artifact-manifest'],
-    },
-    'add app': { schema: 'generators/app', own: ['--local-packages'] },
-    // The name is required, but it's usually the first argument.
-    'add library': { schema: 'generators/library', own: ['--name'] },
-    'add feature': { schema: 'generators/feature', own: ['--name'] },
-    'add database': { schema: 'generators/database' },
-    'add integration': {
-      schema: 'generators/playstack-integrate',
-      own: ['--artifact-manifest'],
-    },
-    'add <module>': { schema: 'generators/workspace-init' },
-    health: { schema: 'executors/check' },
-    // Nx takes --dry-run for itself.
-    tidy: { schema: 'generators/tidy', own: ['--dry-run'] },
-    'verify runtime': {
-      schema: 'executors/verify-runtime',
-      own: ['--artifact-manifest'],
-    },
-    'verify dependencies': {
-      schema: 'executors/verify-workspace-dependencies',
-      own: ['--artifact-manifest'],
-    },
-    'verify container': {
-      schema: 'executors/verify-container',
-      own: ['--artifact-manifest'],
-    },
-  };
-
-  it.each(Object.entries(FORWARDED))(
-    '`megamono %s` only documents options that the plugin takes',
-    (path, { schema, own = [] }) => {
-      const { properties, required = [] } = JSON.parse(
-        readFileSync(join(PLUGIN, schema, 'schema.json'), 'utf8'),
-      );
-      for (const option of helpFor(path as Path).options) {
-        if (own.includes(option.name)) continue;
-        const off = option.name.startsWith('--no-');
-        const key = option.name
-          .replace(/^--(no-)?/, '')
-          .replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
-        const property = properties[key];
-        expect(property, `${option.name} in ${schema}`).toBeDefined();
-        const { type, default: value, enum: choices } = property;
-        if (type && option.type !== 'array')
-          expect(option.type, option.name).toBe(type);
-        if (choices)
-          expect(option.choices, option.name).toEqual(
-            expect.arrayContaining(choices),
-          );
-        if (choices)
-          expect(choices, option.name).toEqual(
-            expect.arrayContaining([...(option.choices ?? [])]),
-          );
-        if (value !== undefined)
-          expect(option.default, option.name).toBe(off ? !value : value);
-        expect(option.required, option.name).toBe(required.includes(key));
-      }
-    },
-  );
 });

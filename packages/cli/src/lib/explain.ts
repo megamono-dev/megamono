@@ -6,6 +6,14 @@ type ExplainFormat = (typeof FORMATS)[number];
 export const EXPLAIN_COMMAND = {
   summary: 'Say what a project is, what it uses and what uses it',
   usage: 'megamono explain [project] [options]',
+  arguments: [
+    {
+      name: 'project',
+      type: 'string',
+      description:
+        'Project to describe. Without it, you get the whole workspace',
+    },
+  ],
   options: [
     {
       name: '--format',

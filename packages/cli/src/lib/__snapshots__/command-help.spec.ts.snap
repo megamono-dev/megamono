@@ -2,6 +2,65 @@
 
 exports[`--help --json > prints the help of \`megamono \`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [
+    {
+      "name": "megamono init",
+      "summary": "Adopt Megamono in an existing Nx workspace",
+    },
+    {
+      "name": "megamono adopt",
+      "summary": "Survey first, then selectively adopt with --write",
+    },
+    {
+      "name": "megamono add",
+      "summary": "Add an application, a library, a feature, a database or a module",
+    },
+    {
+      "name": "megamono auth",
+      "summary": "Manage optional hosted-service authentication",
+    },
+    {
+      "name": "megamono account",
+      "summary": "List or switch personal and organization accounts",
+    },
+    {
+      "name": "megamono health",
+      "summary": "Run megamono:check, then the five health checks",
+    },
+    {
+      "name": "megamono tidy",
+      "summary": "Show how to fix what health finds; --yes applies safe fixes",
+    },
+    {
+      "name": "megamono doctor",
+      "summary": "Check this machine for what the projects need",
+    },
+    {
+      "name": "megamono explain",
+      "summary": "Say what a project is, what it uses and what uses it",
+    },
+    {
+      "name": "megamono verify",
+      "summary": "Verify runtime, dependency, or container portability",
+    },
+    {
+      "name": "megamono diagnostics",
+      "summary": "Compare installed, Yalc, source-build and PATH CLI artifacts",
+    },
+    {
+      "name": "megamono feedback",
+      "summary": "Create or submit a redacted artifact report",
+    },
+    {
+      "name": "megamono generate",
+      "summary": "Run an available local Megamono generator",
+    },
+    {
+      "name": "megamono help",
+      "summary": "Show help for a command",
+    },
+  ],
   "examples": [],
   "exitCodes": [],
   "name": "megamono",
@@ -13,6 +72,7 @@ exports[`--help --json > prints the help of \`megamono \`, and nothing else 1`] 
       "name": "--version",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -21,6 +81,7 @@ exports[`--help --json > prints the help of \`megamono \`, and nothing else 1`] 
       "name": "--json",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -29,15 +90,20 @@ exports[`--help --json > prints the help of \`megamono \`, and nothing else 1`] 
       "name": "--help",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Organized Nx monorepos for people and agents",
+  "type": "megamono.help",
   "usage": "megamono <command> [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono account list\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -66,15 +132,30 @@ exports[`--help --json > prints the help of \`megamono account list\`, and nothi
       "name": "--service-url",
       "required": false,
       "type": "string",
+      "value": "<url>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "List your accounts, with a star next to the active one",
+  "type": "megamono.help",
   "usage": "megamono account list [--service-url=<url>]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono account use\`, and nothing else 1`] = `
 {
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "ID, slug or name of the account. Without it, you're asked to choose one",
+      "name": "account",
+      "required": false,
+      "type": "string",
+      "value": "<account>",
+    },
+  ],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -107,27 +188,64 @@ exports[`--help --json > prints the help of \`megamono account use\`, and nothin
       "name": "--service-url",
       "required": false,
       "type": "string",
+      "value": "<url>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Switch to another account",
-  "usage": "megamono account use [id|slug|name] [--service-url=<url>]",
+  "type": "megamono.help",
+  "usage": "megamono account use [account] [--service-url=<url>]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono account\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [
+    {
+      "name": "megamono account list",
+      "summary": "List your accounts, with a star next to the active one",
+    },
+    {
+      "name": "megamono account use",
+      "summary": "Switch to another account",
+    },
+  ],
   "examples": [],
   "exitCodes": [],
   "name": "megamono account",
   "options": [],
+  "schemaVersion": 1,
   "summary": "List or switch personal and organization accounts",
+  "type": "megamono.help",
   "usage": "megamono account list [--service-url=<url>]
-megamono account use [id|slug|name] [--service-url=<url>]",
+megamono account use [account] [--service-url=<url>]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono add <module>\`, and nothing else 1`] = `
 {
+  "arguments": [
+    {
+      "choices": [
+        "docs",
+        "agents",
+        "ci",
+        "release",
+        "lint",
+        "skills",
+        "health",
+        "inference",
+      ],
+      "default": null,
+      "description": "Module to add",
+      "name": "module",
+      "required": true,
+      "type": "string",
+      "value": "<module>",
+    },
+  ],
+  "commands": [],
   "examples": [
     "megamono add docs",
     "megamono add ci --dry-run",
@@ -143,7 +261,7 @@ exports[`--help --json > prints the help of \`megamono add <module>\`, and nothi
     },
     {
       "code": 2,
-      "description": "The CLI refused an option before it ran anything",
+      "description": "The CLI refused an argument or option before it ran anything",
     },
     {
       "code": 3,
@@ -153,12 +271,25 @@ exports[`--help --json > prints the help of \`megamono add <module>\`, and nothi
   "name": "megamono add <module>",
   "options": [
     {
+      "choices": [
+        "registry",
+        "yalc",
+      ],
+      "default": "registry",
+      "description": "Where to get the packages that inference needs. No other module takes it",
+      "name": "--local-packages",
+      "required": false,
+      "type": "string",
+      "value": "registry|yalc",
+    },
+    {
       "choices": null,
       "default": false,
       "description": "Show the plan without writing anything",
       "name": "--dry-run",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -167,6 +298,7 @@ exports[`--help --json > prints the help of \`megamono add <module>\`, and nothi
       "name": "--interactive",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -175,15 +307,40 @@ exports[`--help --json > prints the help of \`megamono add <module>\`, and nothi
       "name": "--yes",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Add one Megamono module, such as docs or ci",
+  "type": "megamono.help",
   "usage": "megamono add <module> [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono add app\`, and nothing else 1`] = `
 {
+  "arguments": [
+    {
+      "choices": [
+        "web",
+        "site",
+        "api",
+        "worker",
+        "mobile",
+        "desktop",
+        "apple",
+        "android",
+        "extension",
+      ],
+      "default": null,
+      "description": "Kind of application. Without it, you're asked to choose one",
+      "name": "type",
+      "required": false,
+      "type": "string",
+      "value": "<type>",
+    },
+  ],
+  "commands": [],
   "examples": [
     "megamono add app web",
     "megamono add app api --name=admin-api --interactive=false --yes",
@@ -201,7 +358,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
     },
     {
       "code": 2,
-      "description": "The type isn't valid, or the CLI refused an option before it ran anything",
+      "description": "The type isn't valid, or the CLI refused an argument or option before it ran anything",
     },
     {
       "code": 3,
@@ -221,6 +378,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--name",
       "required": false,
       "type": "string",
+      "value": "<name>",
     },
     {
       "choices": [
@@ -238,6 +396,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--styling",
       "required": false,
       "type": "string",
+      "value": "auto|chakra|emotion|tailwind|panda|stylex|css-modules|inline",
     },
     {
       "choices": [
@@ -249,6 +408,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--router",
       "required": false,
       "type": "string",
+      "value": "pages|app",
     },
     {
       "choices": null,
@@ -257,6 +417,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--displayName",
       "required": false,
       "type": "string",
+      "value": "<product-name>",
     },
     {
       "choices": null,
@@ -265,6 +426,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--applicationId",
       "required": false,
       "type": "string",
+      "value": "<reverse-DNS-id>",
     },
     {
       "choices": [
@@ -280,6 +442,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--applePlatforms",
       "required": false,
       "type": "array",
+      "value": "<platforms>",
     },
     {
       "choices": [
@@ -291,6 +454,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--appleTargetLayout",
       "required": false,
       "type": "string",
+      "value": "multiplatform|separate",
     },
     {
       "choices": null,
@@ -299,6 +463,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--appleProjectName",
       "required": false,
       "type": "string",
+      "value": "<name>",
     },
     {
       "choices": [
@@ -311,6 +476,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--appleDeviceFamily",
       "required": false,
       "type": "string",
+      "value": "universal|iphone|ipad",
     },
     {
       "choices": [
@@ -322,6 +488,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--manifestVersion",
       "required": false,
       "type": "number",
+      "value": "2|3",
     },
     {
       "choices": null,
@@ -330,6 +497,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--contentScriptMatches",
       "required": false,
       "type": "array",
+      "value": "<patterns>",
     },
     {
       "choices": [
@@ -341,6 +509,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--local-packages",
       "required": false,
       "type": "string",
+      "value": "registry|yalc",
     },
     {
       "choices": null,
@@ -349,6 +518,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--skipInstall",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -357,6 +527,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--dry-run",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -365,6 +536,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--interactive",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -373,15 +545,30 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "name": "--yes",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Add a convention-aligned application",
+  "type": "megamono.help",
   "usage": "megamono add app [type] [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono add database\`, and nothing else 1`] = `
 {
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "Name of the database. Without it, you're asked for one",
+      "name": "name",
+      "required": false,
+      "type": "string",
+      "value": "<name>",
+    },
+  ],
+  "commands": [],
   "examples": [
     "megamono add database events --adapter=drizzle",
     "megamono add database primary --adapter=prisma --interactive=false --yes",
@@ -397,7 +584,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
     },
     {
       "code": 2,
-      "description": "The name isn't valid, or the CLI refused an option before it ran anything",
+      "description": "The name isn't valid, or the CLI refused an argument or option before it ran anything",
     },
     {
       "code": 3,
@@ -417,6 +604,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--buildable",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": [
@@ -428,6 +616,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--adapter",
       "required": false,
       "type": "string",
+      "value": "prisma|drizzle",
     },
     {
       "choices": null,
@@ -436,6 +625,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--directory",
       "required": false,
       "type": "string",
+      "value": "<path>",
     },
     {
       "choices": null,
@@ -444,6 +634,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--project",
       "required": false,
       "type": "string",
+      "value": "<name>",
     },
     {
       "choices": null,
@@ -452,6 +643,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--schema",
       "required": false,
       "type": "string",
+      "value": "<path>",
     },
     {
       "choices": null,
@@ -460,6 +652,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--relocate",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -468,6 +661,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--client-output",
       "required": false,
       "type": "string",
+      "value": "<path>",
     },
     {
       "choices": null,
@@ -476,6 +670,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--target",
       "required": false,
       "type": "string",
+      "value": "<path>",
     },
     {
       "choices": null,
@@ -484,6 +679,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--scope",
       "required": false,
       "type": "string",
+      "value": "<scope>",
     },
     {
       "choices": null,
@@ -492,6 +688,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--dry-run",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -500,6 +697,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--interactive",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -508,15 +706,30 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
       "name": "--yes",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Add a named Prisma or Drizzle database project",
+  "type": "megamono.help",
   "usage": "megamono add database [name] [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono add feature\`, and nothing else 1`] = `
 {
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "Name of the feature. --name can give it instead",
+      "name": "name",
+      "required": true,
+      "type": "string",
+      "value": "<name>",
+    },
+  ],
+  "commands": [],
   "examples": [
     "megamono add feature billing --app=acme-api --dry-run",
     "megamono add feature billing --app=acme-api",
@@ -534,7 +747,7 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
     },
     {
       "code": 2,
-      "description": "The name is missing, or the CLI refused an option before it ran anything",
+      "description": "The name is missing, or the CLI refused an argument or option before it ran anything",
     },
     {
       "code": 3,
@@ -550,6 +763,7 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
       "name": "--name",
       "required": false,
       "type": "string",
+      "value": "<name>",
     },
     {
       "choices": null,
@@ -558,6 +772,7 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
       "name": "--app",
       "required": false,
       "type": "string",
+      "value": "<project>",
     },
     {
       "choices": null,
@@ -566,6 +781,7 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
       "name": "--scope",
       "required": false,
       "type": "string",
+      "value": "<scope>",
     },
     {
       "choices": [
@@ -580,6 +796,7 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
       "name": "--platform",
       "required": false,
       "type": "string",
+      "value": "neutral|web|node|mobile|worker",
     },
     {
       "choices": [
@@ -591,6 +808,7 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
       "name": "--with",
       "required": false,
       "type": "array",
+      "value": "ui,data",
     },
     {
       "choices": null,
@@ -599,6 +817,7 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
       "name": "--no-docs",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -607,6 +826,7 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
       "name": "--title",
       "required": false,
       "type": "string",
+      "value": "<title>",
     },
     {
       "choices": null,
@@ -615,6 +835,7 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
       "name": "--skipInstall",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -623,15 +844,20 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
       "name": "--dry-run",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Add a library with its spec and plan, already linked",
+  "type": "megamono.help",
   "usage": "megamono add feature <name> [--app=<project>] [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono add integration\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [
     "megamono add integration --packages=@playstack/rate-limit --api=apps/api --dry-run",
   ],
@@ -646,7 +872,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
     },
     {
       "code": 2,
-      "description": "The CLI refused an option before it ran anything",
+      "description": "The CLI refused an argument or option before it ran anything",
     },
     {
       "code": 3,
@@ -662,6 +888,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--packages",
       "required": true,
       "type": "array",
+      "value": "<names>",
     },
     {
       "choices": null,
@@ -670,6 +897,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--web",
       "required": false,
       "type": "string",
+      "value": "<root>",
     },
     {
       "choices": null,
@@ -678,6 +906,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--api",
       "required": false,
       "type": "string",
+      "value": "<root>",
     },
     {
       "choices": null,
@@ -686,6 +915,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--worker",
       "required": false,
       "type": "string",
+      "value": "<root>",
     },
     {
       "choices": null,
@@ -694,6 +924,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--portable",
       "required": false,
       "type": "string",
+      "value": "<root>",
     },
     {
       "choices": null,
@@ -702,6 +933,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--adapters",
       "required": false,
       "type": "array",
+      "value": "<names>",
     },
     {
       "choices": [
@@ -713,6 +945,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--persistence",
       "required": false,
       "type": "string",
+      "value": "package|application",
     },
     {
       "choices": [
@@ -726,6 +959,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--adoption-mode",
       "required": false,
       "type": "string",
+      "value": "fresh|compare|shadow|cutover",
     },
     {
       "choices": null,
@@ -734,6 +968,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--conditions",
       "required": false,
       "type": "string",
+      "value": "<json>",
     },
     {
       "choices": null,
@@ -742,6 +977,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--decisions",
       "required": false,
       "type": "string",
+      "value": "<json>",
     },
     {
       "choices": null,
@@ -750,6 +986,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--equivalences",
       "required": false,
       "type": "string",
+      "value": "<json>",
     },
     {
       "choices": null,
@@ -758,6 +995,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--verification",
       "required": false,
       "type": "string",
+      "value": "<json>",
     },
     {
       "choices": null,
@@ -766,6 +1004,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--verification-project",
       "required": false,
       "type": "string",
+      "value": "<Nx name>",
     },
     {
       "choices": null,
@@ -774,6 +1013,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--ci-workflow",
       "required": false,
       "type": "string",
+      "value": "<path>",
     },
     {
       "choices": null,
@@ -782,6 +1022,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--ci-job",
       "required": false,
       "type": "string",
+      "value": "<name>",
     },
     {
       "choices": null,
@@ -790,6 +1031,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--migration-stages",
       "required": false,
       "type": "string",
+      "value": "<json>",
     },
     {
       "choices": null,
@@ -798,6 +1040,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--composition",
       "required": false,
       "type": "string",
+      "value": "<json>",
     },
     {
       "choices": null,
@@ -806,6 +1049,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--dry-run",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -814,6 +1058,7 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--yes",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -822,15 +1067,30 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
       "name": "--artifact-manifest",
       "required": false,
       "type": "string",
+      "value": "<file>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Materialize package-authored Playstack wiring",
+  "type": "megamono.help",
   "usage": "megamono add integration --packages=<names> [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono add library\`, and nothing else 1`] = `
 {
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "Name of the library. --name can give it instead",
+      "name": "name",
+      "required": true,
+      "type": "string",
+      "value": "<name>",
+    },
+  ],
+  "commands": [],
   "examples": [
     "megamono add library browser-auth --platform=web --yes",
     "megamono add library client --publishable --access=public --skipInstall --yes",
@@ -846,7 +1106,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
     },
     {
       "code": 2,
-      "description": "The name is missing, or the CLI refused an option before it ran anything",
+      "description": "The name is missing, or the CLI refused an argument or option before it ran anything",
     },
     {
       "code": 3,
@@ -862,6 +1122,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
       "name": "--name",
       "required": false,
       "type": "string",
+      "value": "<name>",
     },
     {
       "choices": [
@@ -876,6 +1137,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
       "name": "--platform",
       "required": false,
       "type": "string",
+      "value": "neutral|web|node|mobile|worker",
     },
     {
       "choices": null,
@@ -884,6 +1146,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
       "name": "--publishable",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": [
@@ -895,6 +1158,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
       "name": "--access",
       "required": false,
       "type": "string",
+      "value": "restricted|public",
     },
     {
       "choices": null,
@@ -903,6 +1167,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
       "name": "--skipInstall",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -911,6 +1176,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
       "name": "--dry-run",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -919,15 +1185,20 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
       "name": "--yes",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Add a shared library",
+  "type": "megamono.help",
   "usage": "megamono add library <name> [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono add springbar\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [
     "megamono add springbar --dry-run",
   ],
@@ -958,6 +1229,7 @@ exports[`--help --json > prints the help of \`megamono add springbar\`, and noth
       "name": "--springbar-candidates",
       "required": false,
       "type": "array",
+      "value": "<names>",
     },
     {
       "choices": null,
@@ -966,6 +1238,7 @@ exports[`--help --json > prints the help of \`megamono add springbar\`, and noth
       "name": "--dry-run",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -974,15 +1247,49 @@ exports[`--help --json > prints the help of \`megamono add springbar\`, and noth
       "name": "--yes",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
-  "summary": "Preview optional local development configuration",
+  "schemaVersion": 1,
+  "summary": "Preview or add optional local development configuration",
+  "type": "megamono.help",
   "usage": "megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono add\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [
+    {
+      "name": "megamono add app",
+      "summary": "Add a convention-aligned application",
+    },
+    {
+      "name": "megamono add library",
+      "summary": "Add a shared library",
+    },
+    {
+      "name": "megamono add feature",
+      "summary": "Add a library with its spec and plan, already linked",
+    },
+    {
+      "name": "megamono add database",
+      "summary": "Add a named Prisma or Drizzle database project",
+    },
+    {
+      "name": "megamono add integration",
+      "summary": "Materialize package-authored Playstack wiring",
+    },
+    {
+      "name": "megamono add springbar",
+      "summary": "Preview or add optional local development configuration",
+    },
+    {
+      "name": "megamono add <module>",
+      "summary": "Add one Megamono module, such as docs or ci",
+    },
+  ],
   "examples": [
     "megamono add app web",
     "megamono add app api --name=admin-api --interactive=false --yes",
@@ -1001,7 +1308,9 @@ exports[`--help --json > prints the help of \`megamono add\`, and nothing else 1
   "exitCodes": [],
   "name": "megamono add",
   "options": [],
+  "schemaVersion": 1,
   "summary": "Add an application, a library, a feature, a database or a module",
+  "type": "megamono.help",
   "usage": "megamono add app [type] [options]
 megamono add library <name> [--platform=neutral|web|node|mobile|worker] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]
 megamono add feature <name> [--app=<project>] [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]
@@ -1014,6 +1323,8 @@ megamono add <module> [options]",
 
 exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [
     "megamono adopt",
     "megamono adopt --survey --format=json",
@@ -1031,7 +1342,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
     },
     {
       "code": 2,
-      "description": "The CLI refused an option before it ran anything",
+      "description": "The CLI refused an argument or option before it ran anything",
     },
     {
       "code": 3,
@@ -1051,6 +1362,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--survey",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": [
@@ -1062,6 +1374,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--format",
       "required": false,
       "type": "string",
+      "value": "markdown|json",
     },
     {
       "choices": [
@@ -1075,6 +1388,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--profile",
       "required": false,
       "type": "string",
+      "value": "minimal|pilot|platform|full",
     },
     {
       "choices": [
@@ -1092,6 +1406,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--only",
       "required": false,
       "type": "array",
+      "value": "<modules>",
     },
     {
       "choices": null,
@@ -1100,6 +1415,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--dry-run",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1108,6 +1424,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--interactive",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1116,6 +1433,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--yes",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1124,6 +1442,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--ci",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1132,6 +1451,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--springbar",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1140,6 +1460,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--springbar-candidates",
       "required": false,
       "type": "array",
+      "value": "<names>",
     },
     {
       "choices": null,
@@ -1148,6 +1469,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--playstack",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1156,6 +1478,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--playstack-packages",
       "required": false,
       "type": "array",
+      "value": "[<names>]",
     },
     {
       "choices": null,
@@ -1164,6 +1487,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--playstack-web",
       "required": false,
       "type": "string",
+      "value": "<path|false>",
     },
     {
       "choices": null,
@@ -1172,6 +1496,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--playstack-api",
       "required": false,
       "type": "string",
+      "value": "<path|false>",
     },
     {
       "choices": [
@@ -1183,6 +1508,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--local-packages",
       "required": false,
       "type": "string",
+      "value": "registry|yalc",
     },
     {
       "choices": null,
@@ -1191,6 +1517,7 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--write",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1199,15 +1526,20 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
       "name": "--artifact-manifest",
       "required": false,
       "type": "string",
+      "value": "<file>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Survey first, then selectively adopt with --write",
+  "type": "megamono.help",
   "usage": "megamono adopt [generator options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono auth login\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -1236,6 +1568,7 @@ exports[`--help --json > prints the help of \`megamono auth login\`, and nothing
       "name": "--service-url",
       "required": false,
       "type": "string",
+      "value": "<url>",
     },
     {
       "choices": null,
@@ -1244,15 +1577,20 @@ exports[`--help --json > prints the help of \`megamono auth login\`, and nothing
       "name": "--account",
       "required": false,
       "type": "string",
+      "value": "<id|slug>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Sign in to the hosted service in your browser",
+  "type": "megamono.help",
   "usage": "megamono auth login [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono auth logout\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -1277,15 +1615,20 @@ exports[`--help --json > prints the help of \`megamono auth logout\`, and nothin
       "name": "--service-url",
       "required": false,
       "type": "string",
+      "value": "<url>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Sign out of the hosted service",
+  "type": "megamono.help",
   "usage": "megamono auth logout [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono auth status\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -1310,26 +1653,48 @@ exports[`--help --json > prints the help of \`megamono auth status\`, and nothin
       "name": "--service-url",
       "required": false,
       "type": "string",
+      "value": "<url>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Show who's signed in, and the active account",
+  "type": "megamono.help",
   "usage": "megamono auth status [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono auth\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [
+    {
+      "name": "megamono auth login",
+      "summary": "Sign in to the hosted service in your browser",
+    },
+    {
+      "name": "megamono auth status",
+      "summary": "Show who's signed in, and the active account",
+    },
+    {
+      "name": "megamono auth logout",
+      "summary": "Sign out of the hosted service",
+    },
+  ],
   "examples": [],
   "exitCodes": [],
   "name": "megamono auth",
   "options": [],
+  "schemaVersion": 1,
   "summary": "Manage optional hosted-service authentication",
+  "type": "megamono.help",
   "usage": "megamono auth <login|status|logout> [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono diagnostics packages\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -1350,6 +1715,7 @@ exports[`--help --json > prints the help of \`megamono diagnostics packages\`, a
       "name": "--json",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1358,6 +1724,7 @@ exports[`--help --json > prints the help of \`megamono diagnostics packages\`, a
       "name": "--packages",
       "required": false,
       "type": "array",
+      "value": "<names>",
     },
     {
       "choices": null,
@@ -1366,6 +1733,7 @@ exports[`--help --json > prints the help of \`megamono diagnostics packages\`, a
       "name": "--yalc-store",
       "required": false,
       "type": "string",
+      "value": "<directory>",
     },
     {
       "choices": null,
@@ -1374,26 +1742,40 @@ exports[`--help --json > prints the help of \`megamono diagnostics packages\`, a
       "name": "--source-root",
       "required": false,
       "type": "string",
+      "value": "<repository>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Compare installed, Yalc, source-build and PATH CLI artifacts",
+  "type": "megamono.help",
   "usage": "megamono diagnostics packages [--json] [--packages=<names>] [--yalc-store=<directory>] [--source-root=<repository>]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono diagnostics\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [
+    {
+      "name": "megamono diagnostics packages",
+      "summary": "Compare installed, Yalc, source-build and PATH CLI artifacts",
+    },
+  ],
   "examples": [],
   "exitCodes": [],
   "name": "megamono diagnostics",
   "options": [],
+  "schemaVersion": 1,
   "summary": "Compare installed, Yalc, source-build and PATH CLI artifacts",
+  "type": "megamono.help",
   "usage": "megamono diagnostics packages [--json] [--packages=<names>] [--yalc-store=<directory>] [--source-root=<repository>]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono doctor\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [
     "megamono doctor",
     "megamono doctor --project=web",
@@ -1426,6 +1808,7 @@ exports[`--help --json > prints the help of \`megamono doctor\`, and nothing els
       "name": "--project",
       "required": false,
       "type": "string",
+      "value": "<name>",
     },
     {
       "choices": null,
@@ -1434,15 +1817,30 @@ exports[`--help --json > prints the help of \`megamono doctor\`, and nothing els
       "name": "--json",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Check this machine for what the projects need",
+  "type": "megamono.help",
   "usage": "megamono doctor [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono explain\`, and nothing else 1`] = `
 {
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "Project to describe. Without it, you get the whole workspace",
+      "name": "project",
+      "required": false,
+      "type": "string",
+      "value": "<project>",
+    },
+  ],
+  "commands": [],
   "examples": [
     "megamono explain",
     "megamono explain acme-api",
@@ -1479,6 +1877,7 @@ exports[`--help --json > prints the help of \`megamono explain\`, and nothing el
       "name": "--format",
       "required": false,
       "type": "string",
+      "value": "text|md|json",
     },
     {
       "choices": null,
@@ -1487,15 +1886,20 @@ exports[`--help --json > prints the help of \`megamono explain\`, and nothing el
       "name": "--json",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Say what a project is, what it uses and what uses it",
+  "type": "megamono.help",
   "usage": "megamono explain [project] [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono feedback\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -1516,6 +1920,7 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
       "name": "--description",
       "required": false,
       "type": "string",
+      "value": "<text>",
     },
     {
       "choices": null,
@@ -1524,6 +1929,7 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
       "name": "--from-error",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1532,6 +1938,7 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
       "name": "--command",
       "required": false,
       "type": "string",
+      "value": "<text>",
     },
     {
       "choices": null,
@@ -1540,6 +1947,7 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
       "name": "--error",
       "required": false,
       "type": "string",
+      "value": "<text>",
     },
     {
       "choices": null,
@@ -1548,6 +1956,7 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
       "name": "--exit-code",
       "required": false,
       "type": "number",
+      "value": "<number>",
     },
     {
       "choices": null,
@@ -1556,6 +1965,7 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
       "name": "--submit",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1564,6 +1974,7 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
       "name": "--json",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1572,6 +1983,7 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
       "name": "--packages",
       "required": false,
       "type": "array",
+      "value": "<names>",
     },
     {
       "choices": null,
@@ -1580,6 +1992,7 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
       "name": "--yalc-store",
       "required": false,
       "type": "string",
+      "value": "<directory>",
     },
     {
       "choices": null,
@@ -1588,15 +2001,30 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
       "name": "--source-root",
       "required": false,
       "type": "string",
+      "value": "<repository>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Create or submit a redacted artifact report",
+  "type": "megamono.help",
   "usage": "megamono feedback [--json] [--packages=<names>] [--yalc-store=<directory>] [--source-root=<repository>]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono generate\`, and nothing else 1`] = `
 {
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "Generator to run. It gets everything that you type after its name",
+      "name": "name",
+      "required": true,
+      "type": "string",
+      "value": "<name>",
+    },
+  ],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -1618,13 +2046,17 @@ exports[`--help --json > prints the help of \`megamono generate\`, and nothing e
   ],
   "name": "megamono generate",
   "options": [],
+  "schemaVersion": 1,
   "summary": "Run an available local Megamono generator",
+  "type": "megamono.help",
   "usage": "megamono generate <name> [generator options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono health\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -1658,6 +2090,7 @@ exports[`--help --json > prints the help of \`megamono health\`, and nothing els
       "name": "--profile",
       "required": false,
       "type": "string",
+      "value": "development|migration|ci|release",
     },
     {
       "choices": null,
@@ -1666,23 +2099,39 @@ exports[`--help --json > prints the help of \`megamono health\`, and nothing els
       "name": "--ci",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
       "default": false,
-      "description": "Have megamono:check print its report as JSON. Nx adds lines of its own",
+      "description": "Print only megamono:check's report, as JSON. Everything else goes to stderr",
       "name": "--json",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Run megamono:check, then the five health checks",
+  "type": "megamono.help",
   "usage": "megamono health [--profile=development|migration|ci|release]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono help\`, and nothing else 1`] = `
 {
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "Command to show help for, such as tidy or add app. Without it, you get the overview",
+      "name": "command",
+      "required": false,
+      "type": "string",
+      "value": "<command>",
+    },
+  ],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -1695,14 +2144,28 @@ exports[`--help --json > prints the help of \`megamono help\`, and nothing else 
     },
   ],
   "name": "megamono help",
-  "options": [],
+  "options": [
+    {
+      "choices": null,
+      "default": false,
+      "description": "Print the help as JSON",
+      "name": "--json",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+  ],
+  "schemaVersion": 1,
   "summary": "Show help for a command",
-  "usage": "megamono help [command]",
+  "type": "megamono.help",
+  "usage": "megamono help [command] [--json]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono init\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [
     "megamono init --survey",
     "megamono init --profile=pilot --dry-run",
@@ -1724,7 +2187,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
     },
     {
       "code": 2,
-      "description": "The CLI refused an option before it ran anything",
+      "description": "The CLI refused an argument or option before it ran anything",
     },
     {
       "code": 3,
@@ -1744,6 +2207,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--survey",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": [
@@ -1755,6 +2219,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--format",
       "required": false,
       "type": "string",
+      "value": "markdown|json",
     },
     {
       "choices": [
@@ -1768,6 +2233,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--profile",
       "required": false,
       "type": "string",
+      "value": "minimal|pilot|platform|full",
     },
     {
       "choices": [
@@ -1785,6 +2251,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--only",
       "required": false,
       "type": "array",
+      "value": "<modules>",
     },
     {
       "choices": null,
@@ -1793,6 +2260,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--dry-run",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1801,6 +2269,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--interactive",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1809,6 +2278,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--yes",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1817,6 +2287,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--ci",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1825,6 +2296,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--springbar",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1833,6 +2305,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--springbar-candidates",
       "required": false,
       "type": "array",
+      "value": "<names>",
     },
     {
       "choices": null,
@@ -1841,6 +2314,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--playstack",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1849,6 +2323,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--playstack-packages",
       "required": false,
       "type": "array",
+      "value": "[<names>]",
     },
     {
       "choices": null,
@@ -1857,6 +2332,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--playstack-web",
       "required": false,
       "type": "string",
+      "value": "<path|false>",
     },
     {
       "choices": null,
@@ -1865,6 +2341,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--playstack-api",
       "required": false,
       "type": "string",
+      "value": "<path|false>",
     },
     {
       "choices": [
@@ -1876,15 +2353,20 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
       "name": "--local-packages",
       "required": false,
       "type": "string",
+      "value": "registry|yalc",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Adopt Megamono in an existing Nx workspace",
+  "type": "megamono.help",
   "usage": "megamono init [generator options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [
     "megamono tidy",
     "megamono tidy --yes --only=docs,tags",
@@ -1916,6 +2398,7 @@ exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 
       "name": "--yes",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": [
@@ -1930,6 +2413,7 @@ exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 
       "name": "--only",
       "required": false,
       "type": "array",
+      "value": "<groups>",
     },
     {
       "choices": null,
@@ -1938,6 +2422,7 @@ exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 
       "name": "--allow-dirty",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -1946,6 +2431,7 @@ exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 
       "name": "--dry-run",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": [
@@ -1959,6 +2445,7 @@ exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 
       "name": "--profile",
       "required": false,
       "type": "string",
+      "value": "development|migration|ci|release",
     },
     {
       "choices": null,
@@ -1967,15 +2454,20 @@ exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 
       "name": "--json",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Show how to fix what health finds; --yes applies safe fixes",
+  "type": "megamono.help",
   "usage": "megamono tidy [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono verify artifacts\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -2004,6 +2496,7 @@ exports[`--help --json > prints the help of \`megamono verify artifacts\`, and n
       "name": "--artifact-manifest",
       "required": false,
       "type": "string",
+      "value": "<file>",
     },
     {
       "choices": null,
@@ -2012,15 +2505,20 @@ exports[`--help --json > prints the help of \`megamono verify artifacts\`, and n
       "name": "--json",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
   ],
+  "schemaVersion": 1,
   "summary": "Compare installed packages with a reviewed baseline",
+  "type": "megamono.help",
   "usage": "megamono verify artifacts [--artifact-manifest=<file>] [--json]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono verify container\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [
     "megamono verify container --dockerfile=apps/api/Dockerfile",
     "megamono verify container --dockerfile=apps/api/Dockerfile --smoke",
@@ -2052,6 +2550,7 @@ exports[`--help --json > prints the help of \`megamono verify container\`, and n
       "name": "--dockerfile",
       "required": false,
       "type": "string",
+      "value": "<path>",
     },
     {
       "choices": null,
@@ -2060,6 +2559,7 @@ exports[`--help --json > prints the help of \`megamono verify container\`, and n
       "name": "--smoke",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -2068,15 +2568,20 @@ exports[`--help --json > prints the help of \`megamono verify container\`, and n
       "name": "--artifact-manifest",
       "required": false,
       "type": "string",
+      "value": "<file>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Check a Dockerfile's dependency inputs",
+  "type": "megamono.help",
   "usage": "megamono verify container [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono verify dependencies\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [],
   "examples": [
     "megamono verify dependencies --checkActiveToolchain=false",
   ],
@@ -2107,6 +2612,7 @@ exports[`--help --json > prints the help of \`megamono verify dependencies\`, an
       "name": "--checkActiveToolchain",
       "required": false,
       "type": "boolean",
+      "value": null,
     },
     {
       "choices": null,
@@ -2115,15 +2621,30 @@ exports[`--help --json > prints the help of \`megamono verify dependencies\`, an
       "name": "--artifact-manifest",
       "required": false,
       "type": "string",
+      "value": "<file>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Check package-manager pins, workspace membership and the packages that scripts use",
+  "type": "megamono.help",
   "usage": "megamono verify dependencies [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono verify runtime\`, and nothing else 1`] = `
 {
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "Project to check",
+      "name": "project",
+      "required": true,
+      "type": "string",
+      "value": "<project>",
+    },
+  ],
+  "commands": [],
   "examples": [],
   "exitCodes": [
     {
@@ -2152,6 +2673,7 @@ exports[`--help --json > prints the help of \`megamono verify runtime\`, and not
       "name": "--outputPath",
       "required": false,
       "type": "string",
+      "value": "<path>",
     },
     {
       "choices": null,
@@ -2160,6 +2682,7 @@ exports[`--help --json > prints the help of \`megamono verify runtime\`, and not
       "name": "--webpackEvidence",
       "required": false,
       "type": "string",
+      "value": "<file>",
     },
     {
       "choices": null,
@@ -2168,15 +2691,37 @@ exports[`--help --json > prints the help of \`megamono verify runtime\`, and not
       "name": "--artifact-manifest",
       "required": false,
       "type": "string",
+      "value": "<file>",
     },
   ],
+  "schemaVersion": 1,
   "summary": "Check that a built project declares the packages it needs to run",
+  "type": "megamono.help",
   "usage": "megamono verify runtime <project> [options]",
 }
 `;
 
 exports[`--help --json > prints the help of \`megamono verify\`, and nothing else 1`] = `
 {
+  "arguments": [],
+  "commands": [
+    {
+      "name": "megamono verify runtime",
+      "summary": "Check that a built project declares the packages it needs to run",
+    },
+    {
+      "name": "megamono verify artifacts",
+      "summary": "Compare installed packages with a reviewed baseline",
+    },
+    {
+      "name": "megamono verify dependencies",
+      "summary": "Check package-manager pins, workspace membership and the packages that scripts use",
+    },
+    {
+      "name": "megamono verify container",
+      "summary": "Check a Dockerfile's dependency inputs",
+    },
+  ],
   "examples": [
     "megamono verify dependencies --checkActiveToolchain=false",
     "megamono verify container --dockerfile=apps/api/Dockerfile",
@@ -2185,7 +2730,9 @@ exports[`--help --json > prints the help of \`megamono verify\`, and nothing els
   "exitCodes": [],
   "name": "megamono verify",
   "options": [],
+  "schemaVersion": 1,
   "summary": "Verify runtime, dependency, or container portability",
+  "type": "megamono.help",
   "usage": "megamono verify runtime <project> [options]
 megamono verify artifacts [--artifact-manifest=<file>] [--json]
 megamono verify dependencies [options]
@@ -2201,11 +2748,13 @@ Organized Nx monorepos for people and agents.
 Commands:
   init                 Adopt Megamono in an existing Nx workspace
   adopt                Survey first, then selectively adopt with --write
+  add                  Add an application, a library, a feature, a database or a module
   add app [type]       Add a convention-aligned application
+  add library <name>   Add a shared library
   add feature <name>   Add a library with its spec and plan, already linked
   add database [name]  Add a named Prisma or Drizzle database project
   add integration      Materialize package-authored Playstack wiring
-  add springbar        Preview optional local development configuration
+  add springbar        Preview or add optional local development configuration
   add <module>         Add one Megamono module, such as docs or ci
   auth login|status|logout
                        Manage optional hosted-service authentication
@@ -2213,12 +2762,13 @@ Commands:
   health               Run megamono:check, then the five health checks
   tidy                 Show how to fix what health finds; --yes applies safe fixes
   doctor               Check this machine for what the projects need
-  explain              Say what a project is, what it uses and what uses it
-  verify <kind>        Verify runtime, dependency, or container portability
+  explain [project]    Say what a project is, what it uses and what uses it
+  verify runtime|artifacts|dependencies|container
+                       Verify runtime, dependency, or container portability
   diagnostics packages Compare installed, Yalc, source-build and PATH CLI artifacts
   feedback             Create or submit a redacted artifact report
   generate <name>      Run an available local Megamono generator
-  help                 Show help for a command
+  help [command]       Show help for a command
 
 Global options:
   --version            Print the installed CLI version
@@ -2260,9 +2810,13 @@ Exit codes:
 `;
 
 exports[`plain help > \`megamono account use\` prints this 1`] = `
-"Usage: megamono account use [id|slug|name] [--service-url=<url>]
+"Usage: megamono account use [account] [--service-url=<url>]
 
 Switch to another account.
+
+Arguments:
+  [account]            ID, slug or name of the account. Without it, you're asked
+                       to choose one
 
 Options:
   --service-url=<url>  Select the hosted service. MEGAMONO_SERVICE_URL changes
@@ -2280,9 +2834,13 @@ Exit codes:
 
 exports[`plain help > \`megamono account\` prints this 1`] = `
 "Usage: megamono account list [--service-url=<url>]
-       megamono account use [id|slug|name] [--service-url=<url>]
+       megamono account use [account] [--service-url=<url>]
 
 List or switch personal and organization accounts.
+
+Commands:
+  list                 List your accounts, with a star next to the active one
+  use [account]        Switch to another account
 
 Account membership is user-scoped. Switching replaces the current bearer
 session so later hosted operations are isolated to the selected personal or
@@ -2297,12 +2855,17 @@ exports[`plain help > \`megamono add <module>\` prints this 1`] = `
 
 Add one Megamono module, such as docs or ci.
 
-Modules: docs, agents, ci, release, lint, skills, health, inference
-
 For everything the generator takes, run this in the repository:
 nx generate @megamono/plugin:workspace-init --help
 
+Arguments:
+  <module>             Module to add (any of: docs, agents, ci, release, lint,
+                       skills, health, inference)
+
 Options:
+  --local-packages=registry|yalc
+                       Where to get the packages that inference needs. No other
+                       module takes it (default: registry)
   --dry-run            Show the plan without writing anything
   --interactive        Ask about anything that's still open. --interactive=false
                        disables prompts for automation (default: true)
@@ -2312,7 +2875,7 @@ Exit codes:
   0  It showed the plan or added the module
   1  Nx or the generator failed or refused an option. If it returns another
      code, you get that one
-  2  The CLI refused an option before it ran anything
+  2  The CLI refused an argument or option before it ran anything
   3  It couldn't start, for example because the workspace isn't initialized
 
 Examples:
@@ -2325,9 +2888,6 @@ exports[`plain help > \`megamono add app\` prints this 1`] = `
 
 Add a convention-aligned application.
 
-Application types: web, site, api, worker, mobile, desktop, apple, android,
-extension
-
 An Android application goes in apps/android, and --name selects apps/<name>. To
 build it, you need JDK 17 and Android SDK 36.
 
@@ -2336,6 +2896,11 @@ nothing uncommitted.
 
 For everything the generator takes, run this in the repository:
 nx generate @megamono/plugin:app --help
+
+Arguments:
+  [type]               Kind of application. Without it, you're asked to choose
+                       one (any of: web, site, api, worker, mobile, desktop,
+                       apple, android, extension)
 
 Options:
   --name=<name>        Name the application. Defaults to its type
@@ -2376,7 +2941,8 @@ Exit codes:
   0  It showed the plan or added the application, or you said no
   1  Nx or the generator failed or refused an option. If it returns another
      code, you get that one
-  2  The type isn't valid, or the CLI refused an option before it ran anything
+  2  The type isn't valid, or the CLI refused an argument or option before it
+     ran anything
   3  It couldn't start, for example because of uncommitted changes, or couldn't
      install what the application needs
   4  It needs a type, or a yes, and has nobody to ask
@@ -2392,6 +2958,9 @@ exports[`plain help > \`megamono add database\` prints this 1`] = `
 "Usage: megamono add database [name] [options]
 
 Add a named Prisma or Drizzle database project.
+
+Arguments:
+  [name]               Name of the database. Without it, you're asked for one
 
 Options:
   --buildable          Fresh Prisma 7 ESM client library: generate then compile.
@@ -2417,7 +2986,8 @@ Exit codes:
   0  It showed the plan or added the database
   1  Nx or the generator failed or refused an option. If it returns another
      code, you get that one
-  2  The name isn't valid, or the CLI refused an option before it ran anything
+  2  The name isn't valid, or the CLI refused an argument or option before it
+     ran anything
   3  It couldn't start, for example because of uncommitted changes or because
      the workspace isn't initialized
   4  It needs a name or an adapter, and has nobody to ask
@@ -2435,6 +3005,9 @@ Add a library with its spec and plan, already linked.
 The spec lists the library and the app, the plan points to the spec, and the
 library's README points to both. It never edits the app: the plan names the
 import to add.
+
+Arguments:
+  <name>               Name of the feature. --name can give it instead
 
 Options:
   --name=<name>        Another way to give the name
@@ -2460,7 +3033,8 @@ Exit codes:
   0  It showed the plan or added the feature
   1  Nx or the generator failed or refused an option. If it returns another
      code, you get that one
-  2  The name is missing, or the CLI refused an option before it ran anything
+  2  The name is missing, or the CLI refused an argument or option before it ran
+     anything
   3  It couldn't start, for example because of uncommitted changes or because
      the workspace isn't initialized
 
@@ -2516,7 +3090,7 @@ Exit codes:
   0  It showed the plan or added the wiring
   1  Nx or the generator failed or refused an option. If it returns another
      code, you get that one
-  2  The CLI refused an option before it ran anything
+  2  The CLI refused an argument or option before it ran anything
   3  It couldn't start, for example because of uncommitted changes or installed
      packages that don't match the baseline
 
@@ -2531,6 +3105,9 @@ Add a shared library.
 
 For everything the generator takes, run this in the repository:
 nx generate @megamono/plugin:library --help
+
+Arguments:
+  <name>               Name of the library. --name can give it instead
 
 Options:
   --name=<name>        Another way to give the name
@@ -2550,7 +3127,8 @@ Exit codes:
   0  It showed the plan or added the library
   1  Nx or the generator failed or refused an option. If it returns another
      code, you get that one
-  2  The name is missing, or the CLI refused an option before it ran anything
+  2  The name is missing, or the CLI refused an argument or option before it ran
+     anything
   3  It couldn't start, for example because of uncommitted changes or because
      the workspace isn't initialized
 
@@ -2562,7 +3140,7 @@ Examples:
 exports[`plain help > \`megamono add springbar\` prints this 1`] = `
 "Usage: megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]
 
-Preview optional local development configuration.
+Preview or add optional local development configuration.
 
 Defaults to inspection only. --yes applies Springbar-owned configuration without starting services. Existing springbar.toml is preserved.
 
@@ -2594,6 +3172,15 @@ exports[`plain help > \`megamono add\` prints this 1`] = `
        megamono add <module> [options]
 
 Add an application, a library, a feature, a database or a module.
+
+Commands:
+  app [type]           Add a convention-aligned application
+  library <name>       Add a shared library
+  feature <name>       Add a library with its spec and plan, already linked
+  database [name]      Add a named Prisma or Drizzle database project
+  integration          Materialize package-authored Playstack wiring
+  springbar            Preview or add optional local development configuration
+  <module>             Add one Megamono module, such as docs or ci
 
 Examples:
   megamono add app web
@@ -2717,7 +3304,7 @@ Exit codes:
   0  It printed the survey or the plan, or adopted what you chose
   1  Nx, a generator or Playstack failed or refused an option. If it returns
      another code, you get that one
-  2  The CLI refused an option before it ran anything
+  2  The CLI refused an argument or option before it ran anything
   3  It couldn't start or finish a step, for example because there's no Nx
      workspace or installed packages don't match the baseline
   4  You need to choose a Springbar candidate or a Playstack surface first"
@@ -2778,6 +3365,11 @@ exports[`plain help > \`megamono auth\` prints this 1`] = `
 
 Manage optional hosted-service authentication.
 
+Commands:
+  login                Sign in to the hosted service in your browser
+  status               Show who's signed in, and the active account
+  logout               Sign out of the hosted service
+
 Options of auth login:
   --service-url=<url>  Select the hosted service. MEGAMONO_SERVICE_URL changes
                        the default (default: https://app.megamono.com)
@@ -2797,7 +3389,7 @@ exports[`plain help > \`megamono diagnostics packages\` prints this 1`] = `
 
 Compare installed, Yalc, source-build and PATH CLI artifacts.
 
-Compare package manifests and built dist bytes across node_modules, .yalc,
+It covers package manifests and built dist bytes across node_modules, .yalc,
 the Yalc store, PATH-selected CLIs, and optional source repository builds.
 Defaults to declared Megamono/Playstack packages plus the Megamono store inventory.
 Read-only: never installs, reconciles dependencies, or executes inspected CLIs.
@@ -2824,7 +3416,11 @@ exports[`plain help > \`megamono diagnostics\` prints this 1`] = `
 
 Compare installed, Yalc, source-build and PATH CLI artifacts.
 
-Compare package manifests and built dist bytes across node_modules, .yalc,
+Commands:
+  packages             Compare installed, Yalc, source-build and PATH CLI
+                       artifacts
+
+It covers package manifests and built dist bytes across node_modules, .yalc,
 the Yalc store, PATH-selected CLIs, and optional source repository builds.
 Defaults to declared Megamono/Playstack packages plus the Megamono store inventory.
 Read-only: never installs, reconciles dependencies, or executes inspected CLIs.
@@ -2874,6 +3470,10 @@ Nx project graph, megamono.json, the docs and the last saved health report.
 It only reads. It changes no files and doesn't use the network. It never runs
 health or your tasks, and it never prints an env value. To make the graph, Nx
 loads its plugins, and they can run config files such as vite.config.ts.
+
+Arguments:
+  [project]            Project to describe. Without it, you get the whole
+                       workspace
 
 Options:
   --format=text|md|json
@@ -2937,6 +3537,10 @@ Run an available local Megamono generator.
 For everything the generator takes, run this in the repository:
 nx generate @megamono/plugin:<name> --help
 
+Arguments:
+  <name>               Generator to run. It gets everything that you type after
+                       its name
+
 Exit codes:
   0  The generator finished
   1  Nx or the generator failed or refused an option. If it returns another
@@ -2966,8 +3570,8 @@ Options:
                        Check package sources with this profile. CI=true selects
                        ci when this is absent
   --ci                 The same as --profile=ci
-  --json               Have megamono:check print its report as JSON. Nx adds
-                       lines of its own
+  --json               Print only megamono:check's report, as JSON. Everything
+                       else goes to stderr
 
 Exit codes:
   0  megamono:check passed. The health checks can still have advice
@@ -2978,11 +3582,18 @@ Exit codes:
 `;
 
 exports[`plain help > \`megamono help\` prints this 1`] = `
-"Usage: megamono help [command]
+"Usage: megamono help [command] [--json]
 
 Show help for a command.
 
 Without a command, it prints the same as megamono --help.
+
+Arguments:
+  [command]            Command to show help for, such as tidy or add app.
+                       Without it, you get the overview
+
+Options:
+  --json               Print the help as JSON
 
 Exit codes:
   0  It printed the help
@@ -3048,7 +3659,7 @@ Exit codes:
   0  It printed the survey or the plan, or adopted what you chose
   1  Nx, a generator or Playstack failed or refused an option. If it returns
      another code, you get that one
-  2  The CLI refused an option before it ran anything
+  2  The CLI refused an argument or option before it ran anything
   3  It couldn't start or finish a step, for example because there's no Nx
      workspace or @megamono/plugin isn't installed
   4  You need to choose a Springbar candidate or a Playstack surface first"
@@ -3177,6 +3788,9 @@ It looks at what you've already built. It builds nothing.
 For everything megamono:verify-runtime takes, run this in the repository:
 nx run megamono:verify-runtime --help
 
+Arguments:
+  <project>            Project to check
+
 Options:
   --outputPath=<path>  Folder with the built output. Defaults to the output of
                        the build target
@@ -3203,6 +3817,14 @@ exports[`plain help > \`megamono verify\` prints this 1`] = `
        megamono verify container [options]
 
 Verify runtime, dependency, or container portability.
+
+Commands:
+  runtime <project>    Check that a built project declares the packages it needs
+                       to run
+  artifacts            Compare installed packages with a reviewed baseline
+  dependencies         Check package-manager pins, workspace membership and the
+                       packages that scripts use
+  container            Check a Dockerfile's dependency inputs
 
 Examples:
   megamono verify dependencies --checkActiveToolchain=false

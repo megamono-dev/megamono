@@ -184,7 +184,9 @@ boundaries before `--yes` may write ejectable source.
 `megamono health` runs `megamono:check`, then the workspace's health target
 (`megamono-docs:health` with docs adopted, otherwise `megamono:health`) with the
 same profile. Both run even when the first fails, and the exit code is the worse
-of the two. The verify commands delegate to `verify-runtime`,
+of the two. With `--json`, the report of `megamono:check` is the only thing on
+stdout, in a terminal and in a pipe. Everything else goes to stderr, and health's
+own report is in `.megamono/health.json`. The verify commands delegate to `verify-runtime`,
 `verify-dependencies`, and `verify-container` respectively. Container
 verification remains static unless `--smoke` is explicitly passed.
 
@@ -272,34 +274,42 @@ about a project, use `nx show project`.
 | 3         | Explain couldn't start, such as in a folder with no `megamono.json` |
 
 Every command and subcommand has its own help, such as `megamono add app --help`
-or `megamono help tidy`. It describes each option, with its default and choices,
-and what each exit code means. `megamono --help` is the overview.
+or `megamono help tidy`. It describes each argument and option, with its default
+and choices, and what each exit code means. `megamono --help` is the overview.
 
-Add `--json` to any command's `--help` to get the same facts as JSON, for scripts
-and agents:
+Add `--json` to get the same facts as JSON, for scripts and agents. It works after
+`--help` and after `megamono help`:
 
 ```sh
 megamono --help --json
 megamono tidy --help --json
-megamono add app --help --json
+megamono help add app --json
 ```
 
 Help runs nothing and works outside a repository. The JSON is the only thing on
 stdout, with these fields:
 
-| Field       | What it holds                                                                                                           |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `name`      | The command, such as `megamono add app`                                                                                 |
-| `summary`   | What it does, in one line                                                                                               |
-| `usage`     | How to write it, with one line for each way                                                                             |
-| `options`   | For each option: `name`, `type`, `default`, `choices`, `required` and `description`. `default` or `choices` can be null |
-| `examples`  | Commands you can run                                                                                                    |
-| `exitCodes` | A `code` and a `description` for each one. The description says when Nx's or a generator's own code passes through      |
+| Field           | What it holds                                                                                                                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `schemaVersion` | The version of this format, which is 1                                                                                                                                                           |
+| `type`          | Always `megamono.help`                                                                                                                                                                           |
+| `name`          | The command, such as `megamono add app`                                                                                                                                                          |
+| `summary`       | What it does, in one line                                                                                                                                                                        |
+| `usage`         | How to write it, with one line for each way                                                                                                                                                      |
+| `commands`      | The `name` and `summary` of each command right below it                                                                                                                                          |
+| `arguments`     | The values without a flag, such as the type in `megamono add app web`, in the order that you type them. They have the same fields as options                                                     |
+| `options`       | For each option: `name`, `type`, `value`, `default`, `choices`, `required` and `description`. `value` is what a value looks like, such as `<json>`. `value`, `default` and `choices` can be null |
+| `examples`      | Commands you can run                                                                                                                                                                             |
+| `exitCodes`     | A `code` and a `description` for each one. The description says when Nx's or a generator's own code passes through                                                                               |
 
-A command with subcommands, such as `megamono add`, lists no options or exit
-codes of its own. Ask each subcommand for those. A command that doesn't exist
-exits 2, with the reason on stderr and nothing on stdout. The JSON Schema is
-`@megamono/cli/schemas/command-help.schema.json`.
+A command with subcommands, such as `megamono add`, lists no arguments, options or
+exit codes of its own. Ask each of its `commands` for those. A command that
+doesn't exist exits 2, with the reason on stderr and nothing on stdout.
+
+The JSON Schema is `@megamono/cli/schemas/command-help.schema.json`. Version 1 of
+the format can gain optional fields, so ignore the ones you don't know. Anything
+else that changes in the format gets a new `schemaVersion`. The commands, and what
+they take, can change in any release.
 
 `npm exec` takes `--help` and `--json` for itself unless you put `--` first:
 `npm exec -- megamono tidy --help --json`. Yarn 1 prints lines of its own on
@@ -532,7 +542,8 @@ compatible framework adapters, and preserve the workspace's Nx major. Mutating
 app and database additions require a clean, named, non-default Git branch before
 dependency installation or generation begins. Use
 `--local-packages=yalc` when a required `@megamono/*` application adapter is
-available only from the local yalc store.
+available only from the local yalc store. `megamono add inference` takes it too, for
+the inference plugins. The other `add` commands refuse it, with exit code 2.
 
 If delegated generation fails after dependency setup or tree writes, the CLI
 preserves the delegated exit code and prints the completed dependency step,

@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { logger, type ExecutorContext, type PromiseExecutor } from '@nx/devkit';
 import {
   AGENTS_FINDINGS,
@@ -187,6 +188,20 @@ export async function collectCheckFindings(
   };
 }
 
+/**
+ * Names a file for the report, for a caller that can't rely on stdout: Nx adds
+ * lines of its own, or prints only a summary.
+ */
+export const CHECK_OUTPUT_FILE = 'MEGAMONO_CHECK_OUTPUT_FILE';
+
+function printReport(report: object): void {
+  const text = JSON.stringify(report, null, 2);
+  const file = process.env[CHECK_OUTPUT_FILE];
+  // It never replaces a file that's already there.
+  if (file) writeFileSync(file, text, { encoding: 'utf8', flag: 'wx' });
+  else logger.info(text);
+}
+
 const runExecutor: PromiseExecutor<CheckExecutorSchema> = async (
   options,
   context,
@@ -202,34 +217,28 @@ const runExecutor: PromiseExecutor<CheckExecutorSchema> = async (
     } = await collectCheckFindings(options, context);
     const success = !hasErrors(diagnostics);
     if (options.json) {
-      logger.info(
-        JSON.stringify(
-          {
-            schemaVersion: 1,
-            purpose: 'validation',
-            success,
-            policy: {
-              warningBaseline: config.adoption.warningBaseline ?? null,
-              ratchets: config.adoption.ratchets,
-            },
-            raw: rawDiagnostics,
-            allowed: structure.allowed,
-            ...(structure.extensionRuntime
-              ? { extensionRuntime: structure.extensionRuntime }
-              : {}),
-            baselined: baseline.baselined,
-            new: baseline.new,
-            resolved: baseline.resolved,
-            errors: diagnostics.filter(
-              (diagnostic) => diagnostic.severity === 'error',
-            ),
-            diagnostics,
-            information,
-          },
-          null,
-          2,
+      printReport({
+        schemaVersion: 1,
+        purpose: 'validation',
+        success,
+        policy: {
+          warningBaseline: config.adoption.warningBaseline ?? null,
+          ratchets: config.adoption.ratchets,
+        },
+        raw: rawDiagnostics,
+        allowed: structure.allowed,
+        ...(structure.extensionRuntime
+          ? { extensionRuntime: structure.extensionRuntime }
+          : {}),
+        baselined: baseline.baselined,
+        new: baseline.new,
+        resolved: baseline.resolved,
+        errors: diagnostics.filter(
+          (diagnostic) => diagnostic.severity === 'error',
         ),
-      );
+        diagnostics,
+        information,
+      });
       return { success };
     }
     for (const diagnostic of diagnostics) {
@@ -249,24 +258,18 @@ const runExecutor: PromiseExecutor<CheckExecutorSchema> = async (
         code: 'check-failed',
         message: (error as Error).message,
       };
-      logger.info(
-        JSON.stringify(
-          {
-            schemaVersion: 1,
-            purpose: 'validation',
-            success: false,
-            raw: [],
-            allowed: [],
-            baselined: [],
-            new: [],
-            resolved: [],
-            errors: [diagnostic],
-            diagnostics: [diagnostic],
-          },
-          null,
-          2,
-        ),
-      );
+      printReport({
+        schemaVersion: 1,
+        purpose: 'validation',
+        success: false,
+        raw: [],
+        allowed: [],
+        baselined: [],
+        new: [],
+        resolved: [],
+        errors: [diagnostic],
+        diagnostics: [diagnostic],
+      });
       return { success: false };
     }
     logger.error((error as Error).message);

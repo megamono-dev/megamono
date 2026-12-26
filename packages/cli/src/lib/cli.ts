@@ -294,6 +294,21 @@ function helpTopic(words: readonly string[]): CommandPath {
   return helpPath(topic);
 }
 
+/**
+ * Refuses a word that the command has no argument for. It looks no further than
+ * the first option, because the word after that can be its value.
+ */
+function refuseExtraWords(path: CommandPath, words: readonly string[]): void {
+  const options = words.findIndex((word) => word.startsWith('-'));
+  const typed = options < 0 ? words : words.slice(0, options);
+  const extra = typed[COMMANDS[path].arguments?.length ?? 0];
+  if (extra !== undefined)
+    throw new CliError(
+      `megamono ${path} doesn't take ${extra}.\n\n${HELP_PAGES[path]}`,
+      2,
+    );
+}
+
 /** The page, with the generator's name in it when that's typed. */
 const plainHelp = (path: CommandPath, args: readonly string[]) =>
   path === 'generate'
@@ -2368,6 +2383,17 @@ async function runAdd(
       /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`,
     )
     .join(' ')}`;
+  if (ADD_MODULE_SET.has(subject)) refuseExtraWords('add <module>', args);
+  else if (target) refuseExtraWords(`add ${target}`, args.slice(1));
+  // Everywhere else it would do nothing, so say so instead.
+  if (
+    (target ? target !== 'app' : subject !== 'inference') &&
+    args.some((arg) => /^--local-?[pP]ackages(?:=|$)/.test(arg))
+  )
+    throw new CliError(
+      `megamono add ${subject} doesn't take --local-packages. Only megamono add app and megamono add inference do.`,
+      2,
+    );
   if (target === 'springbar') {
     const parsed = parseInitOptions(['--springbar', ...args.slice(1)]);
     if (
@@ -2407,7 +2433,11 @@ async function runAdd(
     const options = parseAddOptions(args.slice(1));
     const [command, commandArgs] = nxInvocation(
       workspace.packageManager,
-      [`--only=${subject}`, ...options.args],
+      [
+        `--only=${subject}`,
+        ...options.args,
+        ...(options.localPackages === 'yalc' ? ['--localPackages=yalc'] : []),
+      ],
       'workspace-init',
       workspace.root,
     );
@@ -3057,6 +3087,51 @@ function selectedProfile(args: readonly string[]): string | undefined {
     : undefined;
 }
 
+/** What a command printed, when stdout is for its report alone. */
+function printOnStderr(io: MegamonoCliIo, result: CommandResult): void {
+  if (result.stdout) io.stderr(result.stdout);
+  if (result.stderr) io.stderr(result.stderr);
+}
+
+/**
+ * `megamono:check --json` with only its report on stdout. The report comes in a
+ * file, because Nx prints lines of its own around it, or leaves it out: under an
+ * AI agent, Nx only prints a summary when a task passes.
+ */
+async function runCheckAsJson(
+  args: readonly string[],
+  io: MegamonoCliIo,
+): Promise<MegamonoCliResult> {
+  const { root, packageManager } = await readyWorkspace(io);
+  const directory = await mkdtemp(join(tmpdir(), 'megamono-check-output-'));
+  const outputFile = join(directory, 'report.json');
+  try {
+    const [command, commandArgs] = localNxCommandInvocation(root, [
+      'run',
+      'megamono:check',
+      ...args,
+    ]);
+    const result = await io.runCommand(command, commandArgs, {
+      cwd: root,
+      env: { MEGAMONO_CHECK_OUTPUT_FILE: outputFile },
+      capture: true,
+    });
+    printOnStderr(io, result);
+    suggestFeedback(io, command, commandArgs, result);
+    const report = await readOptionalJson(outputFile);
+    if (report) io.stdout(JSON.stringify(report, null, 2));
+    // Nx says why when it fails before the check starts.
+    else if (result.exitCode === 0)
+      throw new CliError(
+        `The installed @megamono/plugin can't give its report to this version of the CLI. To update it, run: ${pluginInstallInstruction(root, packageManager, 'registry')}.`,
+        3,
+      );
+    return { exitCode: result.exitCode };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 async function runHealth(
   args: readonly string[],
   io: MegamonoCliIo,
@@ -3064,7 +3139,12 @@ async function runHealth(
   if (args.some((argument) => !argument.startsWith('-')))
     throw new CliError(HEALTH_HELP, 2);
   const profile = selectedProfile(args);
-  const check = await runWorkspaceTarget(io, 'megamono:check', args);
+  const json = args.some((argument) =>
+    ['--json', '--json=true'].includes(argument),
+  );
+  const check = json
+    ? await runCheckAsJson(args, io)
+    : await runWorkspaceTarget(io, 'megamono:check', args);
   const { root } = await readyWorkspace(io);
   const target = await healthTarget(root);
   if (!target) {
@@ -3080,19 +3160,13 @@ async function runHealth(
       ? [`--profile=${profile}`]
       : []),
   ]);
-  // --json promises the check's report alone on stdout. Health's own report is
-  // in .megamono/health.json.
-  const json = args.some((argument) =>
-    ['--json', '--json=true'].includes(argument),
-  );
+  // With --json, stdout has the check's report and nothing else. Health's own
+  // report is in .megamono/health.json.
   const health = await io.runCommand(command, commandArgs, {
     cwd: root,
     ...(json ? { capture: true } : {}),
   });
-  if (json) {
-    if (health.stdout) io.stderr(health.stdout);
-    if (health.stderr) io.stderr(health.stderr);
-  }
+  if (json) printOnStderr(io, health);
   suggestFeedback(io, command, commandArgs, health);
   return { exitCode: Math.max(check.exitCode, health.exitCode) };
 }
@@ -3198,10 +3272,7 @@ async function runTidy(
       env: { MEGAMONO_TIDY_OUTPUT_FILE: outputFile },
       ...(json ? { capture: true } : {}),
     });
-    if (json) {
-      if (result.stdout) io.stderr(result.stdout);
-      if (result.stderr) io.stderr(result.stderr);
-    }
+    if (json) printOnStderr(io, result);
     const report = (await readOptionalJson(outputFile)) as
       TidyOutcome | undefined;
     if (!report) {
@@ -3398,6 +3469,7 @@ async function runVerify(
   if (kind === 'runtime') {
     const project = args[1];
     if (!project || project.startsWith('-')) throw new CliError(VERIFY_HELP, 2);
+    refuseExtraWords('verify runtime', args.slice(1));
     return runWorkspaceTarget(io, 'megamono:verify-runtime', [
       `--project=${project}`,
       ...args.slice(2),
@@ -3620,18 +3692,17 @@ export async function runMegamonoCli(
   io: MegamonoCliIo,
 ): Promise<MegamonoCliResult> {
   try {
-    if (asksForHelp(args)) {
-      const path = helpPath(args.filter((argument) => argument !== '--json'));
+    const command = commandName(args[0] ?? '');
+    if (asksForHelp(args) || args.length === 0 || command === 'help') {
+      const words = args.filter((argument) => argument !== '--json');
+      const path = asksForHelp(args)
+        ? helpPath(words)
+        : helpTopic(words.slice(1));
       io.stdout(
         asksForJsonHelp(args)
-          ? JSON.stringify(commandHelp(path, COMMANDS[path]), null, 2)
+          ? JSON.stringify(commandHelp(path, COMMANDS), null, 2)
           : plainHelp(path, args),
       );
-      return { exitCode: 0 };
-    }
-    const command = commandName(args[0] ?? '');
-    if (args.length === 0 || command === 'help') {
-      io.stdout(plainHelp(helpTopic(args.slice(1)), args));
       return { exitCode: 0 };
     }
     if (args[0] === '--version' || args[0] === '-v') {
@@ -3654,6 +3725,7 @@ export async function runMegamonoCli(
       return { exitCode: 0 };
     }
     if (command === 'init') {
+      refuseExtraWords('init', args.slice(1));
       return await runInit(args.slice(1), io);
     }
     if (command === 'feedback') {
@@ -3723,6 +3795,7 @@ export async function runMegamonoCli(
       };
     }
     if (command === 'adopt') {
+      refuseExtraWords('adopt', args.slice(1));
       return await runAdopt(args.slice(1), io);
     }
     if (command === 'add') {

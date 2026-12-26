@@ -1790,7 +1790,7 @@ describe('@megamono/cli', () => {
       ['verify', 'dependencies'],
       ['verify', 'container'],
       ['adopt', '--write', '--yes'],
-      ['add', 'integration', 'mail', '--yes'],
+      ['add', 'integration', '--packages=@playstack/mail', '--yes'],
     ]) {
       const harness = io(root);
       expect((await runMegamonoCli(args, harness.value)).exitCode).toBe(3);
@@ -1883,6 +1883,67 @@ describe('@megamono/cli', () => {
         expect(harness.invocations).toHaveLength(2);
       },
     );
+
+    it.each([
+      [0, 0],
+      [1, 1],
+    ])(
+      'prints only the report with --json when check exits %i',
+      async (check, exitCode) => {
+        const report = { schemaVersion: 1, success: !check, errors: [] };
+        const harness = io(await withHealthTarget());
+        const runCommand = vi.fn(
+          async (
+            _command: string,
+            args: readonly string[],
+            options: {
+              readonly capture?: boolean;
+              readonly env?: Readonly<Record<string, string>>;
+            },
+          ) => {
+            // Nothing goes to the terminal on its own.
+            expect(options.capture).toBe(true);
+            const isCheck = args.includes('megamono:check');
+            if (isCheck)
+              await writeFile(
+                options.env?.['MEGAMONO_CHECK_OUTPUT_FILE'] ?? '',
+                JSON.stringify(report),
+              );
+            return {
+              exitCode: isCheck ? check : 0,
+              stdout: `NX  ${isCheck ? 'check' : 'health'}`,
+            };
+          },
+        );
+        expect(
+          await runMegamonoCli(['health', '--json'], {
+            ...harness.value,
+            runCommand,
+          }),
+        ).toEqual({ exitCode });
+        expect(harness.stdout.map((text) => JSON.parse(text))).toEqual([
+          report,
+        ]);
+        expect(harness.stderr).toEqual(
+          expect.arrayContaining(['NX  check', 'NX  health']),
+        );
+      },
+    );
+
+    it('prints no report with --json when there is none', async () => {
+      const stopped = io(await withHealthTarget(), () => ({ exitCode: 1 }));
+      expect(await runMegamonoCli(['health', '--json'], stopped.value)).toEqual(
+        { exitCode: 1 },
+      );
+      expect(stopped.stdout).toEqual([]);
+
+      const older = io(await withHealthTarget());
+      expect(await runMegamonoCli(['health', '--json'], older.value)).toEqual({
+        exitCode: 3,
+      });
+      expect(older.stdout).toEqual([]);
+      expect(older.stderr.join('')).toContain('To update it, run: ');
+    });
 
     it('says so when the workspace has no health target', async () => {
       const harness = io(await workspace('pnpm'));
@@ -3696,6 +3757,54 @@ describe('the exit codes in the help', () => {
     help: { 0: [{ args: 'help tidy' }], 2: [{ args: 'help nope' }] },
   };
 
+  /** What to add for a command that needs more than its arguments. */
+  const NEEDS: Partial<Record<keyof typeof COMMANDS, string>> = {
+    'add app': '--dry-run',
+    'add database': '--adapter=prisma',
+    'diagnostics packages': '--packages=@megamono/plugin --yalc-store=store',
+  };
+  const VALUES: Readonly<Record<string, string>> = {
+    type: 'api',
+    module: 'docs',
+    project: 'billing',
+    account: 'personal',
+  };
+
+  it.each(
+    (Object.keys(COMMANDS) as (keyof typeof COMMANDS)[]).filter(
+      // Its generator gets every word, and `help` takes a command's own words.
+      (path) => RUNS[path] && !['generate', 'help'].includes(path),
+    ),
+  )(
+    '`megamono %s` takes the arguments in its help, and no more',
+    async (path) => {
+      const takes = COMMANDS[path].arguments ?? [];
+      const command = path.replace(' <module>', '').split(' ');
+      const exitWith = (values: readonly string[]) =>
+        exitCodeOf({
+          args: [
+            ...command,
+            ...values,
+            ...(NEEDS[path]?.split(' ') ?? []),
+          ].join(' '),
+          in: path === 'verify artifacts' ? 'aligned' : undefined,
+        });
+      // These have one code for everything that goes wrong.
+      const refused = ['feedback', 'diagnostics packages'].includes(path)
+        ? 1
+        : 2;
+      const values = takes.map(({ name }) => VALUES[name] ?? 'main');
+      // Tidy has no plan here, so it exits 1.
+      expect(await exitWith(values)).toBe(path === 'tidy' ? 1 : 0);
+      expect(await exitWith([...values, 'extra'])).toBe(refused);
+      for (const [index, { required }] of takes.entries()) {
+        const without = await exitWith(values.slice(0, index));
+        if (required) expect(without).toBe(refused);
+        else expect(without).not.toBe(refused);
+      }
+    },
+  );
+
   const documented = Object.entries(COMMANDS).flatMap(
     ([path, { exitCodes = [] }]: [
       string,
@@ -3717,6 +3826,43 @@ describe('the exit codes in the help', () => {
 
   it.each(runs)('$code: megamono $run.args $run', async ({ code, run }) => {
     expect(await exitCodeOf(run)).toBe(code);
+  });
+
+  it.each([
+    ['add library client --local-packages=yalc'],
+    ['add feature billing --local-packages=yalc'],
+    ['add database main --adapter=prisma --local-packages yalc'],
+    ['add integration --packages=@playstack/mail --local-packages=yalc'],
+    ['add springbar --local-packages=registry'],
+    ['add docs --local-packages=yalc'],
+    ['add docs --localPackages=yalc'],
+  ])('`megamono %s` says that it does not take it', async (args) => {
+    const harness = io(await folder(undefined));
+    expect(await runMegamonoCli(args.split(' '), harness.value)).toEqual({
+      exitCode: 2,
+    });
+    expect(harness.stderr.join('')).toContain("doesn't take --local-packages");
+    expect(harness.invocations).toEqual([]);
+  });
+
+  it.each([
+    ['--local-packages=yalc', ['--localPackages=yalc']],
+    ['--local-packages yalc', ['--localPackages=yalc']],
+    ['--local-packages=registry', []],
+  ])('passes %s on from `megamono add inference`', async (option, passed) => {
+    const harness = io(await folder(undefined));
+    expect(
+      await runMegamonoCli(
+        ['add', 'inference', ...option.split(' '), '--yes'],
+        harness.value,
+      ),
+    ).toEqual({ exitCode: 0 });
+    const { args } = harness.invocations[0];
+    expect(args.slice(args.indexOf('--only=inference'))).toEqual([
+      '--only=inference',
+      '--yes',
+      ...passed,
+    ]);
   });
 
   it('refuses --profile without a value before it runs a check', async () => {

@@ -85,16 +85,30 @@ const leaves = (node: ts.Statement): boolean =>
     ? node.statements.some(leaves)
     : ts.isReturnStatement(node) || ts.isThrowStatement(node);
 
+/** Whether code looks for the things in a list, and doesn't pass them on. */
+function isSearched(list: ts.Node): boolean {
+  const { parent } = list;
+  if (
+    ts.isAsExpression(parent) ||
+    ts.isSatisfiesExpression(parent) ||
+    ts.isParenthesizedExpression(parent)
+  )
+    return isSearched(parent);
+  return (
+    ts.isPropertyAccessExpression(parent) ||
+    ts.isNewExpression(parent) ||
+    ts.isForOfStatement(parent) ||
+    // A constant at the top of a file. `const` list, declaration, statement.
+    (ts.isVariableDeclaration(parent) &&
+      ts.isSourceFile(parent.parent.parent.parent))
+  );
+}
+
 /** In a list of arguments for another program, and not one to look in. */
 function isPassedOn(literal: ts.Node): boolean {
   for (let node = literal; node.parent; node = node.parent) {
     const { parent } = node;
-    if (ts.isArrayLiteralExpression(parent)) {
-      const list = parent.parent;
-      const searched =
-        ts.isPropertyAccessExpression(list) || ts.isNewExpression(list);
-      return !searched;
-    }
+    if (ts.isArrayLiteralExpression(parent)) return !isSearched(parent);
     if (
       !ts.isConditionalExpression(parent) &&
       !ts.isParenthesizedExpression(parent) &&
@@ -149,7 +163,7 @@ function optionsReadBy(
   const names = [
     ...Object.keys(SPELLINGS),
     ...PATHS.flatMap((other) =>
-      commandHelp(other, COMMANDS[other]).options.map(({ name }) => name),
+      commandHelp(other, COMMANDS).options.map(({ name }) => name),
     ),
   ];
 
@@ -245,7 +259,7 @@ const NOT_THEIRS: Readonly<Partial<Record<CommandPath, readonly string[]>>> =
   (() => {
     // Only decides how to start Nx. The generator takes the option, or doesn't.
     const start = '--survey';
-    // `add` removes this for every command, and only `add app` uses the value.
+    // `add` refuses this for every command but `add app` and `add inference`.
     const source = '--local-packages';
     return {
       'add app': [start],
@@ -255,7 +269,7 @@ const NOT_THEIRS: Readonly<Partial<Record<CommandPath, readonly string[]>>> =
       'add feature': [start, source, '--interactive', '--yes'],
       'add database': [start, source, '--skipInstall'],
       'add integration': [start, source, '--interactive', '--skipInstall'],
-      'add <module>': [start, source, '--skipInstall'],
+      'add <module>': [start, '--skipInstall'],
       // It uses init's parser. These are refused, or change nothing.
       'add springbar': [
         start,
@@ -279,7 +293,7 @@ const NOT_THEIRS: Readonly<Partial<Record<CommandPath, readonly string[]>>> =
 /** What a command reads and its own help doesn't have. */
 function undocumented(path: CommandPath, sources: readonly string[]) {
   const names = new Set(
-    commandHelp(path, COMMANDS[path]).options.map(({ name }) => name),
+    commandHelp(path, COMMANDS).options.map(({ name }) => name),
   );
   return [...optionsReadBy(path, parse(sources))]
     .filter((name) => !names.has(name))
@@ -308,16 +322,27 @@ describe('the options that each command reads', () => {
       "if (target === 'database') {",
       "['--submit'].includes(args[1])",
     ],
+    [
+      'tidy',
+      'async function runTidy(',
+      "(() => { for (const flag of ['--submit']) if (args.includes(flag)) return true; return false; })()",
+    ],
+    [
+      'health',
+      'async function runHealth(',
+      'args.some((arg) => LATER.includes(arg))',
+      "const LATER = ['--submit'] as const;",
+    ],
   ] as const)(
     'fails when `megamono %s` reads an option of another command',
-    (path, place, code) => {
+    (path, place, code, constant?) => {
       const changed = SOURCES.map((source) => {
         const at = source.indexOf(place);
         if (at < 0) return source;
         const body = place.endsWith('{')
           ? at + place.length
           : source.indexOf('> {\n', at) + 3;
-        return `${source.slice(0, body)}\nif (${code}) return { exitCode: 0 };${source.slice(body)}`;
+        return `${source.slice(0, body)}\nif (${code}) return { exitCode: 0 };${source.slice(body)}\n${constant ?? ''}`;
       });
       expect(changed).not.toEqual(SOURCES);
       expect(undocumented(path, changed)).toContain('--submit');
@@ -326,4 +351,165 @@ describe('the options that each command reads', () => {
           expect(undocumented(other, changed), other).not.toContain('--submit');
     },
   );
+});
+
+/** Where the options that a command passes on are defined. */
+const PLUGIN = join(__dirname, '../../../plugin/src');
+const FORWARDED: Readonly<Partial<Record<CommandPath, string>>> = {
+  init: 'generators/workspace-init',
+  adopt: 'generators/workspace-init',
+  'add app': 'generators/app',
+  'add library': 'generators/library',
+  'add feature': 'generators/feature',
+  'add database': 'generators/database',
+  'add integration': 'generators/playstack-integrate',
+  'add <module>': 'generators/workspace-init',
+  health: 'executors/check',
+  tidy: 'generators/tidy',
+  'verify runtime': 'executors/verify-runtime',
+  'verify dependencies': 'executors/verify-workspace-dependencies',
+  'verify container': 'executors/verify-container',
+};
+
+interface PluginSchema {
+  readonly properties: Readonly<
+    Record<
+      string,
+      {
+        readonly type?: string;
+        readonly default?: unknown;
+        readonly enum?: readonly unknown[];
+      }
+    >
+  >;
+  readonly required?: readonly string[];
+}
+const takenBy = (path: CommandPath): PluginSchema =>
+  FORWARDED[path]
+    ? JSON.parse(
+        readFileSync(join(PLUGIN, FORWARDED[path], 'schema.json'), 'utf8'),
+      )
+    : { properties: {} };
+const propertyOf = (flag: string) =>
+  flag
+    .replace(/^--(no-)?/, '')
+    .replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
+
+/** The options in a command's help that nothing takes. */
+function untaken(path: CommandPath, names: readonly string[]) {
+  const read = optionsReadBy(path, parse(SOURCES));
+  const { properties } = takenBy(path);
+  // Nx takes this one for itself.
+  const byNx = path === 'tidy' ? ['--dry-run'] : [];
+  return names.filter(
+    (name) =>
+      !read.has(name) && !byNx.includes(name) && !properties[propertyOf(name)],
+  );
+}
+
+describe("the options in each command's help", () => {
+  it.each(RUN)('are ones that `megamono %s` or the plugin takes', (path) => {
+    const names = commandHelp(path, COMMANDS).options.map(({ name }) => name);
+    expect(untaken(path, names)).toEqual([]);
+    expect(untaken(path, [...names, '--new'])).toEqual(['--new']);
+  });
+
+  it.each(Object.keys(FORWARDED) as CommandPath[])(
+    'are what the plugin says they are, for `megamono %s`',
+    (path) => {
+      const { properties, required = [] } = takenBy(path);
+      for (const option of commandHelp(path, COMMANDS).options) {
+        const key = propertyOf(option.name);
+        if (!properties[key]) continue;
+        const { type, default: value, enum: choices } = properties[key];
+        if (type && option.type !== 'array')
+          expect(option.type, option.name).toBe(type);
+        if (choices)
+          expect([...(option.choices ?? [])].sort(), option.name).toEqual(
+            [...choices].sort(),
+          );
+        if (value !== undefined)
+          expect(option.default, option.name).toBe(
+            option.name.startsWith('--no-') ? !value : value,
+          );
+        // The name is required, but it's usually the first argument.
+        if (option.name !== '--name')
+          expect(option.required, option.name).toBe(required.includes(key));
+      }
+    },
+  );
+});
+
+/**
+ * The names that the code compares a command with, below `parent`. It finds the
+ * names through `commandName` and `subcommandName`, so any other way to start a
+ * command fails the test after this.
+ */
+function startedBelow(
+  parent: string,
+  sources: readonly ts.SourceFile[],
+): Set<string> {
+  const names = new Set<string>();
+  const finds = (node: ts.Node): boolean =>
+    ts.isCallExpression(node) &&
+    (parent
+      ? node.expression.getText() === 'subcommandName' &&
+        node.arguments[0].getText() === `'${parent}'`
+      : node.expression.getText() === 'commandName');
+  const collect = (node: ts.Node, variables: readonly string[]): void => {
+    if (
+      ts.isBinaryExpression(node) &&
+      [
+        ts.SyntaxKind.EqualsEqualsEqualsToken,
+        ts.SyntaxKind.ExclamationEqualsEqualsToken,
+      ].includes(node.operatorToken.kind) &&
+      ts.isStringLiteral(node.right) &&
+      (finds(node.left) || variables.includes(node.left.getText()))
+    )
+      names.add(node.right.text);
+    ts.forEachChild(node, (child) => collect(child, variables));
+  };
+  for (const statement of sources.flatMap((source) => [...source.statements])) {
+    if (!ts.isFunctionDeclaration(statement)) continue;
+    const variables: string[] = [];
+    const declared = (node: ts.Node): void => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        node.initializer &&
+        finds(node.initializer)
+      )
+        variables.push(node.name.getText());
+      ts.forEachChild(node, declared);
+    };
+    declared(statement);
+    collect(statement, variables);
+  }
+  return names;
+}
+
+describe('the commands that the code starts', () => {
+  const GROUPS = ['', ...PATHS.filter((path) => path && isGroup(path))];
+  const below = (parent: string) =>
+    commandHelp(parent, COMMANDS)
+      .commands.map(({ name }) => name.split(' ').at(-1) as string)
+      // Every other module is found in a list, which its help shows too.
+      .filter((name) => name !== '<module>')
+      .sort();
+  const started = (parent: string, sources: readonly string[]) =>
+    [...startedBelow(parent, parse(sources))].sort();
+
+  it.each(GROUPS)('are the ones in the help of `megamono %s`', (parent) => {
+    expect(started(parent, SOURCES)).toEqual(below(parent));
+  });
+
+  it.each([
+    ['', "command === 'tidy'", "command === 'clean'"],
+    ['add', "target === 'library'", "target === 'package'"],
+    ['auth', "command === 'logout'", "command === 'leave'"],
+    ['verify', "kind === 'container'", "kind === 'image'"],
+  ])('fails when `megamono %s` starts another one', (parent, code, other) => {
+    const changed = SOURCES.map((source) => source.replace(code, other));
+    expect(changed).not.toEqual(SOURCES);
+    expect(started(parent, changed)).not.toEqual(below(parent));
+  });
 });
