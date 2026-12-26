@@ -1,7 +1,9 @@
 import type { ExecutorContext } from '@nx/devkit';
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { phpCommand } from '../lib/php-command';
+import { phpEnvironment } from '../lib/task-environment';
 
 export function safeRoot(workspaceRoot: string, root: string): string {
   if (!root || isAbsolute(root) || root.split(/[\\/]/).includes('..'))
@@ -21,10 +23,12 @@ export async function runTool(
   tool: string,
   args: readonly string[],
   cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   await new Promise<void>((resolvePromise, reject) => {
     const child = spawn(tool, [...args], {
       cwd,
+      env,
       shell: false,
       stdio: 'inherit',
     });
@@ -54,10 +58,38 @@ export default async function command(
     throw new Error('Invalid PHP tool command.');
   const herd =
     options.runtime === 'herd' && ['php', 'composer'].includes(options.tool);
+  const root = safeRoot(context.root, options.root);
   await runTool(
     herd ? 'herd' : options.tool,
     herd ? [options.tool, ...options.args] : options.args,
-    safeRoot(context.root, options.root),
+    root,
+    commandEnvironment(options, context, root),
   );
   return { success: true };
+}
+
+function commandEnvironment(
+  options: CommandOptions,
+  context: ExecutorContext,
+  appRoot: string,
+): NodeJS.ProcessEnv {
+  const { targetName: target, configurationName: configuration } = context;
+  const command = phpCommand(options.tool, options.args, appRoot, target);
+  const workspaceRoot = safeRoot(context.root, '.');
+  const project =
+    context.projectsConfigurations?.projects[context.projectName ?? ''];
+  const { env, leftOut, warning } = phpEnvironment({
+    command,
+    workspaceRoot,
+    projectRoot: project && join(workspaceRoot, project.root),
+    target,
+    configuration,
+  });
+  if (warning) console.log(warning);
+  // CI often copies its values into `.env`, and then the two look the same.
+  if (leftOut.length && process.env.CI && process.env.CI !== 'false')
+    console.log(
+      `Left out of these tests, because an .env file sets the same value and your test settings come first: ${leftOut.join(', ')}. If CI sets one of these for tests, write it to .env.${target ?? 'test'} in the app's folder.`,
+    );
+  return env;
 }
