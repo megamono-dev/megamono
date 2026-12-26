@@ -1,0 +1,906 @@
+import { DEFAULT_ARTIFACT_MANIFEST } from './artifact-alignment.js';
+import { DIAGNOSTICS_COMMANDS } from './artifact-diagnostics.js';
+import type {
+  CommandDefinition,
+  OptionDefinition,
+  OptionEntry,
+} from './command-help.js';
+import { DOCTOR_COMMAND } from './doctor.js';
+import { FEEDBACK_COMMAND } from './feedback.js';
+
+export interface AppTypeChoice {
+  readonly name: string;
+  readonly message: string;
+}
+
+export interface WebStylingChoice {
+  readonly name: string;
+  readonly message: string;
+}
+
+export interface DatabaseAdapterChoice {
+  readonly name: string;
+  readonly message: string;
+}
+
+export const APP_TYPE_CHOICES: readonly AppTypeChoice[] = [
+  { name: 'web', message: 'Web — Next.js with selectable router and styling' },
+  { name: 'site', message: 'Site — Next marketing surface' },
+  { name: 'api', message: 'API — Nest composition root and feature library' },
+  { name: 'worker', message: 'Worker — Cloudflare Worker' },
+  { name: 'mobile', message: 'Mobile — Expo application' },
+  { name: 'desktop', message: 'Desktop — Tauri application' },
+  { name: 'apple', message: 'Apple — native SwiftUI application' },
+  { name: 'android', message: 'Android — native Kotlin/Compose application' },
+  { name: 'extension', message: 'Extension — WXT browser extension' },
+];
+
+export const WEB_STYLING_CHOICES: readonly WebStylingChoice[] = [
+  { name: 'chakra', message: 'Chakra UI (suggested)' },
+  { name: 'emotion', message: 'Emotion' },
+  { name: 'tailwind', message: 'Tailwind CSS (also suits shadcn/ui)' },
+  { name: 'panda', message: 'Panda CSS (also suits Park UI)' },
+  { name: 'stylex', message: 'StyleX' },
+  { name: 'css-modules', message: 'CSS Modules' },
+  { name: 'inline', message: 'Inline styles (dependency-free fallback)' },
+];
+
+export const DATABASE_ADAPTER_CHOICES: readonly DatabaseAdapterChoice[] = [
+  { name: 'prisma', message: 'Prisma (recommended)' },
+  { name: 'drizzle', message: 'Drizzle' },
+];
+
+export const ADD_MODULES = [
+  'docs',
+  'agents',
+  'ci',
+  'release',
+  'lint',
+  'skills',
+  'health',
+  'inference',
+] as const;
+
+export const choiceNames = (choices: readonly { readonly name: string }[]) =>
+  choices.map(({ name }) => name);
+
+const PLATFORMS = ['neutral', 'web', 'node', 'mobile', 'worker'];
+export const CHECK_PROFILES = ['development', 'migration', 'ci', 'release'];
+
+const DRY_RUN = {
+  name: '--dry-run',
+  type: 'boolean',
+  description: 'Show the plan without writing anything',
+} as const satisfies OptionDefinition;
+
+const YES = {
+  name: '--yes',
+  type: 'boolean',
+  description: 'Apply the plan without asking',
+} as const satisfies OptionDefinition;
+
+const INTERACTIVE = {
+  name: '--interactive',
+  type: 'boolean',
+  default: true,
+  description:
+    'Ask about anything that is still open. --interactive=false never asks',
+} as const satisfies OptionDefinition;
+
+const SERVICE_URL = {
+  name: '--service-url',
+  type: 'string',
+  default: 'https://app.megamono.com',
+  syntax: '--service-url=<url>',
+  description: 'Select the hosted service (default: https://app.megamono.com)',
+} as const satisfies OptionDefinition;
+
+const ARTIFACT_MANIFEST = {
+  name: '--artifact-manifest',
+  type: 'string',
+  default: DEFAULT_ARTIFACT_MANIFEST,
+  description: 'Compare installed packages with this baseline',
+} as const satisfies OptionDefinition;
+
+/** The options that only `init` has. The rest go to the plugin's generator. */
+export const INIT_ONLY_OPTIONS: readonly OptionEntry[] = [
+  {
+    name: '--springbar',
+    type: 'boolean',
+    description: 'Configure Springbar after successful initialization',
+  },
+  {
+    name: '--springbar-candidates',
+    type: 'array',
+    syntax: '--springbar-candidates=<names>',
+    description: 'Select exact inspected Springbar candidate names',
+  },
+  {
+    name: '--playstack',
+    type: 'boolean',
+    description: 'Run package-owned Playstack setup after Megamono',
+  },
+  {
+    name: '--playstack-packages',
+    type: 'array',
+    syntax: '--playstack-packages[=<names>]',
+    description: 'Select capabilities, or pass capabilities/package names',
+  },
+  {
+    syntax: '--playstack-web=<path|false>\n--playstack-api=<path|false>',
+    description: 'Select or suppress adopted application surface paths',
+    options: [
+      { name: '--playstack-web', type: 'string' },
+      { name: '--playstack-api', type: 'string' },
+    ],
+  },
+  {
+    name: '--local-packages',
+    type: 'string',
+    default: 'registry',
+    choices: ['registry', 'yalc'],
+    syntax: '--local-packages=registry|yalc',
+    description: 'Package source for missing local packages',
+  },
+];
+
+const SURVEY: OptionDefinition = {
+  name: '--survey',
+  type: 'boolean',
+  description: 'Report on the workspace without changing it',
+};
+
+const ONLY_MODULES: OptionDefinition = {
+  name: '--only',
+  type: 'array',
+  choices: ADD_MODULES,
+  description: 'Adopt only these modules',
+};
+
+const LIBRARY_USAGE = `megamono add library <name> [--platform=${PLATFORMS.join('|')}] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]`;
+export const SPRINGBAR_USAGE =
+  'megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]';
+
+const FEATURE_EXAMPLE = 'megamono add feature billing --app=acme-api';
+const APP_EXAMPLES = [
+  'megamono add app web',
+  'megamono add app api --name=admin-api --interactive=false --yes',
+  'megamono add app web --dry-run',
+  'megamono add app android --applicationId=com.example.app --yes',
+];
+const LIBRARY_EXAMPLES = [
+  'megamono add library browser-auth --platform=web --yes',
+  'megamono add library client --publishable --access=public --skipInstall --yes',
+];
+const DATABASE_EXAMPLES = [
+  'megamono add database events --adapter=drizzle',
+  'megamono add database primary --adapter=prisma --interactive=false --yes',
+];
+const INTEGRATION_EXAMPLES = [
+  'megamono add integration --packages=@playstack/rate-limit --api=apps/api --dry-run',
+];
+const MODULE_EXAMPLES = ['megamono add docs', 'megamono add ci --dry-run'];
+const SPRINGBAR_EXAMPLES = ['megamono add springbar --dry-run'];
+
+const VERIFY_EXAMPLES = {
+  runtime: [
+    'megamono verify runtime api --outputPath=dist/apps/api',
+    'megamono verify runtime api --webpackEvidence=.megamono/api-webpack-evidence.json',
+  ],
+  dependencies: ['megamono verify dependencies --checkActiveToolchain=false'],
+  container: [
+    'megamono verify container --dockerfile=apps/api/Dockerfile',
+    'megamono verify container --dockerfile=apps/api/Dockerfile --smoke',
+  ],
+};
+const VERIFY_USAGE = {
+  runtime: 'megamono verify runtime <project> [options]',
+  artifacts: 'megamono verify artifacts [--artifact-manifest=<file>] [--json]',
+  dependencies: 'megamono verify dependencies [options]',
+  container: 'megamono verify container [options]',
+};
+
+const ACCOUNT_USAGE = {
+  list: 'megamono account list [--service-url=<url>]',
+  use: 'megamono account use [id|slug|name] [--service-url=<url>]',
+};
+
+const definitions = {
+  '': {
+    summary: 'Organized Nx monorepos for people and agents',
+    usage: 'megamono <command> [options]',
+    options: [
+      {
+        name: '--version',
+        type: 'boolean',
+        description: 'Print the installed CLI version',
+      },
+      {
+        name: '--json',
+        type: 'boolean',
+        syntax: '--version --json',
+        description: 'Print version, revision, and build identity',
+      },
+      { name: '--help', type: 'boolean', description: 'Show this help' },
+    ],
+  },
+  init: {
+    summary: 'Adopt Megamono in an existing Nx workspace',
+    usage: 'megamono init [generator options]',
+    options: [
+      SURVEY,
+      {
+        name: '--profile',
+        type: 'string',
+        choices: ['minimal', 'pilot', 'platform', 'full'],
+        description: 'Adopt a named set of modules, instead of --only',
+      },
+      ONLY_MODULES,
+      DRY_RUN,
+      INTERACTIVE,
+      YES,
+      {
+        name: '--ci',
+        type: 'boolean',
+        description:
+          'Stop when the running Node is vulnerable or past its end of life, instead of warning',
+      },
+      ...INIT_ONLY_OPTIONS,
+    ],
+    examples: [
+      'megamono init --survey',
+      'megamono init --profile=pilot --dry-run',
+      'megamono init --only=docs,agents --interactive=false --yes',
+      'megamono init --playstack --playstack-packages=auth',
+      'megamono init --playstack-packages=auth --playstack-web=apps/storefront --playstack-api=apps/gateway',
+      'megamono init --playstack --local-packages=yalc',
+      'megamono init --springbar --springbar-candidates=api,site --dry-run',
+      'megamono init --only=health --ci --yes',
+    ],
+  },
+  adopt: {
+    summary: 'Survey first, then selectively adopt with --write',
+    usage: 'megamono adopt [generator options]',
+    options: [
+      SURVEY,
+      {
+        name: '--format',
+        type: 'string',
+        default: 'markdown',
+        choices: ['markdown', 'json'],
+        description: 'How to print the survey or the plan',
+      },
+      ONLY_MODULES,
+      DRY_RUN,
+      {
+        name: '--write',
+        type: 'boolean',
+        description: 'Apply an accepted plan',
+      },
+      YES,
+    ],
+    examples: [
+      'megamono adopt',
+      'megamono adopt --survey --format=json',
+      'megamono adopt --only=health,inference,lint --dry-run',
+      'megamono adopt --only=health,inference,lint --write --yes',
+    ],
+  },
+  add: {
+    summary: 'Add an application, a library, a feature, a database or a module',
+    usage: [
+      'megamono add app [type] [options]',
+      LIBRARY_USAGE,
+      'megamono add feature <name> --app=<project> [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]',
+      'megamono add database [name] [options]',
+      'megamono add integration --packages=<names> [options]',
+      SPRINGBAR_USAGE,
+      'megamono add <module> [options]',
+    ].join('\n'),
+    examples: [
+      ...APP_EXAMPLES,
+      ...LIBRARY_EXAMPLES,
+      FEATURE_EXAMPLE,
+      ...DATABASE_EXAMPLES,
+      ...INTEGRATION_EXAMPLES,
+      ...MODULE_EXAMPLES,
+      ...SPRINGBAR_EXAMPLES,
+    ],
+  },
+  'add app': {
+    summary: 'Add a convention-aligned application',
+    usage: 'megamono add app [type] [options]',
+    options: [
+      {
+        name: '--name',
+        type: 'string',
+        description: 'Name the application. Defaults to its type',
+      },
+      {
+        name: '--styling',
+        type: 'string',
+        choices: ['auto', ...choiceNames(WEB_STYLING_CHOICES)],
+        description: 'Style a web or site application with this',
+      },
+      {
+        name: '--router',
+        type: 'string',
+        default: 'pages',
+        choices: ['pages', 'app'],
+        description: 'Next.js router, for web and site applications',
+      },
+      {
+        name: '--displayName',
+        type: 'string',
+        description: 'Product name of an Android application or an extension',
+      },
+      {
+        name: '--applicationId',
+        type: 'string',
+        description: 'Reverse-DNS ID of an Android application',
+      },
+      {
+        name: '--applePlatforms',
+        type: 'array',
+        default: 'macos',
+        choices: ['ios', 'ipados', 'macos', 'watchos', 'tvos', 'visionos'],
+        description: 'Platforms of an Apple application',
+      },
+      {
+        name: '--appleTargetLayout',
+        type: 'string',
+        choices: ['multiplatform', 'separate'],
+        description:
+          'Share one Apple target between platforms, or give each its own. watchOS always has its own',
+      },
+      {
+        name: '--appleProjectName',
+        type: 'string',
+        description: 'Name of the native Apple project, targets and schemes',
+      },
+      {
+        name: '--appleDeviceFamily',
+        type: 'string',
+        choices: ['universal', 'iphone', 'ipad'],
+        description: 'iOS devices an Apple application runs on',
+      },
+      {
+        name: '--manifestVersion',
+        type: 'number',
+        choices: [2, 3],
+        description: 'Manifest version of an extension',
+      },
+      {
+        name: '--contentScriptMatches',
+        type: 'array',
+        description:
+          'Pages where an extension runs a script. Without it, the extension only runs in the background',
+      },
+      DRY_RUN,
+      INTERACTIVE,
+      YES,
+    ],
+    examples: APP_EXAMPLES,
+  },
+  'add library': {
+    summary: 'Add a shared library',
+    usage: LIBRARY_USAGE,
+    options: [
+      {
+        name: '--platform',
+        type: 'string',
+        default: 'neutral',
+        choices: PLATFORMS,
+        description: 'Where the library runs. neutral means anywhere',
+      },
+      {
+        name: '--publishable',
+        type: 'boolean',
+        description:
+          'Create a package to publish in packages/, instead of an internal library in libs/',
+      },
+      {
+        name: '--access',
+        type: 'string',
+        choices: ['restricted', 'public'],
+        description:
+          'Registry access of a publishable library. Defaults to restricted',
+      },
+      {
+        name: '--skipInstall',
+        type: 'boolean',
+        description: "Don't install dependencies afterwards",
+      },
+      DRY_RUN,
+      {
+        ...YES,
+        description: 'Apply the plan. Without it, the plan is only shown',
+      },
+    ],
+    examples: LIBRARY_EXAMPLES,
+  },
+  'add feature': {
+    summary: 'Add a library with its spec and plan, already linked',
+    usage: 'megamono add feature <name> --app=<project> [options]',
+    options: [
+      {
+        name: '--app',
+        type: 'string',
+        syntax: '--app=<project>',
+        description:
+          "The app that will use it. Sets the scope, the platform\nand the spec's projects",
+      },
+      {
+        name: '--scope',
+        type: 'string',
+        syntax: '--scope=<scope>',
+        description: "Use this scope instead of the app's",
+      },
+      {
+        name: '--platform',
+        type: 'string',
+        choices: PLATFORMS,
+        syntax: `--platform=${PLATFORMS.join('|')}`,
+        description: "Use this platform instead of the app's",
+      },
+      {
+        name: '--with',
+        type: 'array',
+        choices: ['ui', 'data'],
+        syntax: '--with=ui,data',
+        description: 'Also create a ui library, a data library or both',
+      },
+      {
+        name: '--no-docs',
+        type: 'boolean',
+        description: 'Create only the libraries',
+      },
+      {
+        name: '--title',
+        type: 'string',
+        syntax: '--title=<title>',
+        description: "The spec's title. Defaults to the name in sentence case",
+      },
+      {
+        name: '--skipInstall',
+        type: 'boolean',
+        description: "Don't install dependencies afterwards",
+      },
+      {
+        name: '--dry-run',
+        type: 'boolean',
+        description: 'List every file without writing anything',
+      },
+    ],
+    examples: [
+      `${FEATURE_EXAMPLE} --dry-run`,
+      FEATURE_EXAMPLE,
+      'megamono add feature checkout --app=acme-web --with=ui,data --title="Checkout and refunds"',
+      'megamono add feature search --scope=shared --platform=neutral',
+    ],
+  },
+  'add database': {
+    summary: 'Add a named Prisma or Drizzle database project',
+    usage: 'megamono add database [name] [options]',
+    options: [
+      {
+        name: '--buildable',
+        type: 'boolean',
+        description:
+          'Fresh Prisma 7 ESM client library: generate then compile\nExisting client configurations are never converted',
+      },
+      {
+        name: '--adapter',
+        type: 'string',
+        choices: choiceNames(DATABASE_ADAPTER_CHOICES),
+        syntax: `--adapter=${choiceNames(DATABASE_ADAPTER_CHOICES).join('|')}`,
+        description: 'Select the database toolkit',
+      },
+      {
+        name: '--directory',
+        type: 'string',
+        syntax: '--directory=<path>',
+        description: 'Select the Nx project root',
+      },
+      {
+        name: '--project',
+        type: 'string',
+        syntax: '--project=<name>',
+        description: 'Select the Nx project name',
+      },
+      {
+        name: '--schema',
+        type: 'string',
+        syntax: '--schema=<path>',
+        description: 'Adopt an existing Prisma schema entry',
+      },
+      {
+        name: '--relocate',
+        type: 'boolean',
+        description: 'Move the existing Prisma schema into the context project',
+      },
+      {
+        name: '--client-output',
+        type: 'string',
+        syntax: '--client-output=<path>',
+        description: 'Explicitly relocate generated client output too',
+      },
+      {
+        name: '--target',
+        type: 'string',
+        syntax: '--target=<path>',
+        description: 'Select the complete Playstack artifact target',
+      },
+      {
+        name: '--scope',
+        type: 'string',
+        syntax: '--scope=<scope>',
+        description: 'Select the package and tag scope',
+      },
+      {
+        name: '--dry-run',
+        type: 'boolean',
+        description: 'Preview without mutation',
+      },
+      INTERACTIVE,
+      {
+        name: '--yes',
+        type: 'boolean',
+        description: 'Confirm a fully resolved non-interactive plan',
+      },
+    ],
+    examples: DATABASE_EXAMPLES,
+  },
+  'add integration': {
+    summary: 'Materialize package-authored Playstack wiring',
+    usage: 'megamono add integration --packages=<names> [options]',
+    options: [
+      {
+        name: '--packages',
+        type: 'array',
+        required: true,
+        description: 'Installed @playstack packages to connect',
+      },
+      {
+        syntax: '--web|--api|--worker|--portable=<root>',
+        description: 'Map package-authored surfaces to reviewed Nx roots',
+        options: [
+          { name: '--web', type: 'string' },
+          { name: '--api', type: 'string' },
+          { name: '--worker', type: 'string' },
+          { name: '--portable', type: 'string' },
+        ],
+      },
+      {
+        name: '--adapters',
+        type: 'array',
+        syntax: '--adapters=<names>',
+        description: 'Resolve adapter:<name> conditions',
+      },
+      {
+        name: '--persistence',
+        type: 'string',
+        choices: ['package', 'application'],
+        syntax: '--persistence=package|application',
+        description: 'Select database artifact ownership',
+      },
+      {
+        name: '--adoption-mode',
+        type: 'string',
+        choices: ['fresh', 'compare', 'shadow', 'cutover'],
+        syntax: '--adoption-mode=fresh|compare|shadow|cutover',
+        description: 'Record the migration phase',
+      },
+      {
+        name: '--conditions',
+        type: 'string',
+        syntax: "--conditions='<json>'",
+        description: 'Resolve package-authored contextual conditions',
+      },
+      {
+        name: '--decisions',
+        type: 'string',
+        syntax: "--decisions='<json>'",
+        description: 'Resolve required package-authored decisions',
+      },
+      {
+        name: '--equivalences',
+        type: 'string',
+        syntax: "--equivalences='<json>'",
+        description:
+          'Map requirements and templates to reviewed existing wiring',
+      },
+      {
+        syntax: "--verification='<json>' --verification-project=<Nx name>",
+        description: 'Map required test IDs to existing Nx targets',
+        options: [
+          { name: '--verification', type: 'string' },
+          { name: '--verification-project', type: 'string' },
+        ],
+      },
+      {
+        syntax: '--ci-workflow=<path> --ci-job=<name>',
+        description:
+          'Append verification to an explicitly selected existing job',
+        options: [
+          { name: '--ci-workflow', type: 'string' },
+          { name: '--ci-job', type: 'string' },
+        ],
+      },
+      {
+        name: '--migration-stages',
+        type: 'string',
+        syntax: "--migration-stages='<json>'",
+        description:
+          'Record verified compare/shadow/cutover/rollback transitions',
+      },
+      {
+        name: '--composition',
+        type: 'string',
+        syntax: "--composition='<json>'",
+        description:
+          'Generate a shared Nest library module and optional AppModule connection',
+      },
+      {
+        name: '--dry-run',
+        type: 'boolean',
+        description: 'Report templates, overlap, and unresolved choices',
+      },
+      {
+        name: '--yes',
+        type: 'boolean',
+        description: 'Materialize verified templates after review',
+      },
+    ],
+    examples: INTEGRATION_EXAMPLES,
+  },
+  'add springbar': {
+    summary: 'Preview optional local development configuration',
+    usage: SPRINGBAR_USAGE,
+    options: [
+      {
+        name: '--springbar-candidates',
+        type: 'array',
+        description: 'Select exact inspected Springbar candidate names',
+      },
+      {
+        ...DRY_RUN,
+        description: 'Only inspect, which is also what it does without --yes',
+      },
+      {
+        name: '--yes',
+        type: 'boolean',
+        description:
+          'Apply Springbar-owned configuration without starting services',
+      },
+    ],
+    examples: SPRINGBAR_EXAMPLES,
+  },
+  'add <module>': {
+    summary: 'Add one repository-governance module',
+    usage: 'megamono add <module> [options]',
+    options: [DRY_RUN],
+    examples: MODULE_EXAMPLES,
+  },
+  auth: {
+    summary: 'Manage optional hosted-service authentication',
+    usage: 'megamono auth <login|status|logout> [options]',
+  },
+  'auth login': {
+    summary: 'Sign in to the hosted service in your browser',
+    usage: 'megamono auth login [options]',
+    options: [
+      SERVICE_URL,
+      {
+        name: '--account',
+        type: 'string',
+        syntax: '--account=<id|slug>',
+        description: 'Select an account immediately after login',
+      },
+    ],
+  },
+  'auth status': {
+    summary: "Show who's signed in, and the active account",
+    usage: 'megamono auth status [options]',
+    options: [SERVICE_URL],
+  },
+  'auth logout': {
+    summary: 'Sign out of the hosted service',
+    usage: 'megamono auth logout [options]',
+    options: [SERVICE_URL],
+  },
+  account: {
+    summary: 'List or switch personal and organization accounts',
+    usage: [ACCOUNT_USAGE.list, ACCOUNT_USAGE.use].join('\n'),
+  },
+  'account list': {
+    summary: 'List your accounts, with a star next to the active one',
+    usage: ACCOUNT_USAGE.list,
+    options: [SERVICE_URL],
+  },
+  'account use': {
+    summary: 'Switch to another account',
+    usage: ACCOUNT_USAGE.use,
+    options: [SERVICE_URL],
+  },
+  health: {
+    summary: 'Run megamono:check, then the five health checks',
+    usage: `megamono health [--profile=${CHECK_PROFILES.join('|')}]`,
+    options: [
+      {
+        name: '--profile',
+        type: 'string',
+        choices: CHECK_PROFILES,
+        description:
+          'Package-source rules to check with. CI=true selects ci when this is absent',
+      },
+    ],
+  },
+  tidy: {
+    summary: 'Show how to fix what health finds; --yes applies safe fixes',
+    usage: 'megamono tidy [options]',
+    options: [
+      {
+        name: '--yes',
+        type: 'boolean',
+        description: 'Apply the safe fixes, then run the checks again',
+      },
+      {
+        name: '--only',
+        type: 'array',
+        choices: ['agents', 'docs', 'managed', 'reports', 'tags'],
+        syntax: '--only=<groups>',
+        description: 'Limit it to agents, docs, managed, reports, or tags',
+      },
+      {
+        name: '--allow-dirty',
+        type: 'boolean',
+        description:
+          'Apply the fixes even with uncommitted changes. They end up\nin the same diff as your own work, so undoing them takes\nmore care. Files with changes of their own are left alone',
+      },
+      {
+        name: '--dry-run',
+        type: 'boolean',
+        description: 'With --yes, list the file changes without writing them',
+      },
+      {
+        name: '--profile',
+        type: 'string',
+        choices: CHECK_PROFILES,
+        syntax: `--profile=${CHECK_PROFILES.join('|')}`,
+        description: 'Use this profile. migration leaves every tag to you',
+      },
+      {
+        name: '--json',
+        type: 'boolean',
+        description: 'Print only the plan, as JSON',
+      },
+    ],
+    exitCodes: [
+      {
+        code: 0,
+        description: 'The plan is complete, or every safe fix was applied',
+      },
+      {
+        code: 1,
+        description: 'A check, a fix, or the second run of the checks failed',
+      },
+      { code: 2, description: "An option isn't valid" },
+      {
+        code: 3,
+        description:
+          "Tidy didn't start or didn't apply anything, for example because of\nuncommitted changes",
+      },
+    ],
+    examples: ['megamono tidy', 'megamono tidy --yes --only=docs,tags'],
+  },
+  doctor: DOCTOR_COMMAND,
+  verify: {
+    summary: 'Verify runtime, dependency, or container portability',
+    usage: Object.values(VERIFY_USAGE).join('\n'),
+    examples: Object.values(VERIFY_EXAMPLES).flat(),
+  },
+  'verify runtime': {
+    summary: 'Check that a built project declares the packages it needs to run',
+    usage: VERIFY_USAGE.runtime,
+    options: [
+      {
+        name: '--outputPath',
+        type: 'string',
+        description:
+          'Folder with the built output. Defaults to the output of the build target',
+      },
+      {
+        name: '--webpackEvidence',
+        type: 'string',
+        description: 'File with the Webpack chunk evidence from the build',
+      },
+      ARTIFACT_MANIFEST,
+    ],
+    examples: VERIFY_EXAMPLES.runtime,
+  },
+  'verify artifacts': {
+    summary: 'Compare installed packages with a reviewed baseline',
+    usage: VERIFY_USAGE.artifacts,
+    options: [
+      ARTIFACT_MANIFEST,
+      { name: '--json', type: 'boolean', description: 'Print JSON' },
+    ],
+  },
+  'verify dependencies': {
+    summary:
+      'Check package-manager pins, workspace membership and the packages that scripts use',
+    usage: VERIFY_USAGE.dependencies,
+    options: [
+      {
+        name: '--checkActiveToolchain',
+        type: 'boolean',
+        default: true,
+        description:
+          'Compare the running Node and package manager with what the repository requires',
+      },
+      ARTIFACT_MANIFEST,
+    ],
+    examples: VERIFY_EXAMPLES.dependencies,
+  },
+  'verify container': {
+    summary: "Check a Dockerfile's dependency inputs",
+    usage: VERIFY_USAGE.container,
+    options: [
+      {
+        name: '--dockerfile',
+        type: 'string',
+        default: 'Dockerfile',
+        description: 'Dockerfile to check',
+      },
+      {
+        name: '--smoke',
+        type: 'boolean',
+        description: 'Also run docker build',
+      },
+      ARTIFACT_MANIFEST,
+    ],
+    examples: VERIFY_EXAMPLES.container,
+  },
+  ...DIAGNOSTICS_COMMANDS,
+  feedback: FEEDBACK_COMMAND,
+  generate: {
+    summary: 'Run an available local Megamono generator',
+    usage: 'megamono generate <name> [generator options]',
+  },
+  help: { summary: 'Show this help', usage: 'megamono help [command]' },
+} as const satisfies Readonly<Record<string, CommandDefinition>>;
+
+type CommandPath = keyof typeof definitions;
+type TopLevel<Path> = Path extends `${string} ${string}` | '' ? never : Path;
+type Below<Path, Parent extends string> = Path extends `${Parent} ${infer Name}`
+  ? Name
+  : never;
+
+export type CommandName = TopLevel<CommandPath>;
+export type SubcommandName<Parent extends string> = Below<CommandPath, Parent>;
+
+/** Every command that has help, by the words after `megamono`. */
+export const COMMANDS: Readonly<Record<CommandPath, CommandDefinition>> =
+  definitions;
+
+const isPath = (path: string): path is CommandPath =>
+  Object.hasOwn(definitions, path);
+
+/**
+ * The command that a word names. Dispatch on this and not on the word itself:
+ * then a command without a definition above doesn't compile.
+ */
+export const commandName = (word: string): CommandName | undefined =>
+  word && !word.includes(' ') && isPath(word)
+    ? (word as CommandName)
+    : undefined;
+
+/** The same, for a word after a command such as `auth`. */
+export const subcommandName = <Parent extends CommandName>(
+  parent: Parent,
+  word: string | undefined,
+): SubcommandName<Parent> | undefined =>
+  word && isPath(`${parent} ${word}`)
+    ? (word as SubcommandName<Parent>)
+    : undefined;

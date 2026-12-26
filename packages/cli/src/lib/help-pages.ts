@@ -1,0 +1,236 @@
+import { ARTIFACT_HELP } from './artifact-diagnostics.js';
+import {
+  exampleRows,
+  exitCodeRows,
+  helpRows,
+  optionRows,
+  type CommandDefinition,
+} from './command-help.js';
+import {
+  ADD_MODULES,
+  APP_TYPE_CHOICES,
+  choiceNames,
+  COMMANDS,
+  DATABASE_ADAPTER_CHOICES,
+  INIT_ONLY_OPTIONS,
+  WEB_STYLING_CHOICES,
+} from './commands.js';
+import { DOCTOR_HELP } from './doctor.js';
+import { FEEDBACK_HELP } from './feedback.js';
+
+/** Later lines of a usage line up under the first. */
+const usage = ({ usage }: CommandDefinition) =>
+  `Usage: ${usage.replaceAll('\n', '\n       ')}`;
+
+const {
+  '': root,
+  init,
+  adopt,
+  add,
+  'add feature': feature,
+  'add database': database,
+  'add integration': integration,
+  'add springbar': springbar,
+  auth,
+  'auth login': login,
+  account,
+  health,
+  tidy,
+  verify,
+} = COMMANDS;
+
+export const HELP = `${usage(root)}
+
+Commands:
+${helpRows([
+  ['init', init.summary],
+  ['adopt', adopt.summary],
+  ['add app [type]', COMMANDS['add app'].summary],
+  ['add feature <name>', feature.summary],
+  ['add database [name]', database.summary],
+  ['add integration', integration.summary],
+  ['add springbar', springbar.summary],
+  ['add <module>', COMMANDS['add <module>'].summary],
+  ['auth login|status|logout', auth.summary],
+  ['account list|use', account.summary],
+  ['health', health.summary],
+  ['tidy', tidy.summary],
+  ['doctor', COMMANDS.doctor.summary],
+  ['verify <kind>', verify.summary],
+  ['diagnostics packages', COMMANDS['diagnostics packages'].summary],
+  ['feedback', COMMANDS.feedback.summary],
+  ['generate <name>', COMMANDS.generate.summary],
+  ['help', COMMANDS.help.summary],
+])}
+
+Global options:
+${optionRows(root.options)}
+
+Init-only options:
+${optionRows(INIT_ONLY_OPTIONS)}
+
+All other init options are forwarded to @megamono/plugin:workspace-init.`;
+
+export const AUTH_HELP = `${usage(auth)}
+
+Options:
+${optionRows(login.options)}
+
+Login opens a browser, uses S256 PKCE with a loopback callback, and stores
+rotating credentials in the user configuration directory. Repository commands
+continue to work without a hosted login.`;
+
+export const ACCOUNT_HELP = `${usage(account)}
+
+Account membership is user-scoped. Switching replaces the current bearer
+session so later hosted operations are isolated to the selected personal or
+organization account.`;
+
+export const ADD_HELP = `${usage(add)}
+
+Examples:
+${exampleRows(add.examples)}
+
+Application types: ${choiceNames(APP_TYPE_CHOICES).join(', ')}
+Web styling: ${choiceNames(WEB_STYLING_CHOICES).join(', ')}
+Next.js router: --router=pages|app (web/site only; default pages)
+Android options: --displayName=<product-name> --applicationId=<reverse-DNS-id>
+  Defaults to apps/android; --name selects apps/<name>. JDK 17 and Android SDK 36 required to build.
+Apple options: --applePlatforms=ios,macos --appleTargetLayout=multiplatform|separate
+  --appleProjectName=Indie (native project, targets and schemes)
+  --appleDeviceFamily=universal|iphone|ipad (apple only)
+Extension options: --displayName=<product-name> --manifestVersion=2|3
+  --contentScriptMatches=<patterns> explicitly opts into page access.
+  Omit for a background-only extension with no permissions.
+Database adapters: ${choiceNames(DATABASE_ADAPTER_CHOICES).join(', ')}
+Modules: ${ADD_MODULES.join(', ')}
+
+Integration options:
+${optionRows(
+  // --packages is in the usage above.
+  integration.options?.filter(
+    (entry) => !('name' in entry && entry.name === '--packages'),
+  ),
+)}
+
+Add commands require an initialized workspace with local nx and @megamono/plugin.`;
+
+const [buildable, ...databaseOptions] = database.options ?? [];
+
+export const DATABASE_HELP = `${usage(database)}
+
+${optionRows([buildable])}
+
+Options:
+${optionRows(
+  databaseOptions.map((entry) =>
+    'name' in entry && entry.name === '--interactive'
+      ? {
+          ...entry,
+          syntax: '--interactive=false',
+          description: 'Disable prompts for automation',
+        }
+      : entry,
+  ),
+)}
+
+Fresh projects default to libs/<adapter>/<name>. Existing Prisma layouts are adopted in place unless an explicit relocation operation is requested.`;
+
+export const FEATURE_HELP = `${usage(feature)}
+
+Creates a feature library, a draft spec and a backlog plan in one change. The
+spec lists the library and the app, the plan points to the spec, and the
+library's README points to both. It never edits the app: the plan names the
+import to add.
+
+Options:
+${optionRows(feature.options)}
+
+Without --app, pass both --scope and --platform. That's for a feature that
+several apps will use, and its spec lists only the libraries.
+
+It writes without asking, so it needs a branch of your own with nothing
+uncommitted. If a library, the spec or the plan already exists, or a file is in the
+way, it says so and writes nothing.
+
+Examples:
+${exampleRows(feature.examples)}`;
+
+export const SPRINGBAR_HELP = `${usage(springbar)}
+Defaults to inspection only. --yes applies Springbar-owned configuration without starting services. Existing springbar.toml is preserved.`;
+
+export const INIT_HELP = `${usage(init)}
+
+Examples:
+${exampleRows(init.examples)}
+
+--ci stops when the running Node is vulnerable or past its end of life. Without
+it, init warns.
+The workspace must contain local Nx. A read-only survey uses the local plugin
+when present, or stages a matching plugin in a disposable directory from the
+selected registry/Yalc source. Mutation still requires a local plugin.
+--springbar opts into Springbar-owned configuration after successful init.
+--springbar-candidates selects exact names from Springbar inspection. Surveys
+and dry runs inspect only; existing springbar.toml is never overwritten.
+Springbar diagnostics go to stderr so survey JSON stdout remains pure.`;
+
+export const ADOPT_HELP = `${usage(adopt)}
+
+Examples:
+${exampleRows(adopt.examples)}
+
+Adopt is the mature-workspace entry point. It defaults to a read-only survey.
+Pass --dry-run for an operation plan or --write to apply an accepted plan. All
+workspace-init options are supported.`;
+
+export const HEALTH_HELP = `${usage(health)}
+
+Runs megamono:check, then the workspace's health target: dependency alignment,
+spec drift, stale plans, orphaned libraries, and integration template drift.
+Both run even when the first one fails, and the exit code is the worse of the
+two. Health findings are advice, so they don't fail the command on their own.
+CI=true selects the ci package-source profile when an explicit profile is absent.
+
+To fix what they find, run megamono tidy.`;
+
+export const TIDY_HELP = `${usage(tidy)}
+
+Shows a plan for everything that megamono health finds: what tidy can fix
+safely, and what needs you to decide. It changes nothing without --yes.
+
+Options:
+${optionRows(tidy.options)}
+
+Exit codes:
+${exitCodeRows(tidy.exitCodes)}
+
+Examples:
+${exampleRows(tidy.examples)}`;
+
+export const VERIFY_HELP = `${usage(verify)}
+
+Examples:
+${exampleRows(verify.examples)}
+
+Qualification commands check .megamono/qualification-artifacts.json when present.
+Use --artifact-manifest=<file> to select a different explicit baseline. Drift or
+unverifiable selections stop verification; no dependencies are installed.
+
+Verification is read-only unless container --smoke is explicitly requested.`;
+
+/** What `megamono help <topic>` prints. */
+export const HELP_TOPICS: Readonly<Record<string, string>> = {
+  init: INIT_HELP,
+  adopt: ADOPT_HELP,
+  add: ADD_HELP,
+  database: DATABASE_HELP,
+  feature: FEATURE_HELP,
+  health: HEALTH_HELP,
+  tidy: TIDY_HELP,
+  doctor: DOCTOR_HELP,
+  verify: VERIFY_HELP,
+  diagnostics: ARTIFACT_HELP,
+  feedback: FEEDBACK_HELP,
+  auth: AUTH_HELP,
+  account: ACCOUNT_HELP,
+};

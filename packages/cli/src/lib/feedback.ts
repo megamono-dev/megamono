@@ -1,4 +1,13 @@
-import type { diagnoseArtifacts } from './artifact-diagnostics.js';
+import {
+  ARTIFACT_OPTIONS,
+  wrapArtifactUsage,
+  type diagnoseArtifacts,
+} from './artifact-diagnostics.js';
+import {
+  optionRows,
+  type CommandDefinition,
+  type OptionDefinition,
+} from './command-help.js';
 
 export interface FeedbackContext {
   readonly command?: string;
@@ -11,8 +20,56 @@ export interface FeedbackSubmissionResult {
   readonly url?: string;
 }
 
-export const FEEDBACK_HELP = `Usage: megamono feedback [--json] [--packages=<names>]
-       [--yalc-store=<directory>] [--source-root=<repository>]
+const FEEDBACK_OPTIONS = [
+  {
+    name: '--description',
+    type: 'string',
+    syntax: '--description=<text>',
+    description: 'Explain what happened and what you expected',
+  },
+  {
+    name: '--from-error',
+    type: 'boolean',
+    description: 'Include the pre-populated command/error context',
+  },
+  {
+    name: '--command',
+    type: 'string',
+    syntax: '--command=<text>',
+    description: 'Command that failed (normally supplied by the CLI)',
+  },
+  {
+    name: '--error',
+    type: 'string',
+    syntax: '--error=<text>',
+    description: 'Sanitized failure message (normally supplied by the CLI)',
+  },
+  {
+    name: '--exit-code',
+    type: 'number',
+    syntax: '--exit-code=<number>',
+    description: 'Exit code associated with the failure',
+  },
+  {
+    name: '--submit',
+    type: 'boolean',
+    description: 'Submit to the authenticated Megamono service',
+  },
+  {
+    name: '--json',
+    type: 'boolean',
+    description: 'Print the complete redacted payload',
+  },
+] as const satisfies readonly OptionDefinition[];
+
+export const FEEDBACK_COMMAND = {
+  summary: 'Create or submit a redacted artifact report',
+  usage:
+    'megamono feedback [--json] [--packages=<names>] [--yalc-store=<directory>] [--source-root=<repository>]',
+  options: [...FEEDBACK_OPTIONS, ...ARTIFACT_OPTIONS],
+} as const satisfies CommandDefinition;
+
+export const FEEDBACK_HELP = `Usage: ${wrapArtifactUsage(FEEDBACK_COMMAND.usage)}
 
 Create a redacted artifact report for manual review, sharing, or submission.
 Includes package identities, artifact hashes, location categories and finding counts.
@@ -21,13 +78,7 @@ No feedback is submitted unless --submit is explicitly provided. Submission
 requires hosted authentication and uses the configured Megamono service.
 
 Options:
-  --description=<text>  Explain what happened and what you expected
-  --from-error          Include the pre-populated command/error context
-  --command=<text>      Command that failed (normally supplied by the CLI)
-  --error=<text>        Sanitized failure message (normally supplied by the CLI)
-  --exit-code=<number>  Exit code associated with the failure
-  --submit              Submit to the authenticated Megamono service
-  --json                Print the complete redacted payload
+${optionRows(FEEDBACK_OPTIONS, 22)}
   --packages=<names> --yalc-store=<directory> --source-root=<repository>
 
 Without --submit, this remains a local report. Nothing is installed, executed,

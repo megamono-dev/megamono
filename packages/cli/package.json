@@ -40,6 +40,7 @@
       "import": "./dist/lib/runtime-policy.js",
       "default": "./dist/lib/runtime-policy.js"
     },
+    "./schemas/command-help.schema.json": "./schemas/command-help.schema.json",
     "./package.json": "./package.json",
     "./build-info.json": "./dist/build-info.json",
     ".": {
@@ -53,11 +54,19 @@
     "dist",
     "src",
     "!**/*.tsbuildinfo",
+    "!**/__snapshots__",
     "compatibility.json",
+    "schemas",
     "README.md"
   ],
   "nx": {
     "targets": {
+      "test": {
+        "inputs": [
+          "...",
+          "{workspaceRoot}/packages/plugin/src/**/schema.json"
+        ]
+      },
       "e2e-survey-output": {
         "executor": "nx:run-commands",
         "cache": false,

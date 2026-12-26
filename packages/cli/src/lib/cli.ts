@@ -33,6 +33,40 @@ import {
   type ToolchainManifest,
 } from './toolchain-checks.js';
 import { RUNTIME_POLICY } from './runtime-data.js';
+import {
+  asksForJsonHelp,
+  commandHelp,
+  type CommandHelp,
+} from './command-help.js';
+import {
+  ADD_MODULES,
+  APP_TYPE_CHOICES,
+  CHECK_PROFILES,
+  commandName,
+  COMMANDS,
+  DATABASE_ADAPTER_CHOICES,
+  SPRINGBAR_USAGE,
+  subcommandName,
+  WEB_STYLING_CHOICES,
+  type AppTypeChoice,
+  type DatabaseAdapterChoice,
+  type WebStylingChoice,
+} from './commands.js';
+import {
+  ACCOUNT_HELP,
+  ADD_HELP,
+  ADOPT_HELP,
+  AUTH_HELP,
+  DATABASE_HELP,
+  FEATURE_HELP,
+  HEALTH_HELP,
+  HELP,
+  HELP_TOPICS,
+  INIT_HELP,
+  SPRINGBAR_HELP,
+  TIDY_HELP,
+  VERIFY_HELP,
+} from './help-pages.js';
 import { surveyOutput } from './survey-output.js';
 import { webSurfaceEvidence } from './web-surface.js';
 import {
@@ -72,6 +106,14 @@ import {
   type HostedProfile,
 } from './hosted-auth.js';
 
+export {
+  APP_TYPE_CHOICES,
+  DATABASE_ADAPTER_CHOICES,
+  WEB_STYLING_CHOICES,
+  type AppTypeChoice,
+  type DatabaseAdapterChoice,
+  type WebStylingChoice,
+} from './commands.js';
 export type { PackageManager } from './package-manager.js';
 export type LocalPackageSource = 'registry' | 'yalc';
 
@@ -183,58 +225,6 @@ export interface PlaystackSurfaceChoice {
   readonly message: string;
 }
 
-export interface AppTypeChoice {
-  readonly name: string;
-  readonly message: string;
-}
-
-export interface WebStylingChoice {
-  readonly name: string;
-  readonly message: string;
-}
-
-export interface DatabaseAdapterChoice {
-  readonly name: string;
-  readonly message: string;
-}
-
-export const APP_TYPE_CHOICES: readonly AppTypeChoice[] = [
-  { name: 'web', message: 'Web — Next.js with selectable router and styling' },
-  { name: 'site', message: 'Site — Next marketing surface' },
-  { name: 'api', message: 'API — Nest composition root and feature library' },
-  { name: 'worker', message: 'Worker — Cloudflare Worker' },
-  { name: 'mobile', message: 'Mobile — Expo application' },
-  { name: 'desktop', message: 'Desktop — Tauri application' },
-  { name: 'apple', message: 'Apple — native SwiftUI application' },
-  { name: 'android', message: 'Android — native Kotlin/Compose application' },
-  { name: 'extension', message: 'Extension — WXT browser extension' },
-];
-
-export const WEB_STYLING_CHOICES: readonly WebStylingChoice[] = [
-  { name: 'chakra', message: 'Chakra UI (suggested)' },
-  { name: 'emotion', message: 'Emotion' },
-  { name: 'tailwind', message: 'Tailwind CSS (also suits shadcn/ui)' },
-  { name: 'panda', message: 'Panda CSS (also suits Park UI)' },
-  { name: 'stylex', message: 'StyleX' },
-  { name: 'css-modules', message: 'CSS Modules' },
-  { name: 'inline', message: 'Inline styles (dependency-free fallback)' },
-];
-
-export const DATABASE_ADAPTER_CHOICES: readonly DatabaseAdapterChoice[] = [
-  { name: 'prisma', message: 'Prisma (recommended)' },
-  { name: 'drizzle', message: 'Drizzle' },
-];
-
-const ADD_MODULES = [
-  'docs',
-  'agents',
-  'ci',
-  'release',
-  'lint',
-  'skills',
-  'health',
-  'inference',
-] as const;
 const ADD_MODULE_SET = new Set<string>(ADD_MODULES);
 const APP_TYPE_SET = new Set(APP_TYPE_CHOICES.map(({ name }) => name));
 const WEB_STYLING_SET = new Set(WEB_STYLING_CHOICES.map(({ name }) => name));
@@ -266,293 +256,35 @@ class CliError extends Error {
 
 const executeFile = promisify(execFile);
 
-const HELP = `Usage: megamono <command> [options]
-
-Commands:
-  init                 Adopt Megamono in an existing Nx workspace
-  adopt                Survey first, then selectively adopt with --write
-  add app [type]       Add a convention-aligned application
-  add feature <name>   Add a library with its spec and plan, already linked
-  add database [name]  Add a named Prisma or Drizzle database project
-  add integration      Materialize package-authored Playstack wiring
-  add springbar        Preview optional local development configuration
-  add <module>         Add one repository-governance module
-  auth login|status|logout
-                       Manage optional hosted-service authentication
-  account list|use     List or switch personal and organization accounts
-  health               Run megamono:check, then the five health checks
-  tidy                 Show how to fix what health finds; --yes applies safe fixes
-  doctor               Check this machine for what the projects need
-  verify <kind>        Verify runtime, dependency, or container portability
-  diagnostics packages Compare installed, Yalc, source-build and PATH CLI artifacts
-  feedback             Create or submit a redacted artifact report
-  generate <name>      Run an available local Megamono generator
-  help                 Show this help
-
-Global options:
-  --version            Print the installed CLI version
-  --version --json     Print version, revision, and build identity
-  --help               Show this help
-
-Init-only options:
-  --springbar          Configure Springbar after successful initialization
-  --springbar-candidates=<names>
-                       Select exact inspected Springbar candidate names
-  --playstack          Run package-owned Playstack setup after Megamono
-  --playstack-packages[=<names>]
-                       Select capabilities, or pass capabilities/package names
-  --playstack-web=<path|false>
-  --playstack-api=<path|false>
-                       Select or suppress adopted application surface paths
-  --local-packages=registry|yalc
-                       Package source for missing local packages
-
-All other init options are forwarded to @megamono/plugin:workspace-init.`;
-
-const AUTH_HELP = `Usage: megamono auth <login|status|logout> [options]
-
-Options:
-  --service-url=<url>  Select the hosted service (default: https://app.megamono.com)
-  --account=<id|slug>  Select an account immediately after login
-
-Login opens a browser, uses S256 PKCE with a loopback callback, and stores
-rotating credentials in the user configuration directory. Repository commands
-continue to work without a hosted login.`;
-
-const ACCOUNT_HELP = `Usage: megamono account list [--service-url=<url>]
-       megamono account use [id|slug|name] [--service-url=<url>]
-
-Account membership is user-scoped. Switching replaces the current bearer
-session so later hosted operations are isolated to the selected personal or
-organization account.`;
-
-const ADD_HELP = `Usage: megamono add app [type] [options]
-       megamono add library <name> [--platform=neutral|web|node|mobile|worker] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]
-       megamono add feature <name> --app=<project> [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]
-       megamono add database [name] [options]
-       megamono add integration --packages=<names> [options]
-       megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]
-       megamono add <module> [options]
-
-Examples:
-  megamono add app web
-  megamono add app api --name=admin-api --interactive=false --yes
-  megamono add app web --dry-run
-  megamono add app android --applicationId=com.example.app --yes
-  megamono add library browser-auth --platform=web --yes
-  megamono add library client --publishable --access=public --skipInstall --yes
-  megamono add feature billing --app=acme-api
-  megamono add database events --adapter=drizzle
-  megamono add database primary --adapter=prisma --interactive=false --yes
-  megamono add integration --packages=@playstack/rate-limit --api=apps/api --dry-run
-  megamono add docs
-  megamono add ci --dry-run
-  megamono add springbar --dry-run
-
-Application types: ${APP_TYPE_CHOICES.map(({ name }) => name).join(', ')}
-Web styling: ${WEB_STYLING_CHOICES.map(({ name }) => name).join(', ')}
-Next.js router: --router=pages|app (web/site only; default pages)
-Android options: --displayName=<product-name> --applicationId=<reverse-DNS-id>
-  Defaults to apps/android; --name selects apps/<name>. JDK 17 and Android SDK 36 required to build.
-Apple options: --applePlatforms=ios,macos --appleTargetLayout=multiplatform|separate
-  --appleProjectName=Indie (native project, targets and schemes)
-  --appleDeviceFamily=universal|iphone|ipad (apple only)
-Extension options: --displayName=<product-name> --manifestVersion=2|3
-  --contentScriptMatches=<patterns> explicitly opts into page access.
-  Omit for a background-only extension with no permissions.
-Database adapters: ${DATABASE_ADAPTER_CHOICES.map(({ name }) => name).join(', ')}
-Modules: ${ADD_MODULES.join(', ')}
-
-Integration options:
-  --web|--api|--worker|--portable=<root>
-                       Map package-authored surfaces to reviewed Nx roots
-  --adapters=<names>   Resolve adapter:<name> conditions
-  --persistence=package|application
-                       Select database artifact ownership
-  --adoption-mode=fresh|compare|shadow|cutover
-                       Record the migration phase
-  --conditions='<json>'
-                       Resolve package-authored contextual conditions
-  --decisions='<json>' Resolve required package-authored decisions
-  --equivalences='<json>'
-                       Map requirements and templates to reviewed existing wiring
-  --verification='<json>' --verification-project=<Nx name>
-                       Map required test IDs to existing Nx targets
-  --ci-workflow=<path> --ci-job=<name>
-                       Append verification to an explicitly selected existing job
-  --migration-stages='<json>'
-                       Record verified compare/shadow/cutover/rollback transitions
-  --composition='<json>'
-                       Generate a shared Nest library module and optional AppModule connection
-  --dry-run            Report templates, overlap, and unresolved choices
-  --yes                Materialize verified templates after review
-
-Add commands require an initialized workspace with local nx and @megamono/plugin.`;
-
-const DATABASE_HELP = `Usage: megamono add database [name] [options]
-
-  --buildable          Fresh Prisma 7 ESM client library: generate then compile
-                       Existing client configurations are never converted
-
-Options:
-  --adapter=prisma|drizzle
-                       Select the database toolkit
-  --directory=<path>   Select the Nx project root
-  --project=<name>     Select the Nx project name
-  --schema=<path>      Adopt an existing Prisma schema entry
-  --relocate           Move the existing Prisma schema into the context project
-  --client-output=<path>
-                       Explicitly relocate generated client output too
-  --target=<path>      Select the complete Playstack artifact target
-  --scope=<scope>      Select the package and tag scope
-  --dry-run            Preview without mutation
-  --interactive=false  Disable prompts for automation
-  --yes                Confirm a fully resolved non-interactive plan
-
-Fresh projects default to libs/<adapter>/<name>. Existing Prisma layouts are adopted in place unless an explicit relocation operation is requested.`;
-
-const FEATURE_HELP = `Usage: megamono add feature <name> --app=<project> [options]
-
-Creates a feature library, a draft spec and a backlog plan in one change. The
-spec lists the library and the app, the plan points to the spec, and the
-library's README points to both. It never edits the app: the plan names the
-import to add.
-
-Options:
-  --app=<project>      The app that will use it. Sets the scope, the platform
-                       and the spec's projects
-  --scope=<scope>      Use this scope instead of the app's
-  --platform=neutral|web|node|mobile|worker
-                       Use this platform instead of the app's
-  --with=ui,data       Also create a ui library, a data library or both
-  --no-docs            Create only the libraries
-  --title=<title>      The spec's title. Defaults to the name in sentence case
-  --skipInstall        Don't install dependencies afterwards
-  --dry-run            List every file without writing anything
-
-Without --app, pass both --scope and --platform. That's for a feature that
-several apps will use, and its spec lists only the libraries.
-
-It writes without asking, so it needs a branch of your own with nothing
-uncommitted. If a library, the spec or the plan already exists, or a file is in the
-way, it says so and writes nothing.
-
-Examples:
-  megamono add feature billing --app=acme-api --dry-run
-  megamono add feature billing --app=acme-api
-  megamono add feature checkout --app=acme-web --with=ui,data --title="Checkout and refunds"
-  megamono add feature search --scope=shared --platform=neutral`;
-
-const INIT_HELP = `Usage: megamono init [generator options]
-
-Examples:
-  megamono init --survey
-  megamono init --profile=pilot --dry-run
-  megamono init --only=docs,agents --interactive=false --yes
-  megamono init --playstack --playstack-packages=auth
-  megamono init --playstack-packages=auth --playstack-web=apps/storefront --playstack-api=apps/gateway
-  megamono init --playstack --local-packages=yalc
-  megamono init --springbar --springbar-candidates=api,site --dry-run
-  megamono init --only=health --ci --yes
-
---ci stops when the running Node is vulnerable or past its end of life. Without
-it, init warns.
-The workspace must contain local Nx. A read-only survey uses the local plugin
-when present, or stages a matching plugin in a disposable directory from the
-selected registry/Yalc source. Mutation still requires a local plugin.
---springbar opts into Springbar-owned configuration after successful init.
---springbar-candidates selects exact names from Springbar inspection. Surveys
-and dry runs inspect only; existing springbar.toml is never overwritten.
-Springbar diagnostics go to stderr so survey JSON stdout remains pure.`;
-
-const ADOPT_HELP = `Usage: megamono adopt [generator options]
-
-Examples:
-  megamono adopt
-  megamono adopt --survey --format=json
-  megamono adopt --only=health,inference,lint --dry-run
-  megamono adopt --only=health,inference,lint --write --yes
-
-Adopt is the mature-workspace entry point. It defaults to a read-only survey.
-Pass --dry-run for an operation plan or --write to apply an accepted plan. All
-workspace-init options are supported.`;
-
-const HEALTH_HELP = `Usage: megamono health [--profile=development|migration|ci|release]
-
-Runs megamono:check, then the workspace's health target: dependency alignment,
-spec drift, stale plans, orphaned libraries, and integration template drift.
-Both run even when the first one fails, and the exit code is the worse of the
-two. Health findings are advice, so they don't fail the command on their own.
-CI=true selects the ci package-source profile when an explicit profile is absent.
-
-To fix what they find, run megamono tidy.`;
-
-const TIDY_HELP = `Usage: megamono tidy [options]
-
-Shows a plan for everything that megamono health finds: what tidy can fix
-safely, and what needs you to decide. It changes nothing without --yes.
-
-Options:
-  --yes                Apply the safe fixes, then run the checks again
-  --only=<groups>      Limit it to agents, docs, managed, reports, or tags
-  --allow-dirty        Apply the fixes even with uncommitted changes. They end up
-                       in the same diff as your own work, so undoing them takes
-                       more care. Files with changes of their own are left alone
-  --dry-run            With --yes, list the file changes without writing them
-  --profile=development|migration|ci|release
-                       Use this profile. migration leaves every tag to you
-  --json               Print only the plan, as JSON
-
-Exit codes:
-  0  The plan is complete, or every safe fix was applied
-  1  A check, a fix, or the second run of the checks failed
-  2  An option isn't valid
-  3  Tidy didn't start or didn't apply anything, for example because of
-     uncommitted changes
-
-Examples:
-  megamono tidy
-  megamono tidy --yes --only=docs,tags`;
-
-const VERIFY_HELP = `Usage: megamono verify runtime <project> [options]
-       megamono verify artifacts [--artifact-manifest=<file>] [--json]
-       megamono verify dependencies [options]
-       megamono verify container [options]
-
-Examples:
-  megamono verify runtime api --outputPath=dist/apps/api
-  megamono verify runtime api --webpackEvidence=.megamono/api-webpack-evidence.json
-  megamono verify dependencies --checkActive=false
-  megamono verify container --dockerfile=apps/api/Dockerfile
-  megamono verify container --dockerfile=apps/api/Dockerfile --smoke
-
-Qualification commands check .megamono/qualification-artifacts.json when present.
-Use --artifact-manifest=<file> to select a different explicit baseline. Drift or
-unverifiable selections stop verification; no dependencies are installed.
-
-Verification is read-only unless container --smoke is explicitly requested.`;
-
 function helpForTopic(topic: string | undefined): string {
   if (!topic) return HELP;
-  const help: Readonly<Record<string, string>> = {
-    init: INIT_HELP,
-    adopt: ADOPT_HELP,
-    add: ADD_HELP,
-    database: DATABASE_HELP,
-    feature: FEATURE_HELP,
-    health: HEALTH_HELP,
-    tidy: TIDY_HELP,
-    doctor: DOCTOR_HELP,
-    verify: VERIFY_HELP,
-    diagnostics: ARTIFACT_HELP,
-    feedback: FEEDBACK_HELP,
-    auth: AUTH_HELP,
-    account: ACCOUNT_HELP,
-  };
-  const selected = help[topic];
+  const selected = HELP_TOPICS[topic];
   if (!selected)
     throw new CliError(`Unknown help topic ${topic}.\n\n${HELP}`, 2);
   return selected;
+}
+
+/** The help for these arguments, for the command that plain help would name. */
+function jsonHelp(args: readonly string[]): CommandHelp {
+  const [word, below] = args.filter((argument) => argument !== '--json');
+  if (word.startsWith('-')) return commandHelp('', COMMANDS['']);
+  const command = commandName(word);
+  if (!command) throw new CliError(`Unknown command ${word}.\n\n${HELP}`, 2);
+  const hasSubcommands = Object.keys(COMMANDS).some((path) =>
+    path.startsWith(`${command} `),
+  );
+  if (!hasSubcommands || !below || below.startsWith('-'))
+    return commandHelp(command, COMMANDS[command]);
+  if (command === 'add' && ADD_MODULE_SET.has(below))
+    return commandHelp('add <module>', COMMANDS['add <module>']);
+  const subcommand = subcommandName(command, below);
+  if (!subcommand)
+    throw new CliError(
+      `Unknown command ${command} ${below}.\n\n${HELP_TOPICS[command]}`,
+      2,
+    );
+  const path = `${command} ${subcommand}` as keyof typeof COMMANDS;
+  return commandHelp(path, COMMANDS[path]);
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -2616,13 +2348,14 @@ async function runAdd(
   if (!subject || subject.startsWith('-')) {
     throw new CliError(ADD_HELP, 2);
   }
+  const target = subcommandName('add', subject);
   const workspace = await addWorkspace(io);
   const rerun = `megamono add ${args
     .map((arg) =>
       /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`,
     )
     .join(' ')}`;
-  if (subject === 'springbar') {
+  if (target === 'springbar') {
     const parsed = parseInitOptions(['--springbar', ...args.slice(1)]);
     if (
       !parsed.springbar ||
@@ -2637,10 +2370,7 @@ async function runAdd(
       ) ||
       parsed.playstack
     ) {
-      throw new CliError(
-        'Usage: megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]',
-        2,
-      );
+      throw new CliError(`Usage: ${SPRINGBAR_USAGE}`, 2);
     }
     const dryRun = parsed.dryRun || !args.includes('--yes');
     if (!dryRun)
@@ -2674,7 +2404,7 @@ async function runAdd(
     suggestFeedback(io, command, commandArgs, result);
     return { exitCode: result.exitCode };
   }
-  if (subject === 'integration') {
+  if (target === 'integration') {
     const alignment = alignmentOptions(args.slice(1));
     const parsed = parseAddOptions(alignment.args);
     if (parsed.yes && !parsed.dryRun)
@@ -2698,7 +2428,7 @@ async function runAdd(
     suggestFeedback(io, command, commandArgs, generated);
     return { exitCode: generated.exitCode };
   }
-  if (subject === 'library') {
+  if (target === 'library') {
     const positional =
       args[1] && !args[1].startsWith('-') ? args[1] : undefined;
     const parsed = parseAddOptions(args.slice(positional ? 2 : 1));
@@ -2730,7 +2460,7 @@ async function runAdd(
       ).exitCode,
     };
   }
-  if (subject === 'feature') {
+  if (target === 'feature') {
     const positional =
       args[1] && !args[1].startsWith('-') ? args[1] : undefined;
     const parsed = parseAddOptions(args.slice(positional ? 2 : 1));
@@ -2761,7 +2491,7 @@ async function runAdd(
     suggestFeedback(io, command, commandArgs, generated);
     return { exitCode: generated.exitCode };
   }
-  if (subject === 'database') {
+  if (target === 'database') {
     const hasPositionalName = Boolean(args[1] && !args[1]?.startsWith('-'));
     const parsed = parseAddOptions(args.slice(hasPositionalName ? 2 : 1));
     const name = await resolveDatabaseName(
@@ -2802,7 +2532,7 @@ async function runAdd(
     }
     return { exitCode: generated.exitCode };
   }
-  if (subject !== 'app') {
+  if (target !== 'app') {
     throw new CliError(`Unknown add target ${subject}.\n\n${ADD_HELP}`, 2);
   }
 
@@ -3360,8 +3090,13 @@ interface TidyOutcome {
   readonly error?: { readonly code: string; readonly message: string };
 }
 
-const TIDY_PROFILES = ['development', 'migration', 'ci', 'release'];
-const TIDY_FLAGS = new Set(['--yes', '--json', '--allow-dirty', '--dry-run']);
+const TIDY_FLAGS = new Set(
+  (COMMANDS.tidy.options ?? []).flatMap((option) =>
+    'name' in option && option.type === 'boolean'
+      ? [option.name as string]
+      : [],
+  ),
+);
 
 function tidyArguments(args: readonly string[]): readonly string[] {
   const forwarded: string[] = [];
@@ -3372,9 +3107,9 @@ function tidyArguments(args: readonly string[]): readonly string[] {
       optionValue(args, index, '--profile');
     if (selected) {
       const [name] = argument.split('=');
-      if (name === '--profile' && !TIDY_PROFILES.includes(selected.value))
+      if (name === '--profile' && !CHECK_PROFILES.includes(selected.value))
         throw new CliError(
-          `--profile takes ${TIDY_PROFILES.join(', ')}, not ${selected.value || 'an empty value'}.`,
+          `--profile takes ${CHECK_PROFILES.join(', ')}, not ${selected.value || 'an empty value'}.`,
           2,
         );
       forwarded.push(`${name}=${selected.value}`);
@@ -3571,7 +3306,7 @@ async function runVerify(
 ): Promise<MegamonoCliResult> {
   const alignment = alignmentOptions(args);
   args = alignment.args;
-  const kind = args[0];
+  const kind = subcommandName('verify', args[0]);
   if (kind === 'artifacts') {
     if (args.slice(1).some((arg) => arg !== '--json'))
       throw new CliError(VERIFY_HELP, 2);
@@ -3591,7 +3326,7 @@ async function runVerify(
     );
     return { exitCode: report.aligned ? 0 : 1 };
   }
-  if (['runtime', 'dependencies', 'container'].includes(kind))
+  if (kind)
     requireArtifactAlignment(
       await findWorkspaceRoot(io.cwd),
       alignment.manifest,
@@ -3725,12 +3460,13 @@ async function runAuth(
     io.stdout(AUTH_HELP);
     return { exitCode: 0 };
   }
+  const command = subcommandName('auth', action);
   const options = parseHostedOptions(args.slice(1), io);
   if (options.positional.length > 0) {
     throw new CliError(AUTH_HELP, 2);
   }
   const auth = hostedAuth(io);
-  if (action === 'login') {
+  if (command === 'login') {
     let profile = await auth.login(options.serviceUrl);
     const account = await selectHostedAccount(io, profile, options.account);
     if (account && account.id !== profile.account?.id) {
@@ -3740,7 +3476,7 @@ async function runAuth(
     return { exitCode: 0 };
   }
   if (options.account) throw new CliError(AUTH_HELP, 2);
-  if (action === 'status') {
+  if (command === 'status') {
     const profile = await auth.profile(options.serviceUrl);
     if (!profile) {
       io.stdout(`Not signed in to ${options.serviceUrl}.`);
@@ -3749,7 +3485,7 @@ async function runAuth(
     }
     return { exitCode: 0 };
   }
-  if (action === 'logout') {
+  if (command === 'logout') {
     await auth.logout(options.serviceUrl);
     io.stdout(`Signed out of ${options.serviceUrl}.`);
     return { exitCode: 0 };
@@ -3766,6 +3502,7 @@ async function runAccount(
     io.stdout(ACCOUNT_HELP);
     return { exitCode: 0 };
   }
+  const command = subcommandName('account', action);
   const options = parseHostedOptions(args.slice(1), io);
   if (options.account) throw new CliError(ACCOUNT_HELP, 2);
   const auth = hostedAuth(io);
@@ -3776,7 +3513,7 @@ async function runAccount(
       3,
     );
   }
-  if (action === 'list') {
+  if (command === 'list') {
     if (options.positional.length > 0) throw new CliError(ACCOUNT_HELP, 2);
     for (const account of profile.accounts) {
       const marker = account.id === profile.account?.id ? '*' : ' ';
@@ -3786,7 +3523,7 @@ async function runAccount(
     }
     return { exitCode: 0 };
   }
-  if (action === 'use') {
+  if (command === 'use') {
     if (options.positional.length > 1) throw new CliError(ACCOUNT_HELP, 2);
     const account = await selectHostedAccount(
       io,
@@ -3814,11 +3551,16 @@ export async function runMegamonoCli(
   io: MegamonoCliIo,
 ): Promise<MegamonoCliResult> {
   try {
+    if (asksForJsonHelp(args)) {
+      io.stdout(JSON.stringify(jsonHelp(args), null, 2));
+      return { exitCode: 0 };
+    }
+    const command = commandName(args[0] ?? '');
     if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
       io.stdout(HELP);
       return { exitCode: 0 };
     }
-    if (args[0] === 'help') {
+    if (command === 'help') {
       io.stdout(helpForTopic(args[1]));
       return { exitCode: 0 };
     }
@@ -3841,14 +3583,14 @@ export async function runMegamonoCli(
       );
       return { exitCode: 0 };
     }
-    if (args[0] === 'init') {
+    if (command === 'init') {
       if (args.includes('--help') || args.includes('-h')) {
         io.stdout(INIT_HELP);
         return { exitCode: 0 };
       }
       return await runInit(args.slice(1), io);
     }
-    if (args[0] === 'feedback') {
+    if (command === 'feedback') {
       if (args.includes('--help') || args.includes('-h')) {
         io.stdout(FEEDBACK_HELP);
         return { exitCode: 0 };
@@ -3890,12 +3632,13 @@ export async function runMegamonoCli(
         return { exitCode: 1 };
       }
     }
-    if (args[0] === 'diagnostics') {
+    if (command === 'diagnostics') {
       if (args.includes('--help') || args.includes('-h')) {
         io.stdout(ARTIFACT_HELP);
         return { exitCode: 0 };
       }
-      if (args[1] !== 'packages') throw new CliError(ARTIFACT_HELP, 2);
+      if (subcommandName('diagnostics', args[1]) !== 'packages')
+        throw new CliError(ARTIFACT_HELP, 2);
       const root = await findWorkspaceRoot(io.cwd).catch(() => resolve(io.cwd));
       const options = artifactDiagnosticOptions(args.slice(2), root);
       const report = diagnoseArtifacts(options);
@@ -3921,14 +3664,14 @@ export async function runMegamonoCli(
           : 0,
       };
     }
-    if (args[0] === 'adopt') {
+    if (command === 'adopt') {
       if (args.includes('--help') || args.includes('-h')) {
         io.stdout(ADOPT_HELP);
         return { exitCode: 0 };
       }
       return await runAdopt(args.slice(1), io);
     }
-    if (args[0] === 'add') {
+    if (command === 'add') {
       if (
         args[1] === 'app' &&
         (args.includes('--help') || args.includes('-h'))
@@ -3940,9 +3683,7 @@ export async function runMegamonoCli(
         args[1] === 'springbar' &&
         (args.includes('--help') || args.includes('-h'))
       ) {
-        io.stdout(
-          'Usage: megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]\nDefaults to inspection only. --yes applies Springbar-owned configuration without starting services. Existing springbar.toml is preserved.',
-        );
+        io.stdout(SPRINGBAR_HELP);
         return { exitCode: 0 };
       }
       if (args[1] === '--help' || args[1] === '-h') {
@@ -3965,41 +3706,41 @@ export async function runMegamonoCli(
       }
       return await runAdd(args.slice(1), io);
     }
-    if (args[0] === 'auth') {
+    if (command === 'auth') {
       return await runAuth(args.slice(1), io);
     }
-    if (args[0] === 'account') {
+    if (command === 'account') {
       return await runAccount(args.slice(1), io);
     }
-    if (args[0] === 'health') {
+    if (command === 'health') {
       if (args[1] === '--help' || args[1] === '-h') {
         io.stdout(HEALTH_HELP);
         return { exitCode: 0 };
       }
       return await runHealth(args.slice(1), io);
     }
-    if (args[0] === 'tidy') {
+    if (command === 'tidy') {
       if (args.includes('--help') || args.includes('-h')) {
         io.stdout(TIDY_HELP);
         return { exitCode: 0 };
       }
       return await runTidy(args.slice(1), io);
     }
-    if (args[0] === 'doctor') {
+    if (command === 'doctor') {
       if (args.includes('--help') || args.includes('-h')) {
         io.stdout(DOCTOR_HELP);
         return { exitCode: 0 };
       }
       return await runDoctor(args.slice(1), io);
     }
-    if (args[0] === 'verify') {
+    if (command === 'verify') {
       if (args[1] === '--help' || args[1] === '-h') {
         io.stdout(VERIFY_HELP);
         return { exitCode: 0 };
       }
       return await runVerify(args.slice(1), io);
     }
-    if (args[0] === 'generate') {
+    if (command === 'generate') {
       return await runGenerate(args.slice(1), io);
     }
     throw new CliError(`Unknown command ${args[0]}.\n\n${HELP}`, 2);
