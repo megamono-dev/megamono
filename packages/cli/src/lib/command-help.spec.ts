@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runMegamonoCli } from './cli.js';
-import { commandHelp, type CommandHelpOption } from './command-help.js';
+import { commandHelp, type CommandHelp } from './command-help.js';
 import { COMMANDS } from './commands.js';
 
 type Path = keyof typeof COMMANDS;
@@ -29,45 +29,11 @@ async function run(...args: readonly string[]) {
   return { exitCode, stdout: stdout.join('\n'), stderr: stderr.join('\n') };
 }
 
-/** How to print the plain help that covers each command. */
-const PLAIN_HELP: Readonly<Record<Path, readonly string[]>> = {
-  '': ['--help'],
-  help: ['--help'],
-  generate: ['--help'],
-  init: ['init', '--help'],
-  adopt: ['adopt', '--help'],
-  add: ['add', '--help'],
-  'add app': ['add', '--help'],
-  'add library': ['add', '--help'],
-  'add integration': ['add', '--help'],
-  'add <module>': ['add', '--help'],
-  'add feature': ['add', 'feature', '--help'],
-  'add database': ['add', 'database', '--help'],
-  'add springbar': ['add', 'springbar', '--help'],
-  auth: ['auth', '--help'],
-  'auth login': ['auth', '--help'],
-  'auth status': ['auth', '--help'],
-  'auth logout': ['auth', '--help'],
-  account: ['account', '--help'],
-  'account list': ['account', '--help'],
-  'account use': ['account', '--help'],
-  health: ['health', '--help'],
-  tidy: ['tidy', '--help'],
-  doctor: ['doctor', '--help'],
-  verify: ['verify', '--help'],
-  'verify runtime': ['verify', '--help'],
-  'verify artifacts': ['verify', '--help'],
-  'verify dependencies': ['verify', '--help'],
-  'verify container': ['verify', '--help'],
-  diagnostics: ['diagnostics', '--help'],
-  'diagnostics packages': ['diagnostics', '--help'],
-  feedback: ['feedback', '--help'],
-};
-
-const PAGES = [
-  ...new Set(Object.values(PLAIN_HELP).map((args) => args.join(' '))),
-];
-const page = async (key: string) => (await run(...key.split(' '))).stdout;
+/** The words that name a command. Any module name gets the shared help. */
+const wordsOf = (path: Path) =>
+  path.replace('<module>', 'docs').split(' ').filter(Boolean);
+const page = async (path: Path) =>
+  (await run(...wordsOf(path), '--help')).stdout;
 const flat = (text: string) => text.replace(/\s+/g, ' ');
 const flagsIn = (text: string) =>
   new Set(text.match(/(?<![\w-])--[a-zA-Z][a-zA-Z-]*/g) ?? []);
@@ -86,9 +52,7 @@ describe('--help --json', () => {
   it.each(PATHS)(
     'prints the help of `megamono %s`, and nothing else',
     async (path) => {
-      // Any module name asks for the help that they share.
-      const words = path.replace('<module>', 'docs').split(' ').filter(Boolean);
-      const result = await run(...words, '--help', '--json');
+      const result = await run(...wordsOf(path), '--help', '--json');
       expect(result).toMatchObject({ exitCode: 0, stderr: '' });
       expect(JSON.parse(result.stdout)).toEqual(helpFor(path));
       expect(helpFor(path)).toMatchSnapshot();
@@ -177,244 +141,231 @@ describe('--help --json', () => {
   });
 });
 
-describe('plain help and JSON', () => {
-  it.each(PAGES)('`megamono %s` still reads the same', async (key) => {
-    expect(await page(key)).toMatchSnapshot();
-  });
+/** The lines under a heading. */
+const linesOf = (text: string, heading: string) =>
+  text.split(`\n${heading}:\n`).at(1)?.split('\n\n')[0].split('\n') ?? [];
 
-  it('say the same, apart from what plain help leaves out', async () => {
-    const missing: Record<string, string[]> = {};
-    for (const path of PATHS) {
-      const own = flat(await page(PLAIN_HELP[path].join(' ')));
-      const others = [
-        '--help',
-        ...(path.startsWith('add ') ? ['add --help'] : []),
-      ];
-      const anywhere = flat(
-        [own, ...(await Promise.all(others.map(page)))].join('\n'),
-      );
-      // The first page has the options that only init takes.
-      const text = path === 'init' ? anywhere : own;
-      const help = helpFor(path);
-      const lists = (option: CommandHelpOption) =>
-        (option.choices ?? []).every((choice) =>
-          new RegExp(`(?<![\\w-])${choice}(?![\\w-])`).test(text),
-        );
-      const absent = [
-        ...(anywhere.includes(help.summary) ? [] : ['summary']),
-        ...help.usage
-          .split('\n')
-          .filter((line) => !anywhere.includes(line))
-          .map(() => 'usage'),
-        ...help.options.flatMap((option) => [
-          ...(flagsIn(text).has(option.name) ? [] : [`${option.name} name`]),
-          ...(text.toLowerCase().includes(option.description.toLowerCase())
-            ? []
-            : [`${option.name} description`]),
-          ...(lists(option) ? [] : [`${option.name} choices`]),
-          ...(typeof option.default === 'string' &&
-          !text.includes(option.default)
-            ? [`${option.name} default`]
-            : []),
-        ]),
-        ...help.examples
-          .filter((example) => !anywhere.includes(example))
-          .map((example) => `example ${example}`),
-        ...help.exitCodes
-          .filter(
-            ({ code, description }) =>
-              !text.includes(`${code} ${description}`) &&
-              !text.includes(
-                `Exit ${code} means ${description[0].toLowerCase()}${description.slice(1)}`,
-              ),
-          )
-          .map(({ code }) => `exit code ${code}`),
-      ];
-      if (absent.length) missing[path || 'megamono'] = absent;
+/** The rows under a heading, as pairs of what's left and right. */
+function rowsOf(text: string, heading: string): [string, string][] {
+  const rows: [string, string][] = [];
+  for (const line of linesOf(text, heading)) {
+    const [, left, right = ''] =
+      line.match(/^ {2}(\S.*?)(?:(?: {2,}| (?=[A-Z]))(\S.*))?$/) ?? [];
+    const last = rows.at(-1);
+    if (left === undefined && last)
+      last[1] = `${last[1]} ${line.trim()}`.trim();
+    // Options that share a description have a line each, before it.
+    else if (last && !last[1])
+      rows.splice(-1, 1, [`${last[0]} ${left}`, right]);
+    else rows.push([left, right]);
+  }
+  return rows;
+}
+
+/** What a row of options says, read back from the text alone. */
+function optionsOf(rows: readonly [string, string][]): CommandHelp['options'] {
+  const options = new Map<string, CommandHelp['options'][number]>();
+  for (const [syntax, text] of rows) {
+    const [, words, facts = ''] =
+      text.match(/^(.*?)(?: \(((?:required|any of: |default: ).*)\))?$/) ?? [];
+    const fact = (name: string) =>
+      facts
+        .split('; ')
+        .find((entry) => entry.startsWith(name))
+        ?.slice(name.length)
+        .trim();
+    const flags = syntax.split(/ (?=--)|\|(?=--)/);
+    // `--version --json` is about --json, once --version has a row of its own.
+    const after = options.has(flags[0]) ? flags.shift() : undefined;
+    const shared = syntax.includes('|--') ? flags.at(-1)?.split('=')[1] : '';
+    for (const flag of flags) {
+      const [, name, own] = flag.match(/^(--[a-zA-Z-]+)\[?=?(.*?)\]?$/) ?? [];
+      const value = own || shared;
+      const listed = words.match(/\w+(?:, \w+)+, (?:or|and) \w+/)?.[0];
+      const choices = !value
+        ? null
+        : !/[<']/.test(value)
+          ? value
+              .split(/[|,]/)
+              .map((it) => (/^\d+$/.test(it) ? Number(it) : it))
+          : (fact('any of:')?.split(', ') ??
+            (value === '<groups>' && listed
+              ? listed.split(/, (?:or |and )?/)
+              : null));
+      const type = !value
+        ? 'boolean'
+        : /^<\w+s>$|,/.test(value)
+          ? 'array'
+          : value === '<number>' || /^\d/.test(value)
+            ? 'number'
+            : 'string';
+      const written = fact('default:');
+      const description = after ? `With ${after}: ${words}` : words;
+      const earlier = options.get(name);
+      options.set(name, {
+        name,
+        type,
+        default: type === 'boolean' ? written === 'true' : (written ?? null),
+        choices,
+        required: facts.split('; ').includes('required'),
+        description: earlier
+          ? `${earlier.description}. ${description}`
+          : description,
+      } as CommandHelp['options'][number]);
     }
-    // Plain help names these options without describing them, or only covers the
-    // command as part of another. Don't add to this: describe new ones in both.
-    expect(missing).toMatchInlineSnapshot(`
-      {
-        "account list": [
-          "summary",
-          "--service-url description",
-          "--service-url default",
-        ],
-        "account use": [
-          "summary",
-          "--service-url description",
-          "--service-url default",
-        ],
-        "add": [
-          "summary",
-        ],
-        "add <module>": [
-          "--dry-run description",
-        ],
-        "add app": [
-          "--name description",
-          "--styling name",
-          "--styling description",
-          "--styling choices",
-          "--router description",
-          "--displayName description",
-          "--applicationId description",
-          "--applePlatforms description",
-          "--applePlatforms choices",
-          "--appleTargetLayout description",
-          "--appleProjectName description",
-          "--appleDeviceFamily description",
-          "--manifestVersion description",
-          "--contentScriptMatches description",
-          "--dry-run description",
-          "--interactive description",
-          "--yes description",
-        ],
-        "add database": [
-          "--interactive description",
-        ],
-        "add integration": [
-          "--packages description",
-        ],
-        "add library": [
-          "summary",
-          "--platform description",
-          "--publishable description",
-          "--access description",
-          "--skipInstall description",
-          "--dry-run description",
-          "--yes description",
-        ],
-        "add springbar": [
-          "--springbar-candidates description",
-          "--dry-run description",
-          "--yes description",
-        ],
-        "adopt": [
-          "--survey description",
-          "--format description",
-          "--format choices",
-          "--format default",
-          "--only description",
-          "--only choices",
-          "--dry-run description",
-          "--yes description",
-        ],
-        "auth login": [
-          "summary",
-          "usage",
-        ],
-        "auth logout": [
-          "summary",
-          "usage",
-        ],
-        "auth status": [
-          "summary",
-          "usage",
-        ],
-        "diagnostics packages": [
-          "--json description",
-          "--packages description",
-          "--yalc-store description",
-          "--source-root description",
-        ],
-        "feedback": [
-          "--packages description",
-          "--yalc-store description",
-          "--source-root description",
-        ],
-        "generate": [
-          "usage",
-        ],
-        "health": [
-          "--profile description",
-        ],
-        "help": [
-          "usage",
-        ],
-        "init": [
-          "--survey description",
-          "--profile description",
-          "--profile choices",
-          "--only description",
-          "--only choices",
-          "--dry-run description",
-          "--interactive description",
-          "--yes description",
-          "--ci description",
-        ],
-        "megamono": [
-          "summary",
-        ],
-        "verify artifacts": [
-          "summary",
-          "--artifact-manifest description",
-          "--json description",
-        ],
-        "verify container": [
-          "summary",
-          "--dockerfile description",
-          "--smoke description",
-          "--artifact-manifest description",
-        ],
-        "verify dependencies": [
-          "summary",
-          "--checkActiveToolchain description",
-          "--artifact-manifest description",
-        ],
-        "verify runtime": [
-          "summary",
-          "--outputPath description",
-          "--webpackEvidence description",
-          "--artifact-manifest description",
-        ],
-      }
-    `);
+  }
+  return [...options.values()];
+}
+
+/** Every field of a command's help, read back from its plain help. */
+function readBack(path: Path, text: string, overview: string): CommandHelp {
+  const [usage, second] = text.split('\n\n');
+  const listed = rowsOf(overview, 'Commands').find(
+    ([label]) =>
+      PATHS.filter((name) => name && `${label} `.startsWith(`${name} `))
+        .sort((left, right) => right.length - left.length)
+        .at(0) === path || label.split(/ (?=[a-z]+\|)/)[0] === path,
+  );
+  const own = flat(second).replace(/\.$/, '');
+  return {
+    name: path ? `megamono ${path}` : 'megamono',
+    summary: own === helpFor(path).summary ? own : (listed?.[1] ?? own),
+    usage: usage
+      .replace('Usage: ', '')
+      .split(/\n(?! )/)[0]
+      .replace(/\n +(?=\[)/g, ' ')
+      .replace(/\n +/g, '\n'),
+    options: optionsOf(rowsOf(text, path ? 'Options' : 'Global options')),
+    examples: linesOf(text, 'Examples').map((line) => line.trim()),
+    exitCodes: rowsOf(text, 'Exit codes').map(([code, description]) => ({
+      code: Number(code),
+      description,
+    })),
+  };
+}
+
+describe('plain help', () => {
+  it.each(PATHS)('`megamono %s` prints this', async (path) => {
+    expect(await page(path)).toMatchSnapshot();
   });
 
-  it.each(PAGES)(
-    '`megamono %s` has nothing that JSON leaves out',
-    async (key) => {
-      const text = await page(key);
-      const paths = PATHS.filter((path) => PLAIN_HELP[path].join(' ') === key);
-      // The first page is about every command, and the add page about every add.
-      const covered = PATHS.filter(
-        (path) =>
-          key === '--help' ||
-          paths.includes(path) ||
-          (key === 'add --help' && path.startsWith('add')),
-      );
-      const names = optionNames(covered);
-      expect([...flagsIn(text)].filter((flag) => !names.has(flag))).toEqual([]);
-
-      const [usage] = text.split('\n\n');
-      for (const line of flat(
-        usage.split('\nDefaults')[0].replace('Usage: ', ''),
-      ).split(/ (?=megamono )/))
-        expect(
-          paths.flatMap((path) => helpFor(path).usage.split('\n')),
-        ).toContain(line);
-
-      const examples = text.match(/^ {2}megamono .*$/gm) ?? [];
-      for (const example of examples)
-        expect(helpFor(commandOf(example.trim()) as Path).examples).toContain(
-          example.trim(),
-        );
-
-      const [, codes = ''] = text.split('Exit codes:\n');
-      expect(codes.match(/^ {2}\d+/gm)?.map(Number) ?? []).toEqual(
-        codes
-          ? paths.flatMap((path) =>
-              helpFor(path).exitCodes.map(({ code }) => code),
-            )
-          : [],
+  it.each(PATHS)(
+    '`megamono %s` says what the JSON says, field for field',
+    async (path) => {
+      expect(readBack(path, await page(path), await page(''))).toEqual(
+        helpFor(path),
       );
     },
   );
 
+  it('differs from the JSON when only one of them says something', async () => {
+    const overview = await page('');
+    const text = await page('verify container');
+    const same = helpFor('verify container');
+    expect(readBack('verify container', text, overview)).toEqual(same);
+    for (const [said, instead] of [
+      ['Also run docker build', ''],
+      ['Also run docker build', 'Also run docker build now'],
+      [' (default: Dockerfile)', ''],
+      ['  --smoke              Also run docker build\n', ''],
+      ['  --smoke  ', '  --smoke              Try it\n  --new    '],
+      ['  2  It takes no arguments', '  2  It takes no argument'],
+      ['  0  Nothing needs fixing\n', ''],
+      ['  megamono verify container --dockerfile=apps/api/Dockerfile\n', ''],
+      ["Check a Dockerfile's dependency inputs.", 'Check a Dockerfile.'],
+    ]) {
+      expect(text).toContain(said);
+      const changed = text.replace(said, instead);
+      expect(
+        readBack('verify container', changed, overview),
+        `${said} -> ${instead}`,
+      ).not.toEqual(same);
+    }
+  });
+
+  it('gives the same facts on the pages that list options of others', async () => {
+    for (const [on, heading, about] of [
+      ['', 'Init-only options', 'init'],
+      ['auth', 'Options of auth login', 'auth login'],
+      ['add', 'Integration options', 'add integration'],
+    ] as const) {
+      const rows = optionsOf(rowsOf(await page(on), heading));
+      expect(rows.length).toBeGreaterThan(1);
+      for (const { name, type, choices, description } of rows)
+        expect(helpFor(about).options).toContainEqual(
+          expect.objectContaining({ name, type, choices, description }),
+        );
+    }
+  });
+
+  it.each(PATHS)(
+    '`megamono %s` names no option without help for it',
+    async (path) => {
+      // A page can also be about the commands below it.
+      const names = optionNames(
+        PATHS.filter((other) => !other || !path || other.startsWith(path)),
+      );
+      expect(
+        [...flagsIn(await page(path))].filter((flag) => !names.has(flag)),
+      ).toEqual([]);
+    },
+  );
+
+  it.each(PATHS)(
+    '`megamono %s` keeps its lists to 80 columns',
+    async (path) => {
+      const lists = (await page(path)).match(
+        /^(?:.*[Oo]ptions(?: of [a-z ]+)?|Exit codes):\n(?: .*\n?)*/gm,
+      );
+      // An example has to stay on one line to be copied.
+      for (const line of (lists ?? []).join('\n').split('\n'))
+        expect(line.length, line).toBeLessThanOrEqual(80);
+    },
+  );
+
+  it.each([
+    ['--help', ''],
+    ['-h', ''],
+    ['--help tidy', ''],
+    ['help', ''],
+    ['help tidy', 'tidy'],
+    ['help tidy --json', 'tidy'],
+    ['help add app', 'add app'],
+    ['help database', 'add database'],
+    ['help feature', 'add feature'],
+    ['verify runtime --help', 'verify runtime'],
+    ['verify runtime api -h', 'verify runtime'],
+    ['auth login --help', 'auth login'],
+    ['auth login --service-url=nope --help', 'auth login'],
+    ['add database primary --adapter=prisma --yes --help', 'add database'],
+    ['add ci --yes --help', 'add <module>'],
+    ['health --profile=ci --help', 'health'],
+    ['generate app --name=api --help', 'generate'],
+    ['feedback --submit --help', 'feedback'],
+  ] as const)(
+    '`megamono %s` prints help and does nothing',
+    async (args, path) => {
+      expect(await run(...args.split(' '))).toEqual({
+        exitCode: 0,
+        stdout: await page(path),
+        stderr: '',
+      });
+    },
+  );
+
+  it.each([
+    ['nope --help', 'Unknown command nope.'],
+    ['add nope --help', 'Unknown command add nope.'],
+    ['verify nope --help', 'Unknown command verify nope.'],
+    ['help nope', 'Unknown help topic nope.'],
+  ])('`megamono %s` exits 2', async (args, message) => {
+    const result = await run(...args.split(' '));
+    expect(result).toMatchObject({ exitCode: 2, stdout: '' });
+    expect(result.stderr).toContain(message);
+  });
+
   it('list every command on the first page', async () => {
-    const [, commands] = (await page('--help')).split(/Commands:\n|\n\nGlobal/);
+    const [, commands] = (await page('')).split(/Commands:\n|\n\nGlobal/);
     const listed = new Set(commands.match(/(?<=^ {2})[a-z]+/gm));
     const all = new Set(
       PATHS.filter(Boolean).map((path) => path.split(' ')[0]),

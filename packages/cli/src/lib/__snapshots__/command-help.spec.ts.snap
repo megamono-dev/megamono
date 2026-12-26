@@ -17,7 +17,7 @@ exports[`--help --json > prints the help of \`megamono \`, and nothing else 1`] 
     {
       "choices": null,
       "default": false,
-      "description": "Print version, revision, and build identity",
+      "description": "With --version: Print version, revision, and build identity. With --help: Print any command's help as JSON",
       "name": "--json",
       "required": false,
       "type": "boolean",
@@ -39,13 +39,30 @@ exports[`--help --json > prints the help of \`megamono \`, and nothing else 1`] 
 exports[`--help --json > prints the help of \`megamono account list\`, and nothing else 1`] = `
 {
   "examples": [],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It printed your accounts",
+    },
+    {
+      "code": 1,
+      "description": "The hosted service couldn't be reached or refused, or @playstack/client-auth isn't installed",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "You're not signed in",
+    },
+  ],
   "name": "megamono account list",
   "options": [
     {
       "choices": null,
       "default": "https://app.megamono.com",
-      "description": "Select the hosted service (default: https://app.megamono.com)",
+      "description": "Select the hosted service",
       "name": "--service-url",
       "required": false,
       "type": "string",
@@ -59,13 +76,34 @@ exports[`--help --json > prints the help of \`megamono account list\`, and nothi
 exports[`--help --json > prints the help of \`megamono account use\`, and nothing else 1`] = `
 {
   "examples": [],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It switched to the account",
+    },
+    {
+      "code": 1,
+      "description": "The hosted service couldn't be reached or refused, or @playstack/client-auth isn't installed",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "You're not signed in",
+    },
+    {
+      "code": 4,
+      "description": "No account, or more than one, matches. Without a name, there was nobody to ask",
+    },
+  ],
   "name": "megamono account use",
   "options": [
     {
       "choices": null,
       "default": "https://app.megamono.com",
-      "description": "Select the hosted service (default: https://app.megamono.com)",
+      "description": "Select the hosted service",
       "name": "--service-url",
       "required": false,
       "type": "string",
@@ -94,7 +132,24 @@ exports[`--help --json > prints the help of \`megamono add <module>\`, and nothi
     "megamono add docs",
     "megamono add ci --dry-run",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It showed the plan or added the module",
+    },
+    {
+      "code": 1,
+      "description": "Nx or the generator failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "The CLI refused an option before it ran anything",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because the workspace isn't initialized",
+    },
+  ],
   "name": "megamono add <module>",
   "options": [
     {
@@ -119,7 +174,28 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
     "megamono add app web --dry-run",
     "megamono add app android --applicationId=com.example.app --yes",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It showed the plan or added the application, or you said no",
+    },
+    {
+      "code": 1,
+      "description": "Nx or the generator failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "The type isn't valid, or the CLI refused an option before it ran anything",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because of uncommitted changes, or couldn't install what the application needs",
+    },
+    {
+      "code": 4,
+      "description": "It needs a type, or a yes, and has nobody to ask",
+    },
+  ],
   "name": "megamono add app",
   "options": [
     {
@@ -250,7 +326,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
     {
       "choices": null,
       "default": true,
-      "description": "Ask about anything that is still open. --interactive=false never asks",
+      "description": "Ask about anything that's still open. --interactive=false disables prompts for automation",
       "name": "--interactive",
       "required": false,
       "type": "boolean",
@@ -275,13 +351,34 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
     "megamono add database events --adapter=drizzle",
     "megamono add database primary --adapter=prisma --interactive=false --yes",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It showed the plan or added the database",
+    },
+    {
+      "code": 1,
+      "description": "Nx or the generator failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "The name isn't valid, or the CLI refused an option before it ran anything",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because of uncommitted changes or because the workspace isn't initialized",
+    },
+    {
+      "code": 4,
+      "description": "It needs a name or an adapter, and has nobody to ask",
+    },
+  ],
   "name": "megamono add database",
   "options": [
     {
       "choices": null,
       "default": false,
-      "description": "Fresh Prisma 7 ESM client library: generate then compile Existing client configurations are never converted",
+      "description": "Fresh Prisma 7 ESM client library: generate then compile. Existing client configurations are never converted",
       "name": "--buildable",
       "required": false,
       "type": "boolean",
@@ -364,7 +461,7 @@ exports[`--help --json > prints the help of \`megamono add database\`, and nothi
     {
       "choices": null,
       "default": true,
-      "description": "Ask about anything that is still open. --interactive=false never asks",
+      "description": "Ask about anything that's still open. --interactive=false disables prompts for automation",
       "name": "--interactive",
       "required": false,
       "type": "boolean",
@@ -391,7 +488,24 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
     "megamono add feature checkout --app=acme-web --with=ui,data --title="Checkout and refunds"",
     "megamono add feature search --scope=shared --platform=neutral",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It showed the plan or added the feature",
+    },
+    {
+      "code": 1,
+      "description": "Nx or the generator failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "The name is missing, or the CLI refused an option before it ran anything",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because of uncommitted changes or because the workspace isn't initialized",
+    },
+  ],
   "name": "megamono add feature",
   "options": [
     {
@@ -478,7 +592,24 @@ exports[`--help --json > prints the help of \`megamono add integration\`, and no
   "examples": [
     "megamono add integration --packages=@playstack/rate-limit --api=apps/api --dry-run",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It showed the plan or added the wiring",
+    },
+    {
+      "code": 1,
+      "description": "Nx or the generator failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "The CLI refused an option before it ran anything",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because of uncommitted changes or installed packages that don't match the baseline",
+    },
+  ],
   "name": "megamono add integration",
   "options": [
     {
@@ -653,7 +784,24 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
     "megamono add library browser-auth --platform=web --yes",
     "megamono add library client --publishable --access=public --skipInstall --yes",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It showed the plan or added the library",
+    },
+    {
+      "code": 1,
+      "description": "Nx or the generator failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "The name is missing, or the CLI refused an option before it ran anything",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because of uncommitted changes or because the workspace isn't initialized",
+    },
+  ],
   "name": "megamono add library",
   "options": [
     {
@@ -684,7 +832,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
         "public",
       ],
       "default": null,
-      "description": "Registry access of a publishable library. Defaults to restricted",
+      "description": "Registry access of a publishable library. It gets restricted without this",
       "name": "--access",
       "required": false,
       "type": "string",
@@ -715,7 +863,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
     },
   ],
   "summary": "Add a shared library",
-  "usage": "megamono add library <name> [--platform=neutral|web|node|mobile|worker] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]",
+  "usage": "megamono add library <name> [options]",
 }
 `;
 
@@ -724,7 +872,24 @@ exports[`--help --json > prints the help of \`megamono add springbar\`, and noth
   "examples": [
     "megamono add springbar --dry-run",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It showed the plan or wrote the configuration, or springbar.toml already exists",
+    },
+    {
+      "code": 2,
+      "description": "An option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, or Springbar couldn't be reached",
+    },
+    {
+      "code": 4,
+      "description": "You need to choose a candidate first",
+    },
+  ],
   "name": "megamono add springbar",
   "options": [
     {
@@ -796,7 +961,28 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
     "megamono adopt --only=health,inference,lint --dry-run",
     "megamono adopt --only=health,inference,lint --write --yes",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It printed the survey or the plan, or adopted what you chose",
+    },
+    {
+      "code": 1,
+      "description": "Nx, a generator or Playstack failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "The CLI refused an option before it ran anything",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start or finish a step, for example because there's no Nx workspace or installed packages don't match the baseline",
+    },
+    {
+      "code": 4,
+      "description": "You need to choose a Springbar candidate or a Playstack surface first",
+    },
+  ],
   "name": "megamono adopt",
   "options": [
     {
@@ -868,13 +1054,30 @@ exports[`--help --json > prints the help of \`megamono adopt\`, and nothing else
 exports[`--help --json > prints the help of \`megamono auth login\`, and nothing else 1`] = `
 {
   "examples": [],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "You're signed in",
+    },
+    {
+      "code": 1,
+      "description": "The hosted service couldn't be reached or refused, or @playstack/client-auth isn't installed",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 4,
+      "description": "No account, or more than one, matches --account",
+    },
+  ],
   "name": "megamono auth login",
   "options": [
     {
       "choices": null,
       "default": "https://app.megamono.com",
-      "description": "Select the hosted service (default: https://app.megamono.com)",
+      "description": "Select the hosted service",
       "name": "--service-url",
       "required": false,
       "type": "string",
@@ -896,13 +1099,26 @@ exports[`--help --json > prints the help of \`megamono auth login\`, and nothing
 exports[`--help --json > prints the help of \`megamono auth logout\`, and nothing else 1`] = `
 {
   "examples": [],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "You're signed out",
+    },
+    {
+      "code": 1,
+      "description": "The hosted service couldn't be reached or refused, or @playstack/client-auth isn't installed",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+  ],
   "name": "megamono auth logout",
   "options": [
     {
       "choices": null,
       "default": "https://app.megamono.com",
-      "description": "Select the hosted service (default: https://app.megamono.com)",
+      "description": "Select the hosted service",
       "name": "--service-url",
       "required": false,
       "type": "string",
@@ -916,13 +1132,26 @@ exports[`--help --json > prints the help of \`megamono auth logout\`, and nothin
 exports[`--help --json > prints the help of \`megamono auth status\`, and nothing else 1`] = `
 {
   "examples": [],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It printed the status, even if you're not signed in",
+    },
+    {
+      "code": 1,
+      "description": "The hosted service couldn't be reached or refused, or @playstack/client-auth isn't installed",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+  ],
   "name": "megamono auth status",
   "options": [
     {
       "choices": null,
       "default": "https://app.megamono.com",
-      "description": "Select the hosted service (default: https://app.megamono.com)",
+      "description": "Select the hosted service",
       "name": "--service-url",
       "required": false,
       "type": "string",
@@ -949,8 +1178,12 @@ exports[`--help --json > prints the help of \`megamono diagnostics packages\`, a
   "examples": [],
   "exitCodes": [
     {
+      "code": 0,
+      "description": "Nothing needs review",
+    },
+    {
       "code": 1,
-      "description": "Differences or unreadable artifacts need review, not automatic repair",
+      "description": "An artifact needs review, or an option isn't valid",
     },
   ],
   "name": "megamono diagnostics packages",
@@ -958,7 +1191,7 @@ exports[`--help --json > prints the help of \`megamono diagnostics packages\`, a
     {
       "choices": null,
       "default": false,
-      "description": "Print JSON",
+      "description": "Print the report as JSON",
       "name": "--json",
       "required": false,
       "type": "boolean",
@@ -1056,7 +1289,16 @@ exports[`--help --json > prints the help of \`megamono doctor\`, and nothing els
 exports[`--help --json > prints the help of \`megamono feedback\`, and nothing else 1`] = `
 {
   "examples": [],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It printed or submitted the report",
+    },
+    {
+      "code": 1,
+      "description": "The report couldn't be made or submitted, or an option isn't valid",
+    },
+  ],
   "name": "megamono feedback",
   "options": [
     {
@@ -1148,7 +1390,24 @@ exports[`--help --json > prints the help of \`megamono feedback\`, and nothing e
 exports[`--help --json > prints the help of \`megamono generate\`, and nothing else 1`] = `
 {
   "examples": [],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "The generator finished",
+    },
+    {
+      "code": 1,
+      "description": "Nx or the generator failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "The name is missing",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because no generator has that name",
+    },
+  ],
   "name": "megamono generate",
   "options": [],
   "summary": "Run an available local Megamono generator",
@@ -1159,7 +1418,24 @@ exports[`--help --json > prints the help of \`megamono generate\`, and nothing e
 exports[`--help --json > prints the help of \`megamono health\`, and nothing else 1`] = `
 {
   "examples": [],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "megamono:check passed. The health checks can still have advice",
+    },
+    {
+      "code": 1,
+      "description": "A check failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "It takes no arguments, and --profile needs a value",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because @megamono/plugin isn't installed",
+    },
+  ],
   "name": "megamono health",
   "options": [
     {
@@ -1170,7 +1446,7 @@ exports[`--help --json > prints the help of \`megamono health\`, and nothing els
         "release",
       ],
       "default": null,
-      "description": "Package-source rules to check with. CI=true selects ci when this is absent",
+      "description": "Check package sources with this profile. CI=true selects ci when this is absent",
       "name": "--profile",
       "required": false,
       "type": "string",
@@ -1184,7 +1460,16 @@ exports[`--help --json > prints the help of \`megamono health\`, and nothing els
 exports[`--help --json > prints the help of \`megamono help\`, and nothing else 1`] = `
 {
   "examples": [],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It printed the help",
+    },
+    {
+      "code": 2,
+      "description": "The command doesn't exist",
+    },
+  ],
   "name": "megamono help",
   "options": [],
   "summary": "Show this help",
@@ -1204,7 +1489,28 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
     "megamono init --springbar --springbar-candidates=api,site --dry-run",
     "megamono init --only=health --ci --yes",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "It printed the survey or the plan, or adopted what you chose",
+    },
+    {
+      "code": 1,
+      "description": "Nx, a generator or Playstack failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "The CLI refused an option before it ran anything",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start or finish a step, for example because there's no Nx workspace or @megamono/plugin isn't installed",
+    },
+    {
+      "code": 4,
+      "description": "You need to choose a Springbar candidate or a Playstack surface first",
+    },
+  ],
   "name": "megamono init",
   "options": [
     {
@@ -1256,7 +1562,7 @@ exports[`--help --json > prints the help of \`megamono init\`, and nothing else 
     {
       "choices": null,
       "default": true,
-      "description": "Ask about anything that is still open. --interactive=false never asks",
+      "description": "Ask about anything that's still open. --interactive=false disables prompts for automation",
       "name": "--interactive",
       "required": false,
       "type": "boolean",
@@ -1355,7 +1661,7 @@ exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 
     },
     {
       "code": 1,
-      "description": "A check, a fix, or the second run of the checks failed",
+      "description": "A check, a fix, or the second run of the checks failed. If Nx returns another code, you get that one",
     },
     {
       "code": 2,
@@ -1436,13 +1742,30 @@ exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 
 exports[`--help --json > prints the help of \`megamono verify artifacts\`, and nothing else 1`] = `
 {
   "examples": [],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "Every package matches",
+    },
+    {
+      "code": 1,
+      "description": "A package doesn't match or couldn't be verified, or there's no baseline",
+    },
+    {
+      "code": 2,
+      "description": "An option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "There's no Nx workspace here",
+    },
+  ],
   "name": "megamono verify artifacts",
   "options": [
     {
       "choices": null,
       "default": ".megamono/qualification-artifacts.json",
-      "description": "Compare installed packages with this baseline",
+      "description": "Stop when installed packages don't match this baseline. Without a default file, nothing is compared",
       "name": "--artifact-manifest",
       "required": false,
       "type": "string",
@@ -1450,7 +1773,7 @@ exports[`--help --json > prints the help of \`megamono verify artifacts\`, and n
     {
       "choices": null,
       "default": false,
-      "description": "Print JSON",
+      "description": "Print the result as JSON",
       "name": "--json",
       "required": false,
       "type": "boolean",
@@ -1467,7 +1790,24 @@ exports[`--help --json > prints the help of \`megamono verify container\`, and n
     "megamono verify container --dockerfile=apps/api/Dockerfile",
     "megamono verify container --dockerfile=apps/api/Dockerfile --smoke",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "Nothing needs fixing",
+    },
+    {
+      "code": 1,
+      "description": "The check failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "It takes no arguments, and --artifact-manifest needs a value",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because installed packages don't match the baseline",
+    },
+  ],
   "name": "megamono verify container",
   "options": [
     {
@@ -1489,7 +1829,7 @@ exports[`--help --json > prints the help of \`megamono verify container\`, and n
     {
       "choices": null,
       "default": ".megamono/qualification-artifacts.json",
-      "description": "Compare installed packages with this baseline",
+      "description": "Stop when installed packages don't match this baseline. Without a default file, nothing is compared",
       "name": "--artifact-manifest",
       "required": false,
       "type": "string",
@@ -1505,13 +1845,30 @@ exports[`--help --json > prints the help of \`megamono verify dependencies\`, an
   "examples": [
     "megamono verify dependencies --checkActiveToolchain=false",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "Nothing needs fixing",
+    },
+    {
+      "code": 1,
+      "description": "The check failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "It takes no arguments, and --artifact-manifest needs a value",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because installed packages don't match the baseline",
+    },
+  ],
   "name": "megamono verify dependencies",
   "options": [
     {
       "choices": null,
       "default": true,
-      "description": "Compare the running Node and package manager with what the repository requires",
+      "description": "Compare the running Node and package manager with what the repository requires. --checkActiveToolchain=false skips it",
       "name": "--checkActiveToolchain",
       "required": false,
       "type": "boolean",
@@ -1519,7 +1876,7 @@ exports[`--help --json > prints the help of \`megamono verify dependencies\`, an
     {
       "choices": null,
       "default": ".megamono/qualification-artifacts.json",
-      "description": "Compare installed packages with this baseline",
+      "description": "Stop when installed packages don't match this baseline. Without a default file, nothing is compared",
       "name": "--artifact-manifest",
       "required": false,
       "type": "string",
@@ -1536,7 +1893,24 @@ exports[`--help --json > prints the help of \`megamono verify runtime\`, and not
     "megamono verify runtime api --outputPath=dist/apps/api",
     "megamono verify runtime api --webpackEvidence=.megamono/api-webpack-evidence.json",
   ],
-  "exitCodes": [],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "The project declares what it uses",
+    },
+    {
+      "code": 1,
+      "description": "The check failed or refused an option. If it returns another code, you get that one",
+    },
+    {
+      "code": 2,
+      "description": "The project is missing, or --artifact-manifest has no value",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because installed packages don't match the baseline",
+    },
+  ],
   "name": "megamono verify runtime",
   "options": [
     {
@@ -1558,7 +1932,7 @@ exports[`--help --json > prints the help of \`megamono verify runtime\`, and not
     {
       "choices": null,
       "default": ".megamono/qualification-artifacts.json",
-      "description": "Compare installed packages with this baseline",
+      "description": "Stop when installed packages don't match this baseline. Without a default file, nothing is compared",
       "name": "--artifact-manifest",
       "required": false,
       "type": "string",
@@ -1589,8 +1963,10 @@ megamono verify container [options]",
 }
 `;
 
-exports[`plain help and JSON > \`megamono --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono \` prints this 1`] = `
 "Usage: megamono <command> [options]
+
+Organized Nx monorepos for people and agents.
 
 Commands:
   init                 Adopt Megamono in an existing Nx workspace
@@ -1617,6 +1993,7 @@ Global options:
   --version            Print the installed CLI version
   --version --json     Print version, revision, and build identity
   --help               Show this help
+  --help --json        Print any command's help as JSON
 
 Init-only options:
   --springbar          Configure Springbar after successful initialization
@@ -1634,16 +2011,324 @@ Init-only options:
 All other init options are forwarded to @megamono/plugin:workspace-init."
 `;
 
-exports[`plain help and JSON > \`megamono account --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono account list\` prints this 1`] = `
+"Usage: megamono account list [--service-url=<url>]
+
+List your accounts, with a star next to the active one.
+
+Options:
+  --service-url=<url>  Select the hosted service (default:
+                       https://app.megamono.com)
+
+Exit codes:
+  0  It printed your accounts
+  1  The hosted service couldn't be reached or refused, or
+     @playstack/client-auth isn't installed
+  2  An argument or option isn't valid
+  3  You're not signed in"
+`;
+
+exports[`plain help > \`megamono account use\` prints this 1`] = `
+"Usage: megamono account use [id|slug|name] [--service-url=<url>]
+
+Switch to another account.
+
+Options:
+  --service-url=<url>  Select the hosted service (default:
+                       https://app.megamono.com)
+
+Exit codes:
+  0  It switched to the account
+  1  The hosted service couldn't be reached or refused, or
+     @playstack/client-auth isn't installed
+  2  An argument or option isn't valid
+  3  You're not signed in
+  4  No account, or more than one, matches. Without a name, there was nobody to
+     ask"
+`;
+
+exports[`plain help > \`megamono account\` prints this 1`] = `
 "Usage: megamono account list [--service-url=<url>]
        megamono account use [id|slug|name] [--service-url=<url>]
 
 Account membership is user-scoped. Switching replaces the current bearer
 session so later hosted operations are isolated to the selected personal or
-organization account."
+organization account.
+
+Each command has its own help, with its options and exit codes:
+megamono account list --help"
 `;
 
-exports[`plain help and JSON > \`megamono add --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono add <module>\` prints this 1`] = `
+"Usage: megamono add <module> [options]
+
+Add one repository-governance module.
+
+Modules: docs, agents, ci, release, lint, skills, health, inference
+
+Options:
+  --dry-run            Show the plan without writing anything
+
+Exit codes:
+  0  It showed the plan or added the module
+  1  Nx or the generator failed or refused an option. If it returns another
+     code, you get that one
+  2  The CLI refused an option before it ran anything
+  3  It couldn't start, for example because the workspace isn't initialized
+
+Examples:
+  megamono add docs
+  megamono add ci --dry-run"
+`;
+
+exports[`plain help > \`megamono add app\` prints this 1`] = `
+"Usage: megamono add app [type] [options]
+
+Add a convention-aligned application.
+
+Application types: web, site, api, worker, mobile, desktop, apple, android,
+extension
+
+An Android application goes in apps/android, and --name selects apps/<name>. To
+build it, you need JDK 17 and Android SDK 36.
+
+Without --yes, it asks before it writes. It needs a branch of your own with
+nothing uncommitted.
+
+For everything the generator takes, run this in the repository:
+nx generate @megamono/plugin:app --help
+
+Options:
+  --name=<name>        Name the application. Defaults to its type
+  --styling=auto|chakra|emotion|tailwind|panda|stylex|css-modules|inline
+                       Style a web or site application with this
+  --router=pages|app   Next.js router, for web and site applications (default:
+                       pages)
+  --displayName=<product-name>
+                       Product name of an Android application or an extension
+  --applicationId=<reverse-DNS-id>
+                       Reverse-DNS ID of an Android application
+  --applePlatforms=<platforms>
+                       Platforms of an Apple application (any of: ios, ipados,
+                       macos, watchos, tvos, visionos; default: macos)
+  --appleTargetLayout=multiplatform|separate
+                       Share one Apple target between platforms, or give each
+                       its own. watchOS always has its own
+  --appleProjectName=<name>
+                       Name of the native Apple project, targets and schemes
+  --appleDeviceFamily=universal|iphone|ipad
+                       iOS devices an Apple application runs on
+  --manifestVersion=2|3
+                       Manifest version of an extension
+  --contentScriptMatches=<patterns>
+                       Pages where an extension runs a script. Without it, the
+                       extension only runs in the background
+  --dry-run            Show the plan without writing anything
+  --interactive        Ask about anything that's still open. --interactive=false
+                       disables prompts for automation (default: true)
+  --yes                Apply the plan without asking
+
+Exit codes:
+  0  It showed the plan or added the application, or you said no
+  1  Nx or the generator failed or refused an option. If it returns another
+     code, you get that one
+  2  The type isn't valid, or the CLI refused an option before it ran anything
+  3  It couldn't start, for example because of uncommitted changes, or couldn't
+     install what the application needs
+  4  It needs a type, or a yes, and has nobody to ask
+
+Examples:
+  megamono add app web
+  megamono add app api --name=admin-api --interactive=false --yes
+  megamono add app web --dry-run
+  megamono add app android --applicationId=com.example.app --yes"
+`;
+
+exports[`plain help > \`megamono add database\` prints this 1`] = `
+"Usage: megamono add database [name] [options]
+
+Options:
+  --buildable          Fresh Prisma 7 ESM client library: generate then compile.
+                       Existing client configurations are never converted
+  --adapter=prisma|drizzle
+                       Select the database toolkit
+  --directory=<path>   Select the Nx project root
+  --project=<name>     Select the Nx project name
+  --schema=<path>      Adopt an existing Prisma schema entry
+  --relocate           Move the existing Prisma schema into the context project
+  --client-output=<path>
+                       Explicitly relocate generated client output too
+  --target=<path>      Select the complete Playstack artifact target
+  --scope=<scope>      Select the package and tag scope
+  --dry-run            Preview without mutation
+  --interactive        Ask about anything that's still open. --interactive=false
+                       disables prompts for automation (default: true)
+  --yes                Confirm a fully resolved non-interactive plan
+
+Fresh projects default to libs/<adapter>/<name>. Existing Prisma layouts are adopted in place unless an explicit relocation operation is requested.
+
+Exit codes:
+  0  It showed the plan or added the database
+  1  Nx or the generator failed or refused an option. If it returns another
+     code, you get that one
+  2  The name isn't valid, or the CLI refused an option before it ran anything
+  3  It couldn't start, for example because of uncommitted changes or because
+     the workspace isn't initialized
+  4  It needs a name or an adapter, and has nobody to ask
+
+Examples:
+  megamono add database events --adapter=drizzle
+  megamono add database primary --adapter=prisma --interactive=false --yes"
+`;
+
+exports[`plain help > \`megamono add feature\` prints this 1`] = `
+"Usage: megamono add feature <name> --app=<project> [options]
+
+Creates a feature library, a draft spec and a backlog plan in one change. The
+spec lists the library and the app, the plan points to the spec, and the
+library's README points to both. It never edits the app: the plan names the
+import to add.
+
+Options:
+  --app=<project>      The app that will use it. Sets the scope, the platform
+                       and the spec's projects
+  --scope=<scope>      Use this scope instead of the app's
+  --platform=neutral|web|node|mobile|worker
+                       Use this platform instead of the app's
+  --with=ui,data       Also create a ui library, a data library or both
+  --no-docs            Create only the libraries
+  --title=<title>      The spec's title. Defaults to the name in sentence case
+  --skipInstall        Don't install dependencies afterwards
+  --dry-run            List every file without writing anything
+
+Without --app, pass both --scope and --platform. That's for a feature that
+several apps will use, and its spec lists only the libraries.
+
+It writes without asking, so it needs a branch of your own with nothing
+uncommitted. If a library, the spec or the plan already exists, or a file is in the
+way, it says so and writes nothing.
+
+Exit codes:
+  0  It showed the plan or added the feature
+  1  Nx or the generator failed or refused an option. If it returns another
+     code, you get that one
+  2  The name is missing, or the CLI refused an option before it ran anything
+  3  It couldn't start, for example because of uncommitted changes or because
+     the workspace isn't initialized
+
+Examples:
+  megamono add feature billing --app=acme-api --dry-run
+  megamono add feature billing --app=acme-api
+  megamono add feature checkout --app=acme-web --with=ui,data --title="Checkout and refunds"
+  megamono add feature search --scope=shared --platform=neutral"
+`;
+
+exports[`plain help > \`megamono add integration\` prints this 1`] = `
+"Usage: megamono add integration --packages=<names> [options]
+
+Materialize package-authored Playstack wiring.
+
+For everything the generator takes, run this in the repository:
+nx generate @megamono/plugin:playstack-integrate --help
+
+Options:
+  --packages=<names>   Installed @playstack packages to connect (required)
+  --web|--api|--worker|--portable=<root>
+                       Map package-authored surfaces to reviewed Nx roots
+  --adapters=<names>   Resolve adapter:<name> conditions
+  --persistence=package|application
+                       Select database artifact ownership
+  --adoption-mode=fresh|compare|shadow|cutover
+                       Record the migration phase
+  --conditions='<json>'
+                       Resolve package-authored contextual conditions
+  --decisions='<json>' Resolve required package-authored decisions
+  --equivalences='<json>'
+                       Map requirements and templates to reviewed existing
+                       wiring
+  --verification='<json>' --verification-project=<Nx name>
+                       Map required test IDs to existing Nx targets
+  --ci-workflow=<path> --ci-job=<name>
+                       Append verification to an explicitly selected existing
+                       job
+  --migration-stages='<json>'
+                       Record verified compare/shadow/cutover/rollback
+                       transitions
+  --composition='<json>'
+                       Generate a shared Nest library module and optional
+                       AppModule connection
+  --dry-run            Report templates, overlap, and unresolved choices
+  --yes                Materialize verified templates after review
+
+Exit codes:
+  0  It showed the plan or added the wiring
+  1  Nx or the generator failed or refused an option. If it returns another
+     code, you get that one
+  2  The CLI refused an option before it ran anything
+  3  It couldn't start, for example because of uncommitted changes or installed
+     packages that don't match the baseline
+
+Examples:
+  megamono add integration --packages=@playstack/rate-limit --api=apps/api --dry-run"
+`;
+
+exports[`plain help > \`megamono add library\` prints this 1`] = `
+"Usage: megamono add library <name> [options]
+
+Add a shared library.
+
+For everything the generator takes, run this in the repository:
+nx generate @megamono/plugin:library --help
+
+Options:
+  --platform=neutral|web|node|mobile|worker
+                       Where the library runs. neutral means anywhere (default:
+                       neutral)
+  --publishable        Create a package to publish in packages/, instead of an
+                       internal library in libs/
+  --access=restricted|public
+                       Registry access of a publishable library. It gets
+                       restricted without this
+  --skipInstall        Don't install dependencies afterwards
+  --dry-run            Show the plan without writing anything
+  --yes                Apply the plan. Without it, the plan is only shown
+
+Exit codes:
+  0  It showed the plan or added the library
+  1  Nx or the generator failed or refused an option. If it returns another
+     code, you get that one
+  2  The name is missing, or the CLI refused an option before it ran anything
+  3  It couldn't start, for example because of uncommitted changes or because
+     the workspace isn't initialized
+
+Examples:
+  megamono add library browser-auth --platform=web --yes
+  megamono add library client --publishable --access=public --skipInstall --yes"
+`;
+
+exports[`plain help > \`megamono add springbar\` prints this 1`] = `
+"Usage: megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]
+Defaults to inspection only. --yes applies Springbar-owned configuration without starting services. Existing springbar.toml is preserved.
+
+Options:
+  --springbar-candidates=<names>
+                       Select exact inspected Springbar candidate names
+  --dry-run            Only inspect, which is also what it does without --yes
+  --yes                Apply Springbar-owned configuration without starting
+                       services
+
+Exit codes:
+  0  It showed the plan or wrote the configuration, or springbar.toml already
+     exists
+  2  An option isn't valid
+  3  It couldn't start, or Springbar couldn't be reached
+  4  You need to choose a candidate first
+
+Examples:
+  megamono add springbar --dry-run"
+`;
+
+exports[`plain help > \`megamono add\` prints this 1`] = `
 "Usage: megamono add app [type] [options]
        megamono add library <name> [--platform=neutral|web|node|mobile|worker] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]
        megamono add feature <name> --app=<project> [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]
@@ -1651,6 +2336,8 @@ exports[`plain help and JSON > \`megamono add --help\` still reads the same 1`] 
        megamono add integration --packages=<names> [options]
        megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]
        megamono add <module> [options]
+
+Add an application, a library, a feature, a database or a module.
 
 Examples:
   megamono add app web
@@ -1693,85 +2380,29 @@ Integration options:
                        Resolve package-authored contextual conditions
   --decisions='<json>' Resolve required package-authored decisions
   --equivalences='<json>'
-                       Map requirements and templates to reviewed existing wiring
+                       Map requirements and templates to reviewed existing
+                       wiring
   --verification='<json>' --verification-project=<Nx name>
                        Map required test IDs to existing Nx targets
   --ci-workflow=<path> --ci-job=<name>
-                       Append verification to an explicitly selected existing job
+                       Append verification to an explicitly selected existing
+                       job
   --migration-stages='<json>'
-                       Record verified compare/shadow/cutover/rollback transitions
+                       Record verified compare/shadow/cutover/rollback
+                       transitions
   --composition='<json>'
-                       Generate a shared Nest library module and optional AppModule connection
+                       Generate a shared Nest library module and optional
+                       AppModule connection
   --dry-run            Report templates, overlap, and unresolved choices
   --yes                Materialize verified templates after review
 
-Add commands require an initialized workspace with local nx and @megamono/plugin."
+Add commands require an initialized workspace with local nx and @megamono/plugin.
+
+Each command has its own help, with its options and exit codes:
+megamono add app --help"
 `;
 
-exports[`plain help and JSON > \`megamono add database --help\` still reads the same 1`] = `
-"Usage: megamono add database [name] [options]
-
-  --buildable          Fresh Prisma 7 ESM client library: generate then compile
-                       Existing client configurations are never converted
-
-Options:
-  --adapter=prisma|drizzle
-                       Select the database toolkit
-  --directory=<path>   Select the Nx project root
-  --project=<name>     Select the Nx project name
-  --schema=<path>      Adopt an existing Prisma schema entry
-  --relocate           Move the existing Prisma schema into the context project
-  --client-output=<path>
-                       Explicitly relocate generated client output too
-  --target=<path>      Select the complete Playstack artifact target
-  --scope=<scope>      Select the package and tag scope
-  --dry-run            Preview without mutation
-  --interactive=false  Disable prompts for automation
-  --yes                Confirm a fully resolved non-interactive plan
-
-Fresh projects default to libs/<adapter>/<name>. Existing Prisma layouts are adopted in place unless an explicit relocation operation is requested."
-`;
-
-exports[`plain help and JSON > \`megamono add feature --help\` still reads the same 1`] = `
-"Usage: megamono add feature <name> --app=<project> [options]
-
-Creates a feature library, a draft spec and a backlog plan in one change. The
-spec lists the library and the app, the plan points to the spec, and the
-library's README points to both. It never edits the app: the plan names the
-import to add.
-
-Options:
-  --app=<project>      The app that will use it. Sets the scope, the platform
-                       and the spec's projects
-  --scope=<scope>      Use this scope instead of the app's
-  --platform=neutral|web|node|mobile|worker
-                       Use this platform instead of the app's
-  --with=ui,data       Also create a ui library, a data library or both
-  --no-docs            Create only the libraries
-  --title=<title>      The spec's title. Defaults to the name in sentence case
-  --skipInstall        Don't install dependencies afterwards
-  --dry-run            List every file without writing anything
-
-Without --app, pass both --scope and --platform. That's for a feature that
-several apps will use, and its spec lists only the libraries.
-
-It writes without asking, so it needs a branch of your own with nothing
-uncommitted. If a library, the spec or the plan already exists, or a file is in the
-way, it says so and writes nothing.
-
-Examples:
-  megamono add feature billing --app=acme-api --dry-run
-  megamono add feature billing --app=acme-api
-  megamono add feature checkout --app=acme-web --with=ui,data --title="Checkout and refunds"
-  megamono add feature search --scope=shared --platform=neutral"
-`;
-
-exports[`plain help and JSON > \`megamono add springbar --help\` still reads the same 1`] = `
-"Usage: megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]
-Defaults to inspection only. --yes applies Springbar-owned configuration without starting services. Existing springbar.toml is preserved."
-`;
-
-exports[`plain help and JSON > \`megamono adopt --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono adopt\` prints this 1`] = `
 "Usage: megamono adopt [generator options]
 
 Examples:
@@ -1782,22 +2413,95 @@ Examples:
 
 Adopt is the mature-workspace entry point. It defaults to a read-only survey.
 Pass --dry-run for an operation plan or --write to apply an accepted plan. All
-workspace-init options are supported."
-`;
-
-exports[`plain help and JSON > \`megamono auth --help\` still reads the same 1`] = `
-"Usage: megamono auth <login|status|logout> [options]
+workspace-init options are supported.
 
 Options:
-  --service-url=<url>  Select the hosted service (default: https://app.megamono.com)
+  --survey             Report on the workspace without changing it
+  --format=markdown|json
+                       How to print the survey or the plan (default: markdown)
+  --only=<modules>     Adopt only these modules (any of: docs, agents, ci,
+                       release, lint, skills, health, inference)
+  --dry-run            Show the plan without writing anything
+  --write              Apply an accepted plan
+  --yes                Apply the plan without asking
+
+Exit codes:
+  0  It printed the survey or the plan, or adopted what you chose
+  1  Nx, a generator or Playstack failed or refused an option. If it returns
+     another code, you get that one
+  2  The CLI refused an option before it ran anything
+  3  It couldn't start or finish a step, for example because there's no Nx
+     workspace or installed packages don't match the baseline
+  4  You need to choose a Springbar candidate or a Playstack surface first"
+`;
+
+exports[`plain help > \`megamono auth login\` prints this 1`] = `
+"Usage: megamono auth login [options]
+
+Sign in to the hosted service in your browser.
+
+Options:
+  --service-url=<url>  Select the hosted service (default:
+                       https://app.megamono.com)
+  --account=<id|slug>  Select an account immediately after login
+
+Exit codes:
+  0  You're signed in
+  1  The hosted service couldn't be reached or refused, or
+     @playstack/client-auth isn't installed
+  2  An argument or option isn't valid
+  4  No account, or more than one, matches --account"
+`;
+
+exports[`plain help > \`megamono auth logout\` prints this 1`] = `
+"Usage: megamono auth logout [options]
+
+Sign out of the hosted service.
+
+Options:
+  --service-url=<url>  Select the hosted service (default:
+                       https://app.megamono.com)
+
+Exit codes:
+  0  You're signed out
+  1  The hosted service couldn't be reached or refused, or
+     @playstack/client-auth isn't installed
+  2  An argument or option isn't valid"
+`;
+
+exports[`plain help > \`megamono auth status\` prints this 1`] = `
+"Usage: megamono auth status [options]
+
+Show who's signed in, and the active account.
+
+Options:
+  --service-url=<url>  Select the hosted service (default:
+                       https://app.megamono.com)
+
+Exit codes:
+  0  It printed the status, even if you're not signed in
+  1  The hosted service couldn't be reached or refused, or
+     @playstack/client-auth isn't installed
+  2  An argument or option isn't valid"
+`;
+
+exports[`plain help > \`megamono auth\` prints this 1`] = `
+"Usage: megamono auth <login|status|logout> [options]
+
+Options of auth login:
+  --service-url=<url>  Select the hosted service (default:
+                       https://app.megamono.com)
   --account=<id|slug>  Select an account immediately after login
 
 Login opens a browser, uses S256 PKCE with a loopback callback, and stores
 rotating credentials in the user configuration directory. Repository commands
-continue to work without a hosted login."
+continue to work without a hosted login.
+
+Each command has its own help, with its options and exit codes:
+megamono auth login --help"
 `;
 
-exports[`plain help and JSON > \`megamono diagnostics --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono diagnostics packages\` prints this 1`] = `
 "Usage: megamono diagnostics packages [--json] [--packages=<names>]
        [--yalc-store=<directory>] [--source-root=<repository>]
 
@@ -1806,10 +2510,40 @@ the Yalc store, PATH-selected CLIs, and optional source repository builds.
 Defaults to declared Megamono/Playstack packages plus the Megamono store inventory.
 Read-only: never installs, reconciles dependencies, or executes inspected CLIs.
 Exit 1 means differences or unreadable artifacts need review, not automatic repair.
-Source builds are not proof that current unbuilt source has been published."
+Source builds are not proof that current unbuilt source has been published.
+
+Options:
+  --json               Print the report as JSON
+  --packages=<names>   Compare only these packages, instead of the ones the
+                       repository declares
+  --yalc-store=<directory>
+                       Use this Yalc store
+  --source-root=<repository>
+                       Also compare the builds in this source repository
+
+Exit codes:
+  0  Nothing needs review
+  1  An artifact needs review, or an option isn't valid"
 `;
 
-exports[`plain help and JSON > \`megamono doctor --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono diagnostics\` prints this 1`] = `
+"Usage: megamono diagnostics packages [--json] [--packages=<names>]
+       [--yalc-store=<directory>] [--source-root=<repository>]
+
+Compare installed, Yalc, source-build and PATH CLI artifacts.
+
+Compare package manifests and built dist bytes across node_modules, .yalc,
+the Yalc store, PATH-selected CLIs, and optional source repository builds.
+Defaults to declared Megamono/Playstack packages plus the Megamono store inventory.
+Read-only: never installs, reconciles dependencies, or executes inspected CLIs.
+Exit 1 means differences or unreadable artifacts need review, not automatic repair.
+Source builds are not proof that current unbuilt source has been published.
+
+The command has its own help, with its options and exit codes:
+megamono diagnostics packages --help"
+`;
+
+exports[`plain help > \`megamono doctor\` prints this 1`] = `
 "Usage: megamono doctor [options]
 
 Checks that this machine has what the repository's projects need: Node, the
@@ -1836,7 +2570,7 @@ Examples:
   megamono doctor --json"
 `;
 
-exports[`plain help and JSON > \`megamono feedback --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono feedback\` prints this 1`] = `
 "Usage: megamono feedback [--json] [--packages=<names>]
        [--yalc-store=<directory>] [--source-root=<repository>]
 
@@ -1854,14 +2588,39 @@ Options:
   --exit-code=<number>  Exit code associated with the failure
   --submit              Submit to the authenticated Megamono service
   --json                Print the complete redacted payload
-  --packages=<names> --yalc-store=<directory> --source-root=<repository>
+  --packages=<names>    Compare only these packages, instead of the ones the
+                        repository declares
+  --yalc-store=<directory>
+                        Use this Yalc store
+  --source-root=<repository>
+                        Also compare the builds in this source repository
 
 Without --submit, this remains a local report. Nothing is installed, executed,
 or written by the command. User descriptions are included as supplied; review
-them before submitting."
+them before submitting.
+
+Exit codes:
+  0  It printed or submitted the report
+  1  The report couldn't be made or submitted, or an option isn't valid"
 `;
 
-exports[`plain help and JSON > \`megamono health --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono generate\` prints this 1`] = `
+"Usage: megamono generate <name> [generator options]
+
+Run an available local Megamono generator.
+
+For everything the generator takes, run this in the repository:
+nx generate @megamono/plugin:<name> --help
+
+Exit codes:
+  0  The generator finished
+  1  Nx or the generator failed or refused an option. If it returns another
+     code, you get that one
+  2  The name is missing
+  3  It couldn't start, for example because no generator has that name"
+`;
+
+exports[`plain help > \`megamono health\` prints this 1`] = `
 "Usage: megamono health [--profile=development|migration|ci|release]
 
 Runs megamono:check, then the workspace's health target: dependency alignment,
@@ -1870,10 +2629,34 @@ Both run even when the first one fails, and the exit code is the worse of the
 two. Health findings are advice, so they don't fail the command on their own.
 CI=true selects the ci package-source profile when an explicit profile is absent.
 
-To fix what they find, run megamono tidy."
+To fix what they find, run megamono tidy.
+
+Options:
+  --profile=development|migration|ci|release
+                       Check package sources with this profile. CI=true selects
+                       ci when this is absent
+
+Exit codes:
+  0  megamono:check passed. The health checks can still have advice
+  1  A check failed or refused an option. If it returns another code, you get
+     that one
+  2  It takes no arguments, and --profile needs a value
+  3  It couldn't start, for example because @megamono/plugin isn't installed"
 `;
 
-exports[`plain help and JSON > \`megamono init --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono help\` prints this 1`] = `
+"Usage: megamono help [command]
+
+Show this help.
+
+Without a command, it prints the same as megamono --help.
+
+Exit codes:
+  0  It printed the help
+  2  The command doesn't exist"
+`;
+
+exports[`plain help > \`megamono init\` prints this 1`] = `
 "Usage: megamono init [generator options]
 
 Examples:
@@ -1894,10 +2677,44 @@ selected registry/Yalc source. Mutation still requires a local plugin.
 --springbar opts into Springbar-owned configuration after successful init.
 --springbar-candidates selects exact names from Springbar inspection. Surveys
 and dry runs inspect only; existing springbar.toml is never overwritten.
-Springbar diagnostics go to stderr so survey JSON stdout remains pure."
+Springbar diagnostics go to stderr so survey JSON stdout remains pure.
+
+Options:
+  --survey             Report on the workspace without changing it
+  --profile=minimal|pilot|platform|full
+                       Adopt a named set of modules, instead of --only
+  --only=<modules>     Adopt only these modules (any of: docs, agents, ci,
+                       release, lint, skills, health, inference)
+  --dry-run            Show the plan without writing anything
+  --interactive        Ask about anything that's still open. --interactive=false
+                       disables prompts for automation (default: true)
+  --yes                Apply the plan without asking
+  --ci                 Stop when the running Node is vulnerable or past its end
+                       of life, instead of warning
+  --springbar          Configure Springbar after successful initialization
+  --springbar-candidates=<names>
+                       Select exact inspected Springbar candidate names
+  --playstack          Run package-owned Playstack setup after Megamono
+  --playstack-packages[=<names>]
+                       Select capabilities, or pass capabilities/package names
+  --playstack-web=<path|false>
+  --playstack-api=<path|false>
+                       Select or suppress adopted application surface paths
+  --local-packages=registry|yalc
+                       Package source for missing local packages (default:
+                       registry)
+
+Exit codes:
+  0  It printed the survey or the plan, or adopted what you chose
+  1  Nx, a generator or Playstack failed or refused an option. If it returns
+     another code, you get that one
+  2  The CLI refused an option before it ran anything
+  3  It couldn't start or finish a step, for example because there's no Nx
+     workspace or @megamono/plugin isn't installed
+  4  You need to choose a Springbar candidate or a Playstack surface first"
 `;
 
-exports[`plain help and JSON > \`megamono tidy --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono tidy\` prints this 1`] = `
 "Usage: megamono tidy [options]
 
 Shows a plan for everything that megamono health finds: what tidy can fix
@@ -1906,9 +2723,10 @@ safely, and what needs you to decide. It changes nothing without --yes.
 Options:
   --yes                Apply the safe fixes, then run the checks again
   --only=<groups>      Limit it to agents, docs, managed, reports, or tags
-  --allow-dirty        Apply the fixes even with uncommitted changes. They end up
-                       in the same diff as your own work, so undoing them takes
-                       more care. Files with changes of their own are left alone
+  --allow-dirty        Apply the fixes even with uncommitted changes. They end
+                       up in the same diff as your own work, so undoing them
+                       takes more care. Files with changes of their own are left
+                       alone
   --dry-run            With --yes, list the file changes without writing them
   --profile=development|migration|ci|release
                        Use this profile. migration leaves every tag to you
@@ -1916,7 +2734,8 @@ Options:
 
 Exit codes:
   0  The plan is complete, or every safe fix was applied
-  1  A check, a fix, or the second run of the checks failed
+  1  A check, a fix, or the second run of the checks failed. If Nx returns
+     another code, you get that one
   2  An option isn't valid
   3  Tidy didn't start or didn't apply anything, for example because of
      uncommitted changes
@@ -1926,7 +2745,112 @@ Examples:
   megamono tidy --yes --only=docs,tags"
 `;
 
-exports[`plain help and JSON > \`megamono verify --help\` still reads the same 1`] = `
+exports[`plain help > \`megamono verify artifacts\` prints this 1`] = `
+"Usage: megamono verify artifacts [--artifact-manifest=<file>] [--json]
+
+Compare installed packages with a reviewed baseline.
+
+Options:
+  --artifact-manifest=<file>
+                       Stop when installed packages don't match this baseline.
+                       Without a default file, nothing is compared (default:
+                       .megamono/qualification-artifacts.json)
+  --json               Print the result as JSON
+
+Exit codes:
+  0  Every package matches
+  1  A package doesn't match or couldn't be verified, or there's no baseline
+  2  An option isn't valid
+  3  There's no Nx workspace here"
+`;
+
+exports[`plain help > \`megamono verify container\` prints this 1`] = `
+"Usage: megamono verify container [options]
+
+Check a Dockerfile's dependency inputs.
+
+It only reads, unless you pass --smoke.
+
+Options:
+  --dockerfile=<path>  Dockerfile to check (default: Dockerfile)
+  --smoke              Also run docker build
+  --artifact-manifest=<file>
+                       Stop when installed packages don't match this baseline.
+                       Without a default file, nothing is compared (default:
+                       .megamono/qualification-artifacts.json)
+
+Exit codes:
+  0  Nothing needs fixing
+  1  The check failed or refused an option. If it returns another code, you get
+     that one
+  2  It takes no arguments, and --artifact-manifest needs a value
+  3  It couldn't start, for example because installed packages don't match the
+     baseline
+
+Examples:
+  megamono verify container --dockerfile=apps/api/Dockerfile
+  megamono verify container --dockerfile=apps/api/Dockerfile --smoke"
+`;
+
+exports[`plain help > \`megamono verify dependencies\` prints this 1`] = `
+"Usage: megamono verify dependencies [options]
+
+Check package-manager pins, workspace membership and the packages that scripts
+use.
+
+Options:
+  --checkActiveToolchain
+                       Compare the running Node and package manager with what
+                       the repository requires. --checkActiveToolchain=false
+                       skips it (default: true)
+  --artifact-manifest=<file>
+                       Stop when installed packages don't match this baseline.
+                       Without a default file, nothing is compared (default:
+                       .megamono/qualification-artifacts.json)
+
+Exit codes:
+  0  Nothing needs fixing
+  1  The check failed or refused an option. If it returns another code, you get
+     that one
+  2  It takes no arguments, and --artifact-manifest needs a value
+  3  It couldn't start, for example because installed packages don't match the
+     baseline
+
+Examples:
+  megamono verify dependencies --checkActiveToolchain=false"
+`;
+
+exports[`plain help > \`megamono verify runtime\` prints this 1`] = `
+"Usage: megamono verify runtime <project> [options]
+
+Check that a built project declares the packages it needs to run.
+
+It looks at what you've already built. It builds nothing.
+
+Options:
+  --outputPath=<path>  Folder with the built output. Defaults to the output of
+                       the build target
+  --webpackEvidence=<file>
+                       File with the Webpack chunk evidence from the build
+  --artifact-manifest=<file>
+                       Stop when installed packages don't match this baseline.
+                       Without a default file, nothing is compared (default:
+                       .megamono/qualification-artifacts.json)
+
+Exit codes:
+  0  The project declares what it uses
+  1  The check failed or refused an option. If it returns another code, you get
+     that one
+  2  The project is missing, or --artifact-manifest has no value
+  3  It couldn't start, for example because installed packages don't match the
+     baseline
+
+Examples:
+  megamono verify runtime api --outputPath=dist/apps/api
+  megamono verify runtime api --webpackEvidence=.megamono/api-webpack-evidence.json"
+`;
+
+exports[`plain help > \`megamono verify\` prints this 1`] = `
 "Usage: megamono verify runtime <project> [options]
        megamono verify artifacts [--artifact-manifest=<file>] [--json]
        megamono verify dependencies [options]
@@ -1943,5 +2867,8 @@ Qualification commands check .megamono/qualification-artifacts.json when present
 Use --artifact-manifest=<file> to select a different explicit baseline. Drift or
 unverifiable selections stop verification; no dependencies are installed.
 
-Verification is read-only unless container --smoke is explicitly requested."
+Verification is read-only unless container --smoke is explicitly requested.
+
+Each command has its own help, with its options and exit codes:
+megamono verify runtime --help"
 `;

@@ -1,9 +1,10 @@
-import { ARTIFACT_HELP } from './artifact-diagnostics.js';
+import { ARTIFACT_HELP, DIAGNOSTICS_HELP } from './artifact-diagnostics.js';
 import {
   exampleRows,
-  exitCodeRows,
   helpRows,
+  helpSections,
   optionRows,
+  paragraph,
   type CommandDefinition,
 } from './command-help.js';
 import {
@@ -14,6 +15,7 @@ import {
   DATABASE_ADAPTER_CHOICES,
   INIT_ONLY_OPTIONS,
   WEB_STYLING_CHOICES,
+  type CommandPath,
 } from './commands.js';
 import { DOCTOR_HELP } from './doctor.js';
 import { FEEDBACK_HELP } from './feedback.js';
@@ -21,6 +23,15 @@ import { FEEDBACK_HELP } from './feedback.js';
 /** Later lines of a usage line up under the first. */
 const usage = ({ usage }: CommandDefinition) =>
   `Usage: ${usage.replaceAll('\n', '\n       ')}`;
+
+/** Help for a command that has no more to say than its facts. */
+const page = (command: CommandDefinition, notes?: string) =>
+  [
+    usage(command),
+    paragraph(`${command.summary}.`),
+    ...(notes ? [notes] : []),
+    helpSections(command),
+  ].join('\n\n');
 
 const {
   '': root,
@@ -41,52 +52,66 @@ const {
 
 export const HELP = `${usage(root)}
 
+${root.summary}.
+
 Commands:
-${helpRows([
-  ['init', init.summary],
-  ['adopt', adopt.summary],
-  ['add app [type]', COMMANDS['add app'].summary],
-  ['add feature <name>', feature.summary],
-  ['add database [name]', database.summary],
-  ['add integration', integration.summary],
-  ['add springbar', springbar.summary],
-  ['add <module>', COMMANDS['add <module>'].summary],
-  ['auth login|status|logout', auth.summary],
-  ['account list|use', account.summary],
-  ['health', health.summary],
-  ['tidy', tidy.summary],
-  ['doctor', COMMANDS.doctor.summary],
-  ['verify <kind>', verify.summary],
-  ['diagnostics packages', COMMANDS['diagnostics packages'].summary],
-  ['feedback', COMMANDS.feedback.summary],
-  ['generate <name>', COMMANDS.generate.summary],
-  ['help', COMMANDS.help.summary],
-])}
+${helpRows(
+  [
+    ['init', init.summary],
+    ['adopt', adopt.summary],
+    ['add app [type]', COMMANDS['add app'].summary],
+    ['add feature <name>', feature.summary],
+    ['add database [name]', database.summary],
+    ['add integration', integration.summary],
+    ['add springbar', springbar.summary],
+    ['add <module>', COMMANDS['add <module>'].summary],
+    ['auth login|status|logout', auth.summary],
+    ['account list|use', account.summary],
+    ['health', health.summary],
+    ['tidy', tidy.summary],
+    ['doctor', COMMANDS.doctor.summary],
+    ['verify <kind>', verify.summary],
+    ['diagnostics packages', COMMANDS['diagnostics packages'].summary],
+    ['feedback', COMMANDS.feedback.summary],
+    ['generate <name>', COMMANDS.generate.summary],
+    ['help', COMMANDS.help.summary],
+  ],
+  undefined,
+  Infinity,
+)}
 
 Global options:
 ${optionRows(root.options)}
 
 Init-only options:
-${optionRows(INIT_ONLY_OPTIONS)}
+${optionRows(INIT_ONLY_OPTIONS, { facts: false })}
 
 All other init options are forwarded to @megamono/plugin:workspace-init.`;
 
 export const AUTH_HELP = `${usage(auth)}
 
-Options:
+Options of auth login:
 ${optionRows(login.options)}
 
 Login opens a browser, uses S256 PKCE with a loopback callback, and stores
 rotating credentials in the user configuration directory. Repository commands
-continue to work without a hosted login.`;
+continue to work without a hosted login.
+
+Each command has its own help, with its options and exit codes:
+megamono auth login --help`;
 
 export const ACCOUNT_HELP = `${usage(account)}
 
 Account membership is user-scoped. Switching replaces the current bearer
 session so later hosted operations are isolated to the selected personal or
-organization account.`;
+organization account.
+
+Each command has its own help, with its options and exit codes:
+megamono account list --help`;
 
 export const ADD_HELP = `${usage(add)}
+
+${add.summary}.
 
 Examples:
 ${exampleRows(add.examples)}
@@ -113,28 +138,18 @@ ${optionRows(
   ),
 )}
 
-Add commands require an initialized workspace with local nx and @megamono/plugin.`;
+Add commands require an initialized workspace with local nx and @megamono/plugin.
 
-const [buildable, ...databaseOptions] = database.options ?? [];
+Each command has its own help, with its options and exit codes:
+megamono add app --help`;
 
 export const DATABASE_HELP = `${usage(database)}
 
-${optionRows([buildable])}
+${helpSections({ ...database, exitCodes: undefined, examples: undefined })}
 
-Options:
-${optionRows(
-  databaseOptions.map((entry) =>
-    'name' in entry && entry.name === '--interactive'
-      ? {
-          ...entry,
-          syntax: '--interactive=false',
-          description: 'Disable prompts for automation',
-        }
-      : entry,
-  ),
-)}
+Fresh projects default to libs/<adapter>/<name>. Existing Prisma layouts are adopted in place unless an explicit relocation operation is requested.
 
-Fresh projects default to libs/<adapter>/<name>. Existing Prisma layouts are adopted in place unless an explicit relocation operation is requested.`;
+${helpSections({ ...database, options: undefined })}`;
 
 export const FEATURE_HELP = `${usage(feature)}
 
@@ -153,11 +168,12 @@ It writes without asking, so it needs a branch of your own with nothing
 uncommitted. If a library, the spec or the plan already exists, or a file is in the
 way, it says so and writes nothing.
 
-Examples:
-${exampleRows(feature.examples)}`;
+${helpSections({ ...feature, options: undefined })}`;
 
 export const SPRINGBAR_HELP = `${usage(springbar)}
-Defaults to inspection only. --yes applies Springbar-owned configuration without starting services. Existing springbar.toml is preserved.`;
+Defaults to inspection only. --yes applies Springbar-owned configuration without starting services. Existing springbar.toml is preserved.
+
+${helpSections(springbar)}`;
 
 export const INIT_HELP = `${usage(init)}
 
@@ -172,7 +188,9 @@ selected registry/Yalc source. Mutation still requires a local plugin.
 --springbar opts into Springbar-owned configuration after successful init.
 --springbar-candidates selects exact names from Springbar inspection. Surveys
 and dry runs inspect only; existing springbar.toml is never overwritten.
-Springbar diagnostics go to stderr so survey JSON stdout remains pure.`;
+Springbar diagnostics go to stderr so survey JSON stdout remains pure.
+
+${helpSections({ ...init, examples: undefined })}`;
 
 export const ADOPT_HELP = `${usage(adopt)}
 
@@ -181,7 +199,9 @@ ${exampleRows(adopt.examples)}
 
 Adopt is the mature-workspace entry point. It defaults to a read-only survey.
 Pass --dry-run for an operation plan or --write to apply an accepted plan. All
-workspace-init options are supported.`;
+workspace-init options are supported.
+
+${helpSections({ ...adopt, examples: undefined })}`;
 
 export const HEALTH_HELP = `${usage(health)}
 
@@ -191,21 +211,16 @@ Both run even when the first one fails, and the exit code is the worse of the
 two. Health findings are advice, so they don't fail the command on their own.
 CI=true selects the ci package-source profile when an explicit profile is absent.
 
-To fix what they find, run megamono tidy.`;
+To fix what they find, run megamono tidy.
+
+${helpSections(health)}`;
 
 export const TIDY_HELP = `${usage(tidy)}
 
 Shows a plan for everything that megamono health finds: what tidy can fix
 safely, and what needs you to decide. It changes nothing without --yes.
 
-Options:
-${optionRows(tidy.options)}
-
-Exit codes:
-${exitCodeRows(tidy.exitCodes)}
-
-Examples:
-${exampleRows(tidy.examples)}`;
+${helpSections(tidy)}`;
 
 export const VERIFY_HELP = `${usage(verify)}
 
@@ -216,21 +231,69 @@ Qualification commands check .megamono/qualification-artifacts.json when present
 Use --artifact-manifest=<file> to select a different explicit baseline. Drift or
 unverifiable selections stop verification; no dependencies are installed.
 
-Verification is read-only unless container --smoke is explicitly requested.`;
+Verification is read-only unless container --smoke is explicitly requested.
 
-/** What `megamono help <topic>` prints. */
-export const HELP_TOPICS: Readonly<Record<string, string>> = {
+Each command has its own help, with its options and exit codes:
+megamono verify runtime --help`;
+
+const GENERATOR_HELP = (name: string) =>
+  `For everything the generator takes, run this in the repository:
+nx generate @megamono/plugin:${name} --help`;
+
+/** What `megamono <command> --help` prints. */
+export const HELP_PAGES: Readonly<Record<CommandPath, string>> = {
+  '': HELP,
   init: INIT_HELP,
   adopt: ADOPT_HELP,
   add: ADD_HELP,
-  database: DATABASE_HELP,
-  feature: FEATURE_HELP,
+  'add app': page(
+    COMMANDS['add app'],
+    `${paragraph(`Application types: ${choiceNames(APP_TYPE_CHOICES).join(', ')}`)}
+
+An Android application goes in apps/android, and --name selects apps/<name>. To
+build it, you need JDK 17 and Android SDK 36.
+
+Without --yes, it asks before it writes. It needs a branch of your own with
+nothing uncommitted.
+
+${GENERATOR_HELP('app')}`,
+  ),
+  'add library': page(COMMANDS['add library'], GENERATOR_HELP('library')),
+  'add feature': FEATURE_HELP,
+  'add database': DATABASE_HELP,
+  'add integration': page(integration, GENERATOR_HELP('playstack-integrate')),
+  'add springbar': SPRINGBAR_HELP,
+  'add <module>': page(
+    COMMANDS['add <module>'],
+    `Modules: ${ADD_MODULES.join(', ')}`,
+  ),
+  auth: AUTH_HELP,
+  'auth login': page(login),
+  'auth status': page(COMMANDS['auth status']),
+  'auth logout': page(COMMANDS['auth logout']),
+  account: ACCOUNT_HELP,
+  'account list': page(COMMANDS['account list']),
+  'account use': page(COMMANDS['account use']),
   health: HEALTH_HELP,
   tidy: TIDY_HELP,
   doctor: DOCTOR_HELP,
   verify: VERIFY_HELP,
-  diagnostics: ARTIFACT_HELP,
+  'verify runtime': page(
+    COMMANDS['verify runtime'],
+    `It looks at what you've already built. It builds nothing.`,
+  ),
+  'verify artifacts': page(COMMANDS['verify artifacts']),
+  'verify dependencies': page(COMMANDS['verify dependencies']),
+  'verify container': page(
+    COMMANDS['verify container'],
+    'It only reads, unless you pass --smoke.',
+  ),
+  diagnostics: DIAGNOSTICS_HELP,
+  'diagnostics packages': ARTIFACT_HELP,
   feedback: FEEDBACK_HELP,
-  auth: AUTH_HELP,
-  account: ACCOUNT_HELP,
+  generate: page(COMMANDS.generate, GENERATOR_HELP('<name>')),
+  help: page(
+    COMMANDS.help,
+    'Without a command, it prints the same as megamono --help.',
+  ),
 };

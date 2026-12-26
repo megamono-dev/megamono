@@ -4,7 +4,7 @@ import {
   type diagnoseArtifacts,
 } from './artifact-diagnostics.js';
 import {
-  optionRows,
+  helpSections,
   type CommandDefinition,
   type OptionDefinition,
 } from './command-help.js';
@@ -67,6 +67,14 @@ export const FEEDBACK_COMMAND = {
   usage:
     'megamono feedback [--json] [--packages=<names>] [--yalc-store=<directory>] [--source-root=<repository>]',
   options: [...FEEDBACK_OPTIONS, ...ARTIFACT_OPTIONS],
+  exitCodes: [
+    { code: 0, description: 'It printed or submitted the report' },
+    {
+      code: 1,
+      description:
+        "The report couldn't be made or submitted, or an option isn't valid",
+    },
+  ],
 } as const satisfies CommandDefinition;
 
 export const FEEDBACK_HELP = `Usage: ${wrapArtifactUsage(FEEDBACK_COMMAND.usage)}
@@ -77,13 +85,13 @@ Omits paths, raw errors, dependency URLs, arbitrary build metadata and source te
 No feedback is submitted unless --submit is explicitly provided. Submission
 requires hosted authentication and uses the configured Megamono service.
 
-Options:
-${optionRows(FEEDBACK_OPTIONS, 22)}
-  --packages=<names> --yalc-store=<directory> --source-root=<repository>
+${helpSections({ ...FEEDBACK_COMMAND, exitCodes: undefined }, { width: 22 })}
 
 Without --submit, this remains a local report. Nothing is installed, executed,
 or written by the command. User descriptions are included as supplied; review
-them before submitting.`;
+them before submitting.
+
+${helpSections({ ...FEEDBACK_COMMAND, options: undefined })}`;
 
 const hash = (value: unknown, pattern: RegExp) =>
   typeof value === 'string' && pattern.test(value) ? value : undefined;

@@ -33,11 +33,7 @@ import {
   type ToolchainManifest,
 } from './toolchain-checks.js';
 import { RUNTIME_POLICY } from './runtime-data.js';
-import {
-  asksForJsonHelp,
-  commandHelp,
-  type CommandHelp,
-} from './command-help.js';
+import { asksForHelp, asksForJsonHelp, commandHelp } from './command-help.js';
 import {
   ADD_MODULES,
   APP_TYPE_CHOICES,
@@ -49,21 +45,17 @@ import {
   subcommandName,
   WEB_STYLING_CHOICES,
   type AppTypeChoice,
+  type CommandPath,
   type DatabaseAdapterChoice,
   type WebStylingChoice,
 } from './commands.js';
 import {
   ACCOUNT_HELP,
   ADD_HELP,
-  ADOPT_HELP,
   AUTH_HELP,
-  DATABASE_HELP,
-  FEATURE_HELP,
   HEALTH_HELP,
   HELP,
-  HELP_TOPICS,
-  INIT_HELP,
-  SPRINGBAR_HELP,
+  HELP_PAGES,
   TIDY_HELP,
   VERIFY_HELP,
 } from './help-pages.js';
@@ -75,7 +67,7 @@ import {
   type SpringbarWorkspaceResult,
 } from './springbar.js';
 import {
-  ARTIFACT_HELP,
+  DIAGNOSTICS_HELP,
   artifactDiagnosticOptions,
   diagnoseArtifacts,
 } from './artifact-diagnostics.js';
@@ -90,7 +82,6 @@ import {
 } from './doctor.js';
 import {
   createFeedbackPayload,
-  FEEDBACK_HELP,
   feedbackCommand,
   redactedFeedback,
   sanitizeFeedbackText,
@@ -256,35 +247,40 @@ class CliError extends Error {
 
 const executeFile = promisify(execFile);
 
-function helpForTopic(topic: string | undefined): string {
-  if (!topic) return HELP;
-  const selected = HELP_TOPICS[topic];
-  if (!selected)
-    throw new CliError(`Unknown help topic ${topic}.\n\n${HELP}`, 2);
-  return selected;
-}
+/** Commands that `megamono help` also finds without the word before them. */
+const TOPICS: Readonly<Record<string, readonly string[]>> = {
+  database: ['add', 'database'],
+  feature: ['add', 'feature'],
+};
 
-/** The help for these arguments, for the command that plain help would name. */
-function jsonHelp(args: readonly string[]): CommandHelp {
-  const [word, below] = args.filter((argument) => argument !== '--json');
-  if (word.startsWith('-')) return commandHelp('', COMMANDS['']);
+/** The command that these words name, for help. It only reads the words. */
+function helpPath(words: readonly string[]): CommandPath {
+  const [word, below] = words;
+  if (!word || word.startsWith('-')) return '';
   const command = commandName(word);
   if (!command) throw new CliError(`Unknown command ${word}.\n\n${HELP}`, 2);
+  if (command === 'help' && below && !below.startsWith('-'))
+    return helpTopic(words.slice(1));
   const hasSubcommands = Object.keys(COMMANDS).some((path) =>
     path.startsWith(`${command} `),
   );
-  if (!hasSubcommands || !below || below.startsWith('-'))
-    return commandHelp(command, COMMANDS[command]);
-  if (command === 'add' && ADD_MODULE_SET.has(below))
-    return commandHelp('add <module>', COMMANDS['add <module>']);
+  if (!hasSubcommands || !below || below.startsWith('-')) return command;
+  if (command === 'add' && ADD_MODULE_SET.has(below)) return 'add <module>';
   const subcommand = subcommandName(command, below);
   if (!subcommand)
     throw new CliError(
-      `Unknown command ${command} ${below}.\n\n${HELP_TOPICS[command]}`,
+      `Unknown command ${command} ${below}.\n\n${HELP_PAGES[command]}`,
       2,
     );
-  const path = `${command} ${subcommand}` as keyof typeof COMMANDS;
-  return commandHelp(path, COMMANDS[path]);
+  return `${command} ${subcommand}` as CommandPath;
+}
+
+/** The same for `megamono help <topic>`. */
+function helpTopic(words: readonly string[]): CommandPath {
+  const topic = words.filter((word) => !word.startsWith('-'));
+  if (topic.length && !commandName(topic[0]) && !TOPICS[topic[0]])
+    throw new CliError(`Unknown help topic ${topic[0]}.\n\n${HELP}`, 2);
+  return helpPath(TOPICS[topic[0]] ?? topic);
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -3456,7 +3452,7 @@ async function runAuth(
   io: MegamonoCliIo,
 ): Promise<MegamonoCliResult> {
   const action = args[0];
-  if (!action || action === '--help' || action === '-h') {
+  if (!action) {
     io.stdout(AUTH_HELP);
     return { exitCode: 0 };
   }
@@ -3498,7 +3494,7 @@ async function runAccount(
   io: MegamonoCliIo,
 ): Promise<MegamonoCliResult> {
   const action = args[0];
-  if (!action || action === '--help' || action === '-h') {
+  if (!action) {
     io.stdout(ACCOUNT_HELP);
     return { exitCode: 0 };
   }
@@ -3551,17 +3547,18 @@ export async function runMegamonoCli(
   io: MegamonoCliIo,
 ): Promise<MegamonoCliResult> {
   try {
-    if (asksForJsonHelp(args)) {
-      io.stdout(JSON.stringify(jsonHelp(args), null, 2));
+    if (asksForHelp(args)) {
+      const path = helpPath(args.filter((argument) => argument !== '--json'));
+      io.stdout(
+        asksForJsonHelp(args)
+          ? JSON.stringify(commandHelp(path, COMMANDS[path]), null, 2)
+          : HELP_PAGES[path],
+      );
       return { exitCode: 0 };
     }
     const command = commandName(args[0] ?? '');
-    if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
-      io.stdout(HELP);
-      return { exitCode: 0 };
-    }
-    if (command === 'help') {
-      io.stdout(helpForTopic(args[1]));
+    if (args.length === 0 || command === 'help') {
+      io.stdout(HELP_PAGES[helpTopic(args.slice(1))]);
       return { exitCode: 0 };
     }
     if (args[0] === '--version' || args[0] === '-v') {
@@ -3584,17 +3581,9 @@ export async function runMegamonoCli(
       return { exitCode: 0 };
     }
     if (command === 'init') {
-      if (args.includes('--help') || args.includes('-h')) {
-        io.stdout(INIT_HELP);
-        return { exitCode: 0 };
-      }
       return await runInit(args.slice(1), io);
     }
     if (command === 'feedback') {
-      if (args.includes('--help') || args.includes('-h')) {
-        io.stdout(FEEDBACK_HELP);
-        return { exitCode: 0 };
-      }
       try {
         const root = await findWorkspaceRoot(io.cwd).catch(() =>
           resolve(io.cwd),
@@ -3633,12 +3622,8 @@ export async function runMegamonoCli(
       }
     }
     if (command === 'diagnostics') {
-      if (args.includes('--help') || args.includes('-h')) {
-        io.stdout(ARTIFACT_HELP);
-        return { exitCode: 0 };
-      }
       if (subcommandName('diagnostics', args[1]) !== 'packages')
-        throw new CliError(ARTIFACT_HELP, 2);
+        throw new CliError(DIAGNOSTICS_HELP, 2);
       const root = await findWorkspaceRoot(io.cwd).catch(() => resolve(io.cwd));
       const options = artifactDiagnosticOptions(args.slice(2), root);
       const report = diagnoseArtifacts(options);
@@ -3665,45 +3650,9 @@ export async function runMegamonoCli(
       };
     }
     if (command === 'adopt') {
-      if (args.includes('--help') || args.includes('-h')) {
-        io.stdout(ADOPT_HELP);
-        return { exitCode: 0 };
-      }
       return await runAdopt(args.slice(1), io);
     }
     if (command === 'add') {
-      if (
-        args[1] === 'app' &&
-        (args.includes('--help') || args.includes('-h'))
-      ) {
-        io.stdout(ADD_HELP);
-        return { exitCode: 0 };
-      }
-      if (
-        args[1] === 'springbar' &&
-        (args.includes('--help') || args.includes('-h'))
-      ) {
-        io.stdout(SPRINGBAR_HELP);
-        return { exitCode: 0 };
-      }
-      if (args[1] === '--help' || args[1] === '-h') {
-        io.stdout(ADD_HELP);
-        return { exitCode: 0 };
-      }
-      if (
-        args[1] === 'database' &&
-        (args[2] === '--help' || args[2] === '-h')
-      ) {
-        io.stdout(DATABASE_HELP);
-        return { exitCode: 0 };
-      }
-      if (
-        args[1] === 'feature' &&
-        (args.includes('--help') || args.includes('-h'))
-      ) {
-        io.stdout(FEATURE_HELP);
-        return { exitCode: 0 };
-      }
       return await runAdd(args.slice(1), io);
     }
     if (command === 'auth') {
@@ -3713,31 +3662,15 @@ export async function runMegamonoCli(
       return await runAccount(args.slice(1), io);
     }
     if (command === 'health') {
-      if (args[1] === '--help' || args[1] === '-h') {
-        io.stdout(HEALTH_HELP);
-        return { exitCode: 0 };
-      }
       return await runHealth(args.slice(1), io);
     }
     if (command === 'tidy') {
-      if (args.includes('--help') || args.includes('-h')) {
-        io.stdout(TIDY_HELP);
-        return { exitCode: 0 };
-      }
       return await runTidy(args.slice(1), io);
     }
     if (command === 'doctor') {
-      if (args.includes('--help') || args.includes('-h')) {
-        io.stdout(DOCTOR_HELP);
-        return { exitCode: 0 };
-      }
       return await runDoctor(args.slice(1), io);
     }
     if (command === 'verify') {
-      if (args[1] === '--help' || args[1] === '-h') {
-        io.stdout(VERIFY_HELP);
-        return { exitCode: 0 };
-      }
       return await runVerify(args.slice(1), io);
     }
     if (command === 'generate') {

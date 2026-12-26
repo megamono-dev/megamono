@@ -84,7 +84,7 @@ const INTERACTIVE = {
   type: 'boolean',
   default: true,
   description:
-    'Ask about anything that is still open. --interactive=false never asks',
+    "Ask about anything that's still open. --interactive=false disables prompts for automation",
 } as const satisfies OptionDefinition;
 
 const SERVICE_URL = {
@@ -92,14 +92,16 @@ const SERVICE_URL = {
   type: 'string',
   default: 'https://app.megamono.com',
   syntax: '--service-url=<url>',
-  description: 'Select the hosted service (default: https://app.megamono.com)',
+  description: 'Select the hosted service',
 } as const satisfies OptionDefinition;
 
 const ARTIFACT_MANIFEST = {
   name: '--artifact-manifest',
   type: 'string',
   default: DEFAULT_ARTIFACT_MANIFEST,
-  description: 'Compare installed packages with this baseline',
+  syntax: '--artifact-manifest=<file>',
+  description:
+    "Stop when installed packages don't match this baseline. Without a default file, nothing is compared",
 } as const satisfies OptionDefinition;
 
 /** The options that only `init` has. The rest go to the plugin's generator. */
@@ -154,10 +156,10 @@ const ONLY_MODULES: OptionDefinition = {
   name: '--only',
   type: 'array',
   choices: ADD_MODULES,
+  syntax: '--only=<modules>',
   description: 'Adopt only these modules',
 };
 
-const LIBRARY_USAGE = `megamono add library <name> [--platform=${PLATFORMS.join('|')}] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]`;
 export const SPRINGBAR_USAGE =
   'megamono add springbar [--springbar-candidates=<names>] [--dry-run|--yes]';
 
@@ -168,6 +170,16 @@ const APP_EXAMPLES = [
   'megamono add app web --dry-run',
   'megamono add app android --applicationId=com.example.app --yes',
 ];
+const PASSES_ON = (what: string) =>
+  `${what} failed or refused an option. If it returns another code, you get that one`;
+const REFUSED = 'the CLI refused an option before it ran anything';
+const COULD_NOT_START =
+  "It couldn't start, for example because of uncommitted changes or because the workspace isn't initialized";
+const VERIFY_COULD_NOT_START =
+  "It couldn't start, for example because installed packages don't match the baseline";
+const SERVICE_FAILED =
+  "The hosted service couldn't be reached or refused, or @playstack/client-auth isn't installed";
+
 const LIBRARY_EXAMPLES = [
   'megamono add library browser-auth --platform=web --yes',
   'megamono add library client --publishable --access=public --skipInstall --yes',
@@ -218,10 +230,16 @@ const definitions = {
       {
         name: '--json',
         type: 'boolean',
-        syntax: '--version --json',
+        after: '--version',
         description: 'Print version, revision, and build identity',
       },
       { name: '--help', type: 'boolean', description: 'Show this help' },
+      {
+        name: '--json',
+        type: 'boolean',
+        after: '--help',
+        description: "Print any command's help as JSON",
+      },
     ],
   },
   init: {
@@ -257,6 +275,28 @@ const definitions = {
       'megamono init --springbar --springbar-candidates=api,site --dry-run',
       'megamono init --only=health --ci --yes',
     ],
+    exitCodes: [
+      {
+        code: 0,
+        description:
+          'It printed the survey or the plan, or adopted what you chose',
+      },
+      { code: 1, description: PASSES_ON('Nx, a generator or Playstack') },
+      {
+        code: 2,
+        description: 'The CLI refused an option before it ran anything',
+      },
+      {
+        code: 3,
+        description:
+          "It couldn't start or finish a step, for example because there's no Nx workspace or @megamono/plugin isn't installed",
+      },
+      {
+        code: 4,
+        description:
+          'You need to choose a Springbar candidate or a Playstack surface first',
+      },
+    ],
   },
   adopt: {
     summary: 'Survey first, then selectively adopt with --write',
@@ -285,12 +325,34 @@ const definitions = {
       'megamono adopt --only=health,inference,lint --dry-run',
       'megamono adopt --only=health,inference,lint --write --yes',
     ],
+    exitCodes: [
+      {
+        code: 0,
+        description:
+          'It printed the survey or the plan, or adopted what you chose',
+      },
+      { code: 1, description: PASSES_ON('Nx, a generator or Playstack') },
+      {
+        code: 2,
+        description: 'The CLI refused an option before it ran anything',
+      },
+      {
+        code: 3,
+        description:
+          "It couldn't start or finish a step, for example because there's no Nx workspace or installed packages don't match the baseline",
+      },
+      {
+        code: 4,
+        description:
+          'You need to choose a Springbar candidate or a Playstack surface first',
+      },
+    ],
   },
   add: {
     summary: 'Add an application, a library, a feature, a database or a module',
     usage: [
       'megamono add app [type] [options]',
-      LIBRARY_USAGE,
+      `megamono add library <name> [--platform=${PLATFORMS.join('|')}] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]`,
       'megamono add feature <name> --app=<project> [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]',
       'megamono add database [name] [options]',
       'megamono add integration --packages=<names> [options]',
@@ -314,6 +376,7 @@ const definitions = {
       {
         name: '--name',
         type: 'string',
+        syntax: '--name=<name>',
         description: 'Name the application. Defaults to its type',
       },
       {
@@ -332,11 +395,13 @@ const definitions = {
       {
         name: '--displayName',
         type: 'string',
+        syntax: '--displayName=<product-name>',
         description: 'Product name of an Android application or an extension',
       },
       {
         name: '--applicationId',
         type: 'string',
+        syntax: '--applicationId=<reverse-DNS-id>',
         description: 'Reverse-DNS ID of an Android application',
       },
       {
@@ -344,6 +409,7 @@ const definitions = {
         type: 'array',
         default: 'macos',
         choices: ['ios', 'ipados', 'macos', 'watchos', 'tvos', 'visionos'],
+        syntax: '--applePlatforms=<platforms>',
         description: 'Platforms of an Apple application',
       },
       {
@@ -356,6 +422,7 @@ const definitions = {
       {
         name: '--appleProjectName',
         type: 'string',
+        syntax: '--appleProjectName=<name>',
         description: 'Name of the native Apple project, targets and schemes',
       },
       {
@@ -373,6 +440,7 @@ const definitions = {
       {
         name: '--contentScriptMatches',
         type: 'array',
+        syntax: '--contentScriptMatches=<patterns>',
         description:
           'Pages where an extension runs a script. Without it, the extension only runs in the background',
       },
@@ -381,10 +449,28 @@ const definitions = {
       YES,
     ],
     examples: APP_EXAMPLES,
+    exitCodes: [
+      {
+        code: 0,
+        description:
+          'It showed the plan or added the application, or you said no',
+      },
+      { code: 1, description: PASSES_ON('Nx or the generator') },
+      { code: 2, description: `The type isn't valid, or ${REFUSED}` },
+      {
+        code: 3,
+        description:
+          "It couldn't start, for example because of uncommitted changes, or couldn't install what the application needs",
+      },
+      {
+        code: 4,
+        description: 'It needs a type, or a yes, and has nobody to ask',
+      },
+    ],
   },
   'add library': {
     summary: 'Add a shared library',
-    usage: LIBRARY_USAGE,
+    usage: 'megamono add library <name> [options]',
     options: [
       {
         name: '--platform',
@@ -404,7 +490,7 @@ const definitions = {
         type: 'string',
         choices: ['restricted', 'public'],
         description:
-          'Registry access of a publishable library. Defaults to restricted',
+          'Registry access of a publishable library. It gets restricted without this',
       },
       {
         name: '--skipInstall',
@@ -418,6 +504,12 @@ const definitions = {
       },
     ],
     examples: LIBRARY_EXAMPLES,
+    exitCodes: [
+      { code: 0, description: 'It showed the plan or added the library' },
+      { code: 1, description: PASSES_ON('Nx or the generator') },
+      { code: 2, description: `The name is missing, or ${REFUSED}` },
+      { code: 3, description: COULD_NOT_START },
+    ],
   },
   'add feature': {
     summary: 'Add a library with its spec and plan, already linked',
@@ -428,7 +520,7 @@ const definitions = {
         type: 'string',
         syntax: '--app=<project>',
         description:
-          "The app that will use it. Sets the scope, the platform\nand the spec's projects",
+          "The app that will use it. Sets the scope, the platform and the spec's projects",
       },
       {
         name: '--scope',
@@ -478,6 +570,12 @@ const definitions = {
       'megamono add feature checkout --app=acme-web --with=ui,data --title="Checkout and refunds"',
       'megamono add feature search --scope=shared --platform=neutral',
     ],
+    exitCodes: [
+      { code: 0, description: 'It showed the plan or added the feature' },
+      { code: 1, description: PASSES_ON('Nx or the generator') },
+      { code: 2, description: `The name is missing, or ${REFUSED}` },
+      { code: 3, description: COULD_NOT_START },
+    ],
   },
   'add database': {
     summary: 'Add a named Prisma or Drizzle database project',
@@ -487,7 +585,7 @@ const definitions = {
         name: '--buildable',
         type: 'boolean',
         description:
-          'Fresh Prisma 7 ESM client library: generate then compile\nExisting client configurations are never converted',
+          'Fresh Prisma 7 ESM client library: generate then compile. Existing client configurations are never converted',
       },
       {
         name: '--adapter',
@@ -550,6 +648,16 @@ const definitions = {
       },
     ],
     examples: DATABASE_EXAMPLES,
+    exitCodes: [
+      { code: 0, description: 'It showed the plan or added the database' },
+      { code: 1, description: PASSES_ON('Nx or the generator') },
+      { code: 2, description: `The name isn't valid, or ${REFUSED}` },
+      { code: 3, description: COULD_NOT_START },
+      {
+        code: 4,
+        description: 'It needs a name or an adapter, and has nobody to ask',
+      },
+    ],
   },
   'add integration': {
     summary: 'Materialize package-authored Playstack wiring',
@@ -559,6 +667,7 @@ const definitions = {
         name: '--packages',
         type: 'array',
         required: true,
+        syntax: '--packages=<names>',
         description: 'Installed @playstack packages to connect',
       },
       {
@@ -653,6 +762,19 @@ const definitions = {
       },
     ],
     examples: INTEGRATION_EXAMPLES,
+    exitCodes: [
+      { code: 0, description: 'It showed the plan or added the wiring' },
+      { code: 1, description: PASSES_ON('Nx or the generator') },
+      {
+        code: 2,
+        description: 'The CLI refused an option before it ran anything',
+      },
+      {
+        code: 3,
+        description:
+          "It couldn't start, for example because of uncommitted changes or installed packages that don't match the baseline",
+      },
+    ],
   },
   'add springbar': {
     summary: 'Preview optional local development configuration',
@@ -661,6 +783,7 @@ const definitions = {
       {
         name: '--springbar-candidates',
         type: 'array',
+        syntax: '--springbar-candidates=<names>',
         description: 'Select exact inspected Springbar candidate names',
       },
       {
@@ -675,12 +798,38 @@ const definitions = {
       },
     ],
     examples: SPRINGBAR_EXAMPLES,
+    exitCodes: [
+      {
+        code: 0,
+        description:
+          'It showed the plan or wrote the configuration, or springbar.toml already exists',
+      },
+      { code: 2, description: "An option isn't valid" },
+      {
+        code: 3,
+        description: "It couldn't start, or Springbar couldn't be reached",
+      },
+      { code: 4, description: 'You need to choose a candidate first' },
+    ],
   },
   'add <module>': {
     summary: 'Add one repository-governance module',
     usage: 'megamono add <module> [options]',
     options: [DRY_RUN],
     examples: MODULE_EXAMPLES,
+    exitCodes: [
+      { code: 0, description: 'It showed the plan or added the module' },
+      { code: 1, description: PASSES_ON('Nx or the generator') },
+      {
+        code: 2,
+        description: 'The CLI refused an option before it ran anything',
+      },
+      {
+        code: 3,
+        description:
+          "It couldn't start, for example because the workspace isn't initialized",
+      },
+    ],
   },
   auth: {
     summary: 'Manage optional hosted-service authentication',
@@ -698,16 +847,38 @@ const definitions = {
         description: 'Select an account immediately after login',
       },
     ],
+    exitCodes: [
+      { code: 0, description: "You're signed in" },
+      { code: 1, description: SERVICE_FAILED },
+      { code: 2, description: "An argument or option isn't valid" },
+      {
+        code: 4,
+        description: 'No account, or more than one, matches --account',
+      },
+    ],
   },
   'auth status': {
     summary: "Show who's signed in, and the active account",
     usage: 'megamono auth status [options]',
     options: [SERVICE_URL],
+    exitCodes: [
+      {
+        code: 0,
+        description: "It printed the status, even if you're not signed in",
+      },
+      { code: 1, description: SERVICE_FAILED },
+      { code: 2, description: "An argument or option isn't valid" },
+    ],
   },
   'auth logout': {
     summary: 'Sign out of the hosted service',
     usage: 'megamono auth logout [options]',
     options: [SERVICE_URL],
+    exitCodes: [
+      { code: 0, description: "You're signed out" },
+      { code: 1, description: SERVICE_FAILED },
+      { code: 2, description: "An argument or option isn't valid" },
+    ],
   },
   account: {
     summary: 'List or switch personal and organization accounts',
@@ -717,11 +888,28 @@ const definitions = {
     summary: 'List your accounts, with a star next to the active one',
     usage: ACCOUNT_USAGE.list,
     options: [SERVICE_URL],
+    exitCodes: [
+      { code: 0, description: 'It printed your accounts' },
+      { code: 1, description: SERVICE_FAILED },
+      { code: 2, description: "An argument or option isn't valid" },
+      { code: 3, description: "You're not signed in" },
+    ],
   },
   'account use': {
     summary: 'Switch to another account',
     usage: ACCOUNT_USAGE.use,
     options: [SERVICE_URL],
+    exitCodes: [
+      { code: 0, description: 'It switched to the account' },
+      { code: 1, description: SERVICE_FAILED },
+      { code: 2, description: "An argument or option isn't valid" },
+      { code: 3, description: "You're not signed in" },
+      {
+        code: 4,
+        description:
+          'No account, or more than one, matches. Without a name, there was nobody to ask',
+      },
+    ],
   },
   health: {
     summary: 'Run megamono:check, then the five health checks',
@@ -732,7 +920,24 @@ const definitions = {
         type: 'string',
         choices: CHECK_PROFILES,
         description:
-          'Package-source rules to check with. CI=true selects ci when this is absent',
+          'Check package sources with this profile. CI=true selects ci when this is absent',
+      },
+    ],
+    exitCodes: [
+      {
+        code: 0,
+        description:
+          'megamono:check passed. The health checks can still have advice',
+      },
+      { code: 1, description: PASSES_ON('A check') },
+      {
+        code: 2,
+        description: 'It takes no arguments, and --profile needs a value',
+      },
+      {
+        code: 3,
+        description:
+          "It couldn't start, for example because @megamono/plugin isn't installed",
       },
     ],
   },
@@ -756,7 +961,7 @@ const definitions = {
         name: '--allow-dirty',
         type: 'boolean',
         description:
-          'Apply the fixes even with uncommitted changes. They end up\nin the same diff as your own work, so undoing them takes\nmore care. Files with changes of their own are left alone',
+          'Apply the fixes even with uncommitted changes. They end up in the same diff as your own work, so undoing them takes more care. Files with changes of their own are left alone',
       },
       {
         name: '--dry-run',
@@ -783,13 +988,14 @@ const definitions = {
       },
       {
         code: 1,
-        description: 'A check, a fix, or the second run of the checks failed',
+        description:
+          'A check, a fix, or the second run of the checks failed. If Nx returns another code, you get that one',
       },
       { code: 2, description: "An option isn't valid" },
       {
         code: 3,
         description:
-          "Tidy didn't start or didn't apply anything, for example because of\nuncommitted changes",
+          "Tidy didn't start or didn't apply anything, for example because of uncommitted changes",
       },
     ],
     examples: ['megamono tidy', 'megamono tidy --yes --only=docs,tags'],
@@ -807,24 +1013,50 @@ const definitions = {
       {
         name: '--outputPath',
         type: 'string',
+        syntax: '--outputPath=<path>',
         description:
           'Folder with the built output. Defaults to the output of the build target',
       },
       {
         name: '--webpackEvidence',
         type: 'string',
+        syntax: '--webpackEvidence=<file>',
         description: 'File with the Webpack chunk evidence from the build',
       },
       ARTIFACT_MANIFEST,
     ],
     examples: VERIFY_EXAMPLES.runtime,
+    exitCodes: [
+      { code: 0, description: 'The project declares what it uses' },
+      { code: 1, description: PASSES_ON('The check') },
+      {
+        code: 2,
+        description:
+          'The project is missing, or --artifact-manifest has no value',
+      },
+      { code: 3, description: VERIFY_COULD_NOT_START },
+    ],
   },
   'verify artifacts': {
     summary: 'Compare installed packages with a reviewed baseline',
     usage: VERIFY_USAGE.artifacts,
     options: [
       ARTIFACT_MANIFEST,
-      { name: '--json', type: 'boolean', description: 'Print JSON' },
+      {
+        name: '--json',
+        type: 'boolean',
+        description: 'Print the result as JSON',
+      },
+    ],
+    exitCodes: [
+      { code: 0, description: 'Every package matches' },
+      {
+        code: 1,
+        description:
+          "A package doesn't match or couldn't be verified, or there's no baseline",
+      },
+      { code: 2, description: "An option isn't valid" },
+      { code: 3, description: "There's no Nx workspace here" },
     ],
   },
   'verify dependencies': {
@@ -837,11 +1069,21 @@ const definitions = {
         type: 'boolean',
         default: true,
         description:
-          'Compare the running Node and package manager with what the repository requires',
+          'Compare the running Node and package manager with what the repository requires. --checkActiveToolchain=false skips it',
       },
       ARTIFACT_MANIFEST,
     ],
     examples: VERIFY_EXAMPLES.dependencies,
+    exitCodes: [
+      { code: 0, description: 'Nothing needs fixing' },
+      { code: 1, description: PASSES_ON('The check') },
+      {
+        code: 2,
+        description:
+          'It takes no arguments, and --artifact-manifest needs a value',
+      },
+      { code: 3, description: VERIFY_COULD_NOT_START },
+    ],
   },
   'verify container': {
     summary: "Check a Dockerfile's dependency inputs",
@@ -851,6 +1093,7 @@ const definitions = {
         name: '--dockerfile',
         type: 'string',
         default: 'Dockerfile',
+        syntax: '--dockerfile=<path>',
         description: 'Dockerfile to check',
       },
       {
@@ -861,17 +1104,44 @@ const definitions = {
       ARTIFACT_MANIFEST,
     ],
     examples: VERIFY_EXAMPLES.container,
+    exitCodes: [
+      { code: 0, description: 'Nothing needs fixing' },
+      { code: 1, description: PASSES_ON('The check') },
+      {
+        code: 2,
+        description:
+          'It takes no arguments, and --artifact-manifest needs a value',
+      },
+      { code: 3, description: VERIFY_COULD_NOT_START },
+    ],
   },
   ...DIAGNOSTICS_COMMANDS,
   feedback: FEEDBACK_COMMAND,
   generate: {
     summary: 'Run an available local Megamono generator',
     usage: 'megamono generate <name> [generator options]',
+    exitCodes: [
+      { code: 0, description: 'The generator finished' },
+      { code: 1, description: PASSES_ON('Nx or the generator') },
+      { code: 2, description: 'The name is missing' },
+      {
+        code: 3,
+        description:
+          "It couldn't start, for example because no generator has that name",
+      },
+    ],
   },
-  help: { summary: 'Show this help', usage: 'megamono help [command]' },
+  help: {
+    summary: 'Show this help',
+    usage: 'megamono help [command]',
+    exitCodes: [
+      { code: 0, description: 'It printed the help' },
+      { code: 2, description: "The command doesn't exist" },
+    ],
+  },
 } as const satisfies Readonly<Record<string, CommandDefinition>>;
 
-type CommandPath = keyof typeof definitions;
+export type CommandPath = keyof typeof definitions;
 type TopLevel<Path> = Path extends `${string} ${string}` | '' ? never : Path;
 type Below<Path, Parent extends string> = Path extends `${Parent} ${infer Name}`
   ? Name

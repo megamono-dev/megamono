@@ -25,10 +25,14 @@ interface OptionFacts {
 }
 
 export interface OptionDefinition extends OptionFacts {
-  /** A line break only affects plain help. */
   readonly description: string;
-  /** How plain help writes it, when that's more than the name: `--only=<groups>`. */
+  /**
+   * How plain help writes it. An option that takes a value needs this, such as
+   * `--only=<groups>`, unless its choices say enough: `--router=pages|app`.
+   */
   readonly syntax?: string;
+  /** The option this one needs. An option that works with two has two entries. */
+  readonly after?: `--${string}`;
 }
 
 export interface OptionGroup {
@@ -68,42 +72,71 @@ export interface CommandHelpExitCode {
   readonly description: string;
 }
 
-const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ');
+const optionsIn = (entry: OptionEntry) =>
+  'options' in entry
+    ? entry.options.map((option) => ({
+        ...option,
+        description: entry.description,
+      }))
+    : [
+        {
+          ...entry,
+          description: entry.after
+            ? `With ${entry.after}: ${entry.description}`
+            : entry.description,
+        },
+      ];
 
 /** The only place that decides the shape of the JSON. */
 export function commandHelp(
   path: string,
   definition: CommandDefinition,
 ): CommandHelp {
+  const options = new Map<string, CommandHelpOption>();
+  for (const option of (definition.options ?? []).flatMap(optionsIn)) {
+    const earlier = options.get(option.name);
+    options.set(option.name, {
+      name: option.name,
+      type: option.type,
+      default: option.default ?? (option.type === 'boolean' ? false : null),
+      choices: option.choices ?? null,
+      required: option.required ?? false,
+      description: earlier
+        ? `${earlier.description}. ${option.description}`
+        : option.description,
+    });
+  }
   return {
     name: path ? `megamono ${path}` : 'megamono',
     summary: definition.summary,
     usage: definition.usage,
-    options: (definition.options ?? []).flatMap((entry) => {
-      const description = oneLine(entry.description);
-      return ('options' in entry ? entry.options : [entry]).map((option) => ({
-        name: option.name,
-        type: option.type,
-        default: option.default ?? (option.type === 'boolean' ? false : null),
-        choices: option.choices ?? null,
-        required: option.required ?? false,
-        description,
-      }));
-    }),
+    options: [...options.values()],
     examples: definition.examples ?? [],
-    exitCodes: (definition.exitCodes ?? []).map(({ code, description }) => ({
-      code,
-      description: oneLine(description),
-    })),
+    exitCodes: definition.exitCodes ?? [],
   };
 }
 
 const INDENT = '  ';
+const COLUMNS = 80;
+
+function wrap(text: string, width: number): readonly string[] {
+  const lines = [''];
+  for (const word of text.split(' ')) {
+    const line = lines[lines.length - 1];
+    if (line && line.length + 1 + word.length > width) lines.push(word);
+    else lines[lines.length - 1] = line ? `${line} ${word}` : word;
+  }
+  return lines;
+}
+
+/** Text of any length, in lines that fit a terminal. */
+export const paragraph = (text: string) => wrap(text, COLUMNS).join('\n');
 
 /** A two-column list. A long first column gets a line of its own. */
 export function helpRows(
   rows: readonly (readonly [string, string])[],
   width = 21,
+  columns = COLUMNS,
 ): string {
   const margin = INDENT + ' '.repeat(width);
   return rows
@@ -112,39 +145,88 @@ export function helpRows(
         left.length < width && !left.includes('\n')
           ? left.padEnd(width)
           : `${left.replaceAll('\n', `\n${INDENT}`)}\n${margin}`;
-      return INDENT + start + right.replaceAll('\n', `\n${margin}`);
+      return (
+        INDENT +
+        start +
+        wrap(right, columns - margin.length).join(`\n${margin}`)
+      );
     })
     .join('\n');
 }
 
+function syntaxOf(entry: OptionEntry): string {
+  if (entry.syntax !== undefined) return entry.syntax;
+  if ('options' in entry) return '';
+  const syntax = entry.choices
+    ? `${entry.name}=${entry.choices.join('|')}`
+    : entry.name;
+  return entry.after ? `${entry.after} ${syntax}` : syntax;
+}
+
+/** What the name and the description don't say yet: `(default: pages)`. */
+function factsOf(entry: OptionEntry): string {
+  if ('options' in entry) return '';
+  const { choices, required, default: value } = entry;
+  const said = `${syntaxOf(entry).slice(entry.name.length)} ${entry.description}`;
+  const facts = [
+    ...(required ? ['required'] : []),
+    ...(choices?.some((choice) => !said.match(new RegExp(`\\b${choice}\\b`)))
+      ? [`any of: ${choices.join(', ')}`]
+      : []),
+    ...(value === undefined ? [] : [`default: ${value}`]),
+  ];
+  return facts.length ? ` (${facts.join('; ')})` : '';
+}
+
+/** An overview leaves the facts to the command's own help. */
 export const optionRows = (
   options: readonly OptionEntry[] = [],
-  width?: number,
+  {
+    width,
+    facts = true,
+  }: { readonly width?: number; readonly facts?: boolean } = {},
 ) =>
   helpRows(
     options.map((entry) => [
-      entry.syntax ?? ('name' in entry ? entry.name : ''),
-      entry.description,
+      syntaxOf(entry),
+      entry.description + (facts ? factsOf(entry) : ''),
     ]),
     width,
   );
 
-export const exitCodeRows = (exitCodes: readonly CommandHelpExitCode[] = []) =>
-  helpRows(
-    exitCodes.map(({ code, description }) => [`${code}`, description]),
-    3,
-  );
+/** The parts of plain help that list facts, for the parts a command has. */
+export function helpSections(
+  { options, exitCodes, examples }: CommandDefinition,
+  { width }: { readonly width?: number } = {},
+): string {
+  return [
+    ...(options ? [`Options:\n${optionRows(options, { width })}`] : []),
+    ...(exitCodes
+      ? [
+          `Exit codes:\n${helpRows(
+            exitCodes.map(({ code, description }) => [`${code}`, description]),
+            3,
+          )}`,
+        ]
+      : []),
+    ...(examples ? [`Examples:\n${exampleRows(examples)}`] : []),
+  ].join('\n\n');
+}
 
 export const exampleRows = (examples: readonly string[] = []) =>
   examples.map((example) => INDENT + example).join('\n');
 
-/** Whether these arguments ask for a command's help as JSON. */
+const help = ['--help', '-h'];
+const asksForVersion = ([first]: readonly string[]) =>
+  ['--version', '-v'].includes(first);
+
+/** Whether these arguments ask for help, which never runs the command. */
+export const asksForHelp = (args: readonly string[]) =>
+  !asksForVersion(args) && help.some((flag) => args.includes(flag));
+
+/** Whether these arguments ask for that help as JSON. */
 export function asksForJsonHelp(args: readonly string[]): boolean {
   const end = args.indexOf('--');
   const own = end < 0 ? args : args.slice(0, end);
-  return (
-    own.includes('--json') &&
-    (own.includes('--help') || own.includes('-h')) &&
-    !['--version', '-v'].includes(own[0])
-  );
+  return asksForHelp(own) && own.includes('--json');
 }

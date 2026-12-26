@@ -12,12 +12,7 @@ import {
   toolchainFindings,
 } from './doctor-toolchain.js';
 import type { DoctorFinding } from './doctor-types.js';
-import {
-  exampleRows,
-  exitCodeRows,
-  optionRows,
-  type CommandDefinition,
-} from './command-help.js';
+import { helpSections, type CommandDefinition } from './command-help.js';
 import { localPackageManifest } from './local-package.js';
 import type { PackageManager } from './package-manager.js';
 import { findTool } from './run-tool.js';
@@ -69,14 +64,7 @@ command that fixes it.
 It only reads. It installs nothing, changes no files and doesn't use the network,
 and it never prints an env value.
 
-Options:
-${optionRows(DOCTOR_COMMAND.options)}
-
-Exit codes:
-${exitCodeRows(DOCTOR_COMMAND.exitCodes)}
-
-Examples:
-${exampleRows(DOCTOR_COMMAND.examples)}`;
+${helpSections(DOCTOR_COMMAND)}`;
 
 export interface DoctorArguments {
   readonly json: boolean;

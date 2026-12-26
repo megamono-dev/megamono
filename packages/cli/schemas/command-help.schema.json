@@ -83,7 +83,7 @@
     },
     "exitCodes": {
       "type": "array",
-      "description": "The exit codes that the command's help explains. When it's empty, 0 still means success and anything else means failure.",
+      "description": "The exit codes that the command's help explains. A description says when the code of Nx or a generator passes through. A command with subcommands lists none: ask each subcommand for its own. 0 always means success.",
       "items": {
         "type": "object",
         "additionalProperties": false,

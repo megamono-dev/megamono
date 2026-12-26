@@ -240,9 +240,12 @@ adopt Megamono, but then it can only check Node and the package manager.
 With `--json`, the report is the only thing on stdout, in the shape of
 `@megamono/plugin/schemas/doctor-report.schema.json`.
 
-`megamono help adopt`, `megamono help health`, `megamono help tidy`,
-`megamono help doctor`, and `megamono help verify` print the options for that command rather than repeating root help.
-Add `--json` to any command's `--help` to get it as JSON, for scripts and agents:
+Every command and subcommand has its own help, such as `megamono add app --help`
+or `megamono help tidy`. It describes each option, with its default and choices,
+and what each exit code means. `megamono --help` is the overview.
+
+Add `--json` to any command's `--help` to get the same facts as JSON, for scripts
+and agents:
 
 ```sh
 megamono --help --json
@@ -250,7 +253,7 @@ megamono tidy --help --json
 megamono add app --help --json
 ```
 
-It runs nothing and works outside a repository. The JSON is the only thing on
+Help runs nothing and works outside a repository. The JSON is the only thing on
 stdout, with these fields:
 
 | Field       | What it holds                                                                                                           |
@@ -260,11 +263,11 @@ stdout, with these fields:
 | `usage`     | How to write it, with one line for each way                                                                             |
 | `options`   | For each option: `name`, `type`, `default`, `choices`, `required` and `description`. `default` or `choices` can be null |
 | `examples`  | Commands you can run                                                                                                    |
-| `exitCodes` | A `code` and a `description` for each one that the help explains                                                        |
+| `exitCodes` | A `code` and a `description` for each one. The description says when Nx's or a generator's own code passes through      |
 
-A command with subcommands, such as `megamono add`, lists no options of its own.
-Ask each subcommand for those. A command that doesn't exist exits 2, with the
-reason on stderr and nothing on stdout. The JSON Schema is
+A command with subcommands, such as `megamono add`, lists no options or exit
+codes of its own. Ask each subcommand for those. A command that doesn't exist
+exits 2, with the reason on stderr and nothing on stdout. The JSON Schema is
 `@megamono/cli/schemas/command-help.schema.json`.
 
 `npm exec` takes `--help` and `--json` for itself unless you put `--` first:
