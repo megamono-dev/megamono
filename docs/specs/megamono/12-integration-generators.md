@@ -34,7 +34,7 @@ external_references:
 Generators that add a third-party service to an **existing** app:
 
 ```text
-npm exec nx g @megamono/plugin:integration-sentry --project=synth-web
+npm exec nx g @megamono/plugin:integration-sentry --project=studio-web
 ```
 
 Distinct from the Integrations section in `spec-megamono-0002`, which offers categories during initial scaffolding. That is a choice made once, at repo creation. This is a different moment — an app already exists, it needs Sentry, and the conventions should be applied uniformly rather than re-derived by hand or by an agent.
