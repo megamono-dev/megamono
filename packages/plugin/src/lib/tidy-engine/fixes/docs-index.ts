@@ -1,3 +1,4 @@
+import { isDocsIndexStale } from '../../docs';
 import { indexPaths, refreshIndexes, renderedIndexes } from '../documents';
 import type { TidyFix } from '../types';
 
@@ -11,8 +12,6 @@ export const docsIndex: TidyFix = {
     'managed-artifact-missing',
   ],
   async find(context) {
-    // A new workspace's index has no documents to list yet.
-    if (context.documents.length === 0) return [];
     const reported = new Set(
       context.findings
         .filter(({ code }) => code.startsWith('managed-artifact-'))
@@ -21,7 +20,11 @@ export const docsIndex: TidyFix = {
     return [...(await renderedIndexes(context))].flatMap(([path, content]) =>
       reported.has(path) ||
       context.ownership(path) === 'ejected' ||
-      context.tree.read(path, 'utf8')?.replaceAll('\r\n', '\n') === content
+      !isDocsIndexStale(
+        context.tree.read(path, 'utf8'),
+        content,
+        context.documents,
+      )
         ? []
         : [
             {

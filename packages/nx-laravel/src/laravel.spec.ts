@@ -225,4 +225,22 @@ describe('staged Laravel materialization', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it("stops Nx at a composer.json that can't be read, so no graph is wrong", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-laravel-broken-'));
+    try {
+      await writeFile(join(root, 'composer.json'), '{ "a": do-not-print }');
+      const infer = createNodes[1] as unknown as (
+        files: readonly string[],
+        options: object,
+        context: { workspaceRoot: string },
+      ) => Promise<unknown>;
+      await expect(
+        infer(['composer.json'], {}, { workspaceRoot: root }),
+      ).rejects.toEqual(
+        new Error('Invalid JSON in composer.json at line 1, column 8.'),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -120,6 +120,7 @@ describe('workspace dependency health', () => {
     expect(findings).toEqual([
       expect.objectContaining({
         fingerprint: 'singleton-dependency:ui:@chakra-ui/react',
+        projects: ['ui'],
         evidence: [
           'libs/ui/package.json',
           'dependencies.@chakra-ui/react: 3.37.0',
@@ -280,6 +281,7 @@ describe('workspace dependency health', () => {
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0]).toMatchObject({
         state: 'multiple-installed-singletons',
+        projects: ['site'],
         confidence: 'reduced',
       });
       expect(result.findings[0].recommendation).toContain(

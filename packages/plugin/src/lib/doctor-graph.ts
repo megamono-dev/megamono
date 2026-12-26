@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DoctorProject } from './doctor-types.js';
+import { unreadableConfigs } from './project-preflight';
 import { isWorkspaceProjectRoot } from './resolved-projects';
 import { OFFLINE_ENVIRONMENT } from './run-tool.js';
 
@@ -72,12 +73,19 @@ export function doctorPlugins(
   });
 }
 
+/** A graph, and what Megamono's plugins said they couldn't read for it. */
+export type LoadedGraph = ProjectGraph & {
+  readonly warnings?: readonly string[];
+};
+
+/** Which plugins to load: all of them, or Megamono's own without some. */
+type GraphRequest = 'every-plugin' | { readonly skip: readonly string[] };
+
 /**
- * Runs in its own process, so nothing it changes reaches doctor. Nx reads
- * nx.json from disk with no way to pass another, so replace what it reads.
+ * Nx reads nx.json from disk with no way to pass another, so replace what it
+ * reads in this process.
  */
-async function sendGraph(root: string, skip: readonly string[]): Promise<void> {
-  process.chdir(root);
+function keepOnlyOwnPlugins(root: string, skip: readonly string[]): void {
   const path = join(root, 'nx.json');
   const filtered = JSON.stringify({
     ...parseNxJson(fs.readFileSync(path, 'utf8')),
@@ -92,6 +100,80 @@ async function sendGraph(root: string, skip: readonly string[]): Promise<void> {
         ? filtered
         : Buffer.from(filtered)
       : read(file, ...rest);
+}
+
+const WARNING = /^@megamono\/[\w-]+: ./;
+
+/**
+ * One warning on one line. A tool's own output can follow a plugin's message,
+ * and quote the file that it's about, so this keeps only the line that says
+ * what went wrong. Then the command that Node says failed adds nothing.
+ */
+function oneLine(message: string, root: string): string {
+  const [first = '', ...rest] = message
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  const cause = rest.find((line) => /^(?:fatal )?error\b/i.test(line));
+  const text = cause
+    ? `${first.replace(/ Command failed: .*$/, '')} ${cause}`
+    : first.replace(/:$/, '.');
+  // The real path first, because it can end with the other one.
+  return [fs.realpathSync(root), root].reduce(
+    (found, folder) => found.replaceAll(`${folder}/`, ''),
+    text,
+  );
+}
+
+/**
+ * What Megamono's plugins couldn't read. One that can't read a config, or that
+ * needs a tool which isn't installed, says so on stderr and leaves the project
+ * out, or keeps the project and puts the problem in its metadata. Nx succeeds
+ * either way, so without these the graph looks whole.
+ *
+ * `written` has each piece of text that a plugin wrote to stderr.
+ */
+export function graphWarnings(
+  root: string,
+  written: readonly string[],
+  graph: Pick<ProjectGraph, 'nodes'>,
+): readonly string[] {
+  const messages = [
+    ...written.flatMap((text) => text.split(/^(?=@megamono\/)/m)),
+    ...unreadableConfigs(graph),
+  ];
+  return [
+    ...new Set(
+      messages
+        .filter((message) => WARNING.test(message))
+        .map((message) => oneLine(message, root)),
+    ),
+  ].sort();
+}
+
+/** Keeps what this process writes to stderr, which nobody reads otherwise. */
+export function recordStderr(
+  stream: Pick<NodeJS.WriteStream, 'write'> = process.stderr,
+): readonly string[] {
+  const written: string[] = [];
+  stream.write = ((chunk: string | Uint8Array) => {
+    written.push(
+      typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'),
+    );
+    return true;
+  }) as typeof stream.write;
+  return written;
+}
+
+/** Runs in its own process, so nothing it changes reaches the command. */
+export async function sendGraph(
+  root: string,
+  request: GraphRequest,
+  send: (graph: LoadedGraph) => void = (graph) =>
+    process.send?.(graph, () => process.exit(0)),
+): Promise<void> {
+  process.chdir(root);
+  const written = recordStderr();
+  if (request !== 'every-plugin') keepOnlyOwnPlugins(root, request.skip);
   // The repository's own Nx, which this plugin's peer dependency can miss.
   const { createProjectGraphAsync } = createRequire(join(root, 'package.json'))(
     '@nx/devkit',
@@ -99,10 +181,16 @@ async function sendGraph(root: string, skip: readonly string[]): Promise<void> {
   const graph: ProjectGraph = await createProjectGraphAsync({
     exitOnError: false,
   });
+  const { nodes, dependencies } = graph;
+  const warnings = graphWarnings(root, written, graph);
+  send({ nodes, dependencies, warnings });
+}
+
+function workspaceProjects(graph: ProjectGraph): WorkspaceProjects {
   const nodes = Object.entries(graph.nodes).filter(([, { data }]) =>
     isWorkspaceProjectRoot(data.root),
   );
-  const message: WorkspaceProjects = {
+  return {
     projects: nodes.map(([name, { data }]) => ({
       name,
       root: data.root,
@@ -122,26 +210,49 @@ async function sendGraph(root: string, skip: readonly string[]): Promise<void> {
       ]),
     ),
   };
-  process.send?.(message, () => process.exit(0));
 }
 
-/**
- * The projects from Nx, or undefined when it can't list them. Everything Nx
- * writes goes in a temporary folder, and the daemon and Nx Cloud stay off.
- */
+/** The projects that doctor needs, or undefined when Nx can't list them. */
 export async function loadWorkspaceProjects(
   root: string,
-  options: {
+  {
+    skip = [],
+    timeout = 60_000,
+  }: {
     readonly skip?: readonly string[];
     readonly timeout?: number;
   } = {},
 ): Promise<WorkspaceProjects | undefined> {
-  const data = await mkdtemp(join(tmpdir(), 'megamono-doctor-'));
+  const graph = await graphFromNx(root, { skip }, timeout);
+  return graph && workspaceProjects(graph);
+}
+
+/**
+ * The same graph as `nx graph`, with what every plugin adds, or undefined when
+ * Nx can't make it. Nx's own plugins read the projects' config files for this.
+ */
+export function loadProjectGraph(
+  root: string,
+  timeout = 300_000,
+): Promise<LoadedGraph | undefined> {
+  return graphFromNx(root, 'every-plugin', timeout);
+}
+
+/**
+ * Everything Nx writes goes in a temporary folder, and the daemon and Nx Cloud
+ * stay off.
+ */
+async function graphFromNx(
+  root: string,
+  request: GraphRequest,
+  timeout: number,
+): Promise<LoadedGraph | undefined> {
+  const data = await mkdtemp(join(tmpdir(), 'megamono-graph-'));
   try {
     return await new Promise((done) => {
       const child = spawn(
         process.execPath,
-        [__filename, root, JSON.stringify(options.skip ?? [])],
+        [__filename, root, JSON.stringify(request)],
         {
           cwd: data,
           detached: process.platform !== 'win32',
@@ -164,7 +275,7 @@ export async function loadWorkspaceProjects(
           },
         },
       );
-      let result: WorkspaceProjects | undefined;
+      let result: LoadedGraph | undefined;
       const timer = setTimeout(() => {
         try {
           if (child.pid && process.platform !== 'win32')
@@ -174,9 +285,9 @@ export async function loadWorkspaceProjects(
           // It has already ended.
         }
         done(undefined);
-      }, options.timeout ?? 60_000);
+      }, timeout);
       child.once('message', (message) => {
-        result = message as WorkspaceProjects;
+        result = message as LoadedGraph;
       });
       child.once('error', () => {
         clearTimeout(timer);
@@ -195,7 +306,7 @@ export async function loadWorkspaceProjects(
 }
 
 if (require.main === module)
-  sendGraph(process.argv[2], JSON.parse(process.argv[3]) as string[]).catch(
-    // Doctor says that it failed, and names the command that shows why.
+  sendGraph(process.argv[2], JSON.parse(process.argv[3]) as GraphRequest).catch(
+    // The command says that it failed, and names the command that shows why.
     () => process.exit(1),
   );

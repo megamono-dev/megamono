@@ -18,6 +18,7 @@ import {
   type CommandPath,
 } from './commands.js';
 import { DOCTOR_HELP } from './doctor.js';
+import { EXPLAIN_HELP } from './explain.js';
 import { FEEDBACK_HELP } from './feedback.js';
 
 const GENERATOR_HELP = (name: string) =>
@@ -75,6 +76,7 @@ ${helpRows(
     ['health', health.summary],
     ['tidy', tidy.summary],
     ['doctor', COMMANDS.doctor.summary],
+    ['explain', COMMANDS.explain.summary],
     ['verify <kind>', verify.summary],
     ['diagnostics packages', COMMANDS['diagnostics packages'].summary],
     ['feedback', COMMANDS.feedback.summary],
@@ -291,6 +293,7 @@ ${GENERATOR_HELP('workspace-init')}`,
   health: HEALTH_HELP,
   tidy: TIDY_HELP,
   doctor: DOCTOR_HELP,
+  explain: EXPLAIN_HELP,
   verify: VERIFY_HELP,
   'verify runtime': page(
     COMMANDS['verify runtime'],

@@ -8,6 +8,7 @@ import {
   boundaryAllowanceSchema,
   warningBaselineSchema,
 } from './dependency-policy-contract';
+import { parseJsonSource } from './json-source';
 
 export const BUILT_IN_TOPICS = [
   'agents',
@@ -644,16 +645,7 @@ export async function readMegamonoConfig(
     throw error;
   }
 
-  let value: unknown;
-  try {
-    value = JSON.parse(source);
-  } catch (error) {
-    throw new Error(
-      `Invalid JSON in ${absolutePath}: ${(error as Error).message}`,
-      { cause: error },
-    );
-  }
-
+  const value = parseJsonSource(source, absolutePath);
   assertSupportedMegamonoConfigVersion(value, absolutePath);
 
   const result = megamonoConfigSchema.safeParse(value);

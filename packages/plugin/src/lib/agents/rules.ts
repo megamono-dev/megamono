@@ -54,6 +54,11 @@ export const RULE_PARTS: readonly RulePart[] = [
           `Read ${code(`${docsRoot}/DESIGN.md`)} and the repository guidance above.`,
       },
       {
+        id: 'explain-project',
+        text: () =>
+          "Run `megamono explain <project> --format=md` before changing a project you haven't worked on.",
+      },
+      {
         id: 'ui-work',
         text: ({ docsRoot }) =>
           `Before UI work, read ${code(`${docsRoot}/DESIGN.md`)} and any ${code(`${docsRoot}/design/`)} handoff. If a visual reference and an accepted spec disagree, follow the spec and report it.`,

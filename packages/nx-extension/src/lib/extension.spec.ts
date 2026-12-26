@@ -380,4 +380,67 @@ describe('WXT project inference', () => {
       },
     });
   });
+
+  it("says on stderr which files it can't read, for `megamono explain`", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-extension-stderr-'));
+    for (const app of ['plain', 'wxt'])
+      await mkdir(join(root, 'apps', app), { recursive: true });
+    for (const [path, content] of [
+      ['plain/package.json', '{ "name": "plain" }'],
+      ['plain/manifest.json', '{"key":do-not-print"}'],
+      ['wxt/wxt.config.ts', 'export default {};'],
+      ['wxt/extension.store.json', '{\n  do-not-print'],
+    ])
+      await writeFile(join(root, 'apps', path), content);
+    const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const infer = createNodes[1] as unknown as (
+        files: readonly string[],
+        options: object,
+        context: { workspaceRoot: string },
+      ) => Promise<[unknown, { projects: Record<string, unknown> }][]>;
+      const results = await infer(
+        ['apps/plain/manifest.json', 'apps/wxt/wxt.config.ts'],
+        {},
+        {
+          workspaceRoot: root,
+        },
+      );
+      // The first has nothing else that says it's an extension.
+      expect(
+        results.flatMap(([, { projects }]) => Object.keys(projects)),
+      ).toEqual(['apps/wxt']);
+      expect(written.mock.calls.map(([line]) => line)).toEqual([
+        '@megamono/nx-extension: Invalid JSON in apps/plain/manifest.json at line 1, column 8.\n',
+        '@megamono/nx-extension: Invalid JSON in apps/wxt/extension.store.json at line 2, column 3.\n',
+      ]);
+    } finally {
+      written.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ['apps/a/package.json', 'apps/a/manifest.json'],
+    ['apps/a/package.json', 'apps/a/wxt.config.ts'],
+    ['apps/a/package.json', 'apps/a/package.json'],
+  ])("doesn't quote a broken %s that it needs for %s", async (path, config) => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-extension-quote-'));
+    await mkdir(join(root, 'apps/a'), { recursive: true });
+    await writeFile(
+      join(root, 'apps/a/manifest.json'),
+      '{ "manifest_version": 3, "name": "a", "version": "1" }',
+    );
+    if (config.endsWith('.ts'))
+      await writeFile(join(root, config), 'export default {};');
+    await writeFile(join(root, path), '{ "a": do-not-print }');
+    const infer = createNodes[1] as unknown as (
+      files: readonly string[],
+      options: object,
+      context: { workspaceRoot: string },
+    ) => Promise<unknown>;
+    await expect(infer([config], {}, { workspaceRoot: root })).rejects.toEqual(
+      new Error(`Invalid JSON in ${path} at line 1, column 8.`),
+    );
+  });
 });

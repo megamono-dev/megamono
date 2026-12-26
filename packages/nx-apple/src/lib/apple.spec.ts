@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -112,6 +114,154 @@ describe('Apple manifest parsers', () => {
   });
 });
 
+describe("what swift says about a package that it can't load", () => {
+  const { errors } = JSON.parse(
+    readFileSync(
+      resolve(__dirname, '../../e2e/recordings/swift-errors.json'),
+      'utf8',
+    ),
+  ) as { errors: Record<string, string> };
+
+  it.each([
+    ['unknown-name', "Package.swift:4:9: error: cannot find 'X' in scope"],
+    [
+      'unclosed-call',
+      "Package.swift:4:1: error: expected ')' in expression list",
+    ],
+    [
+      'no-package',
+      "error: 'nopkg': Invalid manifest: Missing or empty JSON output from manifest compilation for nopkg",
+    ],
+    // The package can print anything after this.
+    [
+      'fatal-error',
+      "error: 'crash': Invalid manifest: main/Package.swift:3: Fatal error",
+    ],
+    [
+      'newer-tools',
+      "error: 'future': package 'future' is using Swift tools version 99.0.0 but the installed version is 6.4.4",
+    ],
+  ])('gives the reason in one line: %s', async (name, reason) => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-swift-'));
+    const { diagnostics } = await collectAppleManifests(
+      ['Kit/Package.swift'],
+      root,
+      (folder) =>
+        Promise.reject(
+          new Error(
+            errors[name]
+              .replaceAll('<package>', folder)
+              .replaceAll('<caches>', `${tmpdir()}/megamono-swiftpm/0123`),
+          ),
+        ),
+    );
+    expect(diagnostics.map(({ message }) => message)).toEqual([
+      `swift package dump-package failed for ${resolve(root, 'Kit/Package.swift')}: ${reason}`,
+    ]);
+  });
+
+  it('leaves out temporary paths, which differ on each run', async () => {
+    const reasons = await Promise.all(
+      ['a1B2c3', 'd4E5f6'].map(async (run) => {
+        const { diagnostics } = await collectAppleManifests(
+          ['Package.swift'],
+          '/workspace',
+          () =>
+            Promise.reject(
+              new Error(
+                `error: couldn't open '/var/folders/zz/T/TemporaryDirectory.${run}/kit-manifest'`,
+              ),
+            ),
+        );
+        return diagnostics[0].message;
+      }),
+    );
+    expect(reasons[0]).toBe(
+      "swift package dump-package failed for /workspace/Package.swift: error: couldn't open 'a temporary file'",
+    );
+    expect(reasons[1]).toBe(reasons[0]);
+  });
+
+  // The recordings are only as good as the swift that they came from.
+  it.runIf(spawnSync('swift', ['--version']).status === 0)(
+    'gives the same reason with the swift on this machine',
+    async () => {
+      const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-real-swift-'));
+      await writeFile(
+        resolve(root, 'Package.swift'),
+        '// swift-tools-version: 5.9\nimport PackageDescription\nlet token = "do-not-print"\nlet p = X(name: token)\n',
+      );
+      const { diagnostics } = await collectAppleManifests(
+        ['Package.swift'],
+        root,
+      );
+      expect(diagnostics.map(({ message }) => message)).toEqual([
+        `swift package dump-package failed for ${resolve(root, 'Package.swift')}: Package.swift:4:9: error: cannot find 'X' in scope`,
+      ]);
+    },
+    120_000,
+  );
+});
+
+it.each([
+  [
+    '{ "schemes": do-not-print }',
+    'Invalid JSON in megamono.apple.json at line 1, column 14.',
+  ],
+  ['[]', 'megamono.apple.json must be an object.'],
+])(
+  'names megamono.apple.json when that file is broken: %s',
+  async (source, reason) => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-config-'));
+    await mkdir(resolve(root, 'ios/App.xcodeproj'), { recursive: true });
+    await writeFile(
+      resolve(root, 'ios/App.xcodeproj/project.pbxproj'),
+      'isa = PBXProject;',
+    );
+    const config = resolve(root, 'ios/megamono.apple.json');
+    await writeFile(config, source);
+    const { records, diagnostics } = await collectAppleManifests(
+      ['ios/App.xcodeproj/project.pbxproj'],
+      root,
+    );
+    expect(diagnostics).toEqual([
+      {
+        manifest: config,
+        message: `Apple manifest parsing failed for ${config}: ${reason}`,
+      },
+    ]);
+    // And that's the only problem. The schemes weren't looked at.
+    const { metadata } = projectsFromAppleManifests(records, root)[0][1]
+      .projects.ios;
+    expect(metadata?.['megamono:preflight']).toMatchObject({
+      diagnostics: [
+        { code: 'apple-manifest', path: 'ios/megamono.apple.json' },
+      ],
+    });
+  },
+);
+
+it('reports an Xcode project with a section that never ends', async () => {
+  const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-cut-off-'));
+  const project = resolve(root, 'App.xcodeproj/project.pbxproj');
+  await mkdir(resolve(root, 'App.xcodeproj'));
+  const whole = `isa = PBXProject;
+/* Begin XCLocalSwiftPackageReference section */
+  A = { isa = XCLocalSwiftPackageReference; relativePath = Kit; };
+/* End XCLocalSwiftPackageReference section */
+`;
+  const collect = () =>
+    collectAppleManifests(['App.xcodeproj/project.pbxproj'], root);
+  await writeFile(project, whole);
+  expect((await collect()).diagnostics).toEqual([]);
+  await writeFile(project, whole.slice(0, whole.indexOf('/* End')));
+  const { records, diagnostics } = await collect();
+  expect(records[0].localPaths).toEqual([]);
+  expect(diagnostics.map(({ message }) => message)).toEqual([
+    `Malformed Xcode project file: ${project} has no end for its XCLocalSwiftPackageReference section, so part of it may be missing.`,
+  ]);
+});
+
 async function fixture() {
   const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-'));
   await Promise.all([
@@ -217,6 +367,27 @@ describe('collectAppleManifests', () => {
       selected: true,
     });
     expect(collected.diagnostics[0].message).toContain('spawn swift ENOENT');
+  });
+
+  it("keeps swift's reason, not the long command before it", async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-reason-'));
+    await writeFile(resolve(root, 'Package.swift'), '// package');
+    for (const [message, kept] of [
+      [
+        `Command failed: swift package ${'/long/path '.repeat(100)}\nerror: the reason\n`,
+        /failed for \S+: error: the reason$/,
+      ],
+      ['Command failed: swift package\n', /: Command failed: swift package$/],
+    ] as const) {
+      const { diagnostics } = await collectAppleManifests(
+        ['Package.swift'],
+        root,
+        async () => {
+          throw new Error(message);
+        },
+      );
+      expect(diagnostics[0].message).toMatch(kept);
+    }
   });
 
   it('bounds Swift diagnostics emitted during graph inference', async () => {
@@ -882,5 +1053,35 @@ describe('platform-aware Apple inference', () => {
     const project = projectsFromAppleManifests(collected.records, root)[0][1]
       .projects.apps;
     expect(project.targets).toEqual({});
+  });
+
+  it("says on stderr which packages it can't read, for `megamono explain`", async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-stderr-'));
+    await writeFile(resolve(root, 'Package.swift'), '// package');
+    vi.stubEnv('PATH', root);
+    const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const infer = createNodes[1] as unknown as (
+        files: readonly string[],
+        options: object,
+        context: { workspaceRoot: string },
+      ) => Promise<[unknown, { projects: Record<string, unknown> }][]>;
+      const results = await infer(
+        ['Package.swift'],
+        {},
+        {
+          workspaceRoot: root,
+        },
+      );
+      expect(results).toHaveLength(1);
+      expect(written.mock.calls).toEqual([
+        [
+          `@megamono/nx-apple: swift package dump-package failed for ${resolve(root, 'Package.swift')}: spawn swift ENOENT\n`,
+        ],
+      ]);
+    } finally {
+      written.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

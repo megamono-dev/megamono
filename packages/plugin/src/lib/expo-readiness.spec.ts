@@ -174,6 +174,7 @@ describe('Expo platform inspection', () => {
       expect.arrayContaining([
         expect.objectContaining({
           fingerprint: 'expo:metro-internal-import:mobile',
+          projects: ['mobile'],
           confidence: 'reduced',
         }),
       ]),
@@ -217,6 +218,7 @@ describe('Expo platform inspection', () => {
       expect.arrayContaining([
         expect.objectContaining({
           fingerprint: 'expo:sdk-react:mobile',
+          projects: ['mobile'],
           confidence: 'complete',
         }),
       ]),
@@ -266,6 +268,7 @@ describe('Expo platform inspection', () => {
       expect.arrayContaining([
         expect.objectContaining({
           fingerprint: 'expo:doctor-not-detected:mobile',
+          projects: ['mobile'],
           check: 'spec-drift',
         }),
       ]),

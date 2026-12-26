@@ -1,0 +1,395 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://megamono.com/schemas/explain-report.schema.json",
+  "title": "Megamono explain report",
+  "description": "What `megamono explain --json` prints. Version 1 can gain optional fields. Anything else that changes gets a new schemaVersion. It never contains an env value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "type", "status"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "type": { "const": "megamono.explain" },
+    "status": {
+      "enum": ["ok", "failed"],
+      "description": "`failed` means there's no answer, and `error` says why."
+    },
+    "graphWarnings": {
+      "$ref": "#/$defs/strings",
+      "description": "What Megamono's Nx plugins couldn't read, for example a broken config file, or a crate when cargo isn't installed. With any, projects, dependencies or tasks may be missing. A failed report has it only when the project isn't in the graph that Nx made."
+    },
+    "project": { "$ref": "#/$defs/project" },
+    "workspace": { "$ref": "#/$defs/workspace" },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": ["invalid-options", "preflight", "failed"],
+          "description": "They exit 2, 3 and 1."
+        },
+        "message": { "type": "string", "minLength": 1 }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": { "status": { "const": "ok" } },
+      "required": ["graphWarnings", "project"]
+    },
+    {
+      "properties": { "status": { "const": "ok" } },
+      "required": ["graphWarnings", "workspace"]
+    },
+    {
+      "properties": { "status": { "const": "failed" } },
+      "required": ["error"]
+    }
+  ],
+  "$defs": {
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "neighbor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "root", "typeTags", "edges"],
+      "properties": {
+        "name": { "type": "string" },
+        "root": { "type": "string" },
+        "typeTags": {
+          "$ref": "#/$defs/strings",
+          "description": "Its `type:` tags without the prefix. A project should have one."
+        },
+        "edges": {
+          "$ref": "#/$defs/strings",
+          "description": "Why Nx links the two: `static` and `dynamic` are imports, and `implicit` is set by hand or by a plugin."
+        }
+      }
+    },
+    "dependent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "root", "typeTags", "edges", "declaredIn", "e2e"],
+      "properties": {
+        "name": { "type": "string" },
+        "root": { "type": "string" },
+        "typeTags": { "$ref": "#/$defs/strings" },
+        "edges": {
+          "$ref": "#/$defs/strings",
+          "description": "Empty when only a spec declares the dependency."
+        },
+        "declaredIn": {
+          "$ref": "#/$defs/strings",
+          "description": "The accepted specs whose `allowed_dependencies` include it."
+        },
+        "e2e": {
+          "type": "boolean",
+          "description": "Whether it holds end-to-end tests."
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "continuous"],
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "continuous": {
+          "type": "boolean",
+          "description": "Whether it runs until it's stopped, such as a dev server."
+        },
+        "partOf": {
+          "type": "string",
+          "description": "The task that Nx split this one from."
+        },
+        "inProject": {
+          "type": "string",
+          "description": "The E2E project that has this task, when it isn't the project itself."
+        }
+      }
+    },
+    "services": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["appliesTo", "runner", "names"],
+      "properties": {
+        "appliesTo": {
+          "const": "repository",
+          "description": "megamono.json lists services for the whole repository, so this doesn't mean that a project uses them."
+        },
+        "runner": { "type": "string" },
+        "names": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "status", "title", "date", "path"],
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string" },
+        "status": { "type": "string" },
+        "title": { "type": "string" },
+        "date": {
+          "type": "string",
+          "description": "The date in the document. It isn't when the file last changed."
+        },
+        "lastChangedAt": {
+          "type": "string",
+          "description": "When Git last recorded a change to a plan in progress. Left out when Git can't tell: without a repository, in a shallow clone, or when the file has changes that aren't committed."
+        },
+        "ageDays": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Days since `lastChangedAt`."
+        },
+        "path": { "type": "string" }
+      }
+    },
+    "index": {
+      "type": "string",
+      "description": "The path of INDEX.md."
+    },
+    "indexStatus": {
+      "enum": ["current", "stale", "missing"],
+      "description": "Whether INDEX.md lists exactly the documents that there are."
+    },
+    "unreadable": {
+      "$ref": "#/$defs/strings",
+      "description": "Files that aren't valid documents, so they're missing from the lists."
+    },
+    "documents": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/document" }
+    },
+    "healthStatus": {
+      "enum": ["saved", "missing", "unreadable", "no-projects"],
+      "description": "`no-projects` is a report from a version that didn't save which projects a finding is about. Only `saved` says anything about findings."
+    },
+    "incompleteChecks": {
+      "$ref": "#/$defs/strings",
+      "description": "Checks that were skipped or couldn't look at everything."
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "root",
+        "typeTags",
+        "platformTags",
+        "scopeTags",
+        "visibilityTags",
+        "missingTags",
+        "frameworks",
+        "port",
+        "dependsOn",
+        "usedBy",
+        "tasks",
+        "services",
+        "docs",
+        "health",
+        "notes",
+        "nxCommand"
+      ],
+      "properties": {
+        "name": { "type": "string" },
+        "root": { "type": "string" },
+        "typeTags": {
+          "$ref": "#/$defs/strings",
+          "description": "This and the three below are the project's tags, without the prefix."
+        },
+        "platformTags": { "$ref": "#/$defs/strings" },
+        "scopeTags": { "$ref": "#/$defs/strings" },
+        "visibilityTags": { "$ref": "#/$defs/strings" },
+        "missingTags": {
+          "$ref": "#/$defs/strings",
+          "description": "Tag families that megamono:check requires and this project has none of."
+        },
+        "frameworks": { "$ref": "#/$defs/strings" },
+        "port": { "type": ["integer", "null"] },
+        "dependsOn": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/neighbor" }
+        },
+        "usedBy": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/dependent" }
+        },
+        "tasks": { "type": "array", "items": { "$ref": "#/$defs/task" } },
+        "services": { "$ref": "#/$defs/services" },
+        "docs": {
+          "description": "Null when the repository doesn't use Megamono's documents.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["index", "indexStatus", "unreadable", "entries"],
+          "properties": {
+            "index": { "$ref": "#/$defs/index" },
+            "indexStatus": { "$ref": "#/$defs/indexStatus" },
+            "unreadable": { "$ref": "#/$defs/unreadable" },
+            "entries": { "$ref": "#/$defs/documents" }
+          }
+        },
+        "health": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "status", "incompleteChecks", "findings"],
+          "properties": {
+            "path": { "type": "string" },
+            "status": { "$ref": "#/$defs/healthStatus" },
+            "savedAt": { "type": "string" },
+            "ageDays": { "type": "integer", "minimum": 0 },
+            "incompleteChecks": { "$ref": "#/$defs/incompleteChecks" },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["check", "label", "state", "summary"],
+                "properties": {
+                  "check": { "type": "string" },
+                  "label": { "type": "string" },
+                  "state": { "type": "string" },
+                  "summary": { "type": "string" },
+                  "next": {
+                    "type": "string",
+                    "description": "The skill or command that deals with it."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "notes": {
+          "type": ["string", "null"],
+          "description": "The path of the project's own AGENTS.md."
+        },
+        "nxCommand": {
+          "type": "string",
+          "description": "Prints everything Nx knows about the project."
+        }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "projectCount",
+        "e2eProjects",
+        "scopes",
+        "platforms",
+        "services",
+        "docs",
+        "health",
+        "startWith"
+      ],
+      "properties": {
+        "name": { "type": "string" },
+        "projectCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Without E2E projects and Megamono's own two."
+        },
+        "e2eProjects": { "$ref": "#/$defs/strings" },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["scope", "types"],
+            "properties": {
+              "scope": {
+                "type": "string",
+                "description": "Empty for projects with no scope tag. A project with two is in both."
+              },
+              "types": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["type", "projects"],
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "description": "Empty for projects with no type tag."
+                    },
+                    "projects": { "$ref": "#/$defs/strings" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "platforms": { "$ref": "#/$defs/strings" },
+        "services": { "$ref": "#/$defs/services" },
+        "docs": {
+          "description": "Null when the repository doesn't use Megamono's documents.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": [
+            "index",
+            "indexStatus",
+            "unreadable",
+            "acceptedSpecs",
+            "inProgressPlans",
+            "openDecisions"
+          ],
+          "properties": {
+            "index": { "$ref": "#/$defs/index" },
+            "indexStatus": { "$ref": "#/$defs/indexStatus" },
+            "unreadable": { "$ref": "#/$defs/unreadable" },
+            "acceptedSpecs": { "$ref": "#/$defs/documents" },
+            "inProgressPlans": { "$ref": "#/$defs/documents" },
+            "openDecisions": {
+              "$ref": "#/$defs/documents",
+              "description": "Decisions with the status `proposed`."
+            }
+          }
+        },
+        "health": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "status",
+            "incompleteChecks",
+            "findingCount",
+            "checks"
+          ],
+          "properties": {
+            "path": { "type": "string" },
+            "status": { "$ref": "#/$defs/healthStatus" },
+            "savedAt": { "type": "string" },
+            "ageDays": { "type": "integer", "minimum": 0 },
+            "incompleteChecks": { "$ref": "#/$defs/incompleteChecks" },
+            "findingCount": { "type": "integer", "minimum": 0 },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["check", "label", "findingCount"],
+                "properties": {
+                  "check": { "type": "string" },
+                  "label": { "type": "string" },
+                  "findingCount": { "type": "integer", "minimum": 1 }
+                }
+              }
+            }
+          }
+        },
+        "startWith": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["doctor", "dev", "explain"],
+          "properties": {
+            "doctor": { "type": "string" },
+            "dev": { "$ref": "#/$defs/strings" },
+            "explain": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

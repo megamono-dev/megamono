@@ -22,6 +22,7 @@ import {
 } from 'node:path';
 import { promisify } from 'node:util';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
+import { parseJsonSource } from './json-source';
 
 import {
   APPLE_PLATFORM_PROFILES,
@@ -193,6 +194,13 @@ export function parsePbxLocalPackagePaths(source: string): string[] {
   ].sort();
 }
 
+/** The first section that begins and never ends, which is a damaged file. */
+function unclosedPbxSection(source: string): string | undefined {
+  return [...source.matchAll(/^\/\* Begin (\w+) section \*\//gm)]
+    .map(([, section]) => section)
+    .find((section) => !source.includes(`/* End ${section} section */`));
+}
+
 export function parseWorkspaceProjectPaths(source: string): string[] {
   return [
     ...new Set(
@@ -223,8 +231,48 @@ export function swiftPackageDumpArguments(
   ];
 }
 
-function boundedDiagnostic(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/**
+ * The one line that says why swift can't read a package. It prints the
+ * compiler's whole command first and the lines of the file last, and what goes
+ * wrong is in between.
+ */
+function swiftProblem(error: unknown, packageRoot: string): string {
+  const lines = errorMessage(error)
+    // Node repeats the command that it ran before what it printed.
+    .replace(/^Command failed: .*\n(?=\s*\S)/, '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('error: invalid manifests at '));
+  const compiler = lines
+    .map((line) =>
+      /(?:^|\/)(Package[^/]*\.swift:\d+:\d+: error: .+)/.exec(line),
+    )
+    .find((match) => match !== null);
+  if (compiler) return compiler[1];
+  const start = Math.max(
+    lines.findIndex((line) => /^(?:[\w-]+: )?error: /.test(line)),
+    0,
+  );
+  const [first = '', next = ''] = lines.slice(start);
+  // Without a compiler error, the line after the command says what's wrong.
+  const reason = first.replace(/ \(compiled with: .*\)$/, `: ${next}`);
+  return (
+    reason
+      // What the package itself printed can be anything.
+      .replace(/(Fatal error): .*/, '$1')
+      .replaceAll(`${packageRoot}/`, '')
+      // These differ on each run.
+      .replaceAll(
+        /(?:\/[^\s'"/]+)*\/(?:TemporaryDirectory\.|megamono-swiftpm\/)[^\s'"]*/g,
+        'a temporary file',
+      )
+  );
+}
+
+function boundedDiagnostic(message: string): string {
   return message.length <= 800 ? message : `${message.slice(0, 797)}...`;
 }
 
@@ -303,6 +351,8 @@ export async function collectAppleManifests(
     let schemes: string[] = [];
     let appleConfiguration: AppleApplicationConfiguration | undefined;
     const recordDiagnostics: AppleDiagnostic[] = [];
+    // The file that a failure is about.
+    let reading = manifest;
     try {
       if (kind === 'package') {
         const dump = await runner(root);
@@ -314,8 +364,12 @@ export async function collectAppleManifests(
         schemes = await sharedSchemes(manifest);
         const applicationConfig = resolve(root, 'megamono.apple.json');
         if (existsSync(applicationConfig)) {
+          reading = applicationConfig;
           appleConfiguration = validateAppleApplicationConfiguration(
-            JSON.parse(await readFile(applicationConfig, 'utf8')),
+            parseJsonSource(
+              await readFile(applicationConfig, 'utf8'),
+              'megamono.apple.json',
+            ),
           );
           for (const scheme of Object.values(appleConfiguration.schemes)) {
             if (!schemes.includes(scheme))
@@ -323,6 +377,7 @@ export async function collectAppleManifests(
                 `megamono.apple.json references missing shared scheme ${scheme}.`,
               );
           }
+          reading = manifest;
         } else if (kind === 'project' && schemes.length === 1) {
           // Existing single-SDK applications can be inferred without a Megamono
           // manifest. Ambiguous portfolios retain their explicit scheme contract.
@@ -359,10 +414,16 @@ export async function collectAppleManifests(
           }
         }
         if (kind === 'project') {
-          if (!/\bisa\s*=\s*PBXProject\s*;/.test(source)) {
+          const unclosed = unclosedPbxSection(source);
+          const damage = unclosed
+            ? `has no end for its ${unclosed} section, so part of it may be missing`
+            : /\bisa\s*=\s*PBXProject\s*;/.test(source)
+              ? undefined
+              : 'does not contain a PBXProject object';
+          if (damage) {
             const diagnostic = {
               manifest,
-              message: `Malformed Xcode project file: ${manifest} does not contain a PBXProject object.`,
+              message: `Malformed Xcode project file: ${manifest} ${damage}.`,
             };
             collectedDiagnostics.push(diagnostic);
             recordDiagnostics.push(diagnostic);
@@ -382,8 +443,8 @@ export async function collectAppleManifests(
         appleConfiguration = undefined;
       }
       const diagnostic = {
-        manifest,
-        message: `${kind === 'package' ? 'swift package dump-package' : 'Apple manifest parsing'} failed for ${manifest}: ${boundedDiagnostic(error)}`,
+        manifest: reading,
+        message: `${kind === 'package' ? 'swift package dump-package' : 'Apple manifest parsing'} failed for ${reading}: ${boundedDiagnostic(kind === 'package' ? swiftProblem(error, root) : errorMessage(error))}`,
       };
       collectedDiagnostics.push(diagnostic);
       recordDiagnostics.push(diagnostic);
@@ -427,6 +488,8 @@ function schemeDiagnostic(
   if (
     record.kind === 'package' ||
     record.appleConfiguration ||
+    // What went wrong there is why no scheme is known.
+    record.diagnostics?.length ||
     options.scheme ||
     applicableNamedTargets(record, options).length > 0 ||
     record.schemes.length === 1

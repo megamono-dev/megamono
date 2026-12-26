@@ -7,6 +7,7 @@ import {
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve, isAbsolute } from 'node:path';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
+import { parseJsonSource } from './json-source';
 
 export interface LaravelOptions {
   runtime?: 'system' | 'herd';
@@ -123,9 +124,10 @@ export const createNodes: CreateNodes<LaravelOptions> = [
       .sort()
       .map((file) => {
         const root = dirname(file).replaceAll('\\', '/');
-        const manifest = JSON.parse(
+        const manifest = parseJsonSource<ComposerManifest>(
           readFileSync(resolve(context.workspaceRoot, file), 'utf8'),
-        ) as ComposerManifest;
+          file,
+        );
         const project = composerProject(
           root,
           manifest,
@@ -235,9 +237,10 @@ export const createDependencies: CreateDependencies = (_options, context) => {
             {
               project,
               root: config.root,
-              manifest: JSON.parse(
+              manifest: parseJsonSource<ComposerManifest>(
                 readFileSync(file, 'utf8'),
-              ) as ComposerManifest,
+                `${config.root}/composer.json`,
+              ),
             },
           ]
         : [];

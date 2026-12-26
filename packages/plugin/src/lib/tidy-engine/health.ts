@@ -54,6 +54,8 @@ export async function withTidyPlan(
           : [
               {
                 code: item.code,
+                ...(item.check ? { check: item.check } : {}),
+                ...(item.fingerprint ? { fingerprint: item.fingerprint } : {}),
                 summary: item.summary,
                 next: item.next,
                 ...(item.skill ? { skill: item.skill } : {}),

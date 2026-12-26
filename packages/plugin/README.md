@@ -1375,8 +1375,9 @@ checks again to confirm what's left:
   `schemaVersion`.
 
 Health plans the same fixes. Each finding in `.megamono/health.json` that has a
-safe fix names it in `fixable`, and `tidy` holds the counts that open the weekly
-issue. The health workflow never applies them.
+safe fix names it in `fixable`, and `projects` lists the projects it's about.
+`tidy` holds the counts that open the weekly issue. The health workflow never
+applies them.
 
 `workspace-init` adds the `megamono:tidy` target. In a workspace from before it,
 run `workspace-init` again. If you've edited `.megamono/project.json`, Megamono
@@ -1484,6 +1485,59 @@ An Nx plugin brings its own checks by exporting `doctorChecks` from its package:
 
 Doctor uses it once the repository lists the plugin in `nx.json`. A check with the
 same `id` as one of Megamono's replaces it.
+
+### Describe a project with explain
+
+`megamono explain [project]` prints what the repository already knows. The CLI
+starts this plugin's `dist/explain.js` directly, as it does for doctor. Each line
+has one source:
+
+| Line                | Where it comes from                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ |
+| The first two       | Tags in the Nx graph, and `ports` in `megamono.json`. For apps, Nest, Next.js or Expo from the graph's links |
+| Depends on, Used by | The graph. Used by adds the `allowed_dependencies` of accepted specs, marked as declared                     |
+| Tasks               | The project's targets, and `e2e` in the E2E project that tests it                                            |
+| Services            | `services` in `megamono.json`, which are for the whole repository                                            |
+| Docs                | The documents that `INDEX.md` lists for the project, with `health.projectAliases`                            |
+| Health              | `.megamono/health.json`, as the last health run saved it, and how old it is                                  |
+| Notes               | The project's own `AGENTS.md`                                                                                |
+
+- **A missing tag** is one that `megamono:check` asks for. Explain calls the same
+  code, so the two can't disagree.
+- **The graph** has every plugin in `nx.json`, so the tasks are the ones you can
+  run. Those plugins can run config files such as `vite.config.ts`. Nx's cache goes
+  in a temporary folder, and the daemon and Nx Cloud stay off.
+- **An incomplete graph:** when a Megamono plugin can't read a config, or needs a
+  tool that isn't installed, Nx can still succeed without the project or what the
+  config says about it. Explain then says "Incomplete" first, and `graphWarnings`
+  lists each reason. That's how the Apple, Cargo, Cloudflare, extension and Render
+  plugins work. The Laravel and NativePHP plugins stop Nx at a `composer.json` that
+  they can't read, so explain gives no answer. If you ask for a project that isn't
+  in an incomplete graph, explain says that it may have been left out. It still
+  exits 2.
+- **What the Apple plugin notices:** a `Package.swift` that swift can't load, a
+  `megamono.apple.json` that isn't valid, and an Xcode project without a
+  `PBXProject` or with a section that never ends. It doesn't check the rest of an
+  Xcode project or workspace, so other damage can go unreported. Xcode says when it
+  can't open one.
+- **Reasons** say where a file goes wrong, and don't quote its lines. A tool's own
+  error, such as one from swift or cargo, can name something in the file.
+- **Dates:** a plan in progress has the day that Git last recorded a change to it.
+  There's no date without a Git repository, in a shallow clone, or when the plan has
+  changes that aren't committed. A partial clone has none for history that it would
+  have to fetch.
+- **Scopes:** the overview counts the scopes that have a name, as the map in
+  `AGENTS.md` does. It lists a project with two scopes under both.
+- **`INDEX.md`:** explain says when it's missing, or doesn't list exactly the
+  documents that there are.
+- **Health from an older version** doesn't say which projects its findings are
+  about, so explain asks you to run health again. Each finding now has them in
+  `projects`.
+
+`--json` prints the report in the shape of `schemas/explain-report.schema.json`. It
+can gain optional properties without a new `schemaVersion`. In text and Markdown, a
+long list of documents is cut to ten, and the overview shows counts when the names
+don't fit in 40 lines. JSON always has everything.
 
 ### ESLint rules
 

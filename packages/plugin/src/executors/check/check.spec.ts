@@ -552,6 +552,7 @@ describe('package-source exclusions', () => {
         {
           check: 'dependency-alignment',
           fingerprint: 'workspace-import:ui:@fixture/core',
+          projects: [],
           state: 'undeclared-workspace-import',
           confidence: 'complete',
           summary:

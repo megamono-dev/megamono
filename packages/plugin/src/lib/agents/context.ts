@@ -164,7 +164,11 @@ export function isMegamonoProject(
   );
 }
 
-function isE2eProject({ name, projectType, tags }: AgentProject): boolean {
+export function isE2eProject({
+  name,
+  projectType,
+  tags,
+}: AgentProject): boolean {
   return (
     tags.includes('role:e2e') ||
     (projectType === 'application' && /(?:^|-)e2e$/.test(name))

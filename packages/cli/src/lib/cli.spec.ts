@@ -572,6 +572,7 @@ describe('@megamono/cli', () => {
     ['health', 'Usage: megamono health'],
     ['tidy', 'Usage: megamono tidy'],
     ['doctor', 'Usage: megamono doctor'],
+    ['explain', 'Usage: megamono explain'],
     ['verify', 'Usage: megamono verify runtime'],
   ])('renders command-specific help for %s', async (topic, usage) => {
     const root = await workspace('npm');
@@ -2016,6 +2017,114 @@ describe('@megamono/cli', () => {
     });
   });
 
+  describe('explain', () => {
+    async function withExplain() {
+      const root = await workspace('pnpm');
+      const entry = join(root, 'node_modules/@megamono/plugin/dist/explain.js');
+      await mkdir(dirname(entry), { recursive: true });
+      await writeFile(entry, '');
+      return { root, entry: await realpath(entry) };
+    }
+
+    it.each([
+      [[], ['--format=text']],
+      [
+        ['acme-api', '--format=md'],
+        ['--format=md', '--project=acme-api'],
+      ],
+      [
+        ['--format', 'text', '@acme/api'],
+        ['--format=text', '--project=@acme/api'],
+      ],
+      [
+        ['--json', 'web'],
+        ['--format=json', '--project=web'],
+      ],
+      [['--json', '--format=json'], ['--format=json']],
+    ])(
+      'starts the local plugin without Nx for %j, and passes on its exit code',
+      async (args, passed) => {
+        const { root, entry } = await withExplain();
+        const folder = join(root, 'apps/web');
+        await mkdir(folder, { recursive: true });
+        const harness = io(folder, () => ({ exitCode: 1 }));
+        expect(
+          await runMegamonoCli(['explain', ...args], harness.value),
+        ).toEqual({ exitCode: 1 });
+        expect(harness.invocations).toMatchObject([
+          {
+            command: process.execPath,
+            args: [entry, `--root=${root}`, ...passed],
+            cwd: root,
+          },
+        ]);
+        expect(harness.stdout).toEqual([]);
+      },
+    );
+
+    it.each([
+      [['--fix'], "megamono explain doesn't take --fix."],
+      [[''], "megamono explain doesn't take an empty name."],
+      [['a', 'b'], 'megamono explain takes one project.'],
+      [['--format'], '--format takes text, md, json.'],
+      [['--format=html'], '--format takes text, md, json.'],
+      [['--format=md', '--format=md'], '--format can only be given once.'],
+      [['--format=md'], 'Use either --json or --format=md.', '--json'],
+    ])('exits 2 for %j, in JSON too', async (args, message, extra = '') => {
+      const { root } = await withExplain();
+      const invocations: unknown[] = [];
+      for (const json of [false, true]) {
+        const harness = io(root);
+        const { exitCode } = await runMegamonoCli(
+          ['explain', ...args, ...(json || extra ? ['--json'] : [])],
+          harness.value,
+        );
+        invocations.push(...harness.invocations);
+        // With --json, a format that isn't valid is still the first problem.
+        expect(exitCode).toBe(2);
+        expect(harness.stderr.join('')).toContain(message);
+        if (json)
+          expect(JSON.parse(harness.stdout.join(''))).toEqual({
+            schemaVersion: 1,
+            type: 'megamono.explain',
+            status: 'failed',
+            error: { code: 'invalid-options', message },
+          });
+      }
+      expect(invocations).toEqual([]);
+    });
+
+    it('says what it needs when it cannot start', async () => {
+      const bare = await workspace('pnpm');
+      const missing = await workspace('npm');
+      await rm(join(missing, 'node_modules'), { recursive: true });
+      const unadopted = await workspace('npm');
+      await rm(join(unadopted, 'megamono.json'));
+      for (const [root, message] of [
+        [bare, "doesn't have explain yet. To update it, run: pnpm add"],
+        [missing, 'To install them, run: npm install'],
+        [unadopted, 'megamono adopt shows what Megamono would add'],
+        [tmpdir(), 'Run explain inside a repository.'],
+      ]) {
+        const plain = io(root);
+        const json = io(root);
+        const result = { exitCode: 3 };
+        expect(await runMegamonoCli(['explain'], plain.value)).toEqual(result);
+        expect(plain.stderr.join('')).toContain(message);
+        expect(plain.stdout).toEqual([]);
+        expect(
+          await runMegamonoCli(['explain', '--format=json'], json.value),
+        ).toEqual(result);
+        expect(JSON.parse(json.stdout.join(''))).toMatchObject({
+          type: 'megamono.explain',
+          status: 'failed',
+          error: { code: 'preflight', message: expect.any(String) },
+        });
+        expect([...plain.invocations, ...json.invocations]).toEqual([]);
+      }
+    });
+  });
+
   describe('doctor', () => {
     async function withDoctor() {
       const root = await workspace('pnpm');
@@ -3282,12 +3391,17 @@ describe('the exit codes in the help', () => {
 
   async function exitCodeOf(run: Run): Promise<number> {
     const root = await folder(run.in);
-    if (/^(doctor|diagnostics)/.test(run.args) && run.in !== 'nowhere') {
+    const [entry] =
+      /^(?:doctor|diagnostics|explain)/
+        .exec(run.args)
+        ?.map((command) => (command === 'explain' ? 'explain' : 'doctor')) ??
+      [];
+    if (entry && !['nowhere', 'no-plugin'].includes(run.in ?? '')) {
       await mkdir(join(root, 'node_modules/@megamono/plugin/dist'), {
         recursive: true,
       });
       await writeFile(
-        join(root, 'node_modules/@megamono/plugin/dist/doctor.js'),
+        join(root, `node_modules/@megamono/plugin/dist/${entry}.js`),
         '',
       );
     }
@@ -3504,6 +3618,15 @@ describe('the exit codes in the help', () => {
       2: [{ args: 'tidy --nope' }],
       3: [{ args: 'tidy', in: 'no-plugin' }],
     },
+    explain: {
+      0: [{ args: 'explain' }, { args: 'explain web --json' }],
+      1: [{ args: 'explain', returns: 1 }],
+      2: [{ args: 'explain --nope' }, { args: 'explain a', returns: 2 }],
+      3: [
+        { args: 'explain', in: 'nowhere' },
+        { args: 'explain', in: 'no-plugin' },
+      ],
+    },
     doctor: {
       0: [{ args: 'doctor' }],
       1: [{ args: 'doctor', returns: 1 }],
@@ -3623,8 +3746,8 @@ describe('the exit codes in the help', () => {
   it('say when another code passes through, and it does', async () => {
     for (const { path, code, description } of documented) {
       if (code !== 1) continue;
-      // Doctor is Megamono's own program, with no codes but these.
-      if (path === 'doctor') continue;
+      // These are Megamono's own programs, with no codes but these.
+      if (['doctor', 'explain'].includes(path)) continue;
       const [run] = RUNS[path as keyof typeof COMMANDS]?.[1] ?? [];
       if (run?.returns === undefined) continue;
       const passes = (await exitCodeOf({ ...run, returns: 7 })) === 7;

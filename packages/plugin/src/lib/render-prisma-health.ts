@@ -209,6 +209,7 @@ export function renderPrismaFindings(
           findings.push({
             check: 'spec-drift',
             fingerprint: `render:prisma-${code}:${project}:${service.name}:${name}`,
+            projects: [project],
             state: 'constrained',
             confidence,
             summary,

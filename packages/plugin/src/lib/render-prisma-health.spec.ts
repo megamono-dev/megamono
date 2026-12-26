@@ -132,6 +132,7 @@ describe('Render Prisma deployment health', () => {
         expect(renderPrismaFindings(root, graph, config)).toEqual([
           expect.objectContaining({
             fingerprint: 'render:prisma-migrate:api:api:primary',
+            projects: ['api'],
             confidence: 'reduced',
           }),
         ]);
@@ -150,6 +151,7 @@ describe('Render Prisma deployment health', () => {
       expect(renderPrismaFindings(root, graph, config)).toEqual([
         expect.objectContaining({
           fingerprint: 'render:prisma-generate:api:api:primary',
+          projects: ['api'],
         }),
       ]);
     } finally {
@@ -168,6 +170,7 @@ describe('Render Prisma deployment health', () => {
       expect(renderPrismaFindings(root, graph, config)).toContainEqual(
         expect.objectContaining({
           fingerprint: 'render:prisma-generate:api:api:primary',
+          projects: ['api'],
         }),
       );
       service.buildCommand =
@@ -200,6 +203,7 @@ describe('Render Prisma deployment health', () => {
       expect(renderPrismaFindings(root, graph, fileConfig)).toEqual([
         expect.objectContaining({
           fingerprint: 'render:prisma-migrate:api:api:primary',
+          projects: ['api'],
         }),
       ]);
     } finally {
@@ -214,6 +218,7 @@ describe('Render Prisma deployment health', () => {
       expect(renderPrismaFindings(root, graph, config)).toContainEqual(
         expect.objectContaining({
           fingerprint: 'render:prisma-root:api:api:primary',
+          projects: ['api'],
         }),
       );
       graph.dependencies.api = [];

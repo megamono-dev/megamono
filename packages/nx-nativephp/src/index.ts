@@ -9,6 +9,7 @@ import {
   type LaravelOptions,
   type ComposerManifest,
 } from '@megamono/nx-laravel';
+import { parseJsonSource } from './lib/json-source';
 
 export function nativeTargets(
   root: string,
@@ -61,9 +62,10 @@ export const createNodes: CreateNodes<LaravelOptions> = [
       .sort()
       .flatMap((file) => {
         const root = dirname(file).replaceAll('\\', '/');
-        const manifest = JSON.parse(
+        const manifest = parseJsonSource<ComposerManifest>(
           readFileSync(resolve(context.workspaceRoot, file), 'utf8'),
-        ) as ComposerManifest;
+          file,
+        );
         const platform = nativePlatform(manifest);
         if (!platform) return [];
         if (

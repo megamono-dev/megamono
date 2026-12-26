@@ -25,6 +25,7 @@ import {
   warningIdentityFingerprint,
 } from './identity-baseline';
 import type { RepositoryDocument } from './docs';
+import { parseJsonSource } from './json-source';
 import { inspectManagedSkills } from './managed-skills';
 import type { TidyDecisionItem, TidySummary } from './tidy-engine/types';
 import {
@@ -45,6 +46,8 @@ export type HealthConfidence = 'complete' | 'reduced';
 export interface HealthFinding {
   readonly check: HealthCheck;
   readonly fingerprint: string;
+  /** The projects it's about. Empty when it's about the whole repository. */
+  readonly projects: readonly string[];
   readonly state: string;
   readonly confidence: HealthConfidence;
   readonly summary: string;
@@ -64,7 +67,7 @@ export interface HealthTidySummary extends TidySummary {
   readonly command: string;
   readonly needsYou: readonly Pick<
     TidyDecisionItem,
-    'code' | 'summary' | 'next' | 'skill' | 'command'
+    'code' | 'check' | 'fingerprint' | 'summary' | 'next' | 'skill' | 'command'
   >[];
 }
 
@@ -225,6 +228,7 @@ const executeFile = promisify(execFile);
 async function gitOutput(
   workspaceRoot: string,
   args: readonly string[],
+  env = process.env,
 ): Promise<{
   readonly stdout: string;
   readonly stderr: string;
@@ -234,6 +238,7 @@ async function gitOutput(
     const result = await executeFile('git', [...args], {
       cwd: workspaceRoot,
       encoding: 'utf8',
+      env,
     });
     return {
       stdout: result.stdout.trim(),
@@ -395,6 +400,62 @@ async function healthIntegrationBase(
   ]);
 }
 
+/** When Git last recorded a change to each of these documents, by ID. */
+async function lastChanges(
+  workspaceRoot: string,
+  documents: readonly RepositoryDocument[],
+  env = process.env,
+): Promise<Record<string, string>> {
+  const changes: Record<string, string> = {};
+  for (const { absolutePath, data } of documents) {
+    const path = relative(workspaceRoot, absolutePath);
+    if (!path || path.startsWith('..')) continue;
+    const { code, stdout } = await gitOutput(
+      workspaceRoot,
+      ['log', '-1', '--no-show-signature', '--format=%cI', '--', path],
+      env,
+    );
+    if (code === 0 && stdout) changes[data.id] = stdout;
+  }
+  return changes;
+}
+
+/**
+ * The same, without what Git can't be sure of. A shallow clone has a file's
+ * last change only when it's recent, and dates the others wrong. A file with
+ * changes that aren't committed changed later than Git knows.
+ */
+export async function certainLastChanges(
+  workspaceRoot: string,
+  documents: readonly RepositoryDocument[],
+): Promise<Readonly<Record<string, string>>> {
+  if (documents.length === 0) return {};
+  // A partial clone would fetch the history that it lacks, and write it to
+  // .git. With this it has no date for those files.
+  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1' };
+  const { stdout: shallow } = await gitOutput(
+    workspaceRoot,
+    ['rev-parse', '--is-shallow-repository'],
+    env,
+  );
+  if (shallow !== 'false') return {};
+  const committed: RepositoryDocument[] = [];
+  for (const document of documents) {
+    // Git may not write its index here, or start the program that
+    // core.fsmonitor names.
+    const { code, stdout } = await gitOutput(
+      workspaceRoot,
+      [
+        ...['--no-optional-locks', '-c', 'core.fsmonitor=false'],
+        ...['status', '--porcelain', '--', document.absolutePath],
+      ],
+      env,
+    );
+    if (code === 0 && !stdout) committed.push(document);
+  }
+  return lastChanges(workspaceRoot, committed, env);
+}
+
 export async function collectHealthGitState(
   workspaceRoot: string,
   documents: readonly RepositoryDocument[],
@@ -407,10 +468,10 @@ export async function collectHealthGitState(
     return { available: false, branches: {}, lastChanged: {} };
   }
   const branches: Record<string, 'active' | 'merged' | 'missing'> = {};
-  const lastChanged: Record<string, string> = {};
   const plans = documents.filter(
     ({ archived, data }) => data.type === 'plan' && !archived,
   );
+  const lastChanged = await lastChanges(workspaceRoot, plans);
   let base: HealthBranch | undefined;
   let branchComparisonIssue: HealthGitState['branchComparisonIssue'];
   const shallow = await gitOutput(workspaceRoot, [
@@ -429,19 +490,6 @@ export async function collectHealthGitState(
     }
   }
   for (const plan of plans) {
-    const path = relative(workspaceRoot, plan.absolutePath);
-    if (path && !path.startsWith('..')) {
-      const changed = await gitOutput(workspaceRoot, [
-        'log',
-        '-1',
-        '--format=%cI',
-        '--',
-        path,
-      ]);
-      if (changed.code === 0 && changed.stdout) {
-        lastChanged[plan.data.id] = changed.stdout;
-      }
-    }
     const branch = plan.data.branch;
     if (!branch || branches[branch]) continue;
     let resolved: HealthBranch | undefined;
@@ -496,7 +544,7 @@ export async function collectHealthGitState(
 
 async function readJson<T>(path: string): Promise<T | undefined> {
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as T;
+    return parseJsonSource<T>(await readFile(path, 'utf8'), path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
@@ -606,6 +654,16 @@ export function healthUsesDocs(config: MegamonoConfig): boolean {
   );
 }
 
+/** The projects a document is about, with each product alias spelled out. */
+export function documentedProjects(
+  { data }: Pick<RepositoryDocument, 'data'>,
+  config: MegamonoConfig,
+): readonly string[] {
+  return data.projects.flatMap(
+    (project) => config.health.projectAliases[project] ?? [project],
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -696,6 +754,14 @@ async function cloudflareHealthFindings(
     dependencyAlignment.push({
       check: 'dependency-alignment',
       fingerprint: `cloudflare:wrangler-range:${root}:${version}`,
+      // The root's Wrangler runs every Worker that has none of its own.
+      projects: projects
+        .filter(
+          (entry) =>
+            entry.root === root ||
+            (root === '.' && !wranglerInstalls.has(entry.root)),
+        )
+        .map(({ project }) => project),
       state: 'constrained',
       confidence: 'complete',
       summary: `Wrangler ${version} is outside @megamono/nx-cloudflare's tested range.`,
@@ -721,6 +787,7 @@ async function cloudflareHealthFindings(
     specDrift.push({
       check: 'spec-drift',
       fingerprint: `cloudflare:duplicate-worker:${worker}`,
+      projects: owners,
       state: 'alignable',
       confidence: 'complete',
       summary: `Worker binding identity ${worker} is declared by multiple projects.`,
@@ -746,6 +813,7 @@ async function cloudflareHealthFindings(
       specDrift.push({
         check: 'spec-drift',
         fingerprint: `cloudflare:unresolved-worker:${project}:${reference.kind}:${reference.worker}`,
+        projects: [project],
         state: 'constrained',
         confidence: 'complete',
         summary: `${project} has an unresolved ${reference.kind} reference to ${reference.worker}.`,
@@ -765,6 +833,7 @@ async function cloudflareHealthFindings(
       specDrift.push({
         check: 'spec-drift',
         fingerprint: `cloudflare:compatibility-date:${project}`,
+        projects: [project],
         state: 'alignable',
         confidence: 'complete',
         summary: `${project} is behind the repository's Cloudflare compatibility date.`,
@@ -782,6 +851,7 @@ async function cloudflareHealthFindings(
       specDrift.push({
         check: 'spec-drift',
         fingerprint: `cloudflare:node-compat-flags:${project}`,
+        projects: [project],
         state: 'alignable',
         confidence: 'complete',
         summary: `${project} declares conflicting Node compatibility flags.`,
@@ -796,6 +866,7 @@ async function cloudflareHealthFindings(
       specDrift.push({
         check: 'spec-drift',
         fingerprint: `cloudflare:node-compat:${project}`,
+        projects: [project],
         state: 'alignable',
         confidence: 'complete',
         summary: `${project}'s Cloudflare Vitest runtime enables Node compatibility that production disables.`,
@@ -816,6 +887,7 @@ async function cloudflareHealthFindings(
         specDrift.push({
           check: 'spec-drift',
           fingerprint: `cloudflare:environment-binding:${project}:${environment.name}:${family}`,
+          projects: [project],
           state: 'constrained',
           confidence: 'complete',
           summary: `${project} declares ${family} only in Wrangler environment ${environment.name}.`,
@@ -829,6 +901,7 @@ async function cloudflareHealthFindings(
       specDrift.push({
         check: 'spec-drift',
         fingerprint: `cloudflare:binding-shape:${project}:${family}`,
+        projects: [project],
         state: 'constrained',
         confidence: 'reduced',
         summary: `${project} uses unrecognized Wrangler binding family ${family}.`,
@@ -871,6 +944,7 @@ function renderPreflightFindings(graph: ProjectGraph): HealthFinding[] {
           {
             check: 'spec-drift' as const,
             fingerprint: `render:${value.code}:${project}:${value.service ?? value.path}`,
+            projects: [project],
             state: value.severity === 'error' ? 'constrained' : 'alignable',
             confidence: 'complete' as const,
             summary: value.message,
@@ -1077,6 +1151,7 @@ async function dependencyAlignmentFindings(
     findings.push({
       check: 'dependency-alignment',
       fingerprint: `${key}:${projects.join(':')}`,
+      projects,
       state: alignable ? 'alignable' : 'constrained',
       confidence: supported ? 'complete' : 'reduced',
       summary: alignable
@@ -1103,18 +1178,15 @@ function specDriftFindings(
     (document) => document.data.type === 'spec' && !document.archived,
   );
   const projectNames = new Set(Object.keys(graph.nodes));
-  const referenced = new Set(specs.flatMap(({ data }) => data.projects));
-  const documented = new Set<string>();
-  for (const project of referenced) {
-    const aliases = config.health.projectAliases[project];
-    if (aliases) aliases.forEach((candidate) => documented.add(candidate));
-    else documented.add(project);
-  }
+  const documented = new Set(
+    specs.flatMap((spec) => documentedProjects(spec, config)),
+  );
   const findings: HealthFinding[] = [];
   for (const entry of config.adoption.warningBaseline?.entries ?? []) {
     findings.push({
       check: 'spec-drift',
       fingerprint: `adoption-warning-baseline:${warningIdentityFingerprint(entry.identity)}`,
+      projects: [entry.identity.source, entry.identity.target],
       state: 'identity-baseline',
       confidence: 'complete',
       summary: `Reviewed ${entry.identity.constraint} warning debt: ${entry.identity.source} → ${entry.identity.target}.`,
@@ -1140,6 +1212,7 @@ function specDriftFindings(
     findings.push({
       check: 'spec-drift',
       fingerprint: `adoption-ratchet:${ratchet.rule}`,
+      projects: [],
       state: 'adoption-ratchet',
       confidence: 'complete',
       summary: `Structural rule ${ratchet.rule} remains in temporary adoption warning mode.`,
@@ -1156,6 +1229,7 @@ function specDriftFindings(
     findings.push({
       check: 'spec-drift',
       fingerprint: `missing-project:${project}`,
+      projects: [],
       state: 'missing-project',
       confidence: 'complete',
       summary: `Specifications reference missing project ${project}.`,
@@ -1181,6 +1255,7 @@ function specDriftFindings(
     findings.push({
       check: 'spec-drift',
       fingerprint: `undocumented-project:${project}`,
+      projects: [project],
       state: 'undocumented-project',
       confidence: 'complete',
       summary: `Project ${project} is not named by an active specification.`,
@@ -1209,6 +1284,7 @@ function specDriftFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `missing-architecture-edge:${spec.data.id}:${edge.from}:${edge.to}`,
+        projects: [edge.from, edge.to],
         state: 'missing-architecture-edge',
         confidence: 'complete',
         summary: `Specification ${spec.data.id} expects ${edge.from} to depend on ${edge.to}, but the graph edge is absent.`,
@@ -1225,6 +1301,7 @@ function specDriftFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `forbidden-architecture-edge:${spec.data.id}:${edge.from}:${edge.to}`,
+        projects: [edge.from, edge.to],
         state: 'forbidden-architecture-edge',
         confidence: 'complete',
         summary: `Specification ${spec.data.id} forbids ${edge.from} from depending on ${edge.to}, but the graph edge exists.`,
@@ -1247,6 +1324,7 @@ function specDriftFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `managed-skill:${state}:${name}`,
+        projects: [],
         state: `managed-skill-${state}`,
         confidence: 'complete',
         summary:
@@ -1274,6 +1352,7 @@ function specDriftFindings(
     findings.push({
       check: 'spec-drift',
       fingerprint,
+      projects: [],
       state: code,
       confidence: 'complete',
       summary: `${message}.`,
@@ -1296,6 +1375,7 @@ function specDriftFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `managed-artifact:${state}:${artifact.id}`,
+        projects: [],
         state: `managed-artifact-${state}`,
         confidence: 'complete',
         summary:
@@ -1313,6 +1393,7 @@ function specDriftFindings(
     findings.push({
       check: 'spec-drift',
       fingerprint: 'managed-artifact:invalid:registry',
+      projects: [],
       state: 'managed-artifact-invalid',
       confidence: 'complete',
       summary: 'The Megamono artifact registry is invalid.',
@@ -1346,6 +1427,7 @@ async function databaseTargetFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `database:missing-project:${name}:${database.project}`,
+        projects: [],
         state: 'constrained',
         confidence: 'complete',
         summary: `Database ${name} references missing Nx project ${database.project}.`,
@@ -1361,6 +1443,7 @@ async function databaseTargetFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `database:missing-playstack-target:${name}`,
+        projects: [database.project],
         state: 'constrained',
         confidence: 'complete',
         summary: `Database ${name} has no corresponding Playstack artifact target.`,
@@ -1375,6 +1458,7 @@ async function databaseTargetFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `database:adapter-disagreement:${name}`,
+        projects: [database.project],
         state: 'constrained',
         confidence: 'complete',
         summary: `Database ${name} disagrees on its schema adapter.`,
@@ -1391,6 +1475,7 @@ async function databaseTargetFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `database:dialect-disagreement:${name}`,
+        projects: [database.project],
         state: 'constrained',
         confidence: 'complete',
         summary: `Database ${name} has no supported Drizzle dialect.`,
@@ -1407,6 +1492,7 @@ async function databaseTargetFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `database:invalid-playstack-target:${name}`,
+        projects: [database.project],
         state: 'constrained',
         confidence: 'complete',
         summary: `Database ${name} has no usable Playstack artifact destination.`,
@@ -1429,6 +1515,7 @@ async function databaseTargetFindings(
       findings.push({
         check: 'spec-drift',
         fingerprint: `database:target-outside-project:${name}`,
+        projects: [database.project],
         state: 'constrained',
         confidence: 'complete',
         summary: `Database ${name}'s Playstack artifact target is outside Nx project ${database.project}.`,
@@ -1447,10 +1534,11 @@ async function databaseTargetFindings(
 
 async function stalePlanFindings(
   documents: readonly RepositoryDocument[],
-  staleDays: number,
+  config: MegamonoConfig,
   now: Date,
   git: HealthGitState,
 ): Promise<HealthFinding[]> {
+  const staleDays = config.health.stalePlanDays;
   const threshold = now.getTime() - staleDays * 86_400_000;
   const findings: HealthFinding[] = [];
   const plans = documents.filter(
@@ -1460,6 +1548,7 @@ async function stalePlanFindings(
       ['backlog', 'in-progress', 'on-hold'].includes(document.data.status),
   );
   for (const document of plans) {
+    const projects = documentedProjects(document, config);
     const gitChanged = git.lastChanged[document.data.id];
     const modifiedAt = gitChanged
       ? new Date(gitChanged).getTime()
@@ -1468,6 +1557,7 @@ async function stalePlanFindings(
       findings.push({
         check: 'stale-plans',
         fingerprint: `unchanged:${document.data.id}`,
+        projects,
         state: 'stale',
         confidence: 'complete',
         summary: `Plan ${document.data.id} has been unchanged for more than ${staleDays} days.`,
@@ -1485,6 +1575,7 @@ async function stalePlanFindings(
       findings.push({
         check: 'stale-plans',
         fingerprint: `branch-${branchState}:${document.data.id}:${branch}`,
+        projects,
         state: `branch-${branchState}`,
         confidence: 'complete',
         summary: `Plan ${document.data.id} references ${branchState} branch ${branch}.`,
@@ -1522,6 +1613,7 @@ async function stalePlanFindings(
       findings.push({
         check: 'stale-plans',
         fingerprint: `superseded:${document.data.id}:${replacement.data.id}`,
+        projects,
         state: 'superseded',
         confidence: 'complete',
         summary: `Plan ${document.data.id} is superseded by later plan ${replacement.data.id}.`,
@@ -1605,6 +1697,7 @@ async function orphanFindings(
   }
   return candidates.map(([name, node]) => ({
     check: 'orphaned-libraries' as const,
+    projects: [name],
     fingerprint: name,
     state: 'orphaned',
     confidence,
@@ -1639,6 +1732,7 @@ async function integrationDriftFindings(
     findings.push({
       check: 'integration-template-drift',
       fingerprint: `${provenance.integration}:${project}:${provenance.templateRevision}`,
+      projects: [project],
       state: 'template-drift',
       confidence: 'complete',
       summary: `${project} uses ${provenance.sdk} ${installed}, outside template revision ${provenance.templateRevision}.`,
@@ -1798,12 +1892,7 @@ export async function runRepositoryHealth(options: {
           ]
         : [],
       shouldRun('stale-plans')
-        ? stalePlanFindings(
-            options.documents,
-            options.config.health.stalePlanDays,
-            now,
-            gitState,
-          )
+        ? stalePlanFindings(options.documents, options.config, now, gitState)
         : [],
       shouldRun('orphaned-libraries')
         ? orphanFindings(options.workspaceRoot, options.graph, options.config)
@@ -1886,6 +1975,9 @@ export async function runRepositoryHealth(options: {
       : {}),
     findings: suppressed.findings.map((finding) => ({
       ...finding,
+      projects: [...new Set(finding.projects)]
+        .filter((name) => Object.hasOwn(options.graph.nodes, name))
+        .sort(),
       severity: 'warning',
       category:
         finding.state === 'adoption-ratchet' ||

@@ -2,6 +2,7 @@
  * `megamono doctor` from packed packages, with fake toolchains on PATH: in an
  * adopted repository, a subfolder, a worktree, with fewer plugins, and where
  * nobody uses Megamono. Nothing may change, and nothing may use the network.
+ * `megamono explain` makes the same promises, so it runs here too.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -118,7 +119,7 @@ const isolated = withoutNetwork();
 
 const attempts = join(base, 'network-attempts');
 const guard = join(base, 'guard.cjs');
-function doctor(args = [], cwd = root, extra = {}) {
+function megamono(args, cwd = root, extra = {}, sandbox = isolated) {
   const env = {
     PATH: bin,
     HOME: home,
@@ -128,13 +129,12 @@ function doctor(args = [], cwd = root, extra = {}) {
   };
   // sudo resets PATH and more, so set everything after it.
   const command = [
-    ...isolated,
+    ...sandbox,
     '/usr/bin/env',
     '-i',
     ...Object.entries(env).map(([name, value]) => `${name}=${value}`),
     process.execPath,
     cli,
-    'doctor',
     ...args,
   ];
   const { status, stdout, stderr } = spawnSync(command[0], command.slice(1), {
@@ -145,6 +145,8 @@ function doctor(args = [], cwd = root, extra = {}) {
   assert.ok(!`${stdout}${stderr}`.includes(SECRET), 'a value was printed');
   return { status, stdout, stderr, output: `${stdout}\n${stderr}` };
 }
+const doctor = (args = [], cwd = root, extra = {}) =>
+  megamono(['doctor', ...args], cwd, extra);
 function report(args = [], cwd = root, extra = {}) {
   const { status, stdout, output } = doctor(['--json', ...args], cwd, extra);
   assert.ok(stdout.startsWith('{'), output);
@@ -181,8 +183,11 @@ Socket.prototype.connect = function (...args) {
 `,
   );
 
+  const nxPlugins = readdirSync(join(workspace, 'packages')).filter((name) =>
+    name.startsWith('nx-'),
+  );
   const packed = Object.fromEntries(
-    ['plugin', 'cli', 'nx-apple', 'nx-cargo', 'nx-laravel'].map((name) => [
+    ['plugin', 'cli', ...nxPlugins].map((name) => [
       `@megamono/${name}`,
       `file:${join(
         base,
@@ -428,6 +433,151 @@ Socket.prototype.connect = function (...args) {
   assert.deepEqual(find(fewer, 'php').status, 'ok');
   assert.ok(!/xcode|swift/i.test(JSON.stringify(fewer)));
 
+  // Without cargo, Nx leaves the crates out and still succeeds. Explain says so.
+  const explain = (...args) => megamono(['explain', ...args]);
+  const partial = explain('web', '--json');
+  assert.equal(partial.status, 0, partial.output);
+  assert.match(
+    JSON.parse(partial.stdout).graphWarnings[0],
+    /^@megamono\/nx-cargo: cargo metadata failed for apps\/sync\/Cargo\.toml/,
+  );
+  assert.match(explain('web').stdout, /^Incomplete {4}Nx couldn't read/m);
+
+  // Every plugin, with a config that it can't read. Either explain says that the
+  // answer is incomplete, and why, or Nx stops and there's no answer.
+  const usualSwift = readFileSync(join(bin, 'swift'), 'utf8');
+  tool('cargo', 'echo "error: this is why" >&2; echo "  | quoted" >&2; exit 1');
+  const recordings = join(
+    import.meta.dirname,
+    '../../nx-apple/e2e/recordings/swift-errors.json',
+  );
+  const recorded = JSON.parse(readFileSync(recordings, 'utf8')).errors[
+    'unknown-name'
+  ];
+  tool(
+    'swift',
+    `/bin/cat >&2 <<'EOF'\n${recorded.slice(recorded.indexOf('\n') + 1)}\nEOF\nexit 1`,
+  );
+  const unreadable = {
+    'nx-apple': [
+      'apps/broken/Package.swift',
+      "swift package dump-package failed for apps/broken/Package.swift: Package.swift:4:9: error: cannot find 'X' in scope",
+    ],
+    'nx-cargo': [
+      'apps/broken/Cargo.toml',
+      'cargo metadata failed for apps/broken/Cargo.toml: error: this is why',
+    ],
+    'nx-cloudflare': [
+      'apps/broken/wrangler.jsonc',
+      'Cannot parse apps/broken/wrangler.jsonc: ',
+    ],
+    'nx-extension': [
+      'apps/broken/manifest.json',
+      'Invalid JSON in apps/broken/manifest.json at line 1, column 11.',
+    ],
+    'nx-laravel': ['apps/broken/composer.json'],
+    'nx-nativephp': ['apps/broken/composer.json'],
+    'nx-render': ['render.yaml', 'Cannot parse render.yaml at line '],
+  };
+  assert.deepEqual(Object.keys(unreadable), nxPlugins, 'a plugin is missing');
+  for (const [name, [path, warning]] of Object.entries(unreadable)) {
+    withPlugins([`@megamono/${name}`]);
+    rmSync(join(root, 'apps/sync/Cargo.toml'), { force: true });
+    rmSync(join(root, 'packages/kit'), { recursive: true, force: true });
+    put('apps/broken/project.json', app('broken', 'node'));
+    assert.deepEqual(
+      JSON.parse(explain('web', '--json').stdout).graphWarnings,
+      [],
+    );
+    put(path, '{ "name": do-not-print');
+    const answer = explain('web', '--json');
+    const { graphWarnings, error } = JSON.parse(answer.stdout);
+    if (warning) {
+      assert.equal(answer.status, 0, answer.output);
+      assert.equal(graphWarnings.length, 1, answer.output);
+      assert.ok(
+        graphWarnings[0].startsWith(`@megamono/${name}: ${warning}`),
+        graphWarnings[0],
+      );
+      assert.ok(!answer.output.includes('do-not-print'), answer.output);
+      assert.match(explain('web').stdout, /^Incomplete {4}Nx couldn't read/m);
+      // It may be the project that was left out, so explain can't say it isn't.
+      const unknown = explain('elsewhere', '--json');
+      assert.equal(unknown.status, 2, unknown.output);
+      assert.deepEqual(
+        JSON.parse(unknown.stdout).graphWarnings,
+        graphWarnings,
+        unknown.output,
+      );
+    } else {
+      assert.equal(answer.status, 1, answer.output);
+      assert.equal(error.code, 'failed');
+    }
+    rmSync(join(root, path));
+  }
+  // The same with the swift that's on this machine. It has a sandbox of its own,
+  // which can't start in this one, and it keeps caches in the home folder.
+  const { PATH } = process.env;
+  if (spawnSync('swift', ['--version'], { env: { PATH } }).status === 0) {
+    withPlugins(['@megamono/nx-apple']);
+    put(
+      'apps/broken/Package.swift',
+      '// swift-tools-version: 5.9\nimport PackageDescription\nlet token = "do-not-print"\nlet p = X(name: token)\n',
+    );
+    const own = join(base, 'swift-home');
+    mkdirSync(own);
+    const answers = [1, 2].map(() =>
+      megamono(['explain', 'web', '--json'], root, { PATH, HOME: own }, []),
+    );
+    for (const { stdout, output } of answers) {
+      assert.deepEqual(
+        JSON.parse(stdout).graphWarnings,
+        [`@megamono/nx-apple: ${unreadable['nx-apple'][1]}`],
+        output,
+      );
+      assert.equal(stdout, answers[0].stdout);
+    }
+    console.log('Read a Package.swift with the real swift.');
+  }
+  rmSync(join(root, 'apps/broken'), { recursive: true });
+  rmSync(join(bin, 'cargo'));
+  writeFileSync(join(bin, 'swift'), usualSwift, { mode: 0o755 });
+
+  // When Nx can't make the graph at all, there's no answer.
+  withPlugins(['./tools/missing.js']);
+  const refused = explain('web', '--json');
+  assert.equal(refused.status, 1, refused.output);
+  assert.equal(JSON.parse(refused.stdout).error.code, 'failed');
+  assert.match(explain('web').stderr, /npm exec -- nx show projects/);
+  withPlugins([]);
+  rmSync(join(root, '.megamono/health.json'), { force: true });
+  execute('chmod', ['-R', 'a-w', root], base);
+  const untouched = snapshot(root);
+  for (const extra of [{}, { CLAUDECODE: '1' }]) {
+    const answer = megamono(['explain', 'embed', '--json'], root, extra);
+    assert.equal(answer.status, 0, answer.output);
+    assert.equal(answer.stderr, '');
+    const { type, project } = JSON.parse(answer.stdout);
+    assert.equal(type, 'megamono.explain');
+    assert.deepEqual(
+      project.dependsOn.map(({ name, edges }) => [name, ...edges]),
+      [['edge', 'implicit']],
+    );
+    assert.equal(project.health.status, 'missing');
+  }
+  const overview = explain();
+  assert.equal(overview.status, 0, overview.output);
+  assert.match(overview.stdout, /^shop {10}app: api, edge, embed, sync, web$/m);
+  assert.match(overview.stdout, /No health report yet; run megamono health\./);
+  console.log(overview.stdout);
+  assert.match(explain('web', '--format=md').stdout, /^# web\n/);
+  assert.equal(explain('nope').status, 2);
+  assert.deepEqual(snapshot(root), untouched, 'explain changed the repository');
+  assert.ok(!existsSync(attempts), 'explain used the network');
+  assert.deepEqual(readdirSync(home), [], 'explain wrote to the home folder');
+  assert.deepEqual(readdirSync(temporary), [], 'explain left files behind');
+  execute('chmod', ['-R', 'u+w', root], base);
+
   // A new worktree has no dependencies yet, then gives the same answer.
   git('checkout', '-q', '.');
   const tree = join(base, 'worktree');
@@ -448,7 +598,7 @@ Socket.prototype.connect = function (...args) {
   // The repository's rules point here first.
   assert.match(
     readFileSync(join(root, 'AGENTS.md'), 'utf8'),
-    /megamono doctor/,
+    /megamono explain <project>[\s\S]*megamono doctor/,
   );
 
   // The real Yarn and pnpm load files from the repository for `--version`.
