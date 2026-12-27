@@ -66,27 +66,44 @@ Signing, notarization, and release packaging stay with your application.
 | `test`, `lint`   | Yes    | Nx stores that they passed and what they printed, and no build files.      |
 | `build`, `tauri` | No     | Cargo's own incremental build is faster than bringing a whole folder back. |
 
-When nothing that a test depends on has changed, Nx repeats its last pass. That
-works in every Git worktree of the repository, even a new one that has never
-built the crate. A failure is never repeated: it runs again.
+When nothing that a test depends on has changed, Nx repeats its last pass. A
+failure is never repeated: it runs again. With Nx 22.7 or later, a pass counts in
+every Git worktree of the repository, even a new one that has never built the
+crate. That needs the default cache folder, so no `cacheDirectory` in `nx.json`.
 
 These changes run `test` and `lint` again:
 
-- the files of the crate, or of a local crate it uses, including through `[patch]`;
+- any file in the folder of the crate, or of a local crate it uses, including
+  through `[patch]`. Projects inside those folders count too;
+- a source file or readme that `Cargo.toml` names in another folder, with the
+  rest of a source file's folder;
 - `Cargo.lock` and the workspace's `Cargo.toml`;
-- `.cargo/config.toml` and `rust-toolchain.toml` at the root of the repository;
-- the Rust version (`rustc -vV`), and variables such as `RUSTFLAGS`;
+- Cargo's config: `.cargo/config.toml` at the root of the repository, above it and
+  in your home folder, with the files it includes or names;
+- the Rust version, and variables that start with `CARGO`, `RUST` or `CLIPPY`,
+  such as `RUSTFLAGS`. Those for tokens, folders and output don't count;
 - the plugin's options, such as `features` and `profile`;
-- for `lint`, `clippy.toml`.
+- for `lint`, `clippy.toml` in the folder of one of those crates or above it.
 
-If Nx can't see all of that, for example because Git ignores `Cargo.lock`, the
-target isn't cached. Its description in `nx show project` says why.
+A crate at the root of the repository runs again after any change in it.
+
+The plugin doesn't cache a target when it can't be sure of the result. The
+target's description says why. To read it, run
+`npm exec nx -- show project your-project`, which opens a page in your browser.
+These are the reasons:
+
+- Git or `.nxignore` ignores `Cargo.lock`, or a crate or source file that's used;
+- a crate that's used is outside the repository, or a source file is a link;
+- `Cargo.lock` doesn't match `Cargo.toml` yet;
+- `targetDefaults`, `project.json` or `package.json` changes the target's `inputs`,
+  `options` or command. To cache such a target, set its `cache` and `inputs`
+  yourself.
 
 ### When to turn it off
 
 Nx can't tell that a test reads something else. Turn caching off for tests that
-use a database, the network, the clock, your own environment variables, files Git
-ignores or settings in your home folder:
+use a database, the network, the clock, your own environment variables or files
+Git ignores, such as a web build that a Tauri app embeds:
 
 ```json
 {
@@ -102,19 +119,29 @@ this in the `project.json` beside its `Cargo.toml`:
 { "targets": { "test": { "cache": false } } }
 ```
 
-If a crate reads committed files outside its own folder, for example with
-`include_str!("../../proto/a.txt")` or in a build script, you can keep caching.
-Add those files to the crate's `default` inputs in `project.json`:
+`targetDefaults` in `nx.json` wins over the plugin. If it sets both `cache: true`
+and `inputs` for `test` or `lint`, Nx uses only those inputs and can repeat a pass
+that's out of date. Remove those `inputs`.
+
+If code reads committed files outside its crate, for example with
+`include_str!("../../proto/a.txt")`, `#[path]`, a symbolic link or a build script,
+you can keep caching. Add those files to the crate's `default` inputs in
+`project.json`. This replaces `default` from `nx.json`, so keep what yours has:
 
 ```json
 {
   "namedInputs": {
-    "default": ["{projectRoot}/**/*", "{workspaceRoot}/proto/**/*"]
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "{workspaceRoot}/proto/**/*"
+    ]
   }
 }
 ```
 
-To run once without the cache, add `--skip-nx-cache`.
+To run once without the cache, add `--skip-nx-cache`. Do that when you pass your
+own `--args`, too.
 
 ## Share compiled crates between worktrees
 
@@ -130,7 +157,8 @@ can share them. Install it, then add this to `megamono.json`:
   worktree, because their paths differ.
 - If sccache isn't installed, everything builds as usual, with one warning for
   each run. Older versions of Nx print it for each task.
-- If you've set `RUSTC_WRAPPER` yourself, it stays as it is.
+- If you've set a compiler wrapper yourself, with `RUSTC_WRAPPER` or in Cargo's
+  config, it stays as it is.
 
 ## Requirements and help
 

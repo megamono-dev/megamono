@@ -1,39 +1,39 @@
 import type { TargetConfiguration } from '@nx/devkit';
-import { readFileSync } from 'node:fs';
-import { dirname, posix, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, extname, join, relative, resolve } from 'node:path';
 import type { CargoMetadataPackage, CargoMetadataRecord } from './cargo';
+import { cargoConfig, crateFolders, isInside } from './rust-state';
 
 export type InputDefinition = NonNullable<
   TargetConfiguration['inputs']
 >[number];
 
 /**
- * What `cargo test` and `cargo clippy` read from the environment. A compiler
- * wrapper such as sccache isn't here, because it doesn't change the result.
+ * Cargo and rustup read these where the command runs, which is the root. The
+ * hash of the Rust state covers them too, but `nx affected` only sees files.
  */
-const RUST_ENVIRONMENT = [
-  'RUSTC',
-  'CARGO_BUILD_RUSTC',
-  'RUSTC_WORKSPACE_WRAPPER',
-  'CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER',
-  'RUSTC_BOOTSTRAP',
-  'RUSTUP_TOOLCHAIN',
-  'RUSTFLAGS',
-  'CARGO_ENCODED_RUSTFLAGS',
-  'CARGO_BUILD_RUSTFLAGS',
-  'RUSTDOCFLAGS',
-  'CARGO_ENCODED_RUSTDOCFLAGS',
-  'CARGO_BUILD_RUSTDOCFLAGS',
-  'CARGO_BUILD_TARGET',
-];
-
-/** Cargo and rustup read these where the command runs, which is the root. */
 const RUST_SETTINGS = [
   '{workspaceRoot}/.cargo/config.toml',
   '{workspaceRoot}/.cargo/config',
   '{workspaceRoot}/rust-toolchain.toml',
   '{workspaceRoot}/rust-toolchain',
 ];
+
+/**
+ * Different every time, so nothing comes from the cache even when
+ * `targetDefaults` sets `cache: true`, which a plugin can't override.
+ */
+export const NEVER_THE_SAME = { runtime: 'node -p "crypto.randomUUID()"' };
+
+/** Worktrees that share one node_modules folder need the same command. */
+function rustStateCommand(workspaceRoot: string): string {
+  const file = `print-rust-state${extname(__filename)}`;
+  const installed = `node_modules/@megamono/nx-cargo/dist/lib/${file}`;
+  const path = existsSync(join(workspaceRoot, installed))
+    ? installed
+    : relative(workspaceRoot, join(__dirname, file)).replaceAll('\\', '/');
+  return `node "${path}"`;
+}
 
 interface LockedPackage {
   name: string;
@@ -62,164 +62,287 @@ export function parseCargoLock(source: string): LockedPackage[] {
     });
 }
 
-/**
- * The crates on this machine that a crate is built from, itself included.
- * `cargo metadata --no-deps` doesn't list the ones that `[patch]` brings in,
- * but Cargo.lock does.
- */
-function localCrates(
-  locked: readonly LockedPackage[],
-  pkg: CargoMetadataPackage,
-): LockedPackage[] | undefined {
-  const start = locked.find(
-    ({ name, version, source }) =>
-      !source && name === pkg.name && (!pkg.version || version === pkg.version),
-  );
-  if (!start) return undefined;
-  const reached = new Set([start]);
-  for (const { dependencies } of reached)
-    for (const dependency of dependencies) {
+/** Finds the crates on this machine that a crate in Cargo.lock is built from. */
+class Lockfile {
+  private readonly byName = new Map<string, LockedPackage[]>();
+  /** Those crates, and all that can lead to one. The rest is most of them. */
+  private readonly relevant = new Set<LockedPackage>();
+
+  constructor(source: string) {
+    const locked = parseCargoLock(source);
+    for (const entry of locked)
+      this.byName.set(entry.name, [
+        ...(this.byName.get(entry.name) ?? []),
+        entry,
+      ]);
+    const users = new Map<LockedPackage, LockedPackage[]>();
+    for (const entry of locked) {
+      if (!entry.source) this.relevant.add(entry);
+      for (const used of this.uses(entry))
+        users.set(used, [...(users.get(used) ?? []), entry]);
+    }
+    for (const entry of this.relevant)
+      for (const user of users.get(entry) ?? []) this.relevant.add(user);
+  }
+
+  private uses({ dependencies }: LockedPackage): LockedPackage[] {
+    return dependencies.flatMap((dependency) => {
       // The version and the source are there when the name isn't enough.
       const [name, version] = dependency.split(' ');
-      for (const candidate of locked)
-        if (
-          candidate.name === name &&
-          (!version || candidate.version === version)
-        )
-          reached.add(candidate);
-    }
-  return [...reached].filter(({ source }) => !source);
+      return (this.byName.get(name) ?? []).filter(
+        (candidate) => !version || candidate.version === version,
+      );
+    });
+  }
+
+  /**
+   * `cargo metadata --no-deps` doesn't list the crates that `[patch]` brings
+   * in, but Cargo.lock does.
+   */
+  localCrates(pkg: CargoMetadataPackage): LockedPackage[] | undefined {
+    const start = this.byName
+      .get(pkg.name)
+      ?.find(
+        ({ version, source }) =>
+          !source && (!pkg.version || version === pkg.version),
+      );
+    if (!start) return undefined;
+    const reached = new Set([start]);
+    for (const entry of reached)
+      for (const used of this.uses(entry))
+        if (this.relevant.has(used)) reached.add(used);
+    return [...reached].filter(({ source }) => !source);
+  }
+
+  /** Whether it takes this crate from a registry or Git, and nowhere else. */
+  onlyDownloads(name: string): boolean {
+    const entries = this.byName.get(name);
+    return !!entries && entries.every(({ source }) => source);
+  }
 }
 
 export interface CargoWorkspaceFiles {
   workspaceRoot: string;
   records: readonly CargoMetadataRecord[];
-  /** The Cargo.toml and Cargo.lock files that Nx can see and hash. */
+  /** The files Nx can see and hash: Cargo.toml, Cargo.lock and Rust sources. */
   visible: ReadonlySet<string>;
+  /** Nx 18 and 19 don't list the sources. */
+  seesSources: boolean;
   relative: (path: string) => string;
-  projectRoot: (pkg: CargoMetadataPackage) => string;
 }
 
 export type ResultCache =
-  { inputs: InputDefinition[] } | { uncachedBecause: string };
+  | {
+      inputs: InputDefinition[];
+      /** Clippy also reads its settings from each folder above a crate. */
+      clippyInputs: InputDefinition[];
+    }
+  | { uncachedBecause: string };
+
+type Resolved = ReadonlyMap<string, CargoMetadataPackage>;
+
+/** Why a result can't be cached. */
+class Unsure extends Error {}
 
 /**
  * What the result of `cargo test` or `cargo clippy` depends on. A pass that
- * should have run again is worse than a slow run, so when Nx can't see all of
- * it, the answer is why the result can't be cached.
+ * should have run again is worse than a slow run. So every path that Cargo
+ * names has to be one that Nx hashes, or the answer is why it isn't cached.
  */
-export function resultCache(
-  pkg: CargoMetadataPackage,
-  record: CargoMetadataRecord,
+export function resultCaches(
   files: CargoWorkspaceFiles,
-): ResultCache {
-  const { workspaceRoot, records, visible, relative, projectRoot } = files;
-  const read = (path: string) => {
+): (pkg: CargoMetadataPackage, record: CargoMetadataRecord) => ResultCache {
+  const { workspaceRoot, records, visible, relative: fromRoot } = files;
+  const once = <T>(find: (path: string) => T) => {
+    const found = new Map<string, T>();
+    return (path: string) => {
+      if (!found.has(path)) found.set(path, find(path));
+      return found.get(path) as T;
+    };
+  };
+  const read = once((path) => {
     try {
       return readFileSync(resolve(workspaceRoot, path), 'utf8');
     } catch {
       return '';
     }
-  };
-  const lockFile = relative(
-    resolve(record.metadata.workspace_root, 'Cargo.lock'),
-  );
-  if (!visible.has(lockFile))
-    return {
-      uncachedBecause: `Nx can't see ${lockFile}. Commit it to cache this result`,
-    };
-  for (const config of ['.cargo/config.toml', '.cargo/config'])
-    if (/^[ \t]*paths[ \t]*=/m.test(read(config)))
-      return {
-        uncachedBecause: `${config} overrides crates with \`paths\``,
-      };
+  });
+  const lockfile = once((path) => new Lockfile(read(path)));
 
-  const crates = localCrates(parseCargoLock(read(lockFile)), pkg);
-  if (!crates)
-    return { uncachedBecause: `${lockFile} doesn't list ${pkg.name} yet` };
+  const byFolder = new Map<string, CargoMetadataPackage>();
+  const byName = new Map<string, CargoMetadataPackage[]>();
+  const cargoWorkspace = new Map<CargoMetadataPackage, string>();
+  for (const { metadata } of records)
+    for (const crate of metadata.packages) {
+      byFolder.set(resolve(dirname(crate.manifest_path)), crate);
+      byName.set(crate.name, [...(byName.get(crate.name) ?? []), crate]);
+      cargoWorkspace.set(
+        crate,
+        fromRoot(resolve(metadata.workspace_root, 'Cargo.toml')),
+      );
+    }
 
-  const known = records.flatMap((from) =>
-    from.metadata.packages.map((crate) => ({ crate, from })),
+  const folderInput = (folder: string) =>
+    folder === '.' ? '{workspaceRoot}/**/*' : `{workspaceRoot}/${folder}/**/*`;
+
+  /** The files of one crate. Its Cargo.toml can name some in other folders. */
+  const crateInputs = once((folder) => {
+    const crate = byFolder.get(folder);
+    if (!crate || !visible.has(fromRoot(crate.manifest_path)))
+      return { unseen: crate?.name ?? fromRoot(folder), inputs: [] };
+    const inputs = [folderInput(fromRoot(folder))];
+    for (const { src_path: source } of crate.targets) {
+      if (!source) continue;
+      const path = fromRoot(source);
+      if (
+        !isInside(workspaceRoot, source) ||
+        (files.seesSources && !visible.has(path)) ||
+        isLinked(folder, source)
+      )
+        return { unseen: path, inputs: [] };
+      if (!isInside(folder, source))
+        inputs.push(folderInput(fromRoot(dirname(source))));
+    }
+    // Rust often includes it as documentation, with tests in it.
+    const readme = crate.readme && resolve(folder, crate.readme);
+    if (readme && isInside(workspaceRoot, readme) && !isInside(folder, readme))
+      inputs.push(`{workspaceRoot}/${fromRoot(readme)}`);
+    return { inputs };
+  });
+
+  const named = cargoConfig(workspaceRoot).paths;
+  const configured = crateFolders(named).filter(
+    (folder) => folder !== resolve(workspaceRoot),
   );
-  const manifests = new Set<string>();
-  const patched = new Set<string>();
-  const linked = linkedCrates(pkg, known);
-  if (typeof linked === 'string')
-    return { uncachedBecause: unseen(relative(linked)) };
-  for (const { name, version } of crates) {
-    const named = known.filter(
-      ({ crate }) =>
-        crate.name === name && (!crate.version || crate.version === version),
-    );
-    // Two Cargo workspaces can each have a crate with this name and version.
-    const ours = named.filter(({ crate }) => linked.has(crate));
-    const matches = ours.length > 0 ? ours : named;
-    if (
-      matches.length === 0 ||
-      matches.some(({ crate }) => !visible.has(relative(crate.manifest_path)))
+  const configuredInputs = named
+    .map(fromRoot)
+    .filter(
+      (path) =>
+        path !== '.' && isInside(workspaceRoot, resolve(workspaceRoot, path)),
     )
-      return { uncachedBecause: unseen(name) };
-    for (const { crate, from } of matches) {
-      // It holds the profiles, lints, patches and versions that crates inherit.
-      manifests.add(
-        relative(resolve(from.metadata.workspace_root, 'Cargo.toml')),
-      );
-      // The others are dependencies in the project graph.
-      if (!linked.has(crate))
-        patched.add(posix.join('{workspaceRoot}', projectRoot(crate), '**/*'));
+    .map((path) =>
+      statSync(resolve(workspaceRoot, path)).isDirectory()
+        ? folderInput(path)
+        : `{workspaceRoot}/${path}`,
+    );
+
+  /** The crates it reaches through `path`, and those Cargo's config adds. */
+  function linkedCrates(pkg: CargoMetadataPackage): Resolved {
+    const reached = new Map<string, CargoMetadataPackage>();
+    const queue = [resolve(dirname(pkg.manifest_path)), ...configured];
+    for (const folder of queue) {
+      if (reached.has(folder)) continue;
+      const crate = byFolder.get(folder);
+      if (!crate) throw new Unsure(unseen(fromRoot(folder)));
+      reached.set(folder, crate);
+      for (const { path } of crate.dependencies)
+        if (path) queue.push(resolve(path));
     }
+    return reached;
   }
-  return {
-    inputs: [
-      'default',
-      '^default',
-      ...[lockFile, ...[...manifests].sort()].map(
-        (path) => `{workspaceRoot}/${path}`,
-      ),
-      ...[...patched].sort(),
-      ...RUST_SETTINGS,
-      { runtime: 'rustc -vV' },
-      ...RUST_ENVIRONMENT.map((env) => ({ env })),
-    ],
+
+  function find(
+    pkg: CargoMetadataPackage,
+    record: CargoMetadataRecord,
+  ): ResultCache {
+    const root = record.metadata.workspace_root;
+    const lockPath = fromRoot(resolve(root, 'Cargo.lock'));
+    if (!visible.has(lockPath))
+      throw new Unsure(
+        read(lockPath)
+          ? `Git or .nxignore ignores ${lockPath}, so Nx can't see it`
+          : `there's no ${lockPath} yet`,
+      );
+    const lock = lockfile(lockPath);
+    const locked = lock.localCrates(pkg);
+    if (!locked) throw new Unsure(`${lockPath} doesn't list ${pkg.name} yet`);
+
+    const linked = linkedCrates(pkg);
+    const reached = new Map(linked);
+    const linkedPackages = new Set(linked.values());
+    for (const { name, version } of locked) {
+      const known = (byName.get(name) ?? []).filter(
+        (crate) => !crate.version || crate.version === version,
+      );
+      if (known.length === 0) throw new Unsure(unseen(name));
+      // Two Cargo workspaces can each have a crate with this name and version.
+      if (known.some((crate) => linkedPackages.has(crate))) continue;
+      for (const crate of known)
+        reached.set(resolve(dirname(crate.manifest_path)), crate);
+    }
+
+    const manifests = new Set([fromRoot(resolve(root, 'Cargo.toml'))]);
+    const folders = new Set<string>();
+    for (const [folder, crate] of reached) {
+      const { inputs, unseen: hidden } = crateInputs(folder);
+      if (hidden) throw new Unsure(unseen(hidden));
+      for (const input of inputs) folders.add(input);
+      // It holds the profiles, lints, patches and versions that crates inherit.
+      manifests.add(cargoWorkspace.get(crate) as string);
+    }
+    // Cargo updates the lockfile when it runs, and only then uses the patch.
+    const patches = /^\s*\[\s*["']?patch\b[^]*/m.exec(
+      read(fromRoot(resolve(root, 'Cargo.toml'))),
+    )?.[0];
+    for (const name of patches ? byName.keys() : [])
+      if (patches?.includes(name) && lock.onlyDownloads(name))
+        throw new Unsure(
+          `${lockPath} may be out of date: it downloads ${name}, which is also a crate here`,
+        );
+
+    return {
+      inputs: [
+        'default',
+        '^default',
+        ...[lockPath, ...[...manifests].sort()].map(
+          (path) => `{workspaceRoot}/${path}`,
+        ),
+        ...[...folders].sort(),
+        ...configuredInputs,
+        ...RUST_SETTINGS,
+        { runtime: rustStateCommand(workspaceRoot) },
+      ],
+      clippyInputs: clippyInputs([...reached.keys()].map(fromRoot)),
+    };
+  }
+
+  return (pkg, record) => {
+    try {
+      return find(pkg, record);
+    } catch (error) {
+      if (error instanceof Unsure) return { uncachedBecause: error.message };
+      throw error;
+    }
   };
 }
 
-const unseen = (crate: string) =>
-  `it uses ${crate}, and Nx can't see the files of that crate`;
+const unseen = (path: string) => `it uses ${path}, which Nx can't hash`;
 
-/**
- * The crate, and what it reaches through `path` dependencies. Or the first of
- * those paths that isn't a crate in this repository.
- */
-function linkedCrates(
-  pkg: CargoMetadataPackage,
-  known: ReadonlyArray<{ crate: CargoMetadataPackage }>,
-): ReadonlySet<CargoMetadataPackage> | string {
-  const reached = new Set([pkg]);
-  for (const { dependencies } of reached)
-    for (const { path } of dependencies) {
-      if (!path) continue;
-      const found = known.find(
-        ({ crate }) => resolve(dirname(crate.manifest_path)) === resolve(path),
-      );
-      if (!found) return path;
-      reached.add(found.crate);
-    }
-  return reached;
+/** Nx hashes where a link points, and not what is there. */
+function isLinked(folder: string, source: string): boolean {
+  try {
+    return (
+      realpathSync(source) !==
+      join(realpathSync(folder), relative(folder, source))
+    );
+  } catch {
+    return false;
+  }
 }
 
-/** Clippy looks for its settings in each folder from the crate's upwards. */
-export function clippyInputs(crateRoot: string): InputDefinition[] {
-  const folders = [''];
-  if (crateRoot !== '.')
-    for (const part of crateRoot.split('/'))
-      folders.push(`${folders.at(-1)}${part}/`);
-  return [
-    ...folders.flatMap((folder) =>
+function clippyInputs(crates: readonly string[]): InputDefinition[] {
+  const folders = new Set(['']);
+  for (const crate of crates) {
+    let folder = '';
+    if (crate !== '.')
+      for (const part of crate.split('/'))
+        folders.add((folder = `${folder}${part}/`));
+  }
+  return [...folders]
+    .sort()
+    .flatMap((folder) =>
       ['clippy.toml', '.clippy.toml'].map(
         (file) => `{workspaceRoot}/${folder}${file}`,
       ),
-    ),
-    { env: 'CLIPPY_CONF_DIR' },
-  ];
+    );
 }

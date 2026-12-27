@@ -30,7 +30,7 @@ const runExecutor: PromiseExecutor<RunExecutorSchema> = async (
       args = [resolve(dirname(manifest), bin), ...args];
     } else if (options.tool !== 'cargo')
       throw new Error('Unsupported native tool.');
-    const env = sccacheEnvironment(context.root);
+    const env = sccacheEnvironment(context.root, cwd);
     return await new Promise<{ success: boolean }>((done) => {
       const child = spawn(executable, args, {
         cwd,

@@ -1,6 +1,12 @@
 import { logger } from '@nx/devkit';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sccacheEnvironment } from './sccache';
@@ -26,6 +32,8 @@ describe('sharing compiled crates through sccache', () => {
     vi.stubEnv('TMPDIR', root);
     vi.stubEnv('TEMP', root);
     vi.stubEnv('RUSTC_WRAPPER', undefined);
+    vi.stubEnv('CARGO_BUILD_RUSTC_WRAPPER', undefined);
+    vi.stubEnv('CARGO_HOME', join(root, 'cargo-home'));
     vi.stubEnv('NX_INVOCATION_ROOT_PID', '4242');
     warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     settings('{"worktrees":{"rust":"sccache"}}');
@@ -60,6 +68,20 @@ describe('sharing compiled crates through sccache', () => {
   it.each(['/opt/wrapper', ''])('leaves RUSTC_WRAPPER=%j alone', (wrapper) => {
     vi.stubEnv('RUSTC_WRAPPER', wrapper);
     expect(sccacheEnvironment(root)).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("leaves a wrapper from Cargo's own settings alone", () => {
+    mkdirSync(join(root, '.cargo'));
+    const config = join(root, '.cargo/config.toml');
+    writeFileSync(config, '[build]\n# rustc-wrapper = "x"\njobs = 2\n');
+    expect(sccacheEnvironment(root)).toBeDefined();
+    writeFileSync(config, '[build]\nrustc-wrapper = "/opt/wrapper"\n');
+    expect(sccacheEnvironment(root)).toBeUndefined();
+    rmSync(config);
+    vi.stubEnv('CARGO_BUILD_RUSTC_WRAPPER', '/opt/wrapper');
+    expect(sccacheEnvironment(root)).toBeUndefined();
+    expect(spawnSync).toHaveBeenCalledTimes(1);
     expect(warn).not.toHaveBeenCalled();
   });
 

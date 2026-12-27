@@ -3,7 +3,9 @@ import {
   normalizePath,
   validateDependency,
   type CreateDependencies,
+  NX_VERSION,
   type CreateNodes,
+  type NxJsonConfiguration,
   type ProjectConfiguration,
   type RawProjectGraphDependency,
 } from '@nx/devkit';
@@ -13,14 +15,19 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
 import { builtFiles, tauriFiles } from './build-outputs';
+import { ownSettings, projectTargets } from './own-settings';
 import {
-  clippyInputs,
-  resultCache,
+  NEVER_THE_SAME,
+  resultCaches,
   type InputDefinition,
   type ResultCache,
 } from './result-cache';
 
 const execFileAsync = promisify(execFile);
+
+const EXECUTOR = '@megamono/nx-cargo:run';
+/** Before Nx 20, a longer list of files makes inference slow. */
+const LISTS_SOURCES = Number.parseInt(NX_VERSION, 10) >= 20;
 
 export interface CargoPluginOptions {
   buildTargetName?: string;
@@ -59,7 +66,8 @@ export interface CargoMetadataPackage {
   version?: string;
   manifest_path: string;
   dependencies: CargoMetadataDependency[];
-  targets: Array<{ name?: string; kind: string[] }>;
+  targets: Array<{ name?: string; kind: string[]; src_path?: string }>;
+  readme?: string | null;
   metadata?: Record<string, unknown>;
 }
 
@@ -165,6 +173,7 @@ function createTargets(
   workspaceRoot: string,
   options: CargoPluginOptions,
   result: ResultCache,
+  targetDefaults: NxJsonConfiguration['targetDefaults'],
 ): ProjectConfiguration['targets'] {
   const manifest = workspacePath(workspaceRoot, pkg.manifest_path);
   const targetDirectory = normalizePath(
@@ -178,18 +187,41 @@ function createTargets(
     ...cargoFlags(options),
   ];
   const inputs = ['default', '^default'];
-  // Only that they passed, so there are no outputs to store.
-  const cached = (wanted: boolean | undefined, more: InputDefinition[] = []) =>
-    wanted === false || 'uncachedBecause' in result
-      ? { cache: false, inputs }
-      : { cache: true, inputs: [...result.inputs, ...more] };
-  const why = (wanted: boolean | undefined) =>
-    wanted !== false && 'uncachedBecause' in result
-      ? ` Not cached: ${result.uncachedBecause}.`
-      : '';
+  const ownTargets = projectTargets(
+    resolve(workspaceRoot, projectRootForPackage(pkg, workspaceRoot)),
+  );
+  /** Only that they passed, so there are no outputs to store. */
+  const cached = (
+    name: string,
+    description: string,
+    wanted: boolean | undefined,
+    more: InputDefinition[] = [],
+  ) => {
+    const own = ownSettings(name, EXECUTOR, targetDefaults, ownTargets);
+    const because =
+      own ?? ('uncachedBecause' in result ? result.uncachedBecause : undefined);
+    if (wanted !== false && !because && 'inputs' in result)
+      return {
+        cache: true,
+        inputs: [...result.inputs, ...more],
+        metadata: { description },
+      };
+    return {
+      cache: false,
+      inputs: [...inputs, NEVER_THE_SAME],
+      metadata: {
+        description:
+          wanted === false
+            ? description
+            : `${description} Not cached: ${because}.`,
+      },
+    };
+  };
+  const testTarget = options.testTargetName ?? 'test';
+  const lintTarget = options.lintTargetName ?? 'lint';
   const targets: NonNullable<ProjectConfiguration['targets']> = {
     [options.buildTargetName ?? 'build']: {
-      executor: '@megamono/nx-cargo:run',
+      executor: EXECUTOR,
       cache: false,
       inputs,
       outputs: builtFiles(pkg, targetDirectory, options),
@@ -200,23 +232,26 @@ function createTargets(
       },
       metadata: { description: `Build Cargo package ${pkg.name}.` },
     },
-    [options.testTargetName ?? 'test']: {
-      executor: '@megamono/nx-cargo:run',
-      ...cached(options.cacheTest),
+    [testTarget]: {
+      executor: EXECUTOR,
+      ...cached(
+        testTarget,
+        `Test Cargo package ${pkg.name}.`,
+        options.cacheTest,
+      ),
       options: {
         tool: 'cargo',
         args: ['test', ...common, '--target-dir', targetDirectory],
         cwd: '.',
       },
-      metadata: {
-        description: `Test Cargo package ${pkg.name}.${why(options.cacheTest)}`,
-      },
     },
-    [options.lintTargetName ?? 'lint']: {
-      executor: '@megamono/nx-cargo:run',
+    [lintTarget]: {
+      executor: EXECUTOR,
       ...cached(
+        lintTarget,
+        `Lint Cargo package ${pkg.name} with Clippy.`,
         options.cacheLint,
-        clippyInputs(workspacePath(workspaceRoot, dirname(pkg.manifest_path))),
+        'clippyInputs' in result ? result.clippyInputs : [],
       ),
       options: {
         tool: 'cargo',
@@ -228,9 +263,6 @@ function createTargets(
           ...(options.denyWarnings ? ['--', '-D', 'warnings'] : []),
         ],
         cwd: '.',
-      },
-      metadata: {
-        description: `Lint Cargo package ${pkg.name} with Clippy.${why(options.cacheLint)}`,
       },
     },
   };
@@ -262,7 +294,7 @@ function createTargets(
           targetDirectory,
         ];
     targets[options.tauriTargetName ?? 'tauri'] = {
-      executor: '@megamono/nx-cargo:run',
+      executor: EXECUTOR,
       cache: false,
       inputs,
       outputs: tauriFiles(pkg, targetDirectory),
@@ -281,8 +313,9 @@ export function projectsFromCargoMetadata(
   records: readonly CargoMetadataRecord[],
   workspaceRoot: string,
   options: CargoPluginOptions = {},
-  /** Every Cargo.toml and Cargo.lock that Nx can see, from the root. */
+  /** The files matching the glob of createNodes, from the root. */
   configFiles: readonly string[] = [],
+  targetDefaults: NxJsonConfiguration['targetDefaults'] = undefined,
 ): Array<
   readonly [string, { projects: Record<string, ProjectConfiguration> }]
 > {
@@ -292,14 +325,13 @@ export function projectsFromCargoMetadata(
       counts.set(pkg.name, (counts.get(pkg.name) ?? 0) + 1);
   }
 
-  const files = {
+  const resultCache = resultCaches({
     workspaceRoot,
     records,
     visible: new Set(configFiles.map((file) => normalizePath(file))),
+    seesSources: LISTS_SOURCES,
     relative: (path: string) => workspacePath(workspaceRoot, path),
-    projectRoot: (pkg: CargoMetadataPackage) =>
-      projectRootForPackage(pkg, workspaceRoot),
-  };
+  });
   return records.map((record) => {
     const { manifest, metadata } = record;
     const projects: Record<string, ProjectConfiguration> = {};
@@ -333,7 +365,8 @@ export function projectsFromCargoMetadata(
           name,
           workspaceRoot,
           options,
-          resultCache(pkg, record, files),
+          resultCache(pkg, record),
+          targetDefaults,
         ),
         metadata: {
           technologies: ['rust', ...(hasTauriConfig(pkg) ? ['tauri'] : [])],
@@ -429,8 +462,11 @@ export async function collectCargoMetadata(
 }
 
 export const createNodes: CreateNodes<CargoPluginOptions> = [
-  // Cargo.lock is here to know whether Nx sees it. Git can ignore one.
-  '**/{Cargo.toml,Cargo.lock}',
+  // Only Cargo.toml makes projects. The others are here to know whether Nx sees
+  // them, because Git or .nxignore can ignore one.
+  LISTS_SOURCES
+    ? '**/{Cargo.toml,Cargo.lock,*.rs}'
+    : '**/{Cargo.toml,Cargo.lock}',
   async (
     configFiles: readonly string[] | string,
     options: CargoPluginOptions = {},
@@ -438,6 +474,7 @@ export const createNodes: CreateNodes<CargoPluginOptions> = [
       readonly workspaceRoot: string;
       /** Nx 18 and 19 pass one file at a time, and all of them here. */
       readonly configFiles?: readonly string[];
+      readonly nxJsonConfiguration?: NxJsonConfiguration;
     },
   ) => {
     const singleFileContract = typeof configFiles === 'string';
@@ -446,7 +483,7 @@ export const createNodes: CreateNodes<CargoPluginOptions> = [
       : configFiles;
     const normalizedFiles = (
       singleFileContract ? [configFiles] : configFiles
-    ).filter((file) => !file.endsWith('Cargo.lock'));
+    ).filter((file) => file.endsWith('Cargo.toml'));
     // Going on would forget the crates of the file before this one.
     if (singleFileContract && normalizedFiles.length === 0)
       return { projects: {} };
@@ -467,6 +504,7 @@ export const createNodes: CreateNodes<CargoPluginOptions> = [
       context.workspaceRoot,
       options,
       visible,
+      context.nxJsonConfiguration?.targetDefaults,
     );
     return singleFileContract
       ? {

@@ -3,20 +3,26 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { cargoConfig } from '../../lib/rust-state';
 
 const HOUR = 3_600_000;
 
 /**
  * With `worktrees.rust` set to `sccache`, compiled crates are shared between
- * worktrees through sccache's own cache. A RUSTC_WRAPPER that someone set,
- * even an empty one, stays as it is.
+ * worktrees through sccache's own cache. A wrapper that someone set in the
+ * environment, even an empty one, or in Cargo's config stays as it is.
  */
 export function sccacheEnvironment(
   workspaceRoot: string,
+  cwd = workspaceRoot,
 ): NodeJS.ProcessEnv | undefined {
   if (
     process.env.RUSTC_WRAPPER !== undefined ||
-    rustSetting(workspaceRoot) !== 'sccache'
+    process.env.CARGO_BUILD_RUSTC_WRAPPER !== undefined ||
+    rustSetting(workspaceRoot) !== 'sccache' ||
+    cargoConfig(cwd).files.some(({ source }) =>
+      /^[^#\n]*\brustc-wrapper["']?\s*=/m.test(source),
+    )
   )
     return undefined;
   if (spawnSync('sccache', ['--version'], { stdio: 'ignore' }).status === 0)
