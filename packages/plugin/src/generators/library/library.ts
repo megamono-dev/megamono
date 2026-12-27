@@ -30,6 +30,7 @@ import {
   collectWorkspaceInitHostState,
   isHostedWorkspaceTree,
 } from '../../lib/workspace-init-preflight';
+import { workspaceScope } from '../../lib/workspace-scope';
 import type { LibraryGeneratorSchema } from './schema';
 import { preserveWorkspaceYaml } from '../../lib/preserve-workspace-yaml';
 import { wireGeneratedReactLint } from '../../lib/generated-react-lint';
@@ -267,15 +268,6 @@ async function generateLibraries(
   return options.skipInstall
     ? () => undefined
     : runTasksInSerial(() => installPackagesTask(tree, true));
-}
-
-/** The workspace's own name, as scopes and npm scopes spell it. */
-export function workspaceScope({ name }: { readonly name?: string }): string {
-  return (
-    /^@([^/]+)\/source$/.exec(name ?? '')?.[1] ??
-    name?.replace(/^@/, '').replace(/\//g, '-') ??
-    'workspace'
-  );
 }
 
 /** Everything about a library that's settled before it's generated. */

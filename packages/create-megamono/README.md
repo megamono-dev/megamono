@@ -27,7 +27,10 @@ npx create-megamono my-workspace
 ```
 
 The default package manager for the new workspace is npm; pnpm, Yarn, and Bun are
-also supported through `--package-manager`. Local workspace creation does not require a hosted account
+also supported through `--package-manager`. Yarn has to be version 2 or newer;
+with Yarn 1, creation stops before it writes anything and says what to run. With
+Yarn 4, start with `yarn dlx create-megamono my-workspace --package-manager=yarn`.
+Creation never installs a package globally. Local workspace creation does not require a hosted account
 or Playstack.
 
 Creation installs the exact Nx baseline with matching Nx plugins and verifies

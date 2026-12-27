@@ -14,6 +14,7 @@ import {
 } from '../managed-artifacts';
 import { agentNxInTree } from '../package-manager';
 import { resolvedProjects } from '../resolved-projects';
+import { keepSectionMarkers } from '../section-markers';
 import { runOnCopy } from '../tree-copy';
 import {
   agentsFreshness,
@@ -63,7 +64,8 @@ export const UPDATES_AGENTS_MAP = Symbol.for('megamono.updates-agents-map');
  * Wrap a generator that adds or changes projects, so it updates the repository
  * map in AGENTS.md as its last file step. The map follows the same rules as
  * everywhere else: an edited or ejected one stays as it is. If the generator
- * fails or changes nothing, so does this.
+ * fails or changes nothing, so does this. It also keeps the markers that Nx
+ * drops from the root ESLint config.
  */
 export function updatesAgentsMap<
   Options extends unknown[],
@@ -78,7 +80,9 @@ export function updatesAgentsMap<
     runs.set(tree, run);
     try {
       const before = stagedContent(tree);
+      const restoreMarkers = keepSectionMarkers(tree);
       const result = await generator(tree, ...options);
+      restoreMarkers();
       if (!changedSince(tree, before)) return result;
       const refresh = await updateAgentsMap(tree, run);
       if (!refresh) return result;
@@ -129,6 +133,12 @@ export async function previewAgentsMap(
     // The real run stops with this error, and says why.
     return;
   }
+  showAgentsMap(tree, copy);
+}
+
+/** Print how the map changes in a copy of the tree that a generator ran on. */
+export function showAgentsMap(tree: Tree, copy: Tree): void {
+  if (!canUpdateMap(tree)) return;
   show(
     {
       original: tree.read(AGENTS_PATH, 'utf8'),

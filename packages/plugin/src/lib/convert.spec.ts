@@ -362,6 +362,19 @@ describe('conversion analysis', () => {
     );
   });
 
+  it('says that extraction needs a root tsconfig.base.json before it starts', () => {
+    const tree = createFixture();
+    tree.write('src/shared/index.ts', 'export {};\n');
+    const extract = ['src/shared:libs/shared'];
+    const codes = (options: Partial<ConvertAnalysisOptions>) =>
+      analyze(tree, options).blockers.map(({ code }) => code);
+    tree.delete('tsconfig.base.json');
+    expect(codes({ extract })).toEqual(['convert-extraction-tsconfig']);
+    expect(codes({})).toEqual([]);
+    writeJson(tree, 'tsconfig.base.json', {});
+    expect(codes({ extract })).toEqual([]);
+  });
+
   it('rejects invalid or unsafe runtime options with exit code 2', () => {
     const tree = createFixture();
     const invalidOptions = [

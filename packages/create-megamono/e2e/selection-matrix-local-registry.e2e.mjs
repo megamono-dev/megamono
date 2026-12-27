@@ -97,6 +97,11 @@ const matrixCases = [
     packageManager: 'npm',
     database: { adapter: 'prisma', name: 'primary' },
   },
+  // Expo decides the React types, and npm refuses a mix that doesn't fit.
+  { id: 'web-mobile-npm', apps: ['web', 'mobile'], packageManager: 'npm' },
+  // Yarn puts its own loader in NODE_OPTIONS for whatever `yarn dlx` starts.
+  { id: 'yarn-dlx', apps: [], packages: ['core'], packageManager: 'yarn' },
+  { id: 'yarn-dlx-site', apps: ['site'], packageManager: 'yarn' },
   {
     id: 'web-no-install',
     apps: ['web'],
@@ -233,6 +238,8 @@ function parseJsonRecord(output, label) {
 }
 
 function nxInvocation(packageManager, args) {
+  if (packageManager === 'yarn')
+    return { command: 'yarn', args: ['nx', ...args] };
   return packageManager === 'pnpm'
     ? { command: 'pnpm', args: ['exec', 'nx', ...args] }
     : { command: 'npm', args: ['exec', 'nx', '--', ...args] };
@@ -402,10 +409,19 @@ async function verifyCase(root, testCase, environment, createCliPath) {
   process.stdout.write(
     `create-megamono selection matrix: ${testCase.id} (${testCase.apps.join(',')})\n`,
   );
+  // Yarn's case starts the way that a reader starts it.
+  const [command, ...start] =
+    packageManager === 'yarn'
+      ? [
+          'yarn',
+          'dlx',
+          `create-megamono@${await packageVersion('create-megamono')}`,
+        ]
+      : [process.execPath, createCliPath];
   const created = await run(
-    process.execPath,
+    command,
     [
-      createCliPath,
+      ...start,
       `Matrix ${testCase.id}`,
       `--directory=${scope}`,
       ...(testCase.positionalApps
@@ -576,7 +592,9 @@ async function verifyCase(root, testCase, environment, createCliPath) {
     (await exists(resolve(destination, 'pnpm-lock.yaml'))) ===
       (packageManager === 'pnpm') &&
       (await exists(resolve(destination, 'package-lock.json'))) ===
-        (packageManager === 'npm'),
+        (packageManager === 'npm') &&
+      (await exists(resolve(destination, 'yarn.lock'))) ===
+        (packageManager === 'yarn'),
     `${testCase.id}: generated lockfile does not match ${packageManager}.`,
   );
   assert(
@@ -610,9 +628,11 @@ async function verifyCase(root, testCase, environment, createCliPath) {
       ciWorkflow.includes('fetch-depth: 0') &&
       ciWorkflow.includes('nrwl/nx-set-shas@v5') &&
       ciWorkflow.includes(
-        packageManager === 'pnpm'
-          ? 'pnpm exec nx affected -t lint test build'
-          : 'npm exec nx -- affected -t lint test build',
+        {
+          npm: 'npm exec nx -- affected -t lint test build',
+          pnpm: 'pnpm exec nx affected -t lint test build',
+          yarn: 'yarn nx affected -t lint test build',
+        }[packageManager],
       ) &&
       !ciWorkflow.includes('contents: write'),
     `${testCase.id}: generated CI workflow does not match the affected contract.`,
@@ -867,6 +887,8 @@ await run(
     '--no-fund',
     `npm@${process.env.MEGAMONO_MATRIX_NPM ?? compatibility.packageManagers.npm}`,
     `pnpm@${process.env.MEGAMONO_MATRIX_PNPM ?? compatibility.packageManagers.pnpm}`,
+    // The `yarn` package on npm is Yarn 1.
+    `@yarnpkg/cli-dist@${compatibility.packageManagers.yarn}`,
   ],
   {
     cwd: temporaryRoot,
@@ -876,7 +898,7 @@ await run(
     },
   },
 );
-for (const manager of ['npm', 'pnpm']) {
+for (const manager of ['npm', 'pnpm', 'yarn']) {
   // pnpm 12 ships a script with no shebang, which only a shell can start.
   const cli = resolve(consumerTools, 'node_modules/.bin', manager);
   await writeFile(
@@ -953,6 +975,13 @@ try {
     NX_DAEMON: 'false',
     npm_config_userconfig: npmConfig,
     PATH: `${commandBin}:${process.env.PATH ?? ''}`,
+    // Yarn doesn't read .npmrc, and these packages were published just now.
+    YARN_NPM_REGISTRY_SERVER: registry,
+    YARN_UNSAFE_HTTP_WHITELIST: '127.0.0.1',
+    YARN_NPM_MINIMAL_AGE_GATE: '0',
+    YARN_ENABLE_IMMUTABLE_INSTALLS: 'false',
+    YARN_ENABLE_TELEMETRY: 'false',
+    YARN_GLOBAL_FOLDER: resolve(temporaryRoot, 'yarn-global'),
     ...(verifyMode === 'build'
       ? {
           PLAYWRIGHT_BROWSERS_PATH: resolve(
@@ -1049,7 +1078,7 @@ try {
   process.stdout.write(
     requestedCases.size
       ? `create-megamono selection matrix passed requested cases: ${cases.map(({ id }) => id).join(',')}.\n`
-      : 'create-megamono selection matrix passed: every app independently, the all-app combination, named sibling instances, and npm/pnpm generated outputs.\n',
+      : 'create-megamono selection matrix passed: every app independently, the all-app combination, named sibling instances, and npm, pnpm and Yarn generated outputs.\n',
   );
 } finally {
   if (verdaccio) {

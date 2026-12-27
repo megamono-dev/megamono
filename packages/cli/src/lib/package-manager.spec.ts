@@ -30,6 +30,19 @@ describe('package-manager adapters', () => {
     ).toContain('example@1.0.0');
   });
 
+  it.each(PACKAGE_MANAGERS)('never installs globally with %s', (manager) => {
+    const adapter = packageManagerAdapter(manager);
+    const commands = [
+      adapter.installArgs(),
+      adapter.addArgs(['example'], { development: true, exact: true }),
+      adapter.exec('nx', ['report'])[1],
+    ];
+    for (const args of commands)
+      expect(args.join(' ')).not.toMatch(
+        /^(?:global|create)\b|(?:^| )(?:-g|--global)\b/,
+      );
+  });
+
   const classic = '# yarn lockfile v1\n';
   const workspaces = { workspaces: ['packages/*'] };
   it.each([

@@ -28,6 +28,7 @@ import {
   assertWorkspaceMutationGitPreflight,
   collectWorkspaceInitHostState,
 } from '../../lib/workspace-init-preflight';
+import { projectScope } from '../../lib/workspace-scope';
 import type { DatabaseGeneratorSchema } from './schema';
 import {
   isPackageManager,
@@ -227,14 +228,6 @@ function packageManager(tree: Tree): PackageManager {
   return selected;
 }
 
-function workspaceScope(tree: Tree): string {
-  const manifest = readJson<{ name?: string }>(tree, 'package.json');
-  return slug(
-    manifest.name?.replace(/^@/, '').replaceAll('/', '-') ?? 'workspace',
-    'Workspace package name',
-  );
-}
-
 async function normalizeOptions(
   tree: Tree,
   raw: DatabaseGeneratorSchema,
@@ -248,7 +241,10 @@ async function normalizeOptions(
   }
   const name = await resolveName(raw);
   const adapter = await resolveAdapter(raw);
-  const scope = slug(raw.scope ?? workspaceScope(tree), 'Database scope');
+  const scope =
+    raw.scope === undefined
+      ? slug(projectScope(tree), 'Workspace package name')
+      : slug(raw.scope, 'Database scope');
   const configuredDatabase = tree.exists('megamono.json')
     ? megamonoConfigSchema.parse(readJson(tree, 'megamono.json')).databases[
         name

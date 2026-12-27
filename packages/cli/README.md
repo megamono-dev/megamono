@@ -40,6 +40,10 @@ download matching tooling into temporary staging.
 
 To apply an adoption plan, first add the matching local plugin. These examples
 use npm; keep your repository's existing package manager if it uses another one.
+Yarn doesn't add the packages that the plugin needs next to it, so `megamono init`
+names any that are missing, with the command that adds them. A repository without
+a `package.json` needs one first: run `npm init -y` and
+`npm install --save-dev nx`.
 
 ```sh
 git switch -c chore/adopt-megamono

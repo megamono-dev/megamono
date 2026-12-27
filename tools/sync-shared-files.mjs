@@ -23,6 +23,10 @@ export const sharedFiles = [
     ),
   },
   {
+    canonical: 'packages/plugin/src/lib/workspace-scope.ts',
+    copies: inPackages(['nx-extension'], 'workspace-scope.ts'),
+  },
+  {
     canonical: 'packages/plugin/src/lib/json-source.ts',
     copies: inPackages(
       ['nx-apple', 'nx-extension', 'nx-laravel', 'nx-nativephp'],

@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { readArtifactRegistry } from '../managed-artifacts';
 import { lastCommitDay } from './git';
 import type { TidyContext, TidyDecision, TidyFile, TidyFinding } from './types';
 
@@ -67,7 +68,7 @@ export function scopeCandidates(
   return [...new Set([...candidates.sort(), 'scope:shared'])];
 }
 
-/** The artifact ID that `workspace-eject` takes. */
+/** The ID in the registry, which is what `workspace-eject` takes. */
 function artifactId(finding: TidyFinding): string | undefined {
   const skill = /^\.agents\/skills\/([^/]+)$/.exec(finding.path ?? '')?.[1];
   return (
@@ -79,15 +80,19 @@ function artifactId(finding: TidyFinding): string | undefined {
 const editedFile: TidyGuide = {
   group: 'managed',
   label: 'edited managed file',
-  decide: (finding, { nx }) => {
+  decide: (finding, { nx, tree }) => {
     const id = artifactId(finding);
-    return {
-      summary: `${finding.path ?? finding.message} has been edited`,
-      next: 'Undo the edit, or eject the file if you mean to keep it.',
-      ...(id
-        ? { command: `${nx} g @megamono/plugin:workspace-eject ${id}` }
-        : {}),
-    };
+    const summary = `${finding.path ?? finding.message} has been edited`;
+    const artifact = readArtifactRegistry(tree).artifacts.find(
+      (entry) => entry.id === id,
+    );
+    return artifact?.ejectable
+      ? {
+          summary,
+          next: 'Undo the edit, or eject the file if you mean to keep it.',
+          command: `${nx} g @megamono/plugin:workspace-eject ${id}`,
+        }
+      : { summary, next: 'Restore it from Git.' };
   },
 };
 

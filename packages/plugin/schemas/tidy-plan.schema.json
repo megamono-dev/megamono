@@ -186,13 +186,16 @@
           "description": "The check diagnostic code, or the health finding state."
         },
         "check": {
-          "enum": [
+          "type": "string",
+          "minLength": 1,
+          "examples": [
             "dependency-alignment",
             "spec-drift",
             "stale-plans",
             "orphaned-libraries",
             "integration-template-drift"
-          ]
+          ],
+          "description": "The health check that found it. Version 1 can gain more of these."
         },
         "fingerprint": {
           "type": "string",
@@ -257,13 +260,16 @@
           "description": "The check diagnostic code, or the health finding state."
         },
         "check": {
-          "enum": [
+          "type": "string",
+          "minLength": 1,
+          "examples": [
             "dependency-alignment",
             "spec-drift",
             "stale-plans",
             "orphaned-libraries",
             "integration-template-drift"
-          ]
+          ],
+          "description": "The health check that found it. Version 1 can gain more of these."
         },
         "fingerprint": {
           "type": "string",

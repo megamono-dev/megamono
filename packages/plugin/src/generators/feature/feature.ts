@@ -31,6 +31,7 @@ import {
   collectWorkspaceInitHostState,
   isHostedWorkspaceTree,
 } from '../../lib/workspace-init-preflight';
+import { workspaceScope } from '../../lib/workspace-scope';
 import { planRecord } from '../docs-plan/docs-plan';
 import {
   stageDocsIndexes,
@@ -45,7 +46,6 @@ import {
   planLibrary,
   plannedLibraryProject,
   starterExport,
-  workspaceScope,
   type LibraryPlan,
 } from '../library/library';
 import type { FeatureGeneratorSchema } from './schema';

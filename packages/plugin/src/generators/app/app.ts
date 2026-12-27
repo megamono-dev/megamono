@@ -23,6 +23,7 @@ import {
   missingNxEslintPackages,
 } from '../../lib/eslint-setup';
 import { createAndroidApp, validateAndroidApplicationId } from './android';
+import { alignReactDomTypes } from './react-types';
 import {
   addDependenciesToPackageJson,
   formatFiles,
@@ -74,6 +75,7 @@ import {
   type WebStyling,
 } from '../../lib/web-styling';
 import { APP_TYPES, appTypeTag, isAppTypeTag } from '../../lib/app-type';
+import { projectScope } from '../../lib/workspace-scope';
 import {
   billboardCss,
   billboardGlobalCss,
@@ -272,17 +274,6 @@ function packageManager(tree: Tree): PackageManager {
   return selected;
 }
 
-function workspaceIdentity(tree: Tree): {
-  readonly name: string;
-  readonly scope: string;
-} {
-  const manifest = readJson<{ name?: string }>(tree, 'package.json');
-  const raw =
-    manifest.name?.replace(/^@/, '').replace(/\//g, '-') ?? 'workspace';
-  const name = raw || 'workspace';
-  return { name, scope: slug(name, 'Workspace package name') };
-}
-
 function platform(type: AppType): NormalizedAppOptions['platform'] {
   if (type === 'api') return 'node';
   if (type === 'worker') return 'worker';
@@ -345,9 +336,12 @@ async function normalizeOptions(
       'not-initialized',
     );
   }
-  const identity = workspaceIdentity(tree);
+  const workspace = projectScope(tree);
   const name = slug(raw.name ?? type, 'Application name');
-  const scope = slug(raw.scope ?? identity.scope, 'Application scope');
+  const scope =
+    raw.scope === undefined
+      ? slug(workspace, 'Workspace package name')
+      : slug(raw.scope, 'Application scope');
   const directory =
     raw.directory?.replace(/^\.\//, '').replace(/\/$/, '') ?? `apps/${name}`;
   if (!isSafeWorkspaceRelativePath(directory) || directory === 'apps') {
@@ -523,7 +517,7 @@ async function normalizeOptions(
       ? { contentScriptMatches: raw.contentScriptMatches }
       : {}),
     packageManager: packageManager(tree),
-    workspaceName: raw.workspaceName?.trim() || identity.name,
+    workspaceName: raw.workspaceName?.trim() || workspace,
     requestedApps: csv<AppType>(raw.requestedApps, APP_TYPE_SET),
     requestedServices: csv(raw.requestedServices),
     serviceRunner: raw.serviceRunner ?? 'none',
@@ -1762,7 +1756,8 @@ function scopeMobileJestReact(tree: Tree, directory: string): void {
     const entries = ['react', 'react-dom', 'react-test-renderer']
       .flatMap((name) => [
         `    '^${name}$': require.resolve('${name}', { paths: [__dirname] }),`,
-        `    '^${name}/(.*)$': require('node:path').join(require('node:path').dirname(require.resolve('${name}/package.json', { paths: [__dirname] })), '$1'),`,
+        // A mobile project's lint rules refuse Node's own modules, such as path.
+        `    '^${name}/(.*)$': require.resolve('${name}/package.json', { paths: [__dirname] }).slice(0, -'package.json'.length) + '$1',`,
       ])
       .join('\n');
     tree.write(
@@ -2499,6 +2494,7 @@ async function generateApp(
     existingProjects,
     options.projectName,
   );
+  alignReactDomTypes(tree);
   if (options.type === 'api')
     declareApiTestClient(tree, rootDependenciesBefore, options.directory);
   if (options.packageManager === 'pnpm')

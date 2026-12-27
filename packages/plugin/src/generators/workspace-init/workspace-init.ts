@@ -57,6 +57,7 @@ import {
   hashManagedText,
   installedArtifactHash,
   keepLineEndings,
+  ejectCommand,
   lostMarkersMessage,
   usesCrlf,
   readArtifactRegistry,
@@ -80,6 +81,7 @@ import {
   resolveWorkspaceDocsContract,
   surveyWorkspaceInit,
   type WorkspaceInitModule,
+  docsTypePaths,
 } from '../../lib/workspace-init-plan';
 import { inferAppTypeTags } from '../../lib/app-type';
 import {
@@ -124,7 +126,8 @@ import {
   renderAgentsSections,
 } from '../../lib/agents/sections';
 import { editedSectionMessage } from '../../lib/agents/freshness';
-import { previewAgentsMap } from '../../lib/agents/generator';
+import { showAgentsMap } from '../../lib/agents/generator';
+import { runOnCopy } from '../../lib/tree-copy';
 import { refreshAgentsSectionsAfterSetup } from '../../lib/agents/refresh';
 import { AGENTS_PATH } from '../../lib/agents/types';
 import { projectsForAgents, workspaceFilesInTree } from '../../lib/agents/tree';
@@ -369,6 +372,17 @@ function artifactIsEjected(tree: Tree, id: string): boolean {
   return artifactEntry(tree, id)?.state === 'ejected';
 }
 
+/** What to say when someone edited a file, so that an update skips it. */
+function modifiedMessage(
+  tree: Tree,
+  artifact: Pick<ManagedArtifactEntry, 'id' | 'mode' | 'target' | 'ejectable'>,
+): string {
+  const { id, mode, target } = artifact;
+  const what = mode === 'managed-section' ? `its ${target} section` : target;
+  const eject = ejectCommand(artifact, agentNxInTree(tree));
+  return `Megamono artifact ${id} is modified; left ${what} unchanged. ${eject ? `To make it yours, run ${eject}.` : 'Restore it from Git.'}`;
+}
+
 function managedArtifactCanUpdate(
   tree: Tree,
   id: string,
@@ -394,11 +408,12 @@ function applyManagedFileTemplate(
 ): boolean {
   if (!managedArtifactCanUpdate(tree, id, target, allowMissing)) {
     const current = artifactEntry(tree, id);
-    if (current?.state !== 'ejected') {
+    if (!current)
       logger.warn(
-        `Megamono artifact ${id} is modified or repository-owned; left ${target} unchanged. Run workspace-eject before taking repository ownership.`,
+        `${target} isn't one of Megamono's files, so Megamono left it unchanged.`,
       );
-    }
+    else if (current.state !== 'ejected')
+      logger.warn(modifiedMessage(tree, current));
     return false;
   }
   const source = tree.read(target, 'utf8');
@@ -443,8 +458,17 @@ function applyManagedSectionTemplate(
     const nx = agentNxInTree(tree);
     logger.warn(
       section === undefined
-        ? lostMarkersMessage({ id, target, startDelimiter, endDelimiter }, nx)
-        : `Megamono artifact ${id} is modified; left its ${target} section unchanged. To make it yours, run ${nx} g @megamono/plugin:workspace-eject --artifact=${id}.`,
+        ? lostMarkersMessage(
+            {
+              id,
+              target,
+              startDelimiter,
+              endDelimiter,
+              ejectable: current.ejectable,
+            },
+            nx,
+          )
+        : modifiedMessage(tree, current),
     );
     return false;
   }
@@ -487,9 +511,7 @@ function registerFileArtifact(
     current.installedHash !== hashArtifactBytes(ownedContent) &&
     !registration.allowManagedUpdate
   ) {
-    logger.warn(
-      `Megamono artifact ${registration.id} is modified; left ${registration.target} unchanged. ${registration.ejectable ? 'Run workspace-eject to make it repository-owned.' : 'Restore the managed artifact before retrying.'}`,
-    );
+    logger.warn(modifiedMessage(tree, registration));
     return;
   }
   if (!current && !registration.claimExisting) {
@@ -2165,8 +2187,9 @@ export async function initializeWorkspace(
       withRenderMapping(readNxPlugins(tree), renderServiceProjects),
       options.defaultScope,
     );
-  if (!preview && (options.dryRun || process.env.NX_DRY_RUN === 'true')) {
-    await previewAgentsMap(tree, (copy) =>
+  // Writes everything to a copy, so a problem stops the plan and not the work.
+  const rehearse = () =>
+    runOnCopy(tree, (copy) =>
       initializeWorkspace(
         copy,
         {
@@ -2180,6 +2203,8 @@ export async function initializeWorkspace(
         true,
       ),
     );
+  if (!preview && (options.dryRun || process.env.NX_DRY_RUN === 'true')) {
+    showAgentsMap(tree, await rehearse());
     return () => undefined;
   }
   if (!options.yes) {
@@ -2189,6 +2214,7 @@ export async function initializeWorkspace(
         'Preview confirmation is required; rerun interactively or pass --yes.',
       );
     }
+    await rehearse();
     if (!(await promptForConfirmation())) return () => undefined;
   }
   const planConfirmed = true;
@@ -2537,12 +2563,15 @@ export async function initializeWorkspace(
     if (coreProjectNeedsHealth) ensureHealthTarget(tree);
   } else {
     logger.warn(
-      'Megamono artifact core.project is modified or repository-owned; left .megamono/project.json unchanged. Set megamono:check cache to false: cached governance checks are not qualified for all graph, source, and installed-artifact changes. Restore managed ownership explicitly before retrying automatic updates.',
+      'Megamono artifact core.project is modified or repository-owned; left .megamono/project.json unchanged. Set megamono:check cache to false: cached governance checks are not qualified for all graph, source, and installed-artifact changes. If you edited it, restore it from Git to get automatic updates again.',
     );
   }
   if (!tree.exists('.megamono/artifacts.json')) {
     writeArtifactRegistry(tree, readArtifactRegistry(tree));
   }
+  const docsProject = modules.has('docs')
+    ? artifactEntry(tree, 'docs.project')
+    : undefined;
   const docsProjectCanUpdate =
     modules.has('docs') &&
     managedArtifactCanUpdate(
@@ -2575,10 +2604,8 @@ export async function initializeWorkspace(
         ),
       );
     }
-  } else if (modules.has('docs') && artifactEntry(tree, 'docs.project')) {
-    logger.warn(
-      `Megamono artifact docs.project is modified; left ${docsRoot}/project.json unchanged. Run workspace-eject to make it repository-owned.`,
-    );
+  } else if (docsProject && docsProject.state !== 'ejected') {
+    logger.warn(modifiedMessage(tree, docsProject));
   }
 
   const inferenceSupported = nxWorkspaceCapabilities(tree).major >= 18;
@@ -2904,32 +2931,15 @@ export async function initializeWorkspace(
         )
       : false;
   if (modules.has('docs')) {
-    const docsTsconfig = tree.exists('tsconfig.base.json')
-      ? 'tsconfig.base.json'
-      : 'tsconfig.json';
-    updateJson(tree, docsTsconfig, (value) => {
-      const compilerOptions = value.compilerOptions ?? {};
-      const paths = compilerOptions.paths ?? {};
-      const generatedPaths = {
-        [docsContract.module]: [`./${docsContract.output}/index.js`],
-        [`${docsContract.module}/*`]: [`./${docsContract.output}/*.js`],
-      };
-      for (const [name, mapping] of Object.entries(generatedPaths)) {
-        const current = paths[name];
-        if (current && JSON.stringify(current) !== JSON.stringify(mapping)) {
-          throw new Error(
-            `tsconfig.base.json already defines ${name}; merge the Content Collections path before running workspace-init.`,
-          );
-        }
-      }
-      return {
+    const { tsconfig, paths } = docsTypePaths(tree, docsContract);
+    if (tsconfig)
+      updateJson(tree, tsconfig, (value) => ({
         ...value,
         compilerOptions: {
-          ...compilerOptions,
-          paths: { ...paths, ...generatedPaths },
+          ...value.compilerOptions,
+          paths: { ...value.compilerOptions?.paths, ...paths },
         },
-      };
-    });
+      }));
   }
   const files: Readonly<Record<string, string>> = {
     ...(modules.has('docs')
