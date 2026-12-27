@@ -1,8 +1,10 @@
 import {
   appleXcodeArguments,
+  buildFolders,
   selectAppleTestDestination,
   type AppleXcodeOptions,
 } from './xcode';
+import type { ExecutorContext, TargetConfiguration } from '@nx/devkit';
 import { defaultAppleDestination } from '../../lib/platforms';
 
 const iphone = '00000000-0000-0000-0000-000000000001';
@@ -164,6 +166,7 @@ describe('Xcode executor arguments', () => {
     { derivedDataPath: '/tmp/outside' },
     { action: 'archive', archivePath: '../Outside.xcarchive' },
     { action: 'archive' },
+    { productsPath: '../outside' },
     { scheme: '' },
   ])('rejects invalid direct invocations: %j', (invalid) => {
     expect(() =>
@@ -172,5 +175,88 @@ describe('Xcode executor arguments', () => {
         'platform=macOS',
       ),
     ).toThrow();
+  });
+});
+
+describe('the folder Xcode builds in', () => {
+  const options: AppleXcodeOptions = {
+    action: 'build',
+    container: 'a.xcodeproj',
+    scheme: 'A',
+    platform: 'ios',
+    derivedDataPath: 'dd',
+  };
+  const inProject = (
+    targets: Record<string, TargetConfiguration>,
+    target?: string,
+  ) =>
+    ({
+      projectName: 'app',
+      target: target ? targets[target] : undefined,
+      projectGraph: {
+        nodes: {
+          app: { name: 'app', type: 'app', data: { root: 'apps/a', targets } },
+        },
+        dependencies: {},
+      },
+    }) as unknown as ExecutorContext;
+
+  it('is what the plugin chose, and only a build has products', () => {
+    const inferred = {
+      ...options,
+      derivedDataPath: 'dd/.build',
+      productsPath: 'dd',
+      products: ['*.app'],
+      configuration: 'Release',
+    };
+    expect(buildFolders(inferred, inProject({}))).toEqual({
+      derivedDataPath: 'dd/.build',
+      published: {
+        from: 'dd/.build',
+        to: 'dd',
+        files: [
+          'Build/Products/Release/*.app',
+          'Build/Products/Release-*/*.app',
+        ],
+      },
+    });
+    expect(
+      buildFolders({ ...inferred, action: 'test' }, inProject({})),
+    ).toEqual({ derivedDataPath: 'dd/.build' });
+  });
+
+  it.each([
+    ['nothing', undefined],
+    ['the whole folder', ['{workspaceRoot}/dd']],
+    ['a folder around it', ['{workspaceRoot}/']],
+    ['another folder', ['{workspaceRoot}/dd-2/a.app', '{projectRoot}/dd/x']],
+  ])('is the one you named when Nx stores %s', (_, outputs) => {
+    expect(
+      buildFolders(options, inProject({ mine: { outputs } }, 'mine')),
+    ).toEqual({ derivedDataPath: 'dd' });
+  });
+
+  it.each([
+    [
+      ['{workspaceRoot}/dd/Build/Products/Debug/A.app'],
+      ['Build/Products/Debug/A.app'],
+    ],
+    [
+      ['{workspaceRoot}/dd/Build/Products/{options.configuration}*/*.app/'],
+      ['Build/Products/Beta*/*.app'],
+    ],
+    [['{workspaceRoot}/dd/Build/Products/**/*.app'], ['Build/Products']],
+    [['{workspaceRoot}/dd/**/*.app'], ['Build/Products']],
+  ])('is another one when a target of yours stores %j', (outputs, files) => {
+    const targets = { mine: { outputs }, test: {} };
+    const mine = { ...options, configuration: 'Beta' };
+    expect(buildFolders(mine, inProject(targets, 'mine'))).toEqual({
+      derivedDataPath: 'dd/.build',
+      published: { from: 'dd/.build', to: 'dd', files },
+    });
+    // Your test could load the app that Nx put back.
+    expect(
+      buildFolders({ ...mine, action: 'test' }, inProject(targets, 'test')),
+    ).toEqual({ derivedDataPath: 'dd/.build' });
   });
 });

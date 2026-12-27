@@ -76,9 +76,24 @@ export async function xcodeProducts(
   return { schemes, all: [...all] };
 }
 
+/** The folder a tool builds in. Target names can't have a dot in them. */
+export const toolFolder = (folder: string) => `${folder}/.build`;
+
+/**
+ * Products are named with patterns: `*` is any part of a name, and `[*]` is a
+ * `*` that the name has itself.
+ */
+export const exact = (name: string) => name.replace(/[*?[]/g, '[$&]');
+
 /** Nx reads outputs as globs, and a name can have brackets in it. */
 export const literal = (path: string) =>
   path.replace(/[[\]{}()!*?+@|\\]/g, '?');
+const asOutput = (pattern: string) =>
+  pattern.replace(/\[.\]|[\]{}()!?+@|\\]/g, '?');
+
+/** A name that's empty or a path would be a folder that isn't a product. */
+const isName = (name: string) =>
+  name.trim() !== '' && !/^\.{1,2}$/.test(name) && !/[\\/]/.test(name);
 
 /**
  * What a command-line tool or a dynamic library needs beside it to run. An app
@@ -92,17 +107,15 @@ const isLoose = (name: string) =>
 const ANY_PRODUCT = ['any.app', 'any.appex', 'any.framework', 'any.xpc'];
 
 /**
- * The finished products of an Xcode build, without the DerivedData around them:
- * what the scheme says it builds or, without its file, what the project does.
+ * The finished products of an Xcode build: what the scheme says it builds or,
+ * without its file, what the project does.
  */
-export function xcodeOutputs(
-  derivedData: string,
-  configuration: string,
+export function xcodeProductNames(
   products: XcodeProducts | undefined,
   scheme: string,
 ): string[] {
-  const named = products?.schemes[scheme] ?? [];
-  const known = named.length > 0 ? named : (products?.all ?? []);
+  const named = products?.schemes[scheme]?.filter(isName) ?? [];
+  const known = named.length > 0 ? named : (products?.all.filter(isName) ?? []);
   const names = known.length > 0 ? known : ANY_PRODUCT;
   // An app's name can differ between configurations, so any app matches.
   // Libraries go by name, because packages leave theirs in the same folder.
@@ -110,21 +123,41 @@ export function xcodeOutputs(
     names.map((name) => {
       const extension = /\.([A-Za-z]+)$/.exec(name)?.[1];
       return !extension || ['a', 'dylib'].includes(extension)
-        ? literal(name)
+        ? exact(name)
         : `*.${extension}`;
     }),
   );
   if (names.some(isLoose))
     // Dynamic products of Swift packages go in a folder of their own.
     for (const file of [...BESIDE_A_TOOL, 'PackageFrameworks']) files.add(file);
-  const folder = `{workspaceRoot}/${literal(derivedData)}/Build/Products`;
+  return [...files].sort();
+}
+
+/** Where a configuration's products are, below DerivedData. */
+export const xcodeProductFiles = (
+  configuration: string,
+  names: readonly string[],
+): string[] =>
   // Every SDK except the Mac's adds its name, as in Debug-iphonesimulator.
-  return [...files]
-    .sort()
-    .flatMap((file) => [
-      `${folder}/${configuration}/${file}`,
-      `${folder}/${configuration}-*/${file}`,
-    ]);
+  names.flatMap((name) =>
+    ['', '-*'].map(
+      (sdk) => `Build/Products/${exact(configuration)}${sdk}/${name}`,
+    ),
+  );
+
+/** Those files as outputs, without the DerivedData around them. */
+export function xcodeOutputs(
+  derivedData: string,
+  configuration: string,
+  products: XcodeProducts | undefined,
+  scheme: string,
+): string[] {
+  const folder = `{workspaceRoot}/${literal(derivedData)}/Build/Products`;
+  return xcodeProductNames(products, scheme).flatMap((name) =>
+    ['', '-*'].map(
+      (sdk) => `${folder}/${configuration}${sdk}/${asOutput(name)}`,
+    ),
+  );
 }
 
 /** A configuration's folder. An Nx configuration can choose another. */
@@ -134,31 +167,42 @@ export const configurationFolder = (name: string, isOption = false) =>
     : literal(name);
 
 /**
- * The finished products of `swift build`, without the scratch folder around
- * them, and what an executable needs beside it to run.
+ * The finished products of `swift build` below its scratch folder, and what an
+ * executable needs beside it to run.
  */
-export function swiftOutputs(
-  scratch: string,
+export function swiftProductFiles(
   { executables, staticLibraries }: SwiftProducts,
   host: string = process.platform,
 ): string[] {
   const windows = host === 'win32';
   const files = [
-    ...executables.map((name) => literal(windows ? `${name}.exe` : name)),
-    ...staticLibraries.map((name) =>
-      literal(windows ? `${name}.lib` : `lib${name}.a`),
-    ),
+    ...executables
+      .filter(isName)
+      .map((name) => exact(windows ? `${name}.exe` : name)),
+    ...staticLibraries
+      .filter(isName)
+      .map((name) => exact(windows ? `${name}.lib` : `lib${name}.a`)),
     ...(windows
       ? ['*.dll', '*.resources']
       : host === 'darwin'
         ? ['*.bundle', '*.framework', 'lib*.dylib']
         : ['*.resources', 'lib*.so']),
   ];
-  const folder = `{workspaceRoot}/${literal(scratch)}`;
-  // Swift's newer build system uses the first, and the older one the last.
+  // Swift's newer build system uses the first, and the older one the last,
+  // which starts with a target triple such as arm64-apple-macosx.
   return [
     'out/Products/Debug',
     ...(host === 'darwin' ? [] : ['out/Products/Debug-*']),
-    '*/debug',
-  ].flatMap((products) => files.map((file) => `${folder}/${products}/${file}`));
+    '*-*/debug',
+  ].flatMap((folder) => files.map((file) => `${folder}/${file}`));
 }
+
+/** Those files as outputs, without the scratch folder around them. */
+export const swiftOutputs = (
+  scratch: string,
+  products: SwiftProducts,
+  host: string = process.platform,
+): string[] =>
+  swiftProductFiles(products, host).map(
+    (file) => `{workspaceRoot}/${literal(scratch)}/${asOutput(file)}`,
+  );

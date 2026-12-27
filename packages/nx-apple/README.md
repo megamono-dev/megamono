@@ -84,9 +84,25 @@ Nx stores what a build finishes, not the folder it was built in:
 | `archive`         | The `.xcarchive`                                                            |
 | `test`, `lint`    | That it passed, and what it printed                                         |
 
-The build folder stays in `.nx/apple/<project>` in each Git worktree, because
-Xcode writes full paths into it. After a build comes back from the cache, the next
-one that has to compile starts without that folder's earlier work. So do tests.
+Xcode and Swift build in `.nx/apple/<project>/.build`, in each Git worktree. After
+a build, the plugin copies its products next to that folder, and Nx stores and
+restores the copies. For an app, that's in
+`.nx/apple/<project>/Build/Products/<configuration>`. On a Mac, the copy takes no
+more space.
+
+**Don't let Nx put anything into a folder that Xcode or Swift builds in.** They
+can take an older app from the cache for the one they just built, and leave it
+there.
+
+- A target that you write with `@megamono/nx-apple:xcode` is safe. If its `outputs`
+  are only part of its `derivedDataPath`, Xcode builds in `.build` below it.
+- If you replace the command of an inferred `build` target, build in the folder that
+  `products.from` names. The target fails if the command builds in `products.to`.
+- Give each build target its own `derivedDataPath`. Two targets with the same one
+  can store each other's apps.
+
+In a new worktree, or after a build comes back from the cache, the next build that
+has to compile starts from what's in `.build`. So do tests.
 
 Worktrees don't download the same Swift packages twice: SwiftPM keeps its
 downloads in one place for your whole account. Each worktree has its own checkout
@@ -143,7 +159,7 @@ Swift package inspection uses isolated temporary SwiftPM cache, configuration, s
 
 Swift packages receive `build` and `test` targets. A `lint` target appears only when `.swiftlint.yml` or `.swiftlint.yaml` opts the project into SwiftLint. Xcode build, test, and archive targets use the sole shared scheme automatically; zero or multiple shared schemes require an explicit `scheme` option and produce an actionable diagnostic otherwise. Setting `fastlaneLane` adds a non-cacheable deploy target.
 
-`derivedDataPath` is relative to the workspace root, so Nx can find the finished products in it and restore them to the same place.
+`derivedDataPath` is relative to the workspace root, so Nx can find the finished products in it and restore them to the same place. If the plugin finds more than one Xcode project, each one gets a folder of its own in it, with the project's name. A Swift package always does. Logs and test results are in its `.build` folder.
 
 Repositories with several shared schemes can map each one to an independently named Nx target. `project` is optional and may select the discovered Xcode name, root, or manifest when the plugin covers multiple projects:
 

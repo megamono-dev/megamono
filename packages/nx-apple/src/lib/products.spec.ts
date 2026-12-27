@@ -196,6 +196,118 @@ describe('what an Xcode build stores', () => {
   });
 });
 
+describe('the folder a tool builds in', () => {
+  const platforms = {
+    'app/megamono.apple.json': JSON.stringify({
+      schemaVersion: 1,
+      platforms: ['ios', 'macos'],
+      targetLayout: 'multiplatform',
+      deviceFamily: 'universal',
+      deploymentTargets: { ios: '17.0', macos: '14.0' },
+      schemes: { ios: 'Studio', macos: 'Studio' },
+    }),
+  };
+  const named = {
+    targets: {
+      'build-qa': { action: 'build', scheme: 'Studio', configuration: 'Q*A' },
+      'test-qa': { action: 'test', scheme: 'Studio' },
+      'archive-qa': { action: 'archive', scheme: 'Studio' },
+    },
+  } satisfies ApplePluginOptions;
+
+  it.each([
+    ['a Swift package', { 'kit/Package.swift': '' }, 'kit/Package.swift', {}],
+    ['an Xcode project', studio, manifest, named],
+    [
+      'an app with known platforms',
+      { ...studio, ...platforms },
+      manifest,
+      named,
+    ],
+  ])(
+    'is apart from what Nx stores for %s',
+    async (_, sources, file, options) => {
+      const targets = await infer(sources, [file], options);
+      const run = Object.entries(targets).filter(([name]) => name !== 'lint');
+      expect(run.length).toBeGreaterThan(1);
+      const outputs = run.flatMap(([, target]) => target.outputs ?? []);
+      for (const [name, { options, outputs: own }] of run) {
+        const words = [
+          ...String(options.command ?? '').matchAll(/'([^']*)'/g),
+        ].map(([, word]) => word);
+        const flag = words.findIndex((word) =>
+          ['-derivedDataPath', '--scratch-path'].includes(word),
+        );
+        const folder = options.command
+          ? words[flag + 1]
+          : options.derivedDataPath;
+        expect(folder, name).toMatch(/\/\.build$/);
+        // Nx must never put anything where a tool builds.
+        for (const output of outputs)
+          expect(`${output}/`, name).not.toContain(`/${folder}/`);
+        const products = options.products;
+        if (/^build/.test(name))
+          expect(options.productsPath ?? products.to, name).toBe(
+            folder.replace(/\/\.build$/, ''),
+          );
+        else expect(products, name).toBeUndefined();
+        if (/^build/.test(name) && options.command) {
+          expect(products.from).toBe(folder);
+          // The same files that Nx stores, though Nx can't name a * itself.
+          expect(
+            products.files.map(
+              (path: string) =>
+                `{workspaceRoot}/${products.to}/${path.replace(/\[.\]/g, '?')}`,
+            ),
+          ).toEqual(own);
+        }
+      }
+    },
+  );
+
+  it('is one for each project when several share derivedDataPath', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-apple-products-'));
+    folders.push(root);
+    const paths = ['One', 'Two'].map(
+      (name) => `${name}/${name}.xcodeproj/project.pbxproj`,
+    );
+    for (const path of paths) {
+      const folder = dirname(join(root, path));
+      await mkdir(join(folder, 'xcshareddata/xcschemes'), { recursive: true });
+      await writeFile(join(root, path), PROJECT);
+      await writeFile(
+        join(folder, 'xcshareddata/xcschemes/App.xcscheme'),
+        scheme('App.app'),
+      );
+    }
+    const { records } = await collectAppleManifests(paths, root);
+    const folderOf = (all: typeof records, isAlone?: boolean) =>
+      projectsFromAppleManifests(
+        all,
+        root,
+        { derivedDataPath: 'out' },
+        isAlone,
+      ).map(
+        ([, { projects }]) =>
+          Object.values(projects)[0].targets?.build.options.products.to,
+      );
+    expect(folderOf(records)).toEqual(['out/One', 'out/Two']);
+    expect(folderOf(records.slice(0, 1))).toEqual(['out']);
+    expect(folderOf(records.slice(0, 1), false)).toEqual(['out/One']);
+  });
+
+  it('skips a product name that is empty or a path', () => {
+    const outputs = (names: string[]) =>
+      xcodeOutputs('dd', 'Debug', { schemes: { x: names }, all: [] }, 'x');
+    expect(outputs(['', ' ', '..', '../A.app', 'tool'])).toEqual(
+      outputs(['tool']),
+    );
+    expect(
+      swiftOutputs('s', { executables: ['', 'a/b'], staticLibraries: [] }),
+    ).toEqual(swiftOutputs('s', { executables: [], staticLibraries: [] }));
+  });
+});
+
 describe('reading Xcode products', () => {
   it('takes them from the build action, without test bundles', () => {
     expect(parseSchemeProducts(scheme('R&amp;D.app', 'TestHost.app'))).toEqual([
@@ -235,7 +347,7 @@ describe('what a Swift package build stores', () => {
       },
     );
     const newer = '{workspaceRoot}/.nx/apple/Kit/out/Products/Debug';
-    const older = '{workspaceRoot}/.nx/apple/Kit/*/debug';
+    const older = '{workspaceRoot}/.nx/apple/Kit/*-*/debug';
     for (const folder of [newer, older])
       expect(build.outputs).toEqual(
         expect.arrayContaining(
@@ -258,8 +370,8 @@ describe('what a Swift package build stores', () => {
       { executables: ['tool'], staticLibraries: ['S'] },
       host,
     );
-    expect(outputs.filter((path) => path.includes('/*/debug/'))).toEqual(
-      files.map((file) => `{workspaceRoot}/scratch/*/debug/${file}`),
+    expect(outputs.filter((path) => path.includes('/*-*/debug/'))).toEqual(
+      files.map((file) => `{workspaceRoot}/scratch/*-*/debug/${file}`),
     );
   });
 });

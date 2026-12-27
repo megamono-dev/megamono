@@ -162,7 +162,8 @@ you can keep caching. Add those files to the crate's `default` inputs in
 ```
 
 To run once without the cache, add `--skip-nx-cache`. Do that when you pass your
-own `--args`, too.
+own `--args`, too. If that run fails, the older pass is still stored, and a normal
+run can repeat it. Turn caching off for that project until it passes.
 
 ## Share compiled crates between worktrees
 

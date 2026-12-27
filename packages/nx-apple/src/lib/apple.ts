@@ -27,11 +27,16 @@ import {
   configurationFolder,
   literal,
   swiftOutputs,
+  swiftProductFiles,
+  toolFolder,
   xcodeOutputs,
+  xcodeProductFiles,
+  xcodeProductNames,
   xcodeProducts,
   type SwiftProducts,
   type XcodeProducts,
 } from './products';
+import type { PublishedProducts } from './publish';
 
 import {
   APPLE_PLATFORM_PROFILES,
@@ -720,6 +725,9 @@ function preflightMetadata(
   };
 }
 
+/** Copies what a command built to where Nx stores it. See lib/publish.ts. */
+const RUN = '@megamono/nx-apple:run';
+
 function createPackageTargets(
   record: AppleManifestRecord,
   projectName: string,
@@ -728,15 +736,16 @@ function createPackageTargets(
   const scratch = normalizePath(
     `${options.derivedDataPath ?? '.nx/apple'}/${projectName}`,
   );
+  const built = record.swiftProducts ?? {
+    executables: [],
+    staticLibraries: [],
+  };
   const targets: NonNullable<ProjectConfiguration['targets']> = {
     [options.buildTargetName ?? 'build']: {
-      executor: 'nx:run-commands',
+      executor: RUN,
       cache: true,
       inputs: ['default', '^default'],
-      outputs: swiftOutputs(
-        scratch,
-        record.swiftProducts ?? { executables: [], staticLibraries: [] },
-      ),
+      outputs: swiftOutputs(scratch, built),
       options: {
         command: command([
           'swift',
@@ -744,9 +753,14 @@ function createPackageTargets(
           '--package-path',
           record.root,
           '--scratch-path',
-          scratch,
+          toolFolder(scratch),
         ]),
         cwd: '{workspaceRoot}',
+        products: {
+          from: toolFolder(scratch),
+          to: scratch,
+          files: swiftProductFiles(built),
+        },
       },
       metadata: { description: `Build Swift package ${record.name}.` },
     },
@@ -762,7 +776,7 @@ function createPackageTargets(
           '--package-path',
           record.root,
           '--scratch-path',
-          scratch,
+          toolFolder(scratch),
         ]),
         cwd: '{workspaceRoot}',
       },
@@ -789,6 +803,20 @@ function createPackageTargets(
   }
   return targets;
 }
+
+const xcodePublished = (
+  folder: string,
+  configuration: string | undefined,
+  record: AppleManifestRecord,
+  scheme: string,
+): PublishedProducts => ({
+  from: toolFolder(folder),
+  to: folder,
+  files: xcodeProductFiles(
+    configuration ?? 'Debug',
+    xcodeProductNames(record.xcodeProducts, scheme),
+  ),
+});
 
 function xcodeSourceArguments(record: AppleManifestRecord): string[] {
   const container = dirname(record.manifest);
@@ -847,8 +875,14 @@ function platformAwareTarget(
       configuration:
         options.configuration ?? (action === 'archive' ? 'Release' : 'Debug'),
       ...(options.destination ? { destination: options.destination } : {}),
-      derivedDataPath: output,
+      derivedDataPath: toolFolder(output),
       ...(action === 'archive' ? { archivePath: archive } : {}),
+      ...(action === 'build'
+        ? {
+            productsPath: output,
+            products: xcodeProductNames(record.xcodeProducts, scheme),
+          }
+        : {}),
       ...(xcodebuildArgs?.length
         ? { xcodebuildArgs: [...xcodebuildArgs] }
         : {}),
@@ -981,10 +1015,10 @@ function createXcodeTargets(
       '-destination',
       options.destination ?? 'platform=macOS',
       '-derivedDataPath',
-      outputRoot,
+      toolFolder(outputRoot),
     ];
     targets[options.buildTargetName ?? 'build'] = {
-      executor: 'nx:run-commands',
+      executor: RUN,
       cache: true,
       inputs: ['default', '^default'],
       outputs: xcodeOutputs(
@@ -1001,6 +1035,12 @@ function createXcodeTargets(
           'build',
         ]),
         cwd: '{workspaceRoot}',
+        products: xcodePublished(
+          outputRoot,
+          options.configuration,
+          record,
+          scheme,
+        ),
       },
       metadata: { description: `Build Xcode scheme ${scheme}.` },
     };
@@ -1125,10 +1165,10 @@ function createXcodeTargets(
       '-destination',
       target.destination ?? 'platform=macOS',
       '-derivedDataPath',
-      namedOutput,
+      toolFolder(namedOutput),
     ];
     targets[targetName] = {
-      executor: 'nx:run-commands',
+      executor: target.action === 'build' ? RUN : 'nx:run-commands',
       cache: true,
       ...(target.dependsOn ? { dependsOn: [...target.dependsOn] } : {}),
       inputs: ['default', '^default'],
@@ -1157,6 +1197,16 @@ function createXcodeTargets(
           target.action,
         ]),
         cwd: '{workspaceRoot}',
+        ...(target.action === 'build'
+          ? {
+              products: xcodePublished(
+                namedOutput,
+                target.configuration,
+                record,
+                target.scheme,
+              ),
+            }
+          : {}),
       },
       metadata: {
         description: `${target.action[0].toUpperCase()}${target.action.slice(1)} Xcode scheme ${target.scheme}.`,
@@ -1170,10 +1220,15 @@ export function projectsFromAppleManifests(
   records: readonly AppleManifestRecord[],
   workspaceRoot: string,
   options: ApplePluginOptions = {},
+  isAlone = true,
 ): Array<
   readonly [string, { projects: Record<string, ProjectConfiguration> }]
 > {
   const selected = records.filter((record) => record.selected);
+  // Two projects with one folder would store each other's apps.
+  const shares =
+    !isAlone ||
+    selected.filter((record) => record.kind !== 'package').length > 1;
   const nameCounts = new Map<string, number>();
   for (const record of selected)
     nameCounts.set(record.name, (nameCounts.get(record.name) ?? 0) + 1);
@@ -1186,7 +1241,16 @@ export function projectsFromAppleManifests(
     const targets =
       record.kind === 'package'
         ? createPackageTargets(record, name, options)
-        : createXcodeTargets(record, name, options);
+        : createXcodeTargets(
+            record,
+            name,
+            shares && options.derivedDataPath
+              ? {
+                  ...options,
+                  derivedDataPath: `${options.derivedDataPath}/${name}`,
+                }
+              : options,
+          );
     return [
       record.manifest,
       {
@@ -1317,6 +1381,8 @@ export const createNodes: CreateNodes<ApplePluginOptions> = [
       collected.records,
       context.workspaceRoot,
       options,
+      // Nx 18 can ask about one file at a time, so there could be others.
+      !singleFileContract,
     );
     return singleFileContract
       ? {

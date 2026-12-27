@@ -12,7 +12,7 @@ export default async function explainNativeCaches(tree: Tree): Promise<void> {
   );
   if (plugins.has('@megamono/nx-apple'))
     logger.info(
-      'Apple builds now keep only the finished products, such as the app, in the Nx cache, not the whole build folder. So the first build of each Apple project after this upgrade runs in full, once. Nx deletes the old, larger cache entries about a week after they were last used.',
+      'Apple builds now keep only the finished products, such as the app, in the Nx cache, not the whole build folder. So the first build of each Apple project after this upgrade runs in full, once. Nx deletes the old, larger cache entries about a week after they were last used. Xcode and Swift also build in a new folder now, so you can delete `.nx/apple` once to free the space that the old one takes.',
     );
   if (plugins.has('@megamono/nx-cargo'))
     logger.info(

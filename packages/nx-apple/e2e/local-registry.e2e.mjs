@@ -1,6 +1,13 @@
 import { packageVersion } from '../../../tools/package-version.mjs';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -174,6 +181,22 @@ final class ProbeAppTests: XCTestCase {
     await mkdir(dirname(absolutePath), { recursive: true });
     await writeFile(absolutePath, content, 'utf8');
   }
+}
+
+/** The versions in the products that Nx stores, apart from the tool's folder. */
+async function marksIn(folder) {
+  const marks = new Set();
+  for (const entry of await readdir(folder, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    const path = join(entry.parentPath, entry.name);
+    if (!entry.isFile() || /[\\/]\.build[\\/]/.test(path)) continue;
+    const source = await readFile(path, 'latin1');
+    for (const [mark] of source.matchAll(/PROBE-V\d-that-is-not-inlined/g))
+      marks.add(mark);
+  }
+  return [...marks];
 }
 
 function assert(condition, message) {
@@ -408,6 +431,58 @@ try {
     ],
     { cwd: fixtureRoot, env: nxEnvironment },
   );
+
+  // Going back to an older version and forward again. The older product comes
+  // from the cache, and the next real build mustn't take it for its own.
+  for (const { project, source, write, product } of [
+    {
+      project: 'ProbeApp',
+      source: 'apps/cli/Sources/ProbeApp/main.swift',
+      write: (mark) => `print("${mark}")\n`,
+      product: '.nx/apple/ProbeApp',
+    },
+    {
+      project: 'acme-tools-apple',
+      source: 'apps/apple/App/ContentView.swift',
+      write: (mark) =>
+        `import SwiftUI\nenum AppFeature { static let title = "Acme" }\nstruct ContentView: View { var body: some View { Text("${mark}") } }\n`,
+      product: '.nx/apple/acme-tools-apple',
+    },
+  ]) {
+    const mark = (version) => `PROBE-V${version}-that-is-not-inlined`;
+    for (const [step, version, comment, args, isCached] of [
+      ['v1', 1, '', [], false],
+      ['v2', 2, '', [], false],
+      ['v1 again', 1, '', [], true],
+      ['v2 with a comment', 2, '// edited\n', [], false],
+      ['v1 again', 1, '', [], true],
+      ['v2 without the cache', 2, '', ['--skip-nx-cache'], false],
+    ]) {
+      await writeFile(
+        resolve(fixtureRoot, source),
+        write(mark(version)) + comment,
+        'utf8',
+      );
+      const { stdout } = await run(
+        'npm',
+        [
+          ...['exec', 'nx', '--', 'run', `${project}:build`],
+          ...['--output-style=static', ...args],
+        ],
+        { cwd: fixtureRoot, env: nxEnvironment },
+      );
+      assert(
+        /local cache|existing outputs match/.test(stdout) === isCached,
+        `${project}, ${step}: ${isCached ? 'not from' : 'from'} the cache.\n${stdout}`,
+      );
+      const found = await marksIn(resolve(fixtureRoot, product));
+      assert(
+        found.length > 0 && found.every((entry) => entry === mark(version)),
+        `${project}, ${step}: expected ${mark(version)} and built ${found.join(', ') || 'nothing'}.`,
+      );
+    }
+  }
+
   await run('npm', ['exec', 'nx', '--', 'graph', '--file=graph.json'], {
     cwd: fixtureRoot,
     env: nxEnvironment,
@@ -452,7 +527,7 @@ try {
   );
   succeeded = true;
   process.stdout.write(
-    'nx-apple local-registry e2e passed: packed generator build/test/archive, Swift targets, static edge, and affected propagation verified.\n',
+    'nx-apple local-registry e2e passed: packed generator build/test/archive, Swift targets, products after going back a version, static edge, and affected propagation verified.\n',
   );
 } finally {
   verdaccio.kill('SIGTERM');

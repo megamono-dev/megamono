@@ -1,7 +1,11 @@
-import type { ExecutorContext } from '@nx/devkit';
+import {
+  logger,
+  type ExecutorContext,
+  type TargetConfiguration,
+} from '@nx/devkit';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, posix, resolve } from 'node:path';
 import {
   APPLE_PLATFORM_PROFILES,
   appleSdkPlatform,
@@ -10,6 +14,9 @@ import {
   type AppleDeviceFamily,
   type ApplePlatform,
 } from '../../lib/platforms';
+
+import { literal, toolFolder, xcodeProductFiles } from '../../lib/products';
+import { publishProducts, type PublishedProducts } from '../../lib/publish';
 
 export interface AppleXcodeOptions {
   action: 'build' | 'test' | 'archive';
@@ -25,6 +32,10 @@ export interface AppleXcodeOptions {
   archivePath?: string;
   codeSigningAllowed?: boolean;
   xcodebuildArgs?: readonly string[];
+  /** Where Nx stores the finished products from, apart from DerivedData. */
+  productsPath?: string;
+  /** Their names. `*` is any part of a name, and `[*]` is a `*` in one. */
+  products?: readonly string[];
 }
 interface SimulatorDevice {
   udid: string;
@@ -113,6 +124,8 @@ export function appleXcodeArguments(
     throw new Error('Apple Xcode execution requires an action and scheme.');
   workspaceRelative(options.container, 'container');
   workspaceRelative(options.derivedDataPath, 'derivedDataPath');
+  if (options.productsPath !== undefined)
+    workspaceRelative(options.productsPath, 'productsPath');
   if (options.action === 'archive') {
     if (!options.archivePath)
       throw new Error('archivePath is required for archives.');
@@ -154,6 +167,92 @@ export function appleXcodeArguments(
   ];
 }
 
+/**
+ * The outputs of a target that are inside a folder, as paths from it. Nx puts
+ * those back without the rest of the folder.
+ */
+function outputsInside(
+  folder: string,
+  target: TargetConfiguration | undefined,
+  options: Record<string, unknown>,
+  project: { name: string; root: string },
+): string[] {
+  const prefix = `${literal(posix.normalize(folder))}/`;
+  return (target?.outputs ?? []).flatMap((output) => {
+    const path = posix.normalize(
+      output
+        .replace(/^\{workspaceRoot\}\/?/, '')
+        .replaceAll('{projectRoot}', project.root)
+        .replaceAll('{projectName}', project.name)
+        .replace(/\{options\.([^}]+)\}/g, (_, name) =>
+          String(options[name] ?? '*'),
+        ),
+    );
+    return path.startsWith(prefix) && !path.startsWith(`${prefix}.build/`)
+      ? [path.slice(prefix.length).replace(/\/$/, '')]
+      : [];
+  });
+}
+
+/**
+ * Where Xcode builds, and what to copy to where Nx stores it. A target that
+ * someone wrote has no productsPath. If Nx puts anything back in its
+ * DerivedData without the rest of it, Xcode needs another folder there too.
+ */
+export function buildFolders(
+  options: AppleXcodeOptions,
+  context: Pick<ExecutorContext, 'projectGraph' | 'projectName' | 'target'>,
+): { derivedDataPath: string; published?: PublishedProducts } {
+  const { action, derivedDataPath, productsPath } = options;
+  if (productsPath !== undefined)
+    return {
+      derivedDataPath,
+      ...(action === 'build'
+        ? {
+            published: {
+              from: derivedDataPath,
+              to: productsPath,
+              files: xcodeProductFiles(
+                options.configuration ?? 'Debug',
+                options.products ?? [],
+              ),
+            },
+          }
+        : {}),
+    };
+  const nodes = context.projectGraph?.nodes ?? {};
+  const isShared = Object.entries(nodes).some(([name, { data }]) =>
+    Object.values(data.targets ?? {}).some(
+      (target) =>
+        outputsInside(derivedDataPath, target, target.options ?? {}, {
+          name,
+          root: data.root,
+        }).length > 0,
+    ),
+  );
+  if (!isShared) return { derivedDataPath };
+  const from = toolFolder(derivedDataPath);
+  if (action !== 'build') return { derivedDataPath: from };
+  const name = context.projectName ?? '';
+  const files = outputsInside(
+    derivedDataPath,
+    context.target,
+    options as unknown as Record<string, unknown>,
+    { name, root: nodes[name]?.data.root ?? '' },
+  ).map((path) => {
+    // What a folder holds, when a pattern in it needs more than a name.
+    const parts = path.split('/');
+    const end = parts.findIndex((part) => /\*\*|[{}()[\]!]/.test(part));
+    return end === -1
+      ? path
+      : parts.slice(0, end).join('/') || 'Build/Products';
+  });
+  return {
+    derivedDataPath: from,
+    published: { from, to: derivedDataPath, files },
+  };
+}
+
 export default async function appleXcodeExecutor(
   options: AppleXcodeOptions,
   context: ExecutorContext,
@@ -166,6 +265,7 @@ export default async function appleXcodeExecutor(
     options.destination ??
       defaultAppleDestination(options.platform, options.action),
   );
+  const { derivedDataPath, published } = buildFolders(options, context);
   let destination =
     options.destination ??
     defaultAppleDestination(options.platform, options.action);
@@ -186,7 +286,10 @@ export default async function appleXcodeExecutor(
       options.minimumVersion,
     );
   }
-  const args = appleXcodeArguments(options, destination);
+  const args = appleXcodeArguments(
+    { ...options, derivedDataPath },
+    destination,
+  );
   const success = await new Promise<boolean>((fulfill, reject) => {
     const child = spawn('xcodebuild', args, {
       cwd: resolve(context.root),
@@ -196,5 +299,12 @@ export default async function appleXcodeExecutor(
     child.once('error', reject);
     child.once('close', (code) => fulfill(code === 0));
   });
+  if (success && published)
+    try {
+      await publishProducts(context.root, published);
+    } catch (error) {
+      logger.error((error as Error).message);
+      return { success: false };
+    }
   return { success };
 }

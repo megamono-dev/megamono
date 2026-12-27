@@ -1,6 +1,11 @@
 {
   "$schema": "https://json.schemastore.org/nx-executors",
   "executors": {
+    "run": {
+      "implementation": "./dist/executors/run/run",
+      "schema": "./dist/executors/run/schema.json",
+      "description": "Run a Swift or Xcode command, then copy what it built to where Nx stores it."
+    },
     "xcode": {
       "implementation": "./dist/executors/xcode/xcode",
       "schema": "./dist/executors/xcode/schema.json",
