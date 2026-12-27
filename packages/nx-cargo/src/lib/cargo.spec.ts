@@ -5,6 +5,7 @@ import { DependencyType, type ProjectConfiguration } from '@nx/devkit';
 import {
   collectCargoMetadata,
   createNodes,
+  getCargoDiagnostics,
   dependenciesFromCargoMetadata,
   projectsFromCargoMetadata,
   type CargoMetadata,
@@ -31,6 +32,12 @@ describe('Cargo createNodes compatibility', () => {
 
     expect(Array.isArray(result)).toBe(false);
     expect(result.projects).toEqual({});
+    // Cargo.lock comes to the same function, and has no project.
+    expect(
+      await singleFileCallback('Cargo.lock', {}, { workspaceRoot }),
+    ).toEqual({ projects: {} });
+    // What the last Cargo.toml said is still there for the graph and the check.
+    expect(getCargoDiagnostics()).toHaveLength(1);
   });
 });
 
@@ -164,7 +171,9 @@ describe('projectsFromCargoMetadata', () => {
     expect(desktop.targets?.['compile']).toMatchObject({
       cache: false,
       inputs: ['default', '^default'],
-      outputs: ['{workspaceRoot}/dist/cargo/desktop'],
+      outputs: [
+        `{workspaceRoot}/dist/cargo/desktop/aarch64-apple-darwin/release/desktop`,
+      ],
     });
     expect(desktop.targets?.['compile'].executor).toBe(
       '@megamono/nx-cargo:run',
@@ -193,6 +202,7 @@ describe('projectsFromCargoMetadata', () => {
       'warnings',
     ]);
     expect(desktop.targets?.['tauri'].options?.['args']).toContain('--package');
+    // Nothing says here that Nx can see Cargo.lock.
     for (const target of Object.values(desktop.targets ?? {}))
       expect(target.cache).toBe(false);
   });
@@ -216,7 +226,9 @@ describe('projectsFromCargoMetadata', () => {
     );
     const [[, result]] = projectsFromCargoMetadata([record], root);
     expect(result.projects['apps/desktop'].targets?.['tauri']).toMatchObject({
-      outputs: ['{workspaceRoot}/.nx/cargo/desktop'],
+      outputs: expect.arrayContaining([
+        '{workspaceRoot}/.nx/cargo/desktop/release/bundle',
+      ]),
       options: {
         cwd: 'apps/desktop',
         tool: 'tauri',

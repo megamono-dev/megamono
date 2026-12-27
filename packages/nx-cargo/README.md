@@ -57,9 +57,80 @@ available, with a Cargo subcommand fallback for Cargo-only setups. If the app
 already has an npm script named `tauri`, choose another `tauriTargetName`, such
 as `tauri-build`.
 
-Native targets default to `cache: false`. Enable caching only after reviewing
-toolchain inputs, build scripts, environment, and output paths. Signing,
-notarization, and release packaging stay with your application.
+Signing, notarization, and release packaging stay with your application.
+
+## What's cached
+
+| Target           | Cached | Why                                                                        |
+| ---------------- | ------ | -------------------------------------------------------------------------- |
+| `test`, `lint`   | Yes    | Nx stores that they passed and what they printed, and no build files.      |
+| `build`, `tauri` | No     | Cargo's own incremental build is faster than bringing a whole folder back. |
+
+When nothing that a test depends on has changed, Nx repeats its last pass. That
+works in every Git worktree of the repository, even a new one that has never
+built the crate. A failure is never repeated: it runs again.
+
+These changes run `test` and `lint` again:
+
+- the files of the crate, or of a local crate it uses, including through `[patch]`;
+- `Cargo.lock` and the workspace's `Cargo.toml`;
+- `.cargo/config.toml` and `rust-toolchain.toml` at the root of the repository;
+- the Rust version (`rustc -vV`), and variables such as `RUSTFLAGS`;
+- the plugin's options, such as `features` and `profile`;
+- for `lint`, `clippy.toml`.
+
+If Nx can't see all of that, for example because Git ignores `Cargo.lock`, the
+target isn't cached. Its description in `nx show project` says why.
+
+### When to turn it off
+
+Nx can't tell that a test reads something else. Turn caching off for tests that
+use a database, the network, the clock, your own environment variables, files Git
+ignores or settings in your home folder:
+
+```json
+{
+  "plugin": "@megamono/nx-cargo",
+  "options": { "cacheTest": false }
+}
+```
+
+`"cacheLint": false` does the same for Clippy. To turn it off for one crate, put
+this in the `project.json` beside its `Cargo.toml`:
+
+```json
+{ "targets": { "test": { "cache": false } } }
+```
+
+If a crate reads committed files outside its own folder, for example with
+`include_str!("../../proto/a.txt")` or in a build script, you can keep caching.
+Add those files to the crate's `default` inputs in `project.json`:
+
+```json
+{
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*", "{workspaceRoot}/proto/**/*"]
+  }
+}
+```
+
+To run once without the cache, add `--skip-nx-cache`.
+
+## Share compiled crates between worktrees
+
+Each worktree builds in its own `.nx/cargo/<project>` folder, so a new one
+compiles every dependency again. [sccache](https://github.com/mozilla/sccache)
+can share them. Install it, then add this to `megamono.json`:
+
+```json
+{ "worktrees": { "rust": "sccache" } }
+```
+
+- It shares the crates you download. Your own crates still compile in each
+  worktree, because their paths differ.
+- If sccache isn't installed, everything builds as usual, with one warning for
+  each run.
+- If you've set `RUSTC_WRAPPER` yourself, it stays as it is.
 
 ## Requirements and help
 
@@ -118,18 +189,19 @@ Windows, Linux and macOS. `locked: true` and `allTargets: true` add `--locked` a
 to Clippy only. Defaults do not imply strict release lint. Tauri release flags,
 signing, and notarization remain repository-owned tasks.
 
-All inferred native targets now default to `cache: false`. Opt in only after
-qualifying the Rust compiler/Cargo versions, lockfile, features/target/profile,
-SDK/linker/toolchain, environment, build scripts and their external inputs, and
-the exact output paths. Do not cache signed/notarized release artifacts without
-a separate qualified signing/provenance policy. `default`/`^default` alone do not
-capture this contract. Existing explicit Nx targets and cache overrides remain
-consumer-owned; review them when upgrading.
+`build` and `tauri` stay `cache: false`. Their `outputs` name the finished
+binaries, `cdylib` and `staticlib` files for the selected profile and target
+triple, and Tauri's `bundle` folder. If you turn caching on for one, Nx stores
+those files and not the target folder. First check its build scripts, SDK, linker
+and environment, which aren't inputs. Do not cache signed or notarized release
+artifacts without a separate signing and provenance policy. Your own explicit Nx
+targets and cache settings stay as they are.
 
 `npm exec nx -- run nx-cargo:e2e-native-execution` packs the plugin and installs
 it into a disposable consumer, runs actual inferred Cargo build/test/Clippy from
 a path with spaces, verifies lint failure, and probes local Tauri argv with a
-synthetic CLI. CI runs this on macOS, Linux and Windows. The fixture does not
+synthetic CLI. It also checks that `test` and `lint` come back from the cache, and
+that a changed `Cargo.lock` runs them again. CI runs this on macOS, Linux and Windows. The fixture does not
 qualify Tauri packaging, SDKs, signing or device execution; a workflow definition
 alone is not evidence of a passing run on a given OS.
 

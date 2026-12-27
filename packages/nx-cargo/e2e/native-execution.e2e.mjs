@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -117,9 +118,35 @@ try {
   assert.equal(project.root, 'apps/desktop space');
   assert(project.targets.tauri, 'Existing npm target must remain');
   for (const name of ['rust-build', 'rust-test', 'rust-lint', 'tauri-build']) {
-    assert.equal(project.targets[name].cache, false);
+    // A pass is cached, and what was built isn't.
+    assert.equal(
+      project.targets[name].cache,
+      ['rust-test', 'rust-lint'].includes(name),
+      name,
+    );
     nx(['run', `desktop:${name}`]);
   }
+  const fromCache = (target) =>
+    /\[(?:local cache|existing outputs match)/.test(
+      nx(['run', `desktop:${target}`, '--output-style=static']),
+    );
+  // The stand-in Tauri command wrote a file into the project.
+  nx(['run-many', '-t', 'rust-test', 'rust-lint']);
+  rmSync(join(root, '.nx/cargo'), { recursive: true });
+  for (const target of ['rust-test', 'rust-lint'])
+    assert.equal(fromCache(target), true, `${target} should be a hit`);
+  assert.equal(
+    existsSync(join(root, '.nx/cargo')),
+    false,
+    'A hit has no build files to restore.',
+  );
+  assert.equal(fromCache('rust-build'), false);
+  const lockfile = join(root, 'apps/desktop space/src-tauri/Cargo.lock');
+  const locked = readFileSync(lockfile, 'utf8');
+  writeFileSync(lockfile, `${locked}\n# changed\n`);
+  assert.equal(fromCache('rust-test'), false, 'Cargo.lock is an input.');
+  writeFileSync(lockfile, locked);
+  assert.equal(fromCache('rust-test'), true);
   const names = JSON.parse(nx(['show', 'projects', '--json']));
   assert.equal(names.filter((name) => name === 'desktop').length, 1);
   assert.deepEqual(
