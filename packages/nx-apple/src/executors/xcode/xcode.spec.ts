@@ -1,4 +1,8 @@
-import {
+import { logger } from '@nx/devkit';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import runXcode, {
   appleXcodeArguments,
   buildFolders,
   selectAppleTestDestination,
@@ -258,5 +262,78 @@ describe('the folder Xcode builds in', () => {
     expect(
       buildFolders({ ...mine, action: 'test' }, inProject(targets, 'test')),
     ).toEqual({ derivedDataPath: 'dd/.build' });
+  });
+});
+
+// With a script in place of xcodebuild, so it needs no Xcode.
+describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'nx-apple-xcode-'));
+    await writeFile(
+      join(root, 'xcodebuild'),
+      '#!/bin/sh\necho v2 > "$PRODUCT"\nexit "$CODE"\n',
+      { mode: 0o755 },
+    );
+    for (const folder of ['dd', 'dd/.build'])
+      await mkdir(join(root, folder, 'Build/Products/Debug'), {
+        recursive: true,
+      });
+    await writeFile(join(root, stored), 'v1\n');
+    vi.stubEnv('PATH', `${root}${delimiter}${process.env.PATH}`);
+    vi.stubEnv('PRODUCT', 'dd/.build/Build/Products/Debug/tool');
+    vi.stubEnv('CODE', '0');
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const stored = 'dd/Build/Products/Debug/tool';
+  const build = async (more: object = {}, target: TargetConfiguration = {}) => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const { success } = await runXcode(
+      {
+        action: 'build',
+        container: 'A.xcodeproj',
+        scheme: 'A',
+        platform: 'macos',
+        derivedDataPath: 'dd/.build',
+        productsPath: 'dd',
+        products: ['tool'],
+        ...more,
+      },
+      { root, target } as ExecutorContext,
+    );
+    return [
+      success,
+      await readFile(join(root, stored), 'utf8').catch(() => 'nothing'),
+      warn.mock.lastCall?.[0],
+    ];
+  };
+
+  it('copies the products after a build that passed', async () => {
+    expect(await build()).toEqual([true, 'v2\n', undefined]);
+  });
+
+  it('leaves them alone after one that failed', async () => {
+    vi.stubEnv('CODE', '65');
+    expect(await build()).toEqual([false, 'v1\n', undefined]);
+  });
+
+  it('leaves no older one for Nx when an argument moves them', async () => {
+    expect(await build({ xcodebuildArgs: ['SYMROOT=x'] })).toEqual([
+      true,
+      'nothing',
+      expect.stringContaining('because of SYMROOT'),
+    ]);
+  });
+
+  it("fails when Nx would put anything into Xcode's folder", async () => {
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const outputs = ['{options.derivedDataPath}/Build/Products'];
+    const options = { derivedDataPath: 'dd/.build' };
+    expect((await build({}, { outputs, options }))[0]).toBe(false);
   });
 });

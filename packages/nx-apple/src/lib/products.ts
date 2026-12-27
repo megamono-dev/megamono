@@ -73,9 +73,6 @@ export const movesProducts = (args: readonly string[]): string | undefined =>
       ).test(word),
     );
 
-export const notStored = (folder: string, because: string | undefined) =>
-  `Nx stored none of what this built, because ${because ? `of ${because}` : `there are no products in ${folder}`}. Set \`cache\` to false for this target, or a build from the cache leaves you without them.`;
-
 /** From a project, or from a workspace and the projects in it. */
 export async function xcodeProducts(
   containers: readonly string[],

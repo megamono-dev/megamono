@@ -343,10 +343,12 @@ describe('products that nobody can find', () => {
     );
     return Object.fromEntries(
       Object.entries(Object.values(projects)[0].targets ?? {}).map(
-        ([name, target]) => [
-          name,
-          target.cache || target.metadata?.description,
-        ],
+        ([name, target]) => {
+          // `cache: true` in targetDefaults would win over the plugin's false.
+          const isNew = JSON.stringify(target.inputs).includes('timeOrigin');
+          expect(isNew).toBe(!target.cache);
+          return [name, target.cache || target.metadata?.description];
+        },
       ),
     );
   };
@@ -360,6 +362,29 @@ describe('products that nobody can find', () => {
       ...ALL,
       build:
         'Build Xcode scheme Studio. Not cached: SYMROOT decides where its products are.',
+    });
+    expect(
+      await isCached(
+        {},
+        {
+          targets: Object.fromEntries(
+            (['build', 'test', 'archive'] as const).map((action) => [
+              `${action}-qa`,
+              {
+                scheme: 'Studio',
+                action,
+                xcodebuildArgs: ['SYMROOT=x'],
+              },
+            ]),
+          ),
+        },
+      ),
+    ).toEqual({
+      ...ALL,
+      'build-qa': expect.stringContaining('SYMROOT'),
+      // It only stores that it passed.
+      'test-qa': true,
+      'archive-qa': expect.stringContaining('SYMROOT'),
     });
     const inProject = PROJECT.replace(
       'BB =',

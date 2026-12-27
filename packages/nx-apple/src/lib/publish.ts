@@ -42,14 +42,14 @@ const matcher = (pattern: string) =>
 
 /**
  * What a pattern names below a folder, as paths from it. It never looks inside
- * a symbolic link, and a pattern can't name the folder itself or leave it.
+ * a symbolic link. A pattern can't name the folder itself or leave it, because
+ * each part has to be a name in a folder.
  */
 export async function matchingFiles(
   folder: string,
   pattern: string,
 ): Promise<string[]> {
   const parts = pattern.split('/');
-  if (parts.some((part) => ['', '.', '..'].includes(part.trim()))) return [];
   let found = [''];
   for (const [index, part] of parts.entries()) {
     const isWanted = matcher(part);

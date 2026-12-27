@@ -1,4 +1,4 @@
-import { logger, type ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { isAbsolute, resolve } from 'node:path';
@@ -10,15 +10,13 @@ import {
   type AppleDeviceFamily,
   type ApplePlatform,
 } from '../../lib/platforms';
-
-import { checkOutputs, outputsInside, storesNothing } from '../../lib/outputs';
+import { buildAndPublish, outputsInside } from '../../lib/outputs';
 import {
   movesProducts,
-  notStored,
   toolFolder,
   xcodeProductFiles,
 } from '../../lib/products';
-import { publishProducts, type PublishedProducts } from '../../lib/publish';
+import type { PublishedProducts } from '../../lib/publish';
 
 export interface AppleXcodeOptions {
   action: 'build' | 'test' | 'archive';
@@ -239,9 +237,6 @@ export default async function appleXcodeExecutor(
       defaultAppleDestination(options.platform, options.action),
   );
   const { derivedDataPath, published } = buildFolders(options, context);
-  const moved = movesProducts(options.xcodebuildArgs ?? []);
-  checkOutputs(derivedDataPath, context);
-  if (published && moved) await publishProducts(context.root, published, null);
   let destination =
     options.destination ??
     defaultAppleDestination(options.platform, options.action);
@@ -266,20 +261,21 @@ export default async function appleXcodeExecutor(
     { ...options, derivedDataPath },
     destination,
   );
-  const success = await new Promise<boolean>((fulfill, reject) => {
-    const child = spawn('xcodebuild', args, {
-      cwd: resolve(context.root),
-      stdio: 'inherit',
-      shell: false,
+  const build = () =>
+    new Promise<{ success: boolean }>((fulfill, reject) => {
+      const child = spawn('xcodebuild', args, {
+        cwd: resolve(context.root),
+        stdio: 'inherit',
+        shell: false,
+      });
+      child.once('error', reject);
+      child.once('close', (code) => fulfill({ success: code === 0 }));
     });
-    child.once('error', reject);
-    child.once('close', (code) => fulfill(code === 0));
-  });
-  if (success && published) {
-    const count = moved ? 0 : await publishProducts(context.root, published);
-    if (count === 0) logger.warn(notStored(derivedDataPath, moved));
-    else if (storesNothing(published.to, context))
-      logger.warn(notStored(derivedDataPath, "the target's `outputs`"));
-  }
-  return { success };
+  return buildAndPublish(
+    context,
+    derivedDataPath,
+    published,
+    build,
+    movesProducts(options.xcodebuildArgs ?? []),
+  );
 }
