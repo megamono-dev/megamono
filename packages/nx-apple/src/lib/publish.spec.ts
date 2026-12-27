@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -7,12 +9,13 @@ import {
   readlink,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { exact } from './products';
-import { hasProducts, matchingFiles, publishProducts } from './publish';
+import { matchingFiles, publishProducts } from './publish';
 
 let root: string;
 beforeEach(async () => {
@@ -109,12 +112,53 @@ describe('publishing what a tool built', () => {
     },
   );
 
-  it('knows whether there are products', async () => {
-    const products = { from: 'dd/.build', to: 'dd', files: ['P/*.app'] };
-    expect(await hasProducts(root, products)).toBe(false);
-    await put('dd/P/One.app/exe');
-    expect(await hasProducts(root, products)).toBe(true);
+  it('takes one configuration, and leaves none of the other behind', async () => {
+    const products = {
+      from: 'dd/.build',
+      to: 'dd',
+      files: ['out/{Configuration}/tool', '*-*/{configuration}/tool'],
+    };
+    await put('dd/.build/out/Debug/tool');
+    await put('dd/.build/out/Release/tool');
+    await put('dd/.build/arm64-apple/release/tool');
+    expect(await publishProducts(root, products)).toBe(1);
+    expect(await files(join(root, 'dd/out'))).toEqual(['Debug/tool']);
+    expect(await publishProducts(root, products, 'release')).toBe(2);
+    expect(await files(join(root, 'dd/out'))).toEqual(['Release/tool']);
+    expect(await publishProducts(root, products, null)).toBe(0);
+    expect(await files(join(root, 'dd/out'))).toEqual([]);
+    expect(await read('dd/.build/out/Release/tool')).toBeDefined();
   });
+
+  it('clears what a stopped copy left', async () => {
+    await put('dd/.build/.products/new/P/One.app/half');
+    await put('dd/.build/P/One.app/exe', 'new');
+    await publish('P/*.app');
+    expect(await files(join(root, 'dd'))).toEqual([
+      '.build/P/One.app/exe',
+      'P/One.app/exe',
+    ]);
+  });
+
+  it.runIf(process.platform === 'darwin')(
+    'keeps permissions, times and attributes, of folders too',
+    async () => {
+      await put('dd/.build/P/One.app/exe');
+      const app = join(root, 'dd/.build/P/One.app');
+      const attribute = (...args: string[]) =>
+        execFileSync('/usr/bin/xattr', args, { encoding: 'utf8' }).trim();
+      for (const path of [app, join(app, 'exe')])
+        attribute('-w', 'com.example.note', 'kept', path);
+      await chmod(join(app, 'exe'), 0o751);
+      await utimes(join(app, 'exe'), 1e9, 1e9);
+      await publish('P/*.app');
+      const copied = join(root, 'dd/P/One.app');
+      for (const path of [copied, join(copied, 'exe')])
+        expect(attribute('-p', 'com.example.note', path)).toBe('kept');
+      const { mode, mtimeMs } = await lstat(join(copied, 'exe'));
+      expect([mode & 0o777, mtimeMs]).toEqual([0o751, 1e12]);
+    },
+  );
 });
 
 describe('names in a pattern', () => {

@@ -4,8 +4,10 @@ import {
   validateDependency,
   type CreateDependencies,
   type CreateNodes,
+  type NxJsonConfiguration,
   type ProjectConfiguration,
   type RawProjectGraphDependency,
+  type TargetConfiguration,
 } from '@nx/devkit';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -26,6 +28,7 @@ import { parseJsonSource } from './json-source';
 import {
   configurationFolder,
   literal,
+  movesProducts,
   swiftOutputs,
   swiftProductFiles,
   toolFolder,
@@ -36,6 +39,7 @@ import {
   type SwiftProducts,
   type XcodeProducts,
 } from './products';
+import { ownBuildReason } from './own-build';
 import type { PublishedProducts } from './publish';
 
 import {
@@ -804,6 +808,31 @@ function createPackageTargets(
   return targets;
 }
 
+/** A target whose products nobody can find isn't cached, and says so. */
+function described(
+  description: string,
+  because: string | undefined,
+): Pick<TargetConfiguration, 'cache' | 'metadata'> {
+  return because
+    ? {
+        cache: false,
+        metadata: { description: `${description} Not cached: ${because}.` },
+      }
+    : { cache: true, metadata: { description } };
+}
+const movedBy = (
+  action: string,
+  args: readonly string[] | undefined,
+  record: AppleManifestRecord,
+): string | undefined => {
+  const setting =
+    movesProducts(args ?? []) ??
+    (action === 'build' ? record.xcodeProducts?.movedBy : undefined);
+  return setting && action !== 'test'
+    ? `${setting} decides where its products are`
+    : undefined;
+};
+
 const xcodePublished = (
   folder: string,
   configuration: string | undefined,
@@ -838,7 +867,10 @@ function platformAwareTarget(
 ): NonNullable<ProjectConfiguration['targets']>[string] {
   return {
     executor: '@megamono/nx-apple:xcode',
-    cache: true,
+    ...described(
+      `${action} Xcode scheme ${scheme} for ${platform}.`,
+      movedBy(action, xcodebuildArgs, record),
+    ),
     inputs: [
       'default',
       '^default',
@@ -886,9 +918,6 @@ function platformAwareTarget(
       ...(xcodebuildArgs?.length
         ? { xcodebuildArgs: [...xcodebuildArgs] }
         : {}),
-    },
-    metadata: {
-      description: `${action} Xcode scheme ${scheme} for ${platform}.`,
     },
   };
 }
@@ -1019,7 +1048,10 @@ function createXcodeTargets(
     ];
     targets[options.buildTargetName ?? 'build'] = {
       executor: RUN,
-      cache: true,
+      ...described(
+        `Build Xcode scheme ${scheme}.`,
+        movedBy('build', options.xcodebuildArgs?.build, record),
+      ),
       inputs: ['default', '^default'],
       outputs: xcodeOutputs(
         outputRoot,
@@ -1042,7 +1074,6 @@ function createXcodeTargets(
           scheme,
         ),
       },
-      metadata: { description: `Build Xcode scheme ${scheme}.` },
     };
     targets[options.testTargetName ?? 'test'] = {
       executor: 'nx:run-commands',
@@ -1062,7 +1093,10 @@ function createXcodeTargets(
     };
     targets[options.archiveTargetName ?? 'archive'] = {
       executor: 'nx:run-commands',
-      cache: true,
+      ...described(
+        `Archive Xcode scheme ${scheme}.`,
+        movedBy('archive', options.xcodebuildArgs?.archive, record),
+      ),
       inputs: ['default', '^default'],
       outputs: [`{workspaceRoot}/${literal(archivePath)}`],
       options: {
@@ -1076,7 +1110,6 @@ function createXcodeTargets(
         ]),
         cwd: '{workspaceRoot}',
       },
-      metadata: { description: `Archive Xcode scheme ${scheme}.` },
     };
   }
   if (lintTarget) targets[options.lintTargetName ?? 'lint'] = lintTarget;
@@ -1169,7 +1202,10 @@ function createXcodeTargets(
     ];
     targets[targetName] = {
       executor: target.action === 'build' ? RUN : 'nx:run-commands',
-      cache: true,
+      ...described(
+        `${target.action[0].toUpperCase()}${target.action.slice(1)} Xcode scheme ${target.scheme}.`,
+        movedBy(target.action, target.xcodebuildArgs, record),
+      ),
       ...(target.dependsOn ? { dependsOn: [...target.dependsOn] } : {}),
       inputs: ['default', '^default'],
       // A test's result is all there is to keep.
@@ -1208,9 +1244,6 @@ function createXcodeTargets(
             }
           : {}),
       },
-      metadata: {
-        description: `${target.action[0].toUpperCase()}${target.action.slice(1)} Xcode scheme ${target.scheme}.`,
-      },
     };
   }
   return targets;
@@ -1221,6 +1254,7 @@ export function projectsFromAppleManifests(
   workspaceRoot: string,
   options: ApplePluginOptions = {},
   isAlone = true,
+  targetDefaults?: NxJsonConfiguration['targetDefaults'],
 ): Array<
   readonly [string, { projects: Record<string, ProjectConfiguration> }]
 > {
@@ -1251,6 +1285,20 @@ export function projectsFromAppleManifests(
                 }
               : options,
           );
+    for (const [targetName, target] of Object.entries(targets ?? {})) {
+      if (!target.cache || !target.outputs) continue;
+      const own = ownBuildReason(
+        targetName,
+        target,
+        resolve(workspaceRoot, record.root),
+        targetDefaults,
+      );
+      if (own)
+        Object.assign(
+          target,
+          described(target.metadata?.description ?? '', own),
+        );
+    }
     return [
       record.manifest,
       {
@@ -1351,7 +1399,10 @@ export const createNodes: CreateNodes<ApplePluginOptions> = [
   async (
     configFiles: readonly string[] | string,
     options: ApplePluginOptions = {},
-    context: { readonly workspaceRoot: string },
+    context: {
+      readonly workspaceRoot: string;
+      readonly nxJsonConfiguration?: NxJsonConfiguration;
+    },
   ) => {
     const singleFileContract = typeof configFiles === 'string';
     const normalizedFiles = singleFileContract ? [configFiles] : configFiles;
@@ -1383,6 +1434,7 @@ export const createNodes: CreateNodes<ApplePluginOptions> = [
       options,
       // Nx 18 can ask about one file at a time, so there could be others.
       !singleFileContract,
+      context.nxJsonConfiguration?.targetDefaults,
     );
     return singleFileContract
       ? {

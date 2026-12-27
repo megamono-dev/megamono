@@ -1,17 +1,17 @@
 import { logger, type ExecutorContext } from '@nx/devkit';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import {
-  hasProducts,
-  publishProducts,
-  type PublishedProducts,
-} from '../../lib/publish';
+import { movesProducts, notStored } from '../../lib/products';
+import { checkOutputs } from '../../lib/outputs';
+import { publishProducts, type PublishedProducts } from '../../lib/publish';
 
 /** The options of nx:run-commands, and where the products go. */
 export interface AppleRunOptions {
   products: PublishedProducts;
   command?: string | string[];
   commands?: unknown[];
+  args?: string | string[];
+  __unparsed__?: string[];
   [option: string]: unknown;
 }
 
@@ -34,31 +34,45 @@ function runCommands(): RunCommands {
   ).default;
 }
 
+const unquoted = (value: unknown) =>
+  (JSON.stringify(value) ?? '').replace(/['"\\]/g, '');
+
 export default async function appleRunExecutor(
   { products, ...options }: AppleRunOptions,
   context: ExecutorContext,
   run: RunCommands = runCommands(),
 ): Promise<{ success: boolean }> {
-  const result = await run(options, context);
-  if (!result.success) return result;
-  // A project can replace the command with one of its own.
-  const unquoted = (text: string) => text.replace(/['"\\]/g, '');
-  if (
-    !unquoted(JSON.stringify([options.command, options.commands])).includes(
-      unquoted(products.from),
-    )
-  ) {
-    if (!(await hasProducts(context.root, products))) return result;
-    logger.error(
-      `This target's own command builds in ${products.to}, where Nx puts cached products back, so a later build could keep an old one. Make the command build in ${products.from}.`,
-    );
-    return { success: false };
-  }
+  const args = [options.args ?? [], options.__unparsed__ ?? []]
+    .flat()
+    .flatMap((words) => words.split(/\s+/));
+  const command = unquoted([options.command, options.commands]);
+  const isOwn = !command.includes(unquoted(products.from).trim());
+  const moved = isOwn ? 'its own command' : movesProducts(args);
+  const configuration = args
+    .filter((_, index) => /^(-c|--configuration)$/.test(args[index - 1] ?? ''))
+    .at(-1);
   try {
-    await publishProducts(context.root, products);
+    checkOutputs(products.from, context);
+    if (isOwn && command.includes(unquoted(products.to)))
+      throw new Error(
+        `This target's own command builds in ${products.to}, where Nx puts cached products back, so a later build could keep an old one. Make it build in ${products.from}.`,
+      );
+    if (moved) await publishProducts(context.root, products, null);
+    const result = await run(options, context);
+    if (!result.success) return result;
+    const count = moved
+      ? 0
+      : await publishProducts(
+          context.root,
+          products,
+          configuration === 'release' ? 'release' : 'debug',
+        );
+    // A Swift package can have nothing but a library that isn't a file.
+    if (moved || (count === 0 && products.files[0]?.startsWith('Build/')))
+      logger.warn(notStored(products.from, moved));
+    return result;
   } catch (error) {
     logger.error((error as Error).message);
     return { success: false };
   }
-  return result;
 }

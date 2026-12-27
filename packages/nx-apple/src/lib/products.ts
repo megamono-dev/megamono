@@ -1,10 +1,13 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { forConfiguration } from './publish';
 
 /** The file names an Xcode container can build, by scheme and altogether. */
 export interface XcodeProducts {
   schemes: Readonly<Record<string, readonly string[]>>;
   all: readonly string[];
+  /** A build setting that puts them somewhere else. */
+  movedBy?: string;
 }
 
 export interface SwiftProducts {
@@ -54,12 +57,32 @@ export function parsePbxProducts(source: string): string[] {
   ].filter((name) => !isTest(name));
 }
 
+const FOLDER_SETTINGS =
+  'SYMROOT|BUILD_DIR|BUILD_ROOT|CONFIGURATION_BUILD_DIR|BUILT_PRODUCTS_DIR|TARGET_BUILD_DIR';
+
+/**
+ * The argument that builds the products in another folder or with other names,
+ * so that nobody knows where they are. An -xcconfig file can do that too.
+ */
+export const movesProducts = (args: readonly string[]): string | undefined =>
+  args
+    .map((word) => word.split('=')[0])
+    .find((word) =>
+      new RegExp(
+        `^(-(derivedDataPath|archivePath|configuration|xcconfig)|--(scratch-path|build-path|build-system|arch|triple|sdk|swift-sdk)|${FOLDER_SETTINGS}|CONFIGURATION|DSTROOT|(FULL_)?PRODUCT_NAME|(EXECUTABLE|WRAPPER)_NAME)$`,
+      ).test(word),
+    );
+
+export const notStored = (folder: string, because: string | undefined) =>
+  `Nx stored none of what this built, because ${because ? `of ${because}` : `there are no products in ${folder}`}. Set \`cache\` to false for this target, or a build from the cache leaves you without them.`;
+
 /** From a project, or from a workspace and the projects in it. */
 export async function xcodeProducts(
   containers: readonly string[],
 ): Promise<XcodeProducts> {
   const schemes: Record<string, string[]> = {};
   const all = new Set<string>();
+  let movedBy: string | undefined;
   for (const container of containers) {
     const folder = join(container, 'xcshareddata/xcschemes');
     for (const file of await readdir(folder).catch(() => []))
@@ -68,12 +91,13 @@ export async function xcodeProducts(
           await readFile(join(folder, file), 'utf8').catch(() => ''),
         );
     const project = join(container, 'project.pbxproj');
-    for (const name of parsePbxProducts(
-      await readFile(project, 'utf8').catch(() => ''),
-    ))
-      all.add(name);
+    const source = await readFile(project, 'utf8').catch(() => '');
+    for (const name of parsePbxProducts(source)) all.add(name);
+    movedBy ??= new RegExp(`\\b(?:${FOLDER_SETTINGS})\\b(?=\\s*=)`).exec(
+      source,
+    )?.[0];
   }
-  return { schemes, all: [...all] };
+  return { schemes, all: [...all], ...(movedBy ? { movedBy } : {}) };
 }
 
 /** The folder a tool builds in. Target names can't have a dot in them. */
@@ -191,9 +215,9 @@ export function swiftProductFiles(
   // Swift's newer build system uses the first, and the older one the last,
   // which starts with a target triple such as arm64-apple-macosx.
   return [
-    'out/Products/Debug',
-    ...(host === 'darwin' ? [] : ['out/Products/Debug-*']),
-    '*-*/debug',
+    'out/Products/{Configuration}',
+    ...(host === 'darwin' ? [] : ['out/Products/{Configuration}-*']),
+    '*-*/{configuration}',
   ].flatMap((folder) => files.map((file) => `${folder}/${file}`));
 }
 
@@ -203,6 +227,8 @@ export const swiftOutputs = (
   products: SwiftProducts,
   host: string = process.platform,
 ): string[] =>
-  swiftProductFiles(products, host).map(
-    (file) => `{workspaceRoot}/${literal(scratch)}/${asOutput(file)}`,
+  ['debug', 'release'].flatMap((configuration) =>
+    forConfiguration(swiftProductFiles(products, host), configuration).map(
+      (file) => `{workspaceRoot}/${literal(scratch)}/${asOutput(file)}`,
+    ),
   );

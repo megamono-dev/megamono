@@ -1,11 +1,7 @@
-import {
-  logger,
-  type ExecutorContext,
-  type TargetConfiguration,
-} from '@nx/devkit';
+import { logger, type ExecutorContext } from '@nx/devkit';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { isAbsolute, posix, resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import {
   APPLE_PLATFORM_PROFILES,
   appleSdkPlatform,
@@ -15,7 +11,13 @@ import {
   type ApplePlatform,
 } from '../../lib/platforms';
 
-import { literal, toolFolder, xcodeProductFiles } from '../../lib/products';
+import { checkOutputs, outputsInside } from '../../lib/outputs';
+import {
+  movesProducts,
+  notStored,
+  toolFolder,
+  xcodeProductFiles,
+} from '../../lib/products';
 import { publishProducts, type PublishedProducts } from '../../lib/publish';
 
 export interface AppleXcodeOptions {
@@ -168,33 +170,6 @@ export function appleXcodeArguments(
 }
 
 /**
- * The outputs of a target that are inside a folder, as paths from it. Nx puts
- * those back without the rest of the folder.
- */
-function outputsInside(
-  folder: string,
-  target: TargetConfiguration | undefined,
-  options: Record<string, unknown>,
-  project: { name: string; root: string },
-): string[] {
-  const prefix = `${literal(posix.normalize(folder))}/`;
-  return (target?.outputs ?? []).flatMap((output) => {
-    const path = posix.normalize(
-      output
-        .replace(/^\{workspaceRoot\}\/?/, '')
-        .replaceAll('{projectRoot}', project.root)
-        .replaceAll('{projectName}', project.name)
-        .replace(/\{options\.([^}]+)\}/g, (_, name) =>
-          String(options[name] ?? '*'),
-        ),
-    );
-    return path.startsWith(prefix) && !path.startsWith(`${prefix}.build/`)
-      ? [path.slice(prefix.length).replace(/\/$/, '')]
-      : [];
-  });
-}
-
-/**
  * Where Xcode builds, and what to copy to where Nx stores it. A target that
  * someone wrote has no productsPath. If Nx puts anything back in its
  * DerivedData without the rest of it, Xcode needs another folder there too.
@@ -224,7 +199,7 @@ export function buildFolders(
   const isShared = Object.entries(nodes).some(([name, { data }]) =>
     Object.values(data.targets ?? {}).some(
       (target) =>
-        outputsInside(derivedDataPath, target, target.options ?? {}, {
+        outputsInside(derivedDataPath, target, undefined, {
           name,
           root: data.root,
         }).length > 0,
@@ -234,12 +209,10 @@ export function buildFolders(
   const from = toolFolder(derivedDataPath);
   if (action !== 'build') return { derivedDataPath: from };
   const name = context.projectName ?? '';
-  const files = outputsInside(
-    derivedDataPath,
-    context.target,
-    options as unknown as Record<string, unknown>,
-    { name, root: nodes[name]?.data.root ?? '' },
-  ).map((path) => {
+  const files = outputsInside(derivedDataPath, context.target, options, {
+    name,
+    root: nodes[name]?.data.root,
+  }).map((path) => {
     // What a folder holds, when a pattern in it needs more than a name.
     const parts = path.split('/');
     const end = parts.findIndex((part) => /\*\*|[{}()[\]!]/.test(part));
@@ -266,6 +239,9 @@ export default async function appleXcodeExecutor(
       defaultAppleDestination(options.platform, options.action),
   );
   const { derivedDataPath, published } = buildFolders(options, context);
+  const moved = movesProducts(options.xcodebuildArgs ?? []);
+  checkOutputs(derivedDataPath, context);
+  if (published && moved) await publishProducts(context.root, published, null);
   let destination =
     options.destination ??
     defaultAppleDestination(options.platform, options.action);
@@ -299,12 +275,9 @@ export default async function appleXcodeExecutor(
     child.once('error', reject);
     child.once('close', (code) => fulfill(code === 0));
   });
-  if (success && published)
-    try {
-      await publishProducts(context.root, published);
-    } catch (error) {
-      logger.error((error as Error).message);
-      return { success: false };
-    }
+  if (success && published) {
+    const count = moved ? 0 : await publishProducts(context.root, published);
+    if (count === 0) logger.warn(notStored(derivedDataPath, moved));
+  }
   return { success };
 }

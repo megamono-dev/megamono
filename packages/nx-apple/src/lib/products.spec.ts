@@ -8,11 +8,13 @@ import {
   type SwiftPackageDump,
 } from './apple';
 import {
+  movesProducts,
   parsePbxProducts,
   parseSchemeProducts,
   swiftOutputs,
   xcodeOutputs,
 } from './products';
+import { forConfiguration } from './publish';
 
 const reference = (path: string, tree = 'BUILT_PRODUCTS_DIR') =>
   `AA /* x */ = {isa = PBXFileReference; explicitFileType = "x"; path = ${path}; sourceTree = ${tree}; };`;
@@ -254,12 +256,13 @@ describe('the folder a tool builds in', () => {
         if (/^build/.test(name) && options.command) {
           expect(products.from).toBe(folder);
           // The same files that Nx stores, though Nx can't name a * itself.
-          expect(
-            products.files.map(
-              (path: string) =>
+          const stored = ['debug', 'release'].flatMap((configuration) =>
+            forConfiguration(products.files, configuration).map(
+              (path) =>
                 `{workspaceRoot}/${products.to}/${path.replace(/\[.\]/g, '?')}`,
             ),
-          ).toEqual(own);
+          );
+          expect(new Set(stored)).toEqual(new Set(own));
         }
       }
     },
@@ -305,6 +308,93 @@ describe('the folder a tool builds in', () => {
     expect(
       swiftOutputs('s', { executables: ['', 'a/b'], staticLibraries: [] }),
     ).toEqual(swiftOutputs('s', { executables: [], staticLibraries: [] }));
+  });
+});
+
+describe('products that nobody can find', () => {
+  it.each([
+    [['-derivedDataPath', 'x'], '-derivedDataPath'],
+    [['-quiet', 'SYMROOT=/tmp/x'], 'SYMROOT'],
+    [['-xcconfig', 'a.xcconfig'], '-xcconfig'],
+    [['--scratch-path=x'], '--scratch-path'],
+    [['-quiet', 'clean', 'OTHER_FLAGS=-DSYMROOT', '-c', 'release'], undefined],
+  ])('are moved by %j: %s', (args, moved) => {
+    expect(movesProducts(args)).toBe(moved);
+  });
+
+  const isCached = async (
+    files: Record<string, string> = {},
+    options: ApplePluginOptions = {},
+    targetDefaults?: Record<string, object>,
+  ) => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-apple-products-'));
+    folders.push(root);
+    for (const [path, source] of Object.entries({ ...studio, ...files })) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), source);
+    }
+    const { records } = await collectAppleManifests([manifest], root);
+    const [[, { projects }]] = projectsFromAppleManifests(
+      records,
+      root,
+      options,
+      true,
+      targetDefaults,
+    );
+    return Object.fromEntries(
+      Object.entries(Object.values(projects)[0].targets ?? {}).map(
+        ([name, target]) => [
+          name,
+          target.cache || target.metadata?.description,
+        ],
+      ),
+    );
+  };
+  const ALL = { build: true, test: true, archive: true };
+
+  it("aren't cached because of an argument or a build setting", async () => {
+    expect(await isCached()).toEqual(ALL);
+    expect(
+      await isCached({}, { xcodebuildArgs: { build: ['SYMROOT=x'] } }),
+    ).toEqual({
+      ...ALL,
+      build:
+        'Build Xcode scheme Studio. Not cached: SYMROOT decides where its products are.',
+    });
+    const inProject = PROJECT.replace(
+      'BB =',
+      'CONFIGURATION_BUILD_DIR = x; BB =',
+    );
+    expect(
+      await isCached({ [Object.keys(studio)[0]]: inProject }),
+    ).toMatchObject({
+      build: expect.stringContaining('CONFIGURATION_BUILD_DIR'),
+      archive: true,
+    });
+  });
+
+  it.each([
+    [{ options: { command: 'make' } }, 'project.json sets `command` for it'],
+    [{ options: { args: '-derivedDataPath x' } }, '`-derivedDataPath`'],
+    [{ configurations: { qa: { cwd: 'x' } } }, '`cwd`'],
+    [{ options: { args: ['-quiet'] }, dependsOn: ['x'] }, undefined],
+    [{ outputs: ['{projectRoot}/x'] }, undefined],
+    [{ executor: 'nx:noop', options: { command: 'x' } }, undefined],
+  ])("aren't cached because of a project's own %j: %s", async (build, why) => {
+    const file = { 'app/project.json': JSON.stringify({ targets: { build } }) };
+    expect(await isCached(file)).toEqual({
+      ...ALL,
+      build: why ? expect.stringContaining(why) : true,
+    });
+  });
+
+  it("aren't cached because of targetDefaults", async () => {
+    const own = { options: { command: 'make' } };
+    for (const key of ['build', '@megamono/nx-apple:run', 'b*'])
+      expect((await isCached({}, {}, { [key]: own })).build).toContain(
+        'nx.json sets `command`',
+      );
+    expect(await isCached({}, {}, { deploy: own })).toEqual(ALL);
   });
 });
 
