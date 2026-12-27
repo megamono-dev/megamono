@@ -3,12 +3,13 @@ import {
   normalizePath,
   validateDependency,
   type CreateDependencies,
-  NX_VERSION,
   type CreateNodes,
   type NxJsonConfiguration,
   type ProjectConfiguration,
   type RawProjectGraphDependency,
+  type Tree,
 } from '@nx/devkit';
+import * as devkit from '@nx/devkit';
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
@@ -26,8 +27,6 @@ import {
 const execFileAsync = promisify(execFile);
 
 const EXECUTOR = '@megamono/nx-cargo:run';
-/** Before Nx 20, a longer list of files makes inference slow. */
-const LISTS_SOURCES = Number.parseInt(NX_VERSION, 10) >= 20;
 
 export interface CargoPluginOptions {
   buildTargetName?: string;
@@ -199,7 +198,8 @@ function createTargets(
   ) => {
     const own = ownSettings(name, EXECUTOR, targetDefaults, ownTargets);
     const because =
-      own ?? ('uncachedBecause' in result ? result.uncachedBecause : undefined);
+      own?.because ??
+      ('uncachedBecause' in result ? result.uncachedBecause : undefined);
     if (wanted !== false && !because && 'inputs' in result)
       return {
         cache: true,
@@ -210,8 +210,9 @@ function createTargets(
       cache: false,
       inputs: [...inputs, NEVER_THE_SAME],
       metadata: {
-        description:
-          wanted === false
+        description: own?.cached
+          ? `${description} ${own.cached}`
+          : wanted === false
             ? description
             : `${description} Not cached: ${because}.`,
       },
@@ -313,8 +314,8 @@ export function projectsFromCargoMetadata(
   records: readonly CargoMetadataRecord[],
   workspaceRoot: string,
   options: CargoPluginOptions = {},
-  /** The files matching the glob of createNodes, from the root. */
-  configFiles: readonly string[] = [],
+  /** From filesNxSees. Without it, nothing is cached. */
+  visible: readonly string[] | undefined = undefined,
   targetDefaults: NxJsonConfiguration['targetDefaults'] = undefined,
 ): Array<
   readonly [string, { projects: Record<string, ProjectConfiguration> }]
@@ -328,8 +329,7 @@ export function projectsFromCargoMetadata(
   const resultCache = resultCaches({
     workspaceRoot,
     records,
-    visible: new Set(configFiles.map((file) => normalizePath(file))),
-    seesSources: LISTS_SOURCES,
+    visible: visible && new Set(visible.map((file) => normalizePath(file))),
     relative: (path: string) => workspacePath(workspaceRoot, path),
   });
   return records.map((record) => {
@@ -461,32 +461,40 @@ export async function collectCargoMetadata(
   return { records, diagnostics: collectedDiagnostics };
 }
 
+/**
+ * The files that Nx can hash, because neither Git nor .nxignore ignores them.
+ * They can't be in the glob of createNodes: Nx takes a deleted file that matches
+ * it for a deleted project, and `nx affected` then picks every project.
+ */
+async function filesNxSees(
+  workspaceRoot: string,
+): Promise<string[] | undefined> {
+  // The devkit's glob needs no more of a tree than this. Nx 18 has only `glob`.
+  const tree = { root: workspaceRoot, listChanges: () => [] };
+  try {
+    const { glob, globAsync = glob } = devkit;
+    return await globAsync(tree as unknown as Tree, [
+      '**/Cargo.toml',
+      '**/Cargo.lock',
+      '**/*.rs',
+    ]);
+  } catch {
+    return undefined;
+  }
+}
+
 export const createNodes: CreateNodes<CargoPluginOptions> = [
-  // Only Cargo.toml makes projects. The others are here to know whether Nx sees
-  // them, because Git or .nxignore can ignore one.
-  LISTS_SOURCES
-    ? '**/{Cargo.toml,Cargo.lock,*.rs}'
-    : '**/{Cargo.toml,Cargo.lock}',
+  '**/Cargo.toml',
   async (
     configFiles: readonly string[] | string,
     options: CargoPluginOptions = {},
     context: {
       readonly workspaceRoot: string;
-      /** Nx 18 and 19 pass one file at a time, and all of them here. */
-      readonly configFiles?: readonly string[];
       readonly nxJsonConfiguration?: NxJsonConfiguration;
     },
   ) => {
     const singleFileContract = typeof configFiles === 'string';
-    const visible = singleFileContract
-      ? (context.configFiles ?? [configFiles])
-      : configFiles;
-    const normalizedFiles = (
-      singleFileContract ? [configFiles] : configFiles
-    ).filter((file) => file.endsWith('Cargo.toml'));
-    // Going on would forget the crates of the file before this one.
-    if (singleFileContract && normalizedFiles.length === 0)
-      return { projects: {} };
+    const normalizedFiles = singleFileContract ? [configFiles] : configFiles;
     const collected = await collectCargoMetadata(
       normalizedFiles,
       context.workspaceRoot,
@@ -503,7 +511,7 @@ export const createNodes: CreateNodes<CargoPluginOptions> = [
       collected.records,
       context.workspaceRoot,
       options,
-      visible,
+      await filesNxSees(context.workspaceRoot),
       context.nxJsonConfiguration?.targetDefaults,
     );
     return singleFileContract

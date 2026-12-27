@@ -21,29 +21,67 @@ function mayMatch(key: string, name: string): boolean {
   return special !== -1 && name.startsWith(key.slice(0, special));
 }
 
+export interface OwnSettings {
+  /** Why the plugin leaves caching off. */
+  because: string;
+  /** What Nx does all the same, when these settings turn caching on. */
+  cached?: string;
+}
+
+const NX_JSON = '`targetDefaults` in nx.json';
+
 /**
- * Whether the repository changes a target that the plugin infers. Nx applies
- * those settings later, so the inputs may no longer fit what runs. `filter` is
+ * How the repository changes a target that the plugin infers. Nx applies those
+ * settings later, so the inputs may no longer fit what runs. `filter` is
  * ignored: an entry for some projects counts for all of them.
  */
 export function ownSettings(
   target: string,
   executor: string,
-  targetDefaults: NxJsonConfiguration['targetDefaults'],
-  projectFiles: readonly [string, Settings | undefined][],
-): string | undefined {
-  for (const [key, value] of Object.entries(targetDefaults ?? {}))
-    if (key === target || key === executor || mayMatch(key, target))
-      for (const entry of [value].flat()) {
-        const setting = changed(entry);
-        if (setting)
-          return `\`targetDefaults\` in nx.json sets \`${setting}\` for it`;
-      }
-  for (const [file, targets] of projectFiles) {
-    const setting = changed(targets?.[target]);
-    if (setting) return `${file} sets \`${setting}\` for it`;
+  targetDefaults: NxJsonConfiguration['targetDefaults'] = {},
+  projectFiles: readonly [string, Settings | undefined][] = [],
+): OwnSettings | undefined {
+  // Nx uses one key: the executor, the name, or else the longest glob.
+  const keys = [
+    ...[executor, target].filter((key) => key in targetDefaults),
+    ...Object.keys(targetDefaults)
+      .filter((key) => key !== target && mayMatch(key, target))
+      .sort((a, b) => b.length - a.length),
+  ];
+  const entries = (key: string) =>
+    [targetDefaults[key]].flat() as (Settings | undefined)[];
+  const files = projectFiles.map(
+    ([file, targets]) => [file, targets?.[target]] as const,
+  );
+  let because: string | undefined;
+  for (const [from, settings] of [
+    ...keys.flatMap(entries).map((entry) => [NX_JSON, entry] as const),
+    ...files,
+  ]) {
+    const setting = changed(settings);
+    if (setting) because ??= `${from} sets \`${setting}\` for it`;
   }
-  return undefined;
+  if (!because) return undefined;
+
+  const applied = keys.length > 0 ? entries(keys[0]) : [];
+  let cache: unknown;
+  let inputsFrom: string | undefined;
+  for (const [from, settings] of [
+    ...applied.map((entry) => [NX_JSON, entry] as const),
+    ...files,
+  ]) {
+    const own = (settings ?? {}) as Settings;
+    cache = own.cache ?? cache;
+    if (own.inputs) inputsFrom = from;
+  }
+  if (cache !== true || !inputsFrom) return { because };
+  const sure =
+    [executor, target].includes(keys[0] ?? target) &&
+    !applied.some((entry) => entry?.filter);
+  return {
+    because,
+    cached: `${sure ? 'Cached' : 'Maybe cached'} by the \`inputs\` in ${inputsFrom}, and not by the plugin's.`,
+  };
 }
 
 /** The targets in a project's own files, by file. */

@@ -87,6 +87,11 @@ These changes run `test` and `lint` again:
 
 A crate at the root of the repository runs again after any change in it.
 
+If you share a remote cache, people and CI share a pass only when their Rust
+version, those variables and the Cargo config in their home folders are the same.
+Any change to that config counts, even a new token in it. To keep tokens out, put
+them in Cargo's `credentials.toml`, which isn't part of this.
+
 The plugin doesn't cache a target when it can't be sure of the result. The
 target's description says why. To read it, run
 `npm exec nx -- show project your-project`, which opens a page in your browser.
@@ -97,7 +102,9 @@ These are the reasons:
 - `Cargo.lock` doesn't match `Cargo.toml` yet;
 - `targetDefaults`, `project.json` or `package.json` changes the target's `inputs`,
   `options` or command. To cache such a target, set its `cache` and `inputs`
-  yourself.
+  yourself;
+- the path to this plugin has a space or a special character. That can only
+  happen when it isn't in `node_modules` at the root of the repository.
 
 ### When to turn it off
 
@@ -121,7 +128,7 @@ this in the `project.json` beside its `Cargo.toml`:
 
 `targetDefaults` in `nx.json` wins over the plugin. If it sets both `cache: true`
 and `inputs` for `test` or `lint`, Nx uses only those inputs and can repeat a pass
-that's out of date. Remove those `inputs`.
+that's out of date. The target's description then says so. Remove those `inputs`.
 
 If code reads committed files outside its crate, for example with
 `include_str!("../../proto/a.txt")`, `#[path]`, a symbolic link or a build script,
@@ -229,7 +236,8 @@ targets and cache settings stay as they are.
 it into a disposable consumer, runs actual inferred Cargo build/test/Clippy from
 a path with spaces, verifies lint failure, and probes local Tauri argv with a
 synthetic CLI. It also checks that `test` and `lint` come back from the cache, and
-that a changed `Cargo.lock` runs them again. CI runs this on macOS, Linux and Windows. The fixture does not
+that a changed `Cargo.lock` or `RUSTFLAGS` runs them again, and that deleting a
+source file affects only its own project. CI runs this on macOS, Linux and Windows. The fixture does not
 qualify Tauri packaging, SDKs, signing or device execution; a workflow definition
 alone is not evidence of a passing run on a given OS.
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdtempSync,
@@ -29,10 +29,10 @@ for (const key of Object.keys(env))
     !['NX_DAEMON', 'NX_ISOLATE_PLUGINS'].includes(key)
   )
     delete env[key];
-const run = (file, args, cwd = root) =>
+const run = (file, args, cwd = root, more = {}) =>
   execFileSync(file, args, {
     cwd,
-    env,
+    env: { ...env, ...more },
     encoding: 'utf8',
     timeout: 180000,
     maxBuffer: 8000000,
@@ -113,7 +113,8 @@ try {
     dirname(nxPackage),
     JSON.parse(readFileSync(nxPackage, 'utf8')).bin.nx,
   );
-  const nx = (args) => run(process.execPath, [nxBin, ...args]);
+  const nx = (args, more) =>
+    run(process.execPath, [nxBin, ...args], root, more);
   const project = JSON.parse(nx(['show', 'project', 'desktop', '--json']));
   assert.equal(project.root, 'apps/desktop space');
   assert(project.targets.tauri, 'Existing npm target must remain');
@@ -126,9 +127,9 @@ try {
     );
     nx(['run', `desktop:${name}`]);
   }
-  const fromCache = (target) =>
+  const fromCache = (target, more) =>
     /\[(?:local cache|existing outputs match)/.test(
-      nx(['run', `desktop:${target}`, '--output-style=static']),
+      nx(['run', `desktop:${target}`, '--output-style=static'], more),
     );
   // The stand-in Tauri command wrote a file into the project.
   nx(['run-many', '-t', 'rust-test', 'rust-lint']);
@@ -147,6 +148,45 @@ try {
   assert.equal(fromCache('rust-test'), false, 'Cargo.lock is an input.');
   writeFileSync(lockfile, locked);
   assert.equal(fromCache('rust-test'), true);
+  // Rust's own settings go in through a command that Nx runs.
+  assert.equal(fromCache('rust-test', { RUSTFLAGS: '--cfg changed' }), false);
+  assert.equal(fromCache('rust-test'), true);
+
+  // The same commands as an Nx before 23.2 runs them. On Windows that one
+  // breaks quotes, and Node puts an argument in quotes in the same way.
+  const { NEVER_THE_SAME } = require(
+    join(root, 'node_modules/@megamono/nx-cargo/dist/lib/result-cache.js'),
+  );
+  const { runtime: state } = project.targets['rust-test'].inputs.find(
+    ({ runtime }) => runtime?.includes('print-rust-state'),
+  );
+  const windows = process.platform === 'win32';
+  const withoutPath = Object.fromEntries(
+    Object.entries(env).filter(([name]) => name.toUpperCase() !== 'PATH'),
+  );
+  const answer = (command, from) => {
+    const { status, stdout, stderr } = spawnSync(
+      windows ? (process.env.ComSpec ?? 'cmd.exe') : '/bin/sh',
+      [windows ? '/C' : '-c', command],
+      { cwd: root, env: from, encoding: 'utf8' },
+    );
+    assert.equal(status, 0, stderr);
+    return stdout.trim();
+  };
+  const now = answer(state, env);
+  assert.match(now, /^[0-9a-f]{64}$/);
+  assert.equal(answer(state, env), now);
+  assert.notEqual(answer(state, { ...env, RUSTFLAGS: '--cfg changed' }), now);
+  assert.match(answer(NEVER_THE_SAME.runtime, env), /[0-9]{13}/);
+  assert.notEqual(
+    answer(NEVER_THE_SAME.runtime, env),
+    answer(NEVER_THE_SAME.runtime, env),
+  );
+  // Without node, the shell has to answer, and never the same.
+  const noNode = { ...withoutPath, PATH: join(root, 'no-tools') };
+  for (const command of [state, NEVER_THE_SAME.runtime])
+    assert.notEqual(answer(command, noNode), answer(command, noNode), command);
+
   const names = JSON.parse(nx(['show', 'projects', '--json']));
   assert.equal(names.filter((name) => name === 'desktop').length, 1);
   assert.deepEqual(
@@ -162,6 +202,26 @@ try {
       '--target-dir',
       '../../.nx/cargo/desktop',
     ],
+  );
+  // A deleted source file belongs to its own project, and to no other.
+  put('apps/web/project.json', { name: 'web', targets: {} });
+  put('apps/desktop space/src-tauri/src/old.rs', '');
+  put('.gitignore', 'node_modules\n.nx\nnpm-cache\n*.tgz\n');
+  const git = (...args) =>
+    run('git', [
+      ...['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com'],
+      ...['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false'],
+      ...args,
+    ]);
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-qm', 'before');
+  rmSync(join(root, 'apps/desktop space/src-tauri/src/old.rs'));
+  assert.deepEqual(
+    JSON.parse(
+      nx(['show', 'projects', '--affected', '--uncommitted', '--json']),
+    ),
+    ['desktop'],
   );
   put('apps/desktop space/src-tauri/src/lib.rs', 'fn unused() {}\n');
   assert.throws(

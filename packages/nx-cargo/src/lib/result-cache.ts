@@ -23,16 +23,36 @@ const RUST_SETTINGS = [
  * Different every time, so nothing comes from the cache even when
  * `targetDefaults` sets `cache: true`, which a plugin can't override.
  */
-export const NEVER_THE_SAME = { runtime: 'node -p "crypto.randomUUID()"' };
+export const NEVER_THE_SAME = {
+  runtime: changingWithoutNode('node -p performance.timeOrigin'),
+};
+
+/**
+ * Nx takes a command that fails for an answer that stays the same. So when node
+ * isn't there, the shell answers with the time and its own number. sh fills in
+ * the first two and cmd the others, and each prints the rest as it is.
+ *
+ * None of these commands can have quotes: before 23.2, Nx on Windows breaks them.
+ */
+function changingWithoutNode(command: string): string {
+  return `${command} || echo $$ $(date) %TIME% %RANDOM%`;
+}
 
 /** Worktrees that share one node_modules folder need the same command. */
-function rustStateCommand(workspaceRoot: string): string {
+export function rustStateCommand(
+  workspaceRoot: string,
+  folder = __dirname,
+): string {
   const file = `print-rust-state${extname(__filename)}`;
   const installed = `node_modules/@megamono/nx-cargo/dist/lib/${file}`;
   const path = existsSync(join(workspaceRoot, installed))
     ? installed
-    : relative(workspaceRoot, join(__dirname, file)).replaceAll('\\', '/');
-  return `node "${path}"`;
+    : relative(workspaceRoot, join(folder, file)).replaceAll('\\', '/');
+  if (!/^[\w@.:/+-]+$/.test(path))
+    throw new Unsure(
+      `the path of @megamono/nx-cargo, ${path}, has a space or a special character`,
+    );
+  return changingWithoutNode(`node ${path}`);
 }
 
 interface LockedPackage {
@@ -124,10 +144,8 @@ class Lockfile {
 export interface CargoWorkspaceFiles {
   workspaceRoot: string;
   records: readonly CargoMetadataRecord[];
-  /** The files Nx can see and hash: Cargo.toml, Cargo.lock and Rust sources. */
-  visible: ReadonlySet<string>;
-  /** Nx 18 and 19 don't list the sources. */
-  seesSources: boolean;
+  /** The Cargo.toml, Cargo.lock and Rust files that Nx can hash, if it said. */
+  visible: ReadonlySet<string> | undefined;
   relative: (path: string) => string;
 }
 
@@ -152,7 +170,8 @@ class Unsure extends Error {}
 export function resultCaches(
   files: CargoWorkspaceFiles,
 ): (pkg: CargoMetadataPackage, record: CargoMetadataRecord) => ResultCache {
-  const { workspaceRoot, records, visible, relative: fromRoot } = files;
+  const { workspaceRoot, records, relative: fromRoot } = files;
+  const visible = files.visible ?? new Set();
   const once = <T>(find: (path: string) => T) => {
     const found = new Map<string, T>();
     return (path: string) => {
@@ -194,11 +213,7 @@ export function resultCaches(
     for (const { src_path: source } of crate.targets) {
       if (!source) continue;
       const path = fromRoot(source);
-      if (
-        !isInside(workspaceRoot, source) ||
-        (files.seesSources && !visible.has(path)) ||
-        isLinked(folder, source)
-      )
+      if (!visible.has(path) || isLinked(folder, source))
         return { unseen: path, inputs: [] };
       if (!isInside(folder, source))
         inputs.push(folderInput(fromRoot(dirname(source))));
@@ -245,6 +260,8 @@ export function resultCaches(
     pkg: CargoMetadataPackage,
     record: CargoMetadataRecord,
   ): ResultCache {
+    if (!files.visible)
+      throw new Unsure("Nx didn't list the files it can hash");
     const root = record.metadata.workspace_root;
     const lockPath = fromRoot(resolve(root, 'Cargo.lock'));
     if (!visible.has(lockPath))

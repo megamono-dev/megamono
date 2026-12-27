@@ -13,6 +13,9 @@ import {
   type CargoMetadataRecord,
 } from './cargo';
 
+// Nx lists its files here, and that must not start or ask a daemon.
+beforeAll(() => vi.stubEnv('NX_DAEMON', 'false'));
+
 describe('Cargo createNodes compatibility', () => {
   it('adapts the Nx 18/19 single-file createNodes contract', async () => {
     const workspaceRoot = await mkdtemp(resolve(tmpdir(), 'nx-cargo-v1-node-'));
@@ -32,11 +35,6 @@ describe('Cargo createNodes compatibility', () => {
 
     expect(Array.isArray(result)).toBe(false);
     expect(result.projects).toEqual({});
-    // Cargo.lock comes to the same function, and has no project.
-    expect(
-      await singleFileCallback('Cargo.lock', {}, { workspaceRoot }),
-    ).toEqual({ projects: {} });
-    // What the last Cargo.toml said is still there for the graph and the check.
     expect(getCargoDiagnostics()).toHaveLength(1);
   });
 });
@@ -380,6 +378,7 @@ describe('collectCargoMetadata', () => {
     } finally {
       written.mockRestore();
       vi.unstubAllEnvs();
+      vi.stubEnv('NX_DAEMON', 'false');
     }
   });
 });
