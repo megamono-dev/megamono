@@ -183,15 +183,16 @@ final class ProbeAppTests: XCTestCase {
   }
 }
 
-/** The versions in the products that Nx stores, apart from the tool's folder. */
-async function marksIn(folder) {
+/** The versions in the products that Nx stores, apart from the tool's files. */
+async function marksIn(folder, product) {
   const marks = new Set();
   for (const entry of await readdir(folder, {
     recursive: true,
     withFileTypes: true,
   })) {
     const path = join(entry.parentPath, entry.name);
-    if (!entry.isFile() || /[\\/]\.build[\\/]/.test(path)) continue;
+    if (!entry.isFile() || path.includes('/.build/') || !product.test(path))
+      continue;
     const source = await readFile(path, 'latin1');
     for (const [mark] of source.matchAll(/PROBE-V\d-that-is-not-inlined/g))
       marks.add(mark);
@@ -434,19 +435,21 @@ try {
 
   // Going back to an older version and forward again. The older product comes
   // from the cache, and the next real build mustn't take it for its own.
-  for (const { project, source, write, product } of [
+  for (const { project, source, write, folder, product } of [
     {
       project: 'ProbeApp',
       source: 'apps/cli/Sources/ProbeApp/main.swift',
       write: (mark) => `print("${mark}")\n`,
-      product: '.nx/apple/ProbeApp',
+      folder: '.nx/apple/ProbeApp',
+      product: /\/debug\/ProbeApp$/i,
     },
     {
       project: 'acme-tools-apple',
       source: 'apps/apple/App/ContentView.swift',
       write: (mark) =>
         `import SwiftUI\nenum AppFeature { static let title = "Acme" }\nstruct ContentView: View { var body: some View { Text("${mark}") } }\n`,
-      product: '.nx/apple/acme-tools-apple',
+      folder: '.nx/apple/acme-tools-apple',
+      product: /\/Build\/Products\/Debug\/acme-tools-apple\.app\//,
     },
   ]) {
     const mark = (version) => `PROBE-V${version}-that-is-not-inlined`;
@@ -475,7 +478,7 @@ try {
         /local cache|existing outputs match/.test(stdout) === isCached,
         `${project}, ${step}: ${isCached ? 'not from' : 'from'} the cache.\n${stdout}`,
       );
-      const found = await marksIn(resolve(fixtureRoot, product));
+      const found = await marksIn(resolve(fixtureRoot, folder), product);
       assert(
         found.length > 0 && found.every((entry) => entry === mark(version)),
         `${project}, ${step}: expected ${mark(version)} and built ${found.join(', ') || 'nothing'}.`,
