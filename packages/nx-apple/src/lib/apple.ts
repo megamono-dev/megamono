@@ -808,6 +808,15 @@ function createPackageTargets(
   return targets;
 }
 
+/**
+ * Different every time, so nothing comes from the cache even when
+ * `targetDefaults` sets `cache: true`, which a plugin can't override. If node
+ * isn't there, sh or cmd answers with the time and a number.
+ */
+const NEVER_THE_SAME = {
+  runtime: 'node -p performance.timeOrigin || echo $$ $(date) %TIME% %RANDOM%',
+};
+
 /** A target whose products nobody can find isn't cached, and says so. */
 function described(
   description: string,
@@ -1299,6 +1308,9 @@ export function projectsFromAppleManifests(
           described(target.metadata?.description ?? '', own),
         );
     }
+    for (const target of Object.values(targets ?? {}))
+      if (target.cache === false && target.outputs)
+        target.inputs = [...(target.inputs ?? []), NEVER_THE_SAME];
     return [
       record.manifest,
       {

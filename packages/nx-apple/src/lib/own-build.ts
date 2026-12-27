@@ -27,12 +27,22 @@ const ownBuild = ({ options, configurations = {} }: Settings) => {
 };
 
 /**
- * Why nobody knows where a target's products are, when the project or nx.json
- * changes how it builds. Nx applies those settings after the plugin's.
+ * Whether Nx still stores all of a target's products. `...` in outputs stands
+ * for the plugin's.
+ */
+const covers = (own: readonly unknown[], outputs: readonly string[]) =>
+  own.includes('...') ||
+  outputs.every((output) =>
+    own.some((path) => `${output}/`.startsWith(`${path}/`)),
+  );
+
+/**
+ * Why Nx can't store what a target builds, when the project or nx.json changes
+ * how it builds or which files Nx stores. Nx applies those settings after the plugin's.
  */
 export function ownBuildReason(
   name: string,
-  { executor = '' }: TargetConfiguration,
+  { executor = '', outputs = [] }: TargetConfiguration,
   projectRoot: string,
   targetDefaults: Defaults = {},
 ): string | undefined {
@@ -57,11 +67,11 @@ export function ownBuildReason(
   ];
   for (const [file, own] of settings) {
     // With an executor of its own, it isn't the plugin's target any more.
-    const key =
-      own && (!own.executor || own.executor === executor)
-        ? ownBuild(own)
-        : undefined;
+    if (!own || (own.executor && own.executor !== executor)) continue;
+    const key = ownBuild(own);
     if (key) return `${file} sets \`${key}\` for it`;
+    if (own.outputs && !covers(own.outputs, outputs))
+      return `the \`outputs\` in ${file} leave out what it builds`;
   }
   return undefined;
 }

@@ -378,7 +378,10 @@ describe('products that nobody can find', () => {
     [{ options: { args: '-derivedDataPath x' } }, '`-derivedDataPath`'],
     [{ configurations: { qa: { cwd: 'x' } } }, '`cwd`'],
     [{ options: { args: ['-quiet'] }, dependsOn: ['x'] }, undefined],
-    [{ outputs: ['{projectRoot}/x'] }, undefined],
+    [{ outputs: ['{projectRoot}/x'] }, 'the `outputs` in project.json'],
+    [{ outputs: ['{projectRoot}/x', '...'] }, undefined],
+    [{ outputs: ['{workspaceRoot}/.nx/apple'] }, undefined],
+    [{ outputs: ['{workspaceRoot}/.nx/app'] }, 'leave out what it builds'],
     [{ executor: 'nx:noop', options: { command: 'x' } }, undefined],
   ])("aren't cached because of a project's own %j: %s", async (build, why) => {
     const file = { 'app/project.json': JSON.stringify({ targets: { build } }) };
@@ -395,6 +398,10 @@ describe('products that nobody can find', () => {
         'nx.json sets `command`',
       );
     expect(await isCached({}, {}, { deploy: own })).toEqual(ALL);
+    const outputs = { cache: true, outputs: ['{projectRoot}/dist'] };
+    expect((await isCached({}, {}, { build: outputs })).build).toContain(
+      'the `outputs` in nx.json leave out what it builds',
+    );
   });
 });
 

@@ -11,7 +11,7 @@ import {
   type ApplePlatform,
 } from '../../lib/platforms';
 
-import { checkOutputs, outputsInside } from '../../lib/outputs';
+import { checkOutputs, outputsInside, storesNothing } from '../../lib/outputs';
 import {
   movesProducts,
   notStored,
@@ -278,6 +278,8 @@ export default async function appleXcodeExecutor(
   if (success && published) {
     const count = moved ? 0 : await publishProducts(context.root, published);
     if (count === 0) logger.warn(notStored(derivedDataPath, moved));
+    else if (storesNothing(published.to, context))
+      logger.warn(notStored(derivedDataPath, "the target's `outputs`"));
   }
   return { success };
 }

@@ -2,7 +2,7 @@ import { logger, type ExecutorContext } from '@nx/devkit';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { movesProducts, notStored } from '../../lib/products';
-import { checkOutputs } from '../../lib/outputs';
+import { checkOutputs, storesNothing } from '../../lib/outputs';
 import { publishProducts, type PublishedProducts } from '../../lib/publish';
 
 /** The options of nx:run-commands, and where the products go. */
@@ -70,6 +70,8 @@ export default async function appleRunExecutor(
     // A Swift package can have nothing but a library that isn't a file.
     if (moved || (count === 0 && products.files[0]?.startsWith('Build/')))
       logger.warn(notStored(products.from, moved));
+    else if (storesNothing(products.to, context))
+      logger.warn(notStored(products.from, "the target's `outputs`"));
     return result;
   } catch (error) {
     logger.error((error as Error).message);

@@ -120,6 +120,28 @@ describe('the run executor', () => {
     expect(error.mock.lastCall?.[0]).toContain('has outputs in');
   });
 
+  it('says when the outputs leave out the products', async () => {
+    const warn = heard('warn');
+    await put("it's/.build/tool", 'v2');
+    for (const [outputs, isHeard] of [
+      [['{projectRoot}/dist'], true],
+      [['{workspaceRoot}/dist'], true],
+      [["{workspaceRoot}/it's/tool"], false],
+      [[], true],
+    ] as const) {
+      warn.mockClear();
+      await run(
+        { command, products },
+        {
+          ...context(),
+          target: { cache: true, outputs: [...outputs] },
+        } as ExecutorContext,
+        passes,
+      );
+      expect([outputs, warn.mock.calls.length > 0]).toEqual([outputs, isHeard]);
+    }
+  });
+
   it('says when Xcode built nothing that Nx can store', async () => {
     const warn = heard('warn');
     const none = { ...products, files: ['Build/Products/Debug/*.app'] };

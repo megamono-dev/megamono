@@ -109,6 +109,12 @@ are. The target's description says why, in `nx show project <project> --json`:
   `SYMROOT` or `PRODUCT_NAME`.
 - An Xcode project that sets `SYMROOT`, `CONFIGURATION_BUILD_DIR` or a similar build
   setting.
+- `outputs` of your own that leave out the products. That's often a `build` entry in
+  `targetDefaults` in `nx.json`, such as `{projectRoot}/dist`. To cache an Xcode
+  project all the same, set `outputs` for `build` in its `project.json` to
+  `["{workspaceRoot}/.nx/apple/<project>/Build/Products"]`. If the entry also sets
+  `cache: true` and `inputs`, Nx caches the build without its products, and the
+  build warns you.
 
 If you pass one of those after `--` for a single run, the build works, and warns you
 that Nx stored nothing. `-- -c release` for a Swift package is fine: Nx stores the
