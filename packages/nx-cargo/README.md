@@ -129,7 +129,7 @@ can share them. Install it, then add this to `megamono.json`:
 - It shares the crates you download. Your own crates still compile in each
   worktree, because their paths differ.
 - If sccache isn't installed, everything builds as usual, with one warning for
-  each run.
+  each run. Older versions of Nx print it for each task.
 - If you've set `RUSTC_WRAPPER` yourself, it stays as it is.
 
 ## Requirements and help
