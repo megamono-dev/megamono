@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
+import { setTimeout } from 'node:timers/promises';
 import { resolveConsumerNpmCli } from '../../../tools/consumer-npm.mjs';
 
 const workspace = resolve(import.meta.dirname, '../../..');
@@ -184,8 +185,13 @@ try {
   );
   // Without node, the shell has to answer, and never the same.
   const noNode = { ...withoutPath, PATH: join(root, 'no-tools') };
-  for (const command of [state, NEVER_THE_SAME.runtime])
-    assert.notEqual(answer(command, noNode), answer(command, noNode), command);
+  for (const command of [state, NEVER_THE_SAME.runtime]) {
+    const before = answer(command, noNode);
+    // The clock of cmd counts in hundredths of a second. Two runs of Nx are
+    // further apart than that.
+    await setTimeout(100);
+    assert.notEqual(answer(command, noNode), before, command);
+  }
 
   const names = JSON.parse(nx(['show', 'projects', '--json']));
   assert.equal(names.filter((name) => name === 'desktop').length, 1);
