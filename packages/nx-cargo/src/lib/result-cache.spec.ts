@@ -1,5 +1,5 @@
 import type { ProjectConfiguration } from '@nx/devkit';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -70,9 +70,27 @@ const record = (
   },
 });
 
+const folders: string[] = [];
+// Nothing here starts a tool. If that changes, it still can't use yours.
+beforeAll(async () => {
+  const home = await mkdtemp(join(tmpdir(), 'nx-cargo-home-'));
+  folders.push(home);
+  for (const name of [
+    ...['HOME', 'USERPROFILE', 'CFFIXED_USER_HOME', 'CARGO_HOME'],
+    ...['NX_CACHE_DIRECTORY', 'NX_WORKSPACE_DATA_DIRECTORY'],
+  ])
+    vi.stubEnv(name, home);
+});
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  for (const folder of folders)
+    await rm(folder, { recursive: true, force: true });
+});
+
 /** app uses core by path, and a patched itoa through serde. */
 async function repository(files: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'nx-cargo-cache-'));
+  folders.push(root);
   for (const [path, source] of Object.entries({ 'Cargo.lock': LOCK, ...files }))
     await mkdir(dirname(join(root, path)), { recursive: true }).then(() =>
       writeFile(join(root, path), source),
