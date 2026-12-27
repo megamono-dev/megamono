@@ -142,7 +142,7 @@ describe('print-rust-state', () => {
   const print = async () => {
     const written = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
     vi.resetModules();
-    await import('./print-rust-state');
+    await import('./print-rust-state.js');
     const text = String(written.mock.calls.at(-1)?.[0]);
     written.mockRestore();
     return text;
