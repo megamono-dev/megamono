@@ -88,8 +88,7 @@ Two new blocks in `megamono.json`, both optional:
     "directory": "../{repo}.worktrees",
     "copy": [".env.local", "apps/api/.env.local"],
     "packages": "global-store",
-    "rust": "sccache",
-    "apple": "shared-packages"
+    "rust": "sccache"
   }
 }
 ```
@@ -101,7 +100,6 @@ Two new blocks in `megamono.json`, both optional:
 | `worktrees.copy`      | Paths of untracked files                   | `[]`                  | Copied from the main checkout into a new worktree. For local env files; with spec 0028, `setup` warns about contract names still missing                                      |
 | `worktrees.packages`  | `global-store` or `per-worktree`           | `per-worktree`        | `global-store` sets `virtualStoreType: global` in `pnpm-workspace.yaml`, so each worktree's `node_modules` is links into one shared tree. Experimental in pnpm, and pnpm only |
 | `worktrees.rust`      | `sccache` or `per-worktree`                | `per-worktree`        | `sccache` sets `RUSTC_WRAPPER=sccache` on Megamono's Cargo targets when `sccache` is installed                                                                                |
-| `worktrees.apple`     | `shared-packages` or `per-worktree`        | `per-worktree`        | `shared-packages` passes `-clonedSourcePackagesDirPath` so worktrees share SwiftPM checkouts                                                                                  |
 
 Megamono never writes `cacheDirectory` to `nx.json`.
 
@@ -122,7 +120,12 @@ These are the changes to the two plugins, whatever the settings.
 
 - **Outputs:** the build target declares the product it makes: the `.app`, `.appex`, `.framework` or `.xcarchive`, under the DerivedData `Build/Products` folder. It no longer declares DerivedData. A Swift package's build declares its finished products, not its scratch folder.
 - **Build directory:** DerivedData stays per worktree, in `.nx/apple/<project>`, because it embeds absolute paths.
-- **Sharing:** with `worktrees.apple: "shared-packages"`, SwiftPM checkouts go to `~/Library/Caches/megamono/spm/<repo-id>` and are shared. They're downloaded once per repo instead of once per worktree.
+- **Swift packages:** checkouts stay per worktree. SwiftPM already keeps its downloads in one place per account, so a new worktree doesn't download them again.
+- **Later:** a setting that shares the checkouts too. One plain folder for all worktrees (`-clonedSourcePackagesDirPath`) isn't safe: when two worktrees that need different versions of a package build at once, one can end up with the other's version in its app and still pass. Tested with Xcode 27.3. A safe version needs all of these:
+  - Worktrees share a folder only when their `Package.resolved` files are identical. Updating a package moves that worktree to its own folder.
+  - Without a committed `Package.resolved`, checkouts stay per worktree.
+  - One build fills a folder at a time, and builds then use it without resolving packages again.
+  - It's off unless a workspace turns it on, and it can be turned off for one session.
 
 **Migration:** the Apple plugin's `outputs` change, which changes its task hashes. The first Apple build after upgrading misses the cache once. A `migrations.json` entry (MM-088's mechanism) explains this and runs `megamono cache prune --stale-outputs` to drop the old, oversized entries.
 
