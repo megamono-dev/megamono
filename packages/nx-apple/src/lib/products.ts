@@ -80,6 +80,14 @@ export async function xcodeProducts(
 export const literal = (path: string) =>
   path.replace(/[[\]{}()!*?+@|\\]/g, '?');
 
+/**
+ * What a command-line tool or a dynamic library needs beside it to run. An app
+ * holds its own copies.
+ */
+const BESIDE_A_TOOL = ['*.bundle', '*.framework', '*.dylib'];
+const isLoose = (name: string) =>
+  !/\.(?:a|app|appex|bundle|framework|xpc)$/.test(name);
+
 /** For a project whose products can't be read. */
 const ANY_PRODUCT = ['any.app', 'any.appex', 'any.framework', 'any.xpc'];
 
@@ -106,6 +114,9 @@ export function xcodeOutputs(
         : `*.${extension}`;
     }),
   );
+  if (names.some(isLoose))
+    // Dynamic products of Swift packages go in a folder of their own.
+    for (const file of [...BESIDE_A_TOOL, 'PackageFrameworks']) files.add(file);
   const folder = `{workspaceRoot}/${literal(derivedData)}/Build/Products`;
   // Every SDK except the Mac's adds its name, as in Debug-iphonesimulator.
   return [...files]

@@ -117,11 +117,30 @@ describe('what an Xcode build stores', () => {
       },
     );
     const data = `{workspaceRoot}/.nx/apple/Studio/build-ctl/Build/Products`;
-    expect(targets['build-ctl'].outputs).toEqual([
-      `${data}/Release/studioctl`,
-      `${data}/Release-*/studioctl`,
-    ]);
+    // The tool crashes without the bundles and frameworks beside it.
+    expect(targets['build-ctl'].outputs).toEqual(
+      ['*.bundle', '*.dylib', '*.framework', 'PackageFrameworks', 'studioctl']
+        .map((file) => [`${data}/Release/${file}`, `${data}/Release-*/${file}`])
+        .flat(),
+    );
     expect(targets['test-ctl']).not.toHaveProperty('outputs');
+  });
+
+  it.each([
+    [['Studio.app', 'studioctl'], true],
+    [['libShared.dylib'], true],
+    [['studio.ctl'], true],
+    [['Studio.app', 'Kit.framework', 'libS.a', 'Share.appex'], false],
+  ])('adds what a tool needs for a scheme with %j: %s', (names, beside) => {
+    const outputs = xcodeOutputs(
+      'dd',
+      'Debug',
+      { schemes: { x: names }, all: [] },
+      'x',
+    ).map((path) => path.split('/').at(-1));
+    expect(outputs.includes('*.bundle')).toBe(beside);
+    expect(outputs.includes('PackageFrameworks')).toBe(beside);
+    if (names[0] === 'Studio.app') expect(outputs).toContain('*.app');
   });
 
   it('follows the configuration of an app with known platforms', async () => {
@@ -162,7 +181,10 @@ describe('what an Xcode build stores', () => {
     expect(await outputs('Studio')).toEqual(['*.app', '*.app']);
     // Without the scheme's file, it's all that the projects can build.
     expect(new Set(await outputs('Unshared'))).toEqual(
-      new Set(['*.app', '*.framework', 'studioctl']),
+      new Set([
+        ...['*.app', '*.framework', 'studioctl'],
+        ...['*.bundle', '*.dylib', 'PackageFrameworks'],
+      ]),
     );
   });
 

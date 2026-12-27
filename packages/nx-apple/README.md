@@ -79,6 +79,7 @@ Nx stores what a build finishes, not the folder it was built in:
 | Target            | What Nx stores                                                              |
 | ----------------- | --------------------------------------------------------------------------- |
 | `build` for Xcode | The products of the scheme, such as the `.app`, `.appex` or `.framework`    |
+| Xcode tools       | The tool, and the bundles, frameworks and dynamic libraries beside it       |
 | `build` for Swift | The package's executables and libraries, and the resource bundles they need |
 | `archive`         | The `.xcarchive`                                                            |
 | `test`, `lint`    | That it passed, and what it printed                                         |
