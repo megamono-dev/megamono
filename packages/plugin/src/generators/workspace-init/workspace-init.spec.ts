@@ -2518,43 +2518,134 @@ export default [
     );
   });
 
+  /** Run with a terminal that can answer questions. */
+  async function atTerminal(run: () => Promise<unknown>): Promise<void> {
+    const streams = [process.stdin, process.stdout] as { isTTY?: boolean }[];
+    const before = streams.map((stream) =>
+      Object.getOwnPropertyDescriptor(stream, 'isTTY'),
+    );
+    for (const stream of streams)
+      Object.defineProperty(stream, 'isTTY', {
+        configurable: true,
+        value: true,
+      });
+    try {
+      await run();
+    } finally {
+      streams.forEach((stream, index) => {
+        const descriptor = before[index];
+        if (descriptor) Object.defineProperty(stream, 'isTTY', descriptor);
+        else delete stream.isTTY;
+      });
+    }
+  }
+
   it('recreates a missing managed artifact after guided confirmation', async () => {
     await workspaceInitGenerator(tree, { only: 'docs', yes: true });
     tree.delete('content-collections.ts');
-    const stdinDescriptor = Object.getOwnPropertyDescriptor(
-      process.stdin,
-      'isTTY',
-    );
-    const stdoutDescriptor = Object.getOwnPropertyDescriptor(
-      process.stdout,
-      'isTTY',
-    );
-    Object.defineProperty(process.stdin, 'isTTY', {
-      configurable: true,
-      value: true,
-    });
-    Object.defineProperty(process.stdout, 'isTTY', {
-      configurable: true,
-      value: true,
-    });
     vi.mocked(prompt).mockResolvedValueOnce({ confirmed: true });
-
-    try {
-      await workspaceInitGenerator(tree, { only: 'docs' });
-    } finally {
-      if (stdinDescriptor) {
-        Object.defineProperty(process.stdin, 'isTTY', stdinDescriptor);
-      } else {
-        delete (process.stdin as { isTTY?: boolean }).isTTY;
-      }
-      if (stdoutDescriptor) {
-        Object.defineProperty(process.stdout, 'isTTY', stdoutDescriptor);
-      } else {
-        delete (process.stdout as { isTTY?: boolean }).isTTY;
-      }
-    }
-
+    await atTerminal(() => workspaceInitGenerator(tree, { only: 'docs' }));
     expect(tree.exists('content-collections.ts')).toBe(true);
+  });
+
+  describe('without a root tsconfig', () => {
+    beforeEach(() => {
+      tree.delete('tsconfig.base.json');
+      tree.delete('tsconfig.json');
+      vi.mocked(prompt).mockReset();
+    });
+
+    it.each([
+      ['nothing but Nx', {}],
+      [
+        'only JavaScript',
+        {
+          'index.js': 'module.exports = 1;\n',
+          'jsconfig.json': '{ "compilerOptions": { "checkJs": true } }\n',
+        },
+      ],
+      [
+        'no JavaScript',
+        { 'go.mod': 'module acme\n', 'cmd/main.go': 'package main\n' },
+      ],
+      [
+        'a TypeScript project of its own',
+        { 'apps/web/tsconfig.json': '{ "compilerOptions": {} }\n' },
+      ],
+    ])('adopts every part in a repo with %s', async (_, files) => {
+      for (const [path, content] of Object.entries(files))
+        tree.write(path, content);
+      const mapping = createWorkspaceInitPlan(tree, options).operations.filter(
+        ({ target }) => target.includes('tsconfig'),
+      );
+      expect(mapping.map(({ action }) => action)).toEqual(['skip', 'skip']);
+
+      await workspaceInitGenerator(tree, options);
+
+      expect(
+        readProjectConfiguration(tree, 'megamono-docs').targets?.index,
+      ).toBeDefined();
+      // Nothing changes how the repo's own code is checked.
+      expect(tree.exists('tsconfig.base.json')).toBe(false);
+      expect(tree.exists('tsconfig.json')).toBe(false);
+      for (const [path, content] of Object.entries(files))
+        expect(tree.read(path, 'utf8')).toBe(content);
+    });
+
+    it('adds the mapping to the root tsconfig that a repo has', async () => {
+      tree.write('tsconfig.json', '{\n  // Ours\n  "include": ["src"],\n}\n');
+      expect(
+        createWorkspaceInitPlan(tree, options).operations.map(
+          ({ target, action }) => [target, action],
+        ),
+      ).toContainEqual([
+        'tsconfig.json#compilerOptions.paths.content-collections',
+        'modify',
+      ]);
+      await workspaceInitGenerator(tree, options);
+      expect(readJson(tree, 'tsconfig.json')).toMatchObject({
+        include: ['src'],
+        compilerOptions: {
+          paths: {
+            'content-collections': ['./.content-collections/index.js'],
+          },
+        },
+      });
+    });
+
+    it.each([
+      [
+        '{ "compilerOptions": ',
+        "tsconfig.json isn't valid JSON. Fix it first.",
+      ],
+      [
+        '{ /* Ours */ "compilerOptions": { "paths": { "content-collections": ["./x.js"] } } }',
+        'tsconfig.json already defines content-collections as ["./x.js"]',
+      ],
+    ])('refuses %s before it asks', async (source, message) => {
+      tree.write('tsconfig.json', source);
+      await atTerminal(() =>
+        expect(workspaceInitGenerator(tree, { only: 'docs' })).rejects.toThrow(
+          message,
+        ),
+      );
+      expect(prompt).not.toHaveBeenCalled();
+    });
+  });
+
+  it('finds a problem that the plan has no check for before it asks', async () => {
+    vi.mocked(prompt).mockReset();
+    // Only the step that writes the settings reads this option.
+    const broken = { only: 'docs', ports: '{ "web": 99999999 }' };
+    const before = tree.listChanges().map(({ path }) => path);
+    await atTerminal(() =>
+      expect(workspaceInitGenerator(tree, broken)).rejects.toThrow(/port/i),
+    );
+    expect(prompt).not.toHaveBeenCalled();
+    await expect(
+      workspaceInitGenerator(tree, { ...broken, dryRun: true }),
+    ).rejects.toThrow(/port/i);
+    expect(tree.listChanges().map(({ path }) => path)).toEqual(before);
   });
 
   it('updates only a pristine managed docs project', async () => {

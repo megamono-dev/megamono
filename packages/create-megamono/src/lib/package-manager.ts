@@ -42,11 +42,8 @@ const adapters: Readonly<Record<PackageManager, PackageManagerAdapter>> = {
     exec: (binary, args) => [binary, ...args],
     install: (packages = []) =>
       packages.length ? ['add', '--dev', '--exact', ...packages] : ['install'],
-    scaffold: (packageName, args) => [
-      'create',
-      packageName.replace(/^create-/, ''),
-      ...args,
-    ],
+    // Yarn 1 has no `dlx`, and its `create` installs the package globally.
+    scaffold: (packageName, args) => ['dlx', packageName, ...args],
   },
   bun: {
     command: 'bun',

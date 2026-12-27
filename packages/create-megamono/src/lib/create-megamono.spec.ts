@@ -1,4 +1,11 @@
-import { access, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import {
+  access,
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -7,7 +14,9 @@ import {
   minimumNodeRange,
   runtimePolicyIssue,
 } from '@megamono/cli/runtime-policy';
+import { PACKAGE_MANAGERS } from './package-manager.js';
 import {
+  APP_IDS,
   assertCreationRuntime,
   compatibility,
   configurePublishablePackages,
@@ -529,7 +538,7 @@ describe('createPlan', () => {
   });
 
   it.each([
-    ['yarn', 'yarn', 'create', 'nx-workspace@23.2.1', 'add', ['nx']],
+    ['yarn', 'yarn', 'dlx', 'create-nx-workspace@23.2.1', 'add', ['nx']],
     ['bun', 'bun', 'x', 'create-nx-workspace@23.2.1', 'add', ['x', 'nx']],
   ] as const)(
     'uses %s consistently across bootstrap, install, and Nx delegation',
@@ -962,6 +971,47 @@ describe('creation runtime', () => {
       ),
     ).rejects.toMatchObject({ exitCode: 3 });
     expect(runner).not.toHaveBeenCalled();
+  });
+
+  it('refuses Yarn 1 before writing anything, and says which Yarn to use', async () => {
+    const cwd = await fixture();
+    const runner = vi.fn();
+    const probe = vi.fn(async () => '1.22.22');
+    await expect(
+      createMegamono(
+        { name: 'Acme Tools', apps: [], cwd, packageManager: 'yarn' },
+        runner,
+        undefined,
+        undefined,
+        probe,
+      ),
+    ).rejects.toMatchObject({
+      exitCode: 3,
+      message: expect.stringContaining(
+        `corepack install --global yarn@${compatibility.packageManagers.yarn}`,
+      ),
+    });
+    // The version can depend on the folder that the commands run in.
+    expect(probe).toHaveBeenCalledWith('yarn', cwd);
+    expect(runner).not.toHaveBeenCalled();
+    expect(await readdir(cwd)).toEqual([]);
+  });
+
+  it.each(PACKAGE_MANAGERS)('never installs globally with %s', (manager) => {
+    const base = { packageManager: manager, verify: 'build' as const };
+    const plans = [
+      { ...base, apps: [...APP_IDS], services: ['postgres'] },
+      { ...base, apps: undefined, packages: ['core'], packageScope: '@acme' },
+      { ...base, apps: ['web'], localPackages: 'yalc' as const },
+    ].map((input) => createPlan(options('/workspace', input)));
+    for (const { steps } of plans)
+      for (const step of steps) {
+        if (step.kind !== 'command') continue;
+        const line = [step.command, ...step.args].join(' ');
+        // `yarn create` is `yarn global add` in Yarn 1.
+        expect(line).not.toMatch(/^yarn (?:global|create)\b/);
+        expect(line).not.toMatch(/ (?:-g|--global|--location[= ]global)\b/);
+      }
   });
 
   it('writes engines with a minimum only, and a pin its own policy accepts', () => {

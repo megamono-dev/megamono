@@ -109,7 +109,8 @@ manager newer than the ones Megamono has tested, you get one line that says so.
 New workspaces pin Node 26 and use npm 11 by default (or the pnpm, Yarn, or Bun
 you pick), Nx 23.2.1, and TypeScript 6. `megamono init` keeps an existing
 workspace's npm 9, pnpm 8, Yarn 1.22, or Bun 1.1 or newer, Nx 17–24, and
-TypeScript 5.2–6.
+TypeScript 5.2–6. A new workspace needs Yarn 2 or newer, because Yarn 1 can only
+create one by installing a package globally.
 
 | Node                                        | On your machine                               | In CI (`megamono:check --ci`) |
 | ------------------------------------------- | --------------------------------------------- | ----------------------------- |

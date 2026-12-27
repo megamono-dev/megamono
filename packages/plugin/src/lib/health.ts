@@ -1385,7 +1385,9 @@ function specDriftFindings(
         evidence: [artifact.target],
         recommendation:
           state === 'modified'
-            ? `Eject ${artifact.id} to retain the customization, or restore the managed artifact.`
+            ? artifact.ejectable
+              ? `Eject ${artifact.id} to retain the customization, or restore the managed artifact.`
+              : 'Restore it from Git.'
             : 'Run workspace-init to reconcile the managed artifact.',
       });
     }

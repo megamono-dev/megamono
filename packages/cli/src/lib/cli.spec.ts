@@ -231,7 +231,12 @@ async function workspace(
     bun: ['bun.lock', '{}\n'],
   };
   await writeFile(join(root, lockfiles[manager][0]), lockfiles[manager][1]);
-  for (const packageName of packages) {
+  // A Yarn repo lists the plugin's peers itself.
+  const installed =
+    manager === 'yarn' && packages.includes('@megamono/plugin')
+      ? [...packages, '@nx/devkit', 'typescript']
+      : packages;
+  for (const packageName of installed) {
     await json(
       join(root, 'node_modules', ...packageName.split('/'), 'package.json'),
       {
@@ -1134,8 +1139,15 @@ describe('@megamono/cli', () => {
     expect(prompted.invocations[0]?.args).toContain('--adapter=prisma');
   });
 
-  it('installs missing Nx adapters at the workspace Nx version', async () => {
+  it.each([
+    ['0.0.1', ['--save-exact']],
+    ['^0.0.1', []],
+  ])('installs missing Nx adapters like nx %s', async (nx, exact) => {
     const root = await workspace('npm');
+    await json(join(root, 'package.json'), {
+      name: 'fixture',
+      devDependencies: { nx },
+    });
     const harness = io(root);
     const result = await runMegamonoCli(
       ['add', 'app', 'api', '--interactive=false', '--yes'],
@@ -1147,6 +1159,7 @@ describe('@megamono/cli', () => {
       args: [
         'install',
         '--save-dev',
+        ...exact,
         '@nx/nest@0.0.1',
         '@nx/jest@0.0.1',
         '@nx/eslint@0.0.1',
@@ -2274,6 +2287,19 @@ describe('@megamono/cli', () => {
         expect(result.results.at(-1).fix.commands).toEqual([
           `${manager} install`,
         ]);
+        const schema = JSON.parse(
+          readFileSync(
+            join(
+              __dirname,
+              '../../../plugin/schemas/doctor-report.schema.json',
+            ),
+            'utf8',
+          ),
+        );
+        for (const { category } of result.results)
+          expect(schema.$defs.result.properties.category.examples).toContain(
+            category,
+          );
       },
     );
 
@@ -3175,6 +3201,57 @@ echo 1.0.0
     expect(harness.stderr.at(-1)).toContain(
       'pnpm add -w --save-dev @megamono/plugin',
     );
+  });
+
+  it("names the plugin's peers for Yarn, which doesn't add them", async () => {
+    const root = await workspace('yarn', ['nx']);
+    const peers = `@nx/devkit@0.0.1 "typescript@>=5.2 <7"`;
+    const said = async () => {
+      const harness = io(root);
+      const { exitCode } = await runMegamonoCli(['init'], harness.value);
+      return {
+        exitCode,
+        ran: harness.invocations.length,
+        error: harness.stderr.at(-1),
+      };
+    };
+    const present = (name: string, version: string) =>
+      json(join(root, 'node_modules', name, 'package.json'), { name, version });
+    expect(await said()).toEqual({
+      exitCode: 3,
+      ran: 0,
+      error: expect.stringContaining(
+        `yarn add --dev @megamono/plugin ${peers}. Commit`,
+      ),
+    });
+    await present('@megamono/plugin', '0.0.1');
+    expect(await said()).toEqual({
+      exitCode: 3,
+      ran: 0,
+      error: expect.stringMatching(
+        /needs @nx\/devkit and typescript too.*Run: yarn add --dev @nx\/devkit@0\.0\.1 "typescript@/,
+      ),
+    });
+    await present('typescript', '6.0.3');
+    expect((await said()).error).toContain(
+      'yarn add --dev @nx/devkit@0.0.1. Commit',
+    );
+    await present('@nx/devkit', '0.0.1');
+    expect(await said()).toMatchObject({ exitCode: 0, ran: 1 });
+  });
+
+  it('says what to add when nx init left no package.json', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'megamono-cli-'));
+    fixtures.push(root);
+    const said = async () => {
+      const harness = io(root);
+      const { exitCode } = await runMegamonoCli(['init'], harness.value);
+      expect(exitCode).toBe(3);
+      return harness.stderr.at(-1);
+    };
+    expect(await said()).toContain('No Nx workspace found');
+    await json(join(root, 'nx.json'), { installation: { version: '24.2.1' } });
+    expect(await said()).toContain('Run npm init -y, then npm install');
   });
 
   it('retains explicit package names as a direct-install escape hatch', async () => {

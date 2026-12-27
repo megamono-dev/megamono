@@ -725,6 +725,16 @@ export function analyzeConversion(
     ...parseExtractions(rawOptions.extract ?? [], source, unresolved),
   ].sort(operationSort);
 
+  // The new libraries are imported through its paths.
+  if (rawOptions.extract?.length && !tree.exists('tsconfig.base.json')) {
+    blockers.push({
+      code: 'convert-extraction-tsconfig',
+      message:
+        'Extracting a library needs a root tsconfig.base.json, for its import path. Add one, or convert without extract.',
+      path: 'tsconfig.base.json',
+    });
+  }
+
   if (!rawOptions.acceptPlan) {
     unresolved.push({
       code: 'convert-plan-acceptance',

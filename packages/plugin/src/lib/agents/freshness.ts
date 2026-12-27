@@ -7,6 +7,7 @@ import {
   type ManagedArtifactEntry,
   type ManagedArtifactRegistry,
   hasMarkers,
+  ejectCommand,
   lostMarkersMessage,
   ARTIFACT_REGISTRY_PATH,
 } from '../managed-artifacts';
@@ -86,8 +87,11 @@ export function editedSectionMessage(
 ): string {
   const section = AGENTS_SECTIONS.find((candidate) => candidate.id === id);
   if (section && !hasMarkers(original, section))
-    return lostMarkersMessage({ ...section, target: AGENTS_PATH }, nx);
-  return `Someone edited ${AGENTS_FINDINGS[id].label} in ${AGENTS_PATH} by hand, so Megamono leaves that section alone. To make it yours, run ${nx} g @megamono/plugin:workspace-eject --artifact=${id}. To go back to Megamono's version, restore the section from Git.`;
+    return lostMarkersMessage(
+      { ...section, target: AGENTS_PATH, ejectable: true },
+      nx,
+    );
+  return `Someone edited ${AGENTS_FINDINGS[id].label} in ${AGENTS_PATH} by hand, so Megamono leaves that section alone. To make it yours, run ${ejectCommand({ id, ejectable: true }, nx)}. To go back to Megamono's version, restore the section from Git.`;
 }
 
 export function agentsProjectsInGraph(graph: ProjectGraph): AgentsProjects {

@@ -9,6 +9,24 @@ import { extensionApplicationGenerator } from './application';
 import { parse } from 'yaml';
 
 describe('extension application generator', () => {
+  it.each([
+    ['@acme/source', 'acme-browser'],
+    ['@acme/tools', 'acme-tools-browser'],
+    [undefined, 'workspace-browser'],
+  ])(
+    'names the project after a root package named %s',
+    async (name, project) => {
+      const tree = createTreeWithEmptyWorkspace();
+      writeJson(tree, 'package.json', { name });
+      await extensionApplicationGenerator(tree, {
+        name: 'browser',
+        skipFormat: true,
+        skipInstall: true,
+      });
+      expect(readProjectConfiguration(tree, project).root).toBe('apps/browser');
+    },
+  );
+
   it('isolates generated outputs, disables auto-import transforms and separates production/test TypeScript', async () => {
     const tree = createTreeWithEmptyWorkspace();
     tree.write('.gitignore', '# Repository policy\nprivate/\n');

@@ -44,6 +44,11 @@ npm exec nx -- run megamono:check
 npm exec nx -- run megamono:health
 ```
 
+A repository without a root `tsconfig.base.json` or `tsconfig.json` works too. The
+plan says that it leaves out the docs import paths, and Megamono doesn't add a
+root tsconfig. If the plan finds a problem, it says so before it asks for your
+approval.
+
 Review generated files and run the workspace's existing tests and builds.
 `megamono:check` enforces repository rules; the health report provides advice and
 coverage information. A generated health report does not certify a deployment.
@@ -473,6 +478,11 @@ project's production closure with `pnpm list --prod --json --depth Infinity
 those versions against the registry's bulk advisory endpoint, unlike
 `pnpm audit`, which ignores `--filter`. `auditLevel` (default `low`) sets the
 failing severity; `registry` selects the advisory registry.
+
+In a workspace with an Expo app, `@types/react-dom` stays on the minor version of
+`@types/react` that Expo needs, whichever app comes first. npm refuses to install
+a newer one. If adding an app changes a range that you already have, it says
+which one, and in which file. A workspace without an Expo app gets the newest types.
 
 Use `megamono add app web --skipInstall --yes` (also available for `add library`) when installation must be controlled by the caller. This suppresses deferred generator callbacks, including dependency installation; declarations still change. Afterwards, run the workspace's established install command using its existing environment and store configuration. This does not bypass package-manager checks that happen before the Nx generator starts, and does not change the behavior of directly invoked third-party Nx generators.
 

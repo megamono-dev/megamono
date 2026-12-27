@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { stdin, stdout } from 'node:process';
+import { dropYarnLoader } from '@megamono/cli/yarn-loader';
 import {
   APP_IDS,
   APPLE_PLATFORMS,
@@ -482,6 +483,8 @@ function writePlanResult(plan: CreationPlan): void {
 export async function main(
   argv: readonly string[] = process.argv.slice(2),
 ): Promise<number> {
+  // `yarn dlx` adds it, and the new workspace is outside that folder.
+  dropYarnLoader();
   try {
     if (argv.includes('--help') || argv.includes('-h')) {
       stdout.write(HELP);

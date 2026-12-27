@@ -611,7 +611,16 @@ describe('megamono tidy', () => {
     }
     for (const { path } of json.changes)
       if (path !== '.megamono/artifacts.json') expect(text).toContain(path);
-    expectReportsToMatch('tidy-plan.schema.json', [json]);
+    const matches = expectReportsToMatch('tidy-plan.schema.json', [json]);
+    // Health can get new checks, for a safe fix and for a decision.
+    for (const safe of [true, false]) {
+      const items = json.items.filter((item) => item.safe === safe);
+      expect(items).not.toHaveLength(0);
+      const later = items.map((item) => ({ ...item, check: 'added-later' }));
+      expect(
+        matches(JSON.parse(JSON.stringify({ ...json, items: later }))),
+      ).toBe(true);
+    }
   });
 
   it('applies exactly the safe fixes, then has nothing left to apply', async () => {

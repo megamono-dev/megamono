@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1373,19 +1374,50 @@ describe('the report', () => {
     });
   }
 
+  /** The rest: a renamed package, Docker, a port, and no project graph. */
+  async function others() {
+    return doctor({
+      loadProjects: () => Promise.resolve(undefined),
+      tools: { docker: 'exit 1' },
+      files: {
+        'package.json': {
+          name: 'acme',
+          packageManager: 'pnpm@11.4.2',
+          devDependencies: { '@megamono/nx-phpnative': '0.1.0-next.1' },
+        },
+        'megamono.json': {
+          ...CONFIG,
+          ports: { web: 43999 },
+          services: { runner: 'none', requirements: { postgres: '17' } },
+        },
+      },
+    });
+  }
+
   it('has the shape that the schema publishes', async () => {
-    const [report, failed] = [
+    const reports = [
       await everything(),
+      await others(),
       await doctor({ project: 'nope' }),
     ].map((printed) => ({ ...printed, text: undefined, root: undefined }));
-    const matches = expectReportsToMatch('doctor-report.schema.json', [
-      report,
-      failed,
-    ]);
+    const matches = expectReportsToMatch('doctor-report.schema.json', reports);
+    const [report] = reports;
     const results = [{ ...report.results[0], category: 'added-later' }];
     expect(matches(JSON.parse(JSON.stringify({ ...report, results })))).toBe(
       true,
     );
+    // And it lists each category that a report can have.
+    const { examples } = JSON.parse(
+      readFileSync(
+        join(__dirname, '../../schemas/doctor-report.schema.json'),
+        'utf8',
+      ),
+    ).$defs.result.properties.category;
+    const seen = new Set(
+      reports.flatMap((each) => each.results.map(({ category }) => category)),
+    );
+    // The CLI reports missing dependencies itself, and its tests cover that.
+    expect([...seen, 'dependencies'].sort()).toEqual([...examples].sort());
   });
 
   it('says the same thing in text and JSON', async () => {

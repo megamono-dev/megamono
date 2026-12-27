@@ -10,8 +10,11 @@ import {
   type MegamonoBuildIdentity,
 } from './lib/cli.js';
 import { createHostedAuthOperations } from './lib/hosted-auth.js';
+import { dropYarnLoader } from './lib/yarn-loader.js';
 
 const { prompt } = enquirer;
+
+dropYarnLoader(process.env, process.cwd());
 
 async function runCommand(
   command: string,

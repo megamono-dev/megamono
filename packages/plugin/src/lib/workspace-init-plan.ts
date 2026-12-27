@@ -1,4 +1,9 @@
-import { getProjects, type ProjectConfiguration, type Tree } from '@nx/devkit';
+import {
+  getProjects,
+  readJson,
+  type ProjectConfiguration,
+  type Tree,
+} from '@nx/devkit';
 import { lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
@@ -573,6 +578,51 @@ function adoptsAgents(tree: Tree): boolean {
   return (
     Array.isArray(adoption?.modules) && adoption.modules.includes('agents')
   );
+}
+
+/**
+ * What TypeScript needs to find the generated docs modules, and the root
+ * tsconfig it goes in. Only code that imports the docs needs it, so a
+ * repository without a root tsconfig doesn't get one.
+ */
+export function docsTypePaths(
+  tree: Tree,
+  docs: { readonly module: string; readonly output: string },
+): {
+  readonly tsconfig?: string;
+  readonly paths: Readonly<Record<string, readonly string[]>>;
+  readonly conflicts: readonly string[];
+} {
+  const paths = {
+    [docs.module]: [`./${docs.output}/index.js`],
+    [`${docs.module}/*`]: [`./${docs.output}/*.js`],
+  };
+  const tsconfig = ['tsconfig.base.json', 'tsconfig.json'].find((path) =>
+    tree.exists(path),
+  );
+  if (!tsconfig) return { paths, conflicts: [] };
+  let current: Record<string, unknown>;
+  try {
+    // Unlike JSON.parse, this takes the comments a tsconfig can have.
+    current = readJson(tree, tsconfig).compilerOptions?.paths ?? {};
+  } catch {
+    return {
+      tsconfig,
+      paths,
+      conflicts: [`${tsconfig} isn't valid JSON. Fix it first.`],
+    };
+  }
+  return {
+    tsconfig,
+    paths,
+    conflicts: Object.entries(paths).flatMap(([key, expected]) =>
+      current[key] && JSON.stringify(current[key]) !== JSON.stringify(expected)
+        ? [
+            `${tsconfig} already defines ${key} as ${JSON.stringify(current[key])}; requested ${JSON.stringify(expected)}.`,
+          ]
+        : [],
+    ),
+  };
 }
 
 function readJsonObject(tree: Tree, path: string): Record<string, unknown> {
@@ -1655,15 +1705,19 @@ export function createWorkspaceInitPlan(
         'Seed repository-owned visual handoff guidance and asset directories without replacing existing files.',
       );
     }
-    for (const key of [docs.module, `${docs.module}/*`]) {
+    const typePaths = docsTypePaths(tree, docs);
+    for (const key of Object.keys(typePaths.paths)) {
       operation(
         operations,
         'docs',
-        'modify',
-        `tsconfig.base.json#compilerOptions.paths.${key}`,
-        'Map generated Content Collections modules for TypeScript.',
+        typePaths.tsconfig ? 'modify' : 'skip',
+        `${typePaths.tsconfig ?? 'tsconfig.base.json'}#compilerOptions.paths.${key}`,
+        typePaths.tsconfig
+          ? 'Map generated Content Collections modules for TypeScript.'
+          : 'The repository has no root tsconfig.json, and the docs work without one. Run workspace-init --only=docs again if you add it and want to import the docs from TypeScript.',
       );
     }
+    conflicts.push(...typePaths.conflicts);
     for (const dependency of dependencyAssessments.filter(
       ({ name }) => name === '@content-collections/core' || name === 'zod',
     )) {
@@ -1701,22 +1755,6 @@ export function createWorkspaceInitPlan(
           `${docs.loader} does not expose the repoDocs and archivedDocs collections required by Megamono. Choose a separate generated loader instead of adopting it.`,
         );
       }
-    }
-    const tsconfigPath = tree.exists('tsconfig.base.json')
-      ? 'tsconfig.base.json'
-      : 'tsconfig.json';
-    const compilerOptions = readJsonObject(tree, tsconfigPath)
-      .compilerOptions as Record<string, unknown> | undefined;
-    const paths = compilerOptions?.paths as Record<string, unknown> | undefined;
-    for (const [key, expected] of [
-      [docs.module, [`./${docs.output}/index.js`]],
-      [`${docs.module}/*`, [`./${docs.output}/*.js`]],
-    ] as const) {
-      const current = paths?.[key];
-      if (current && JSON.stringify(current) !== JSON.stringify(expected))
-        conflicts.push(
-          `${tsconfigPath} already defines ${key} as ${JSON.stringify(current)}; requested ${JSON.stringify(expected)}.`,
-        );
     }
   }
   if (modules.includes('agents')) {

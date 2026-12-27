@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { localPackageManifest } from './local-package.js';
 import { resolveDefaultBranch } from './git-default-branch.js';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import {
   DEFAULT_ARTIFACT_MANIFEST,
   verifyArtifactAlignment,
@@ -21,7 +21,7 @@ import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, parse, posix, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { subset, validRange } from 'semver';
+import { subset, valid, validRange } from 'semver';
 import {
   minimumNodeIssue,
   packageManagerActivation,
@@ -32,7 +32,7 @@ import {
   selectPackageManager,
   type ToolchainManifest,
 } from './toolchain-checks.js';
-import { RUNTIME_POLICY } from './runtime-data.js';
+import { ADOPTION_TOOLCHAINS, RUNTIME_POLICY } from './runtime-data.js';
 import { asksForHelp, asksForJsonHelp, commandHelp } from './command-help.js';
 import {
   ADD_MODULES,
@@ -470,6 +470,12 @@ async function findWorkspaceRoot(start: string): Promise<string> {
     if (current === filesystemRoot) break;
     current = dirname(current);
   }
+  // `nx init` in a repository without a package.json only adds an Nx of its own.
+  if (await exists(join(start, 'nx.json')))
+    throw new CliError(
+      'This repository has an nx.json but no package.json, which Megamono needs. Run npm init -y, then npm install --save-dev nx. Commit both, then run the same command again.',
+      3,
+    );
   throw new CliError(
     'No Nx workspace found from the current directory; expected package.json and nx.json.',
     3,
@@ -1440,6 +1446,54 @@ function playstackInvocation(
   return packageManagerAdapter(manager).exec('playstack', args);
 }
 
+/**
+ * The packages that the plugin needs in the repo and doesn't bring. The other
+ * package managers add them by themselves. Yarn only warns.
+ */
+function missingPluginPeers(
+  root: string,
+  manager: PackageManager,
+): { readonly name: string; readonly locator: string }[] {
+  if (manager !== 'yarn' || !localPackageAvailable(root, 'nx')) return [];
+  const nx = JSON.parse(
+    readFileSync(localPackageManifest(root, 'nx'), 'utf8'),
+  ) as { version: string };
+  return [
+    { name: '@nx/devkit', locator: `@nx/devkit@${nx.version}` },
+    {
+      name: 'typescript',
+      locator: `"typescript@${ADOPTION_TOOLCHAINS.typescript}"`,
+    },
+  ].filter(({ name }) => !localPackageAvailable(root, name));
+}
+
+function addInstruction(
+  root: string,
+  manager: PackageManager,
+  packages: readonly string[],
+): string {
+  return [
+    manager,
+    ...packageManagerAdapter(manager).addArgs(packages, {
+      development: true,
+      root,
+    }),
+  ].join(' ');
+}
+
+function assertPluginPeers(root: string, manager: PackageManager): void {
+  const missing = missingPluginPeers(root, manager);
+  if (missing.length === 0) return;
+  throw new CliError(
+    `@megamono/plugin needs ${missing.map(({ name }) => name).join(' and ')} too, and Yarn doesn't add ${missing.length === 1 ? 'it' : 'them'} by itself. Run: ${addInstruction(
+      root,
+      manager,
+      missing.map(({ locator }) => locator),
+    )}. Commit that dependency change, then rerun megamono init.`,
+    3,
+  );
+}
+
 function pluginInstallInstruction(
   root: string,
   manager: PackageManager,
@@ -1448,13 +1502,10 @@ function pluginInstallInstruction(
   if (source === 'yalc') {
     return `yalc add @megamono/plugin --dev --no-pure && ${manager} install`;
   }
-  return [
-    manager,
-    ...packageManagerAdapter(manager).addArgs(['@megamono/plugin'], {
-      development: true,
-      root,
-    }),
-  ].join(' ');
+  return addInstruction(root, manager, [
+    '@megamono/plugin',
+    ...missingPluginPeers(root, manager).map(({ locator }) => locator),
+  ]);
 }
 
 async function yalcRoot(io: MegamonoCliIo, root: string): Promise<string> {
@@ -2170,6 +2221,15 @@ async function runAddCommand(
   }
 }
 
+/** Whether the repository records one exact Nx version instead of a range. */
+async function pinsNx(root: string): Promise<boolean> {
+  const manifest = (await readManifest(root)) as Partial<
+    Record<'dependencies' | 'devDependencies', Record<string, string>>
+  >;
+  const declared = manifest.devDependencies?.nx ?? manifest.dependencies?.nx;
+  return Boolean(declared && valid(declared));
+}
+
 async function installAppPlugins(
   io: MegamonoCliIo,
   workspace: Workspace,
@@ -2214,7 +2274,13 @@ async function installAppPlugins(
     await runAddCommand(io, workspace, workspace.packageManager, [
       ...packageManagerAdapter(workspace.packageManager).addArgs(
         registry.map((name) => `${name}@${nxVersion}`),
-        { development: true, root: workspace.root },
+        {
+          development: true,
+          // Nx's packages need each other's exact version. With one range among
+          // them, the next install without a lockfile takes a newer one and fails.
+          exact: await pinsNx(workspace.root),
+          root: workspace.root,
+        },
       ),
     ]);
   }
@@ -2875,6 +2941,7 @@ async function runInit(
       3,
     );
   }
+  assertPluginPeers(root, workspace.packageManager);
   if (options.playstack) {
     await assertPlaystackCompatibility(root, options.playstackPackages);
   }

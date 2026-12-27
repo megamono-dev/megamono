@@ -15,6 +15,7 @@ import {
   hasMarkers,
   installedArtifactHash,
   keepLineEndings,
+  ejectCommand,
   lostMarkersMessage,
   readArtifactRegistry,
   replaceManagedSection,
@@ -228,15 +229,13 @@ function editedMessage(
   if (section) return editedSectionMessage(section.id, nx, source);
   const { startDelimiter, endDelimiter } = artifact;
   if (startDelimiter && endDelimiter) {
-    const markers = { id, target, startDelimiter, endDelimiter };
+    const markers = { id, target, startDelimiter, endDelimiter, ejectable };
     if (!hasMarkers(source, markers)) return lostMarkersMessage(markers, nx);
   }
   const what =
     mode === 'managed-section' ? `Megamono's section in ${target}` : target;
-  const keep = ejectable
-    ? ` To make it yours, run ${nx} g @megamono/plugin:workspace-eject --artifact=${id}.`
-    : '';
-  return `Someone edited ${what} by hand, so Megamono leaves it alone.${keep} To get Megamono's new version, restore it from Git, then run the migrations again.`;
+  const eject = ejectCommand(artifact, nx);
+  return `Someone edited ${what} by hand, so Megamono leaves it alone.${eject ? ` To make it yours, run ${eject}.` : ''} To get Megamono's new version, restore it from Git, then run the migrations again.`;
 }
 
 function refreshSkills(tree: Tree): void {

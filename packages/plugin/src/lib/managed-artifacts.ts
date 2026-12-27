@@ -746,6 +746,19 @@ export function hasMarkers(
   );
 }
 
+/**
+ * The command that makes a file the repo's own, or undefined for the files that
+ * `workspace-eject` refuses. Any advice to eject has to look at `ejectable`.
+ */
+export function ejectCommand(
+  { id, ejectable }: Pick<ManagedArtifactEntry, 'id' | 'ejectable'>,
+  nx: string,
+): string | undefined {
+  return ejectable
+    ? `${nx} g @megamono/plugin:workspace-eject --artifact=${id}`
+    : undefined;
+}
+
 /** What to do when they're gone: `workspace-eject` needs them to find its text. */
 export function lostMarkersMessage(
   {
@@ -753,10 +766,12 @@ export function lostMarkersMessage(
     target,
     startDelimiter,
     endDelimiter,
-  }: SectionMarkers & Pick<ManagedArtifactEntry, 'id' | 'target'>,
+    ejectable,
+  }: SectionMarkers & Pick<ManagedArtifactEntry, 'id' | 'target' | 'ejectable'>,
   nx: string,
 ): string {
-  return `${target} doesn't have both markers of Megamono's section, once each, so Megamono leaves that section alone. Restore the section from Git, with its first line ${startDelimiter.trim()} and its last line ${endDelimiter.trim()}. To make it yours after that, run ${nx} g @megamono/plugin:workspace-eject --artifact=${id}.`;
+  const eject = ejectCommand({ id, ejectable }, nx);
+  return `${target} doesn't have both markers of Megamono's section, once each, so Megamono leaves that section alone. Restore the section from Git, with its first line ${startDelimiter.trim()} and its last line ${endDelimiter.trim()}.${eject ? ` To make it yours after that, run ${eject}.` : ''}`;
 }
 
 /** `content` with another body between the delimiters it has once each. */
@@ -958,7 +973,7 @@ export function validateManagedArtifactRegistry(
           message:
             state === 'missing'
               ? `Megamono artifact ${artifact.id} is missing.`
-              : `Megamono artifact ${artifact.id} differs from installed hash ${artifact.installedHash}${actualHash ? ` (actual ${actualHash})` : ''}. Eject it to retain the customization or restore the managed artifact.`,
+              : `Megamono artifact ${artifact.id} differs from installed hash ${artifact.installedHash}${actualHash ? ` (actual ${actualHash})` : ''}. ${artifact.ejectable ? 'Eject it to retain the customization or restore the managed artifact.' : 'Restore it from Git.'}`,
         },
       ];
     },

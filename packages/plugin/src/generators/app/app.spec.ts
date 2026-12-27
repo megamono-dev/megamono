@@ -13,7 +13,6 @@ import {
 import { parse } from 'yaml';
 import { runInNewContext } from 'node:vm';
 import { ModuleKind, transpileModule } from 'typescript';
-import * as nodePath from 'node:path';
 import compatibility from '../../../compatibility.json';
 
 function workspace() {
@@ -508,8 +507,8 @@ describe('app generator', () => {
       __dirname: '/fixture/apps/mobile',
       require: Object.assign(
         (name: string) => {
-          expect(name).toBe('node:path');
-          return nodePath;
+          // The project's own lint refuses Node's modules here.
+          throw new Error(`jest.config.cts requires ${name}.`);
         },
         {
           resolve: (name: string) =>

@@ -1161,14 +1161,16 @@ async function preflightYalcPackages(
 
 export type VersionProbe = (
   manager: PackageManager,
+  cwd: string,
 ) => Promise<string | undefined>;
 
-export const probeVersion: VersionProbe = (manager) =>
+export const probeVersion: VersionProbe = (manager, cwd) =>
   new Promise((resolvePromise) => {
     execFile(
       manager,
       ['--version'],
-      { encoding: 'utf8', timeout: 10_000 },
+      // Corepack can have to download Yarn first.
+      { cwd, encoding: 'utf8', timeout: manager === 'yarn' ? 60_000 : 10_000 },
       (error, output) => resolvePromise(error ? undefined : output.trim()),
     );
   });
@@ -1184,6 +1186,15 @@ export function assertCreationRuntime(
   const failure = findings.find(({ severity }) => severity === 'error');
   if (failure) throw new CreateMegamonoError(failure.message, 3);
   return findings;
+}
+
+/** Yarn 1 can only run create-nx-workspace by installing it globally. */
+function assertYarnCreates(version: string | undefined): void {
+  if (!version || !/^[01]\./.test(version)) return;
+  throw new CreateMegamonoError(
+    `This is Yarn ${version}, and a new workspace needs Yarn 2 or later. Nothing was written. To get Yarn ${compatibility.packageManagers.yarn}, run corepack install --global yarn@${compatibility.packageManagers.yarn}, then run the same command again. Or add --package-manager=npm, or another one you have.`,
+    3,
+  );
 }
 
 export async function preflightPlan(
@@ -1953,9 +1964,12 @@ export async function createMegamono(
     ? await loadResumePlan(input)
     : createPlan(normalizeCreateOptions(input));
   const manager = plan.options.packageManager;
+  const parent = dirname(plan.options.stagingDirectory);
+  if (!plan.options.dryRun && manager === 'yarn')
+    assertYarnCreates(await versionProbe(manager, parent));
   // pnpm and Corepack switch to the version the workspace records.
   if (!plan.options.dryRun && (manager === 'npm' || manager === 'bun')) {
-    const version = await versionProbe(manager);
+    const version = await versionProbe(manager, parent);
     if (version) {
       plan.runtimeNotes = assertCreationRuntime({
         packageManager: { name: manager, version },

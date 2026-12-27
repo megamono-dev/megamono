@@ -40,6 +40,12 @@
       "import": "./dist/lib/runtime-policy.js",
       "default": "./dist/lib/runtime-policy.js"
     },
+    "./yarn-loader": {
+      "@megamono/source": "./src/lib/yarn-loader.ts",
+      "types": "./dist/lib/yarn-loader.d.ts",
+      "import": "./dist/lib/yarn-loader.js",
+      "default": "./dist/lib/yarn-loader.js"
+    },
     "./schemas/command-help.schema.json": "./schemas/command-help.schema.json",
     "./package.json": "./package.json",
     "./build-info.json": "./dist/build-info.json",

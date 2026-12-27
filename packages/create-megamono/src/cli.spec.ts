@@ -49,6 +49,21 @@ function scriptedPrompt(
 }
 
 describe('CLI entrypoint', () => {
+  it("drops the loader that yarn dlx adds, and keeps the reader's options", async () => {
+    vi.stubEnv(
+      'NODE_OPTIONS',
+      '--max-old-space-size=8192 --require /tmp/xfs-1/dlx-2/.pnp.cjs --experimental-loader file:///tmp/xfs-1/dlx-2/.pnp.loader.mjs',
+    );
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      await expect(main(['--help'])).resolves.toBe(0);
+      expect(process.env.NODE_OPTIONS).toBe('--max-old-space-size=8192');
+    } finally {
+      output.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('accepts packages-only automation flags without prompting for apps', async () => {
     const output = vi
       .spyOn(process.stdout, 'write')

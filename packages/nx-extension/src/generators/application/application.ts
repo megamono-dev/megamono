@@ -3,7 +3,6 @@ import {
   formatFiles,
   getProjects,
   installPackagesTask,
-  readJson,
   updateJson,
   writeJson,
   type GeneratorCallback,
@@ -13,6 +12,7 @@ import {
 import type { ExtensionApplicationSchema } from './schema';
 import { updatesAgentsMap } from '../../lib/agents-map';
 import { appTypeTag, withAppTypeTag } from '../../lib/app-type';
+import { projectScope } from '../../lib/workspace-scope';
 import { wxtCommand, wxtTargets } from '../../lib/wxt-targets';
 import { join } from 'node:path';
 import { satisfies } from 'semver';
@@ -150,13 +150,7 @@ async function generateExtension(
     );
   }
   const name = slug(raw.name, 'Extension name');
-  const rootManifest = readJson<{ name?: string }>(tree, 'package.json');
-  const scope = slug(
-    raw.scope ??
-      rootManifest.name?.replace(/^@/, '').replaceAll('/', '-') ??
-      'workspace',
-    'Extension scope',
-  );
+  const scope = slug(raw.scope ?? projectScope(tree), 'Extension scope');
   const directory =
     raw.directory?.replace(/^\.\//, '').replace(/\/$/, '') ?? `apps/${name}`;
   const projectName = raw.projectName
