@@ -55,6 +55,24 @@ export function rustStateCommand(
   return changingWithoutNode(`node ${path}`);
 }
 
+/**
+ * Nx 22.7 can store a pass under the wrong key: its daemon keeps a variable that
+ * is gone, and answers for a `runtime` input with it. The first previews of 23.0
+ * do that too. RUSTFLAGS would then repeat a pass that never had it.
+ */
+export function whyNotWithNx(version: string | undefined): string | undefined {
+  const [major, minor, patch] = (
+    /^([1-9]\d*)\.(\d+)\.(\d+)(?=$|[-+])/.exec(version ?? '') ?? []
+  )
+    .slice(1)
+    .map(Number);
+  if (major === undefined) return "it isn't clear which version of Nx runs it";
+  const preview = version?.includes('-') && minor === 0 && patch === 0;
+  return (major === 22 && minor >= 7) || (major === 23 && preview)
+    ? `the daemon of Nx ${version} may keep old environment variables, so Nx could repeat a pass from before a change`
+    : undefined;
+}
+
 interface LockedPackage {
   name: string;
   version: string;
@@ -147,6 +165,7 @@ export interface CargoWorkspaceFiles {
   /** The Cargo.toml, Cargo.lock and Rust files that Nx can hash, if it said. */
   visible: ReadonlySet<string> | undefined;
   relative: (path: string) => string;
+  nxVersion: string | undefined;
 }
 
 export type ResultCache =
@@ -260,6 +279,8 @@ export function resultCaches(
     pkg: CargoMetadataPackage,
     record: CargoMetadataRecord,
   ): ResultCache {
+    const because = whyNotWithNx(files.nxVersion);
+    if (because) throw new Unsure(because);
     if (!files.visible)
       throw new Unsure("Nx didn't list the files it can hash");
     const root = record.metadata.workspace_root;

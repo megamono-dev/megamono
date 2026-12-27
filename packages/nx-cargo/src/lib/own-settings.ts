@@ -40,6 +40,7 @@ export function ownSettings(
   executor: string,
   targetDefaults: NxJsonConfiguration['targetDefaults'] = {},
   projectFiles: readonly [string, Settings | undefined][] = [],
+  nxVersion = '',
 ): OwnSettings | undefined {
   // Nx uses one key: the executor, the name, or else the longest glob.
   const keys = [
@@ -63,7 +64,10 @@ export function ownSettings(
   }
   if (!because) return undefined;
 
-  const applied = keys.length > 0 ? entries(keys[0]) : [];
+  // Before 19.5, Nx applies them only to a project with a project.json or package.json of
+  // its own, and can take the name before the executor.
+  const before195 = /^(18|19\.[0-4])\./.test(nxVersion);
+  const applied = (before195 ? keys : keys.slice(0, 1)).flatMap(entries);
   let cache: unknown;
   let inputsFrom: string | undefined;
   for (const [from, settings] of [
@@ -76,6 +80,7 @@ export function ownSettings(
   }
   if (cache !== true || !inputsFrom) return { because };
   const sure =
+    !(before195 && keys.length > 0) &&
     [executor, target].includes(keys[0] ?? target) &&
     !applied.some((entry) => entry?.filter);
   return {

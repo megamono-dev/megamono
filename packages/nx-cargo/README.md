@@ -63,13 +63,19 @@ Signing, notarization, and release packaging stay with your application.
 
 | Target           | Cached | Why                                                                        |
 | ---------------- | ------ | -------------------------------------------------------------------------- |
-| `test`, `lint`   | Yes    | Nx stores that they passed and what they printed, and no build files.      |
+| `test`, `lint`   | Yes\*  | Nx stores that they passed and what they printed, and no build files.      |
 | `build`, `tauri` | No     | Cargo's own incremental build is faster than bringing a whole folder back. |
 
 When nothing that a test depends on has changed, Nx repeats its last pass. A
-failure is never repeated: it runs again. With Nx 22.7 or later, a pass counts in
+failure is never repeated: it runs again. With Nx 23 or later, a pass counts in
 every Git worktree of the repository, even a new one that has never built the
 crate. That needs the default cache folder, so no `cacheDirectory` in `nx.json`.
+
+\* With Nx 22.7, and with the previews of 23.0, `test` and `lint` run every time.
+The Nx daemon of those versions keeps environment variables that you no longer
+set, such as `RUSTFLAGS`, so Nx could repeat a pass from before a change. If you
+set `cache: true` and your own `inputs` for them, in `targetDefaults` or a
+project's settings, Nx caches them there all the same, with that risk.
 
 These changes run `test` and `lint` again:
 
@@ -97,7 +103,9 @@ target's description says why. To read it, run
 `npm exec nx -- show project your-project`, which opens a page in your browser.
 These are the reasons:
 
-- Git or `.nxignore` ignores `Cargo.lock`, or a crate or source file that's used;
+- Nx is 22.7 or a preview of 23.0, or the plugin can't tell its version;
+- Git or `.nxignore` ignores `Cargo.lock`, a crate that's used, or a source file
+  that `Cargo.toml` names, such as `src/lib.rs`;
 - a crate that's used is outside the repository, or a source file is a link;
 - `Cargo.lock` doesn't match `Cargo.toml` yet;
 - `targetDefaults`, `project.json` or `package.json` changes the target's `inputs`,
@@ -110,7 +118,9 @@ These are the reasons:
 
 Nx can't tell that a test reads something else. Turn caching off for tests that
 use a database, the network, the clock, your own environment variables or files
-Git ignores, such as a web build that a Tauri app embeds:
+that Git or `.nxignore` ignores. Those can be a web build that a Tauri app embeds,
+or a generated module: with `mod generated;` and an ignored `generated.rs`, a
+change in that file doesn't run the tests again.
 
 ```json
 {
@@ -129,6 +139,10 @@ this in the `project.json` beside its `Cargo.toml`:
 `targetDefaults` in `nx.json` wins over the plugin. If it sets both `cache: true`
 and `inputs` for `test` or `lint`, Nx uses only those inputs and can repeat a pass
 that's out of date. The target's description then says so. Remove those `inputs`.
+
+Before Nx 19.5, `targetDefaults` only reaches a crate that has its own
+`project.json` or `package.json`. The description then says "Maybe cached". To turn
+caching off for every crate on those versions, use the plugin's options above.
 
 If code reads committed files outside its crate, for example with
 `include_str!("../../proto/a.txt")`, `#[path]`, a symbolic link or a build script,

@@ -16,6 +16,6 @@ export default async function explainNativeCaches(tree: Tree): Promise<void> {
     );
   if (plugins.has('@megamono/nx-cargo'))
     logger.info(
-      "Rust tests and Clippy are now cached: when nothing they depend on has changed, Nx repeats the last pass instead of running them. If your tests need something outside the crate, such as a database, set `cacheTest` to false in @megamono/nx-cargo's options in nx.json.",
+      "Rust tests and Clippy are now cached: when nothing they depend on has changed, Nx repeats the last pass instead of running them. With Nx 22.7, they still run every time. If your tests need something outside the crate, such as a database, set `cacheTest` to false in @megamono/nx-cargo's options in nx.json.",
     );
 }

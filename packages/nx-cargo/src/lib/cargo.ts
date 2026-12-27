@@ -173,6 +173,7 @@ function createTargets(
   options: CargoPluginOptions,
   result: ResultCache,
   targetDefaults: NxJsonConfiguration['targetDefaults'],
+  nxVersion: string | undefined,
 ): ProjectConfiguration['targets'] {
   const manifest = workspacePath(workspaceRoot, pkg.manifest_path);
   const targetDirectory = normalizePath(
@@ -196,7 +197,13 @@ function createTargets(
     wanted: boolean | undefined,
     more: InputDefinition[] = [],
   ) => {
-    const own = ownSettings(name, EXECUTOR, targetDefaults, ownTargets);
+    const own = ownSettings(
+      name,
+      EXECUTOR,
+      targetDefaults,
+      ownTargets,
+      nxVersion,
+    );
     const because =
       own?.because ??
       ('uncachedBecause' in result ? result.uncachedBecause : undefined);
@@ -317,6 +324,7 @@ export function projectsFromCargoMetadata(
   /** From filesNxSees. Without it, nothing is cached. */
   visible: readonly string[] | undefined = undefined,
   targetDefaults: NxJsonConfiguration['targetDefaults'] = undefined,
+  nxVersion: string | undefined = devkit.NX_VERSION,
 ): Array<
   readonly [string, { projects: Record<string, ProjectConfiguration> }]
 > {
@@ -331,6 +339,7 @@ export function projectsFromCargoMetadata(
     records,
     visible: visible && new Set(visible.map((file) => normalizePath(file))),
     relative: (path: string) => workspacePath(workspaceRoot, path),
+    nxVersion,
   });
   return records.map((record) => {
     const { manifest, metadata } = record;
@@ -367,6 +376,7 @@ export function projectsFromCargoMetadata(
           options,
           resultCache(pkg, record),
           targetDefaults,
+          nxVersion,
         ),
         metadata: {
           technologies: ['rust', ...(hasTauriConfig(pkg) ? ['tauri'] : [])],

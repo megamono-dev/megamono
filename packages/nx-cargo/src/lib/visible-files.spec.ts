@@ -8,6 +8,7 @@ import { createNodes, getCargoDiagnostics } from './cargo';
 const api = vi.hoisted(() => ({
   globAsync: undefined as unknown,
   glob: undefined as unknown,
+  NX_VERSION: undefined as unknown,
 }));
 vi.mock('@nx/devkit', async (original) => ({
   ...(await original<typeof Devkit>()),
@@ -16,6 +17,9 @@ vi.mock('@nx/devkit', async (original) => ({
   },
   get glob() {
     return api.glob;
+  },
+  get NX_VERSION() {
+    return api.NX_VERSION;
   },
 }));
 
@@ -34,6 +38,7 @@ describe.skipIf(process.platform === 'win32')('the files that Nx sees', () => {
     const devkit = await vi.importActual<typeof Devkit>('@nx/devkit');
     api.globAsync = devkit.globAsync;
     api.glob = devkit.glob;
+    api.NX_VERSION = devkit.NX_VERSION;
     base = mkdtempSync(join(tmpdir(), 'nx-cargo-visible-'));
     root = join(base, 'repo');
     // Nothing here may use your daemon, folders or tools.
@@ -127,6 +132,16 @@ describe.skipIf(process.platform === 'win32')('the files that Nx sees', () => {
       description:
         "Test Cargo package app. Not cached: Nx didn't list the files it can hash.",
     });
+  });
+
+  it.each([
+    ['22.7.5', 'the daemon of Nx 22.7.5 may keep old environment variables'],
+    [undefined, "it isn't clear which version of Nx runs it"],
+  ])('are not enough when Nx is %s', async (version, because) => {
+    api.NX_VERSION = version;
+    const { cache, description } = await test();
+    expect(cache).toBe(false);
+    expect(description).toContain(`Not cached: ${because}`);
   });
 
   it('are used with the settings in nx.json', async () => {
