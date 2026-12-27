@@ -301,6 +301,16 @@ const defaultPackageSourceProfiles = {
   release: { localReferences: 'reject' as const, approved: [] },
 };
 
+const worktreesSchema = z
+  .object({
+    /**
+     * `sccache` shares compiled crates between Git worktrees. Left out, it
+     * means per-worktree.
+     */
+    rust: z.enum(['sccache', 'per-worktree']).optional(),
+  })
+  .strict();
+
 const legacyPrismaSchema = z
   .object({
     composition: z.literal('native-multi-file'),
@@ -475,6 +485,8 @@ export const megamonoConfigSchema = z
       })
       .strict()
       .default({ runner: 'none', requirements: {} }),
+    // Defaulting it here would write it into every repository.
+    worktrees: worktreesSchema.optional(),
     packageSources: z
       .object({
         registries: z

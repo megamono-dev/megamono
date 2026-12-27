@@ -286,7 +286,7 @@ function lane(name) {
     write('AGENTS.md', '# Ours\n\nAsk Sam about billing.\n');
     git('switch', '-qc', 'adopt');
     const manifest = json('package.json');
-    for (const name of ['plugin', 'nx-laravel', 'nx-phpnative'])
+    for (const name of ['plugin', 'nx-cargo', 'nx-laravel', 'nx-phpnative'])
       manifest.devDependencies[`@megamono/${name}`] = version;
     write('package.json', `${JSON.stringify(manifest, null, 2)}\n`);
     if (pm === 'pnpm') {
@@ -305,6 +305,9 @@ function lane(name) {
       );
     }
     install();
+    const nxJson = json('nx.json');
+    nxJson.plugins = [...(nxJson.plugins ?? []), '@megamono/nx-cargo'];
+    write('nx.json', `${JSON.stringify(nxJson, null, 2)}\n`);
     commit('Add the Megamono plugin');
     passes(
       ...nx(
@@ -340,6 +343,13 @@ function lane(name) {
     assert.equal(json('package.json').engines.node, '>=24');
     assert.match(text('.nvmrc'), /^24\.\d+\.\d+\n$/);
   }
+  // Only a repository with Rust or Apple projects hears about their caches.
+  assert.match(output, /0-1-0-explain-native-caches/);
+  assert.equal(
+    output.includes('Rust tests and Clippy are now cached'),
+    kind === 'adopted',
+  );
+  assert.doesNotMatch(output, /Apple builds now keep/);
   if (kind === 'adopted') {
     assert.ok(agents.startsWith('# Ours\n\nAsk Sam about billing.\n'));
     assert.match(output, /nx-phpnative was renamed to @megamono\/nx-nativephp/);

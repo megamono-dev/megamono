@@ -599,7 +599,7 @@ describe('projects and dependencies', () => {
     });
     expect(result.projects['Packages/Core'].targets?.build).toMatchObject({
       cache: true,
-      outputs: ['{workspaceRoot}/dist/apple/Core'],
+      outputs: expect.not.arrayContaining(['{workspaceRoot}/dist/apple/Core']),
     });
     expect(
       result.projects['Packages/Core'].targets?.build.options?.command,

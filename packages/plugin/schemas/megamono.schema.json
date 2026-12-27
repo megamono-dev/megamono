@@ -778,6 +778,17 @@
         }
       }
     },
+    "worktrees": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the Git worktrees of this repository share work.",
+      "properties": {
+        "rust": {
+          "enum": ["sccache", "per-worktree"],
+          "description": "\"sccache\" shares compiled crates between worktrees through sccache, when it's installed. \"per-worktree\" compiles them in each one. Left out, it means per-worktree."
+        }
+      }
+    },
     "packageSources": {
       "type": "object",
       "additionalProperties": false,

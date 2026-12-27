@@ -5,12 +5,16 @@ import { DependencyType, type ProjectConfiguration } from '@nx/devkit';
 import {
   collectCargoMetadata,
   createNodes,
+  getCargoDiagnostics,
   dependenciesFromCargoMetadata,
   projectsFromCargoMetadata,
   type CargoMetadata,
   type CargoMetadataPackage,
   type CargoMetadataRecord,
 } from './cargo';
+
+// Nx lists its files here, and that must not start or ask a daemon.
+beforeAll(() => vi.stubEnv('NX_DAEMON', 'false'));
 
 describe('Cargo createNodes compatibility', () => {
   it('adapts the Nx 18/19 single-file createNodes contract', async () => {
@@ -31,6 +35,7 @@ describe('Cargo createNodes compatibility', () => {
 
     expect(Array.isArray(result)).toBe(false);
     expect(result.projects).toEqual({});
+    expect(getCargoDiagnostics()).toHaveLength(1);
   });
 });
 
@@ -164,7 +169,9 @@ describe('projectsFromCargoMetadata', () => {
     expect(desktop.targets?.['compile']).toMatchObject({
       cache: false,
       inputs: ['default', '^default'],
-      outputs: ['{workspaceRoot}/dist/cargo/desktop'],
+      outputs: [
+        `{workspaceRoot}/dist/cargo/desktop/aarch64-apple-darwin/release/desktop`,
+      ],
     });
     expect(desktop.targets?.['compile'].executor).toBe(
       '@megamono/nx-cargo:run',
@@ -193,6 +200,7 @@ describe('projectsFromCargoMetadata', () => {
       'warnings',
     ]);
     expect(desktop.targets?.['tauri'].options?.['args']).toContain('--package');
+    // Nothing says here that Nx can see Cargo.lock.
     for (const target of Object.values(desktop.targets ?? {}))
       expect(target.cache).toBe(false);
   });
@@ -216,7 +224,9 @@ describe('projectsFromCargoMetadata', () => {
     );
     const [[, result]] = projectsFromCargoMetadata([record], root);
     expect(result.projects['apps/desktop'].targets?.['tauri']).toMatchObject({
-      outputs: ['{workspaceRoot}/.nx/cargo/desktop'],
+      outputs: expect.arrayContaining([
+        '{workspaceRoot}/.nx/cargo/desktop/release/bundle',
+      ]),
       options: {
         cwd: 'apps/desktop',
         tool: 'tauri',
@@ -368,6 +378,7 @@ describe('collectCargoMetadata', () => {
     } finally {
       written.mockRestore();
       vi.unstubAllEnvs();
+      vi.stubEnv('NX_DAEMON', 'false');
     }
   });
 });

@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
+import { sccacheEnvironment } from './sccache';
 import type { RunExecutorSchema } from './schema';
 
 const runExecutor: PromiseExecutor<RunExecutorSchema> = async (
@@ -29,9 +30,11 @@ const runExecutor: PromiseExecutor<RunExecutorSchema> = async (
       args = [resolve(dirname(manifest), bin), ...args];
     } else if (options.tool !== 'cargo')
       throw new Error('Unsupported native tool.');
+    const env = sccacheEnvironment(context.root, cwd);
     return await new Promise<{ success: boolean }>((done) => {
       const child = spawn(executable, args, {
         cwd,
+        ...(env ? { env } : {}),
         stdio: 'inherit',
         shell: false,
       });

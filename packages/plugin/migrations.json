@@ -5,6 +5,11 @@
       "version": "0.1.0-next.2",
       "description": "Bring a repository from an earlier 0.1.0 prerelease up to date: the Node versions, the @megamono/nx-nativephp name and the files Megamono manages. Files you edited stay as they are.",
       "implementation": "./dist/migrations/update-0-1-0/update-prerelease-workspace"
+    },
+    "0-1-0-explain-native-caches": {
+      "version": "0.1.0-next.2",
+      "description": "Explain what the Nx cache now keeps for Apple and Rust projects, and why the first Apple build runs in full. Changes no files.",
+      "implementation": "./dist/migrations/update-0-1-0/explain-native-caches"
     }
   }
 }

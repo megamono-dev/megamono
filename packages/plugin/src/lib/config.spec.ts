@@ -1,3 +1,5 @@
+import Ajv2020 from 'ajv/dist/2020';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +9,16 @@ import {
   megamonoConfigSchema,
   readMegamonoConfig,
 } from './config';
+
+const publishedSchema = () =>
+  new Ajv2020({ strict: false, validateFormats: false }).compile(
+    JSON.parse(
+      readFileSync(
+        join(__dirname, '../../schemas/megamono.schema.json'),
+        'utf8',
+      ),
+    ),
+  );
 
 describe('Megamono configuration', () => {
   it.each([
@@ -185,6 +197,28 @@ describe('Megamono configuration', () => {
         services: { runner: 'none', requirements: { mysql: '9' } },
       }).success,
     ).toBe(false);
+  });
+
+  it('accepts how worktrees share Rust builds, and writes no default', () => {
+    const parse = (worktrees: unknown) =>
+      megamonoConfigSchema.safeParse({ ...DEFAULT_MEGAMONO_CONFIG, worktrees });
+    const validate = publishedSchema();
+    expect(DEFAULT_MEGAMONO_CONFIG).not.toHaveProperty('worktrees');
+    for (const [worktrees, valid] of [
+      [{}, true],
+      [{ rust: 'sccache' }, true],
+      [{ rust: 'per-worktree' }, true],
+      [{ rust: 'cachepot' }, false],
+      [{ swift: 'sccache' }, false],
+    ] as const) {
+      const result = parse(worktrees);
+      expect(result.success, JSON.stringify(worktrees)).toBe(valid);
+      expect(
+        validate({ ...DEFAULT_MEGAMONO_CONFIG, worktrees }),
+        JSON.stringify(worktrees),
+      ).toBe(valid);
+      if (result.success) expect(result.data.worktrees).toEqual(worktrees);
+    }
   });
 
   it('accepts named database adapters and normalizes legacy Prisma projects', () => {

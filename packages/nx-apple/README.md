@@ -72,6 +72,26 @@ The case-preserving native name is independent of the directory; omit it to
 retain the Nx name for the native project. Separate layouts append platform
 suffixes to native targets/schemes inside the same named Xcode project.
 
+## What's cached
+
+Nx stores what a build finishes, not the folder it was built in:
+
+| Target            | What Nx stores                                                              |
+| ----------------- | --------------------------------------------------------------------------- |
+| `build` for Xcode | The products of the scheme, such as the `.app`, `.appex` or `.framework`    |
+| Xcode tools       | The tool, and the bundles, frameworks and dynamic libraries beside it       |
+| `build` for Swift | The package's executables and libraries, and the resource bundles they need |
+| `archive`         | The `.xcarchive`                                                            |
+| `test`, `lint`    | That it passed, and what it printed                                         |
+
+The build folder stays in `.nx/apple/<project>` in each Git worktree, because
+Xcode writes full paths into it. After a build comes back from the cache, the next
+one that has to compile starts without that folder's earlier work. So do tests.
+
+Worktrees don't download the same Swift packages twice: SwiftPM keeps its
+downloads in one place for your whole account. Each worktree has its own checkout
+of them.
+
 ## Requirements and help
 
 This is a workspace development dependency. It can be used with Nx without
@@ -123,7 +143,7 @@ Swift package inspection uses isolated temporary SwiftPM cache, configuration, s
 
 Swift packages receive `build` and `test` targets. A `lint` target appears only when `.swiftlint.yml` or `.swiftlint.yaml` opts the project into SwiftLint. Xcode build, test, and archive targets use the sole shared scheme automatically; zero or multiple shared schemes require an explicit `scheme` option and produce an actionable diagnostic otherwise. Setting `fastlaneLane` adds a non-cacheable deploy target.
 
-`derivedDataPath` is workspace-relative so Nx can cache and restore declared outputs correctly.
+`derivedDataPath` is relative to the workspace root, so Nx can find the finished products in it and restore them to the same place.
 
 Repositories with several shared schemes can map each one to an independently named Nx target. `project` is optional and may select the discovered Xcode name, root, or manifest when the plugin covers multiple projects:
 
@@ -179,7 +199,7 @@ Repositories with several shared schemes can map each one to an independently na
 - They go just before the action, and changing them changes the target's cache key.
 - Named targets don't inherit the arguments for the default targets.
 - Swift packages don't use them, and a named `deploy` target can't, because it runs Fastlane.
-- Use `scheme`, `configuration`, `destination` and `derivedDataPath` for those settings instead of repeating their flags here. Nx caches the output folder from `derivedDataPath`.
+- Use `scheme`, `configuration`, `destination` and `derivedDataPath` for those settings instead of repeating their flags here. Nx looks for the finished products in `derivedDataPath`.
 
 `megamono:check` reports a value of the wrong shape as `apple-target`. On a named target, that target is left out. In the plugin's own options, the default `build`, `test`, `archive` and `deploy` targets are all left out until it's fixed.
 

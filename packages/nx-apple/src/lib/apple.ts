@@ -23,6 +23,15 @@ import {
 import { promisify } from 'node:util';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
 import { parseJsonSource } from './json-source';
+import {
+  configurationFolder,
+  literal,
+  swiftOutputs,
+  xcodeOutputs,
+  xcodeProducts,
+  type SwiftProducts,
+  type XcodeProducts,
+} from './products';
 
 import {
   APPLE_PLATFORM_PROFILES,
@@ -77,6 +86,11 @@ export interface SwiftPackageDump {
     fileSystem?: Array<{ identity?: string; path: string }>;
   }>;
   targets?: Array<{ name: string; type: string }>;
+  products?: Array<{
+    name: string;
+    targets?: string[];
+    type: Record<string, unknown>;
+  }>;
 }
 
 export type SwiftPackageDumpRunner = (
@@ -112,6 +126,10 @@ export interface AppleManifestRecord {
   selected: boolean;
   diagnostics?: AppleDiagnostic[];
   appleConfiguration?: AppleApplicationConfiguration;
+  /** What the project or workspace can build. */
+  xcodeProducts?: XcodeProducts;
+  /** What the Swift package builds. */
+  swiftProducts?: SwiftProducts;
 }
 
 const PROJECT_PREFLIGHT_METADATA_KEY = 'megamono:preflight';
@@ -313,6 +331,35 @@ function isSwiftApplication(dump: SwiftPackageDump): boolean {
   );
 }
 
+/**
+ * SwiftPM makes an executable for each executable target, even one without a
+ * product. It leaves a dynamic library beside them, and has no file for a
+ * library that only other packages use.
+ */
+function swiftProducts({
+  products = [],
+  targets = [],
+}: SwiftPackageDump): SwiftProducts {
+  const declared = products.filter(({ type }) => 'executable' in type);
+  const covered = new Set(declared.flatMap(({ targets = [] }) => targets));
+  const executables = [
+    ...declared,
+    ...targets.filter(
+      ({ name, type }) => type === 'executable' && !covered.has(name),
+    ),
+  ].map(({ name }) => name);
+  return {
+    executables: executables.sort(),
+    staticLibraries: products
+      .filter(
+        ({ type: { library } }) =>
+          Array.isArray(library) && !library.includes('dynamic'),
+      )
+      .map(({ name }) => name)
+      .sort(),
+  };
+}
+
 const precedence: Record<AppleManifestRecord['kind'], number> = {
   workspace: 0,
   project: 1,
@@ -350,6 +397,8 @@ export async function collectAppleManifests(
     let application = kind !== 'package';
     let schemes: string[] = [];
     let appleConfiguration: AppleApplicationConfiguration | undefined;
+    let builds: Pick<AppleManifestRecord, 'xcodeProducts' | 'swiftProducts'> =
+      {};
     const recordDiagnostics: AppleDiagnostic[] = [];
     // The file that a failure is about.
     let reading = manifest;
@@ -359,6 +408,7 @@ export async function collectAppleManifests(
         name = dump.name;
         localPaths = swiftLocalPaths(dump).map((path) => resolve(root, path));
         application = isSwiftApplication(dump);
+        builds = { swiftProducts: swiftProducts(dump) };
       } else {
         const source = await readFile(manifest, 'utf8');
         schemes = await sharedSchemes(manifest);
@@ -436,6 +486,12 @@ export async function collectAppleManifests(
             resolve(root, path),
           );
         }
+        builds = {
+          xcodeProducts: await xcodeProducts([
+            dirname(manifest),
+            ...localPaths.filter((path) => path.endsWith('.xcodeproj')),
+          ]),
+        };
       }
     } catch (error) {
       if (kind !== 'package') {
@@ -460,6 +516,7 @@ export async function collectAppleManifests(
       swiftLint: hasSwiftLintConfig(root),
       selected: false,
       ...(appleConfiguration ? { appleConfiguration } : {}),
+      ...builds,
       diagnostics: recordDiagnostics,
     });
   }
@@ -676,7 +733,10 @@ function createPackageTargets(
       executor: 'nx:run-commands',
       cache: true,
       inputs: ['default', '^default'],
-      outputs: [`{workspaceRoot}/${scratch}`],
+      outputs: swiftOutputs(
+        scratch,
+        record.swiftProducts ?? { executables: [], staticLibraries: [] },
+      ),
       options: {
         command: command([
           'swift',
@@ -763,9 +823,15 @@ function platformAwareTarget(
     ...(action === 'test'
       ? {}
       : {
-          outputs: [
-            `{workspaceRoot}/${action === 'archive' ? archive : output}`,
-          ],
+          outputs:
+            action === 'archive'
+              ? [`{workspaceRoot}/${literal(archive)}`]
+              : xcodeOutputs(
+                  output,
+                  configurationFolder(options.configuration ?? 'Debug', true),
+                  record.xcodeProducts,
+                  scheme,
+                ),
         }),
     options: {
       action,
@@ -921,7 +987,12 @@ function createXcodeTargets(
       executor: 'nx:run-commands',
       cache: true,
       inputs: ['default', '^default'],
-      outputs: [`{workspaceRoot}/${outputRoot}`],
+      outputs: xcodeOutputs(
+        outputRoot,
+        configurationFolder(options.configuration ?? 'Debug'),
+        record.xcodeProducts,
+        scheme,
+      ),
       options: {
         command: command([
           'xcodebuild',
@@ -953,7 +1024,7 @@ function createXcodeTargets(
       executor: 'nx:run-commands',
       cache: true,
       inputs: ['default', '^default'],
-      outputs: [`{workspaceRoot}/${archivePath}`],
+      outputs: [`{workspaceRoot}/${literal(archivePath)}`],
       options: {
         command: command([
           'xcodebuild',
@@ -1061,11 +1132,20 @@ function createXcodeTargets(
       cache: true,
       ...(target.dependsOn ? { dependsOn: [...target.dependsOn] } : {}),
       inputs: ['default', '^default'],
-      outputs: [
-        `{workspaceRoot}/${
-          target.action === 'archive' ? namedArchive : namedOutput
-        }`,
-      ],
+      // A test's result is all there is to keep.
+      ...(target.action === 'test'
+        ? {}
+        : {
+            outputs:
+              target.action === 'archive'
+                ? [`{workspaceRoot}/${literal(namedArchive)}`]
+                : xcodeOutputs(
+                    namedOutput,
+                    configurationFolder(target.configuration ?? 'Debug'),
+                    record.xcodeProducts,
+                    target.scheme,
+                  ),
+          }),
       options: {
         command: command([
           'xcodebuild',
