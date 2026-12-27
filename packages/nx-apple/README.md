@@ -98,8 +98,21 @@ there.
   are only part of its `derivedDataPath`, Xcode builds in `.build` below it.
 - If you replace the command of an inferred `build` target, build in the folder that
   `products.from` names. The target fails if the command builds in `products.to`.
+  A command of your own isn't cached.
 - Give each build target its own `derivedDataPath`. Two targets with the same one
   can store each other's apps.
+
+**Some builds aren't cached,** because the plugin can't tell where their products
+are. The target's description says why, in `nx show project <project> --json`:
+
+- `xcodebuildArgs` or `args` with a setting such as `-derivedDataPath`, `-xcconfig`,
+  `SYMROOT` or `PRODUCT_NAME`.
+- An Xcode project that sets `SYMROOT`, `CONFIGURATION_BUILD_DIR` or a similar build
+  setting.
+
+If you pass one of those after `--` for a single run, the build works, and warns you
+that Nx stored nothing. `-- -c release` for a Swift package is fine: Nx stores the
+release products.
 
 In a new worktree, or after a build comes back from the cache, the next build that
 has to compile starts from what's in `.build`. So do tests.
