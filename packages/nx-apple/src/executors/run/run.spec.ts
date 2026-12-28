@@ -213,6 +213,11 @@ describe('the run executor', () => {
     expect(warn.mock.lastCall?.[0]).toMatch(
       /Xcode put no products in .* such as `SYMROOT` in/,
     );
+    const own = { ...none, unknown: 'it has its own command' };
+    await run({ command: 'make', products: own }, context(), passes);
+    expect(warn.mock.lastCall?.[0]).toContain(
+      'Look where your own command or settings put them.',
+    );
   });
 
   it("fails when the products can't be copied", async () => {

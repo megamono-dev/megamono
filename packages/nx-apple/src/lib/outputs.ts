@@ -187,7 +187,9 @@ export async function buildAndPublish(
             ? `Look for ${places.join(' and ')}.`
             : configuration
               ? `Look in ${from}, or where your own settings put them.`
-              : 'Look where your own build settings put them, such as `SYMROOT` in the project or an `.xcconfig` file.'
+              : unknown
+                ? 'Look where your own command or settings put them.'
+                : 'Look where your own build settings put them, such as `SYMROOT` in the project or an `.xcconfig` file.'
         }${
           cached
             ? ' If this came from the cache, they may not be there. Build with `--skip-nx-cache`, or set `cache` to `false` for this target.'
