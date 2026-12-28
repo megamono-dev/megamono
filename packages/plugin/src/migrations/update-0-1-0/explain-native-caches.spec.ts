@@ -28,6 +28,7 @@ describe('the note about Apple and Rust caches', () => {
     expect(apple[0]).toMatch(/first build of each Apple project .* once/);
     expect(apple[0]).toContain('delete `.nx/apple`');
     expect(apple[0]).not.toContain('more than one');
+    expect(apple[0]).toContain('prints the setting to add to `project.json`');
 
     const rust = await said(['@megamono/nx-cargo']);
     expect(rust).toHaveLength(1);

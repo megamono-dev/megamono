@@ -31,6 +31,7 @@ export default async function explainNativeCaches(tree: Tree): Promise<void> {
               `If you have more than one Xcode project, each one now has a folder of its own in ${list('disjunction', own)}, with the project's name.`,
             ]
           : []),
+        "An app isn't cached any more if it uses a dynamic library from a Swift package, or shares a package library with a framework that it links. If a build stops because Nx can't cache it, it prints the setting to add to `project.json`.",
         'Nx deletes the old, larger cache entries about a week after they were last used.',
       ].join(' '),
     );
