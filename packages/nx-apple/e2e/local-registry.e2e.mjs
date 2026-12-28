@@ -1,7 +1,6 @@
 import { packageVersion } from '../../../tools/package-version.mjs';
 import { spawn } from 'node:child_process';
 import {
-  access,
   mkdir,
   mkdtemp,
   readFile,
@@ -559,13 +558,14 @@ try {
     `--configuration=release stored ${released.join(', ') || 'nothing'}.`,
   );
 
-  // Xcode makes the tool load its library from the build folder. So a tool from
-  // the cache would run with the library of a later build, and isn't stored.
+  // Xcode makes the tool load its library from the build folder, so a tool from
+  // the cache would run with the library of a later build. It has to be built
+  // every time, and be there after each build that passes.
   const tool = resolve(
     fixtureRoot,
     '.nx/apple/ProbeTool/Build/Products/Debug/ProbeTool',
   );
-  for (const version of ['v1', 'v2', 'v1']) {
+  const buildTool = async (version) => {
     await writeFile(
       resolve(
         fixtureRoot,
@@ -574,7 +574,7 @@ try {
       `public func mark() -> String { "library ${version}" }\n`,
       'utf8',
     );
-    const { stdout } = await run(
+    await run(
       'npm',
       [
         ...['exec', 'nx', '--', 'run', 'ProbeTool:build'],
@@ -582,16 +582,32 @@ try {
       ],
       { cwd: fixtureRoot, env: nxEnvironment },
     );
-    const isStored = await access(tool).then(
-      () => true,
-      () => false,
-    );
-    const said = isStored ? (await run(tool, [])).stdout.trim() : undefined;
+    const { stdout } = await run(tool, []);
     assert(
-      isStored ? said === `library ${version}` : /Nx stored none/.test(stdout),
-      `ProbeTool with library ${version}: ${said ?? 'not stored, and no warning'}.\n${stdout}`,
+      stdout.trim() === `library ${version}`,
+      `ProbeTool with library ${version} printed ${stdout}.`,
     );
-  }
+  };
+  for (const version of ['v1', 'v2', 'v1']) await buildTool(version);
+
+  // With caching turned on all the same, the build stops and says what to do.
+  const setBuild = (build) =>
+    writeFile(
+      resolve(fixtureRoot, 'apps/tool/project.json'),
+      JSON.stringify({ name: 'ProbeTool', targets: { build } }),
+      'utf8',
+    );
+  await setBuild({ cache: true, inputs: ['default'] });
+  const refusal = await buildTool('v2').then(
+    () => 'nothing, and passed',
+    (error) => `${error.stdout ?? ''}${error.stderr ?? ''}${error.message}`,
+  );
+  assert(
+    refusal.includes("Nx can't cache it. It uses ProbeDynamic.framework"),
+    `A cached ProbeTool said ${refusal}.`,
+  );
+  await setBuild({ cache: false });
+  await buildTool('v2');
 
   await run('npm', ['exec', 'nx', '--', 'graph', '--file=graph.json'], {
     cwd: fixtureRoot,
