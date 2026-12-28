@@ -266,6 +266,27 @@ describe('the folder Xcode builds in', () => {
       buildFolders({ ...mine, action: 'test' }, inProject(targets, 'test')),
     ).toEqual({ derivedDataPath: 'dd/.build' });
   });
+
+  it.each([
+    ['a configuration', { beta: { derivedDataPath: 'beta' } }],
+    ['what someone typed', undefined],
+  ])('is another one when %s names it in your outputs', (_, configurations) => {
+    const mine = {
+      outputs: ['{options.derivedDataPath}/Build/Products'],
+      options: { derivedDataPath: 'dd' },
+      configurations,
+    };
+    const beta = { ...options, derivedDataPath: 'beta' };
+    const targets = { mine, test: {} };
+    expect(buildFolders(beta, inProject(targets, 'mine'))).toEqual({
+      derivedDataPath: 'beta/.build',
+      published: { from: 'beta/.build', to: 'beta', files: ['Build/Products'] },
+    });
+    // Nobody can see from another target what someone typed for this one.
+    expect(
+      buildFolders({ ...beta, action: 'test' }, inProject(targets, 'test')),
+    ).toEqual({ derivedDataPath: configurations ? 'beta/.build' : 'beta' });
+  });
 });
 
 // With a script in place of xcodebuild, so it needs no Xcode.
@@ -532,6 +553,21 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
         expect((await build(own, uncached, context))[0]).toBe(true);
       },
     );
+
+    it("checks the folder that Nx fills in with a configuration's options", async () => {
+      const error = vi
+        .spyOn(logger, 'error')
+        .mockImplementation(() => undefined);
+      const own = { productsPath: undefined, products: undefined };
+      const target = {
+        cache: true,
+        outputs: ['{options.derivedDataPath}'],
+        options: { derivedDataPath: 'other' },
+        configurations: { beta: { derivedDataPath: 'dd/.build' } },
+      };
+      expect((await build(own, target))[0]).toBe(false);
+      expect(error.mock.lastCall?.[0]).toContain('It uses Dyn.framework in');
+    });
 
     it.each<[string, string, string, TargetConfiguration, boolean]>([
       // Nx has outputs of its own for a target with one of these names.

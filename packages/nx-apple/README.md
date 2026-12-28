@@ -94,7 +94,9 @@ can take an older app from the cache for the one they just built, and leave it
 there.
 
 - A target that you write with `@megamono/nx-apple:xcode` is safe. If its `outputs`
-  are only part of its `derivedDataPath`, Xcode builds in `.build` below it.
+  are only part of its `derivedDataPath`, Xcode builds in `.build` below it. Write that
+  folder's path out in `outputs`. With a pattern such as `*` before it, Xcode builds in
+  the folder itself, and can keep an older app.
 - A target that you write with `nx:run-commands` isn't safe. If it stores an app from its
   own DerivedData, Nx can still bring back an older app that Xcode then keeps. Use
   `@megamono/nx-apple:xcode` for it.

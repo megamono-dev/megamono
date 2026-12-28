@@ -1,4 +1,4 @@
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext, TargetConfiguration } from '@nx/devkit';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { isAbsolute, resolve } from 'node:path';
@@ -167,6 +167,12 @@ export function appleXcodeArguments(
   ];
 }
 
+/** A target's options, alone and with each of its configurations. */
+const optionsOf = ({ options, configurations = {} }: TargetConfiguration) => [
+  { ...options },
+  ...Object.values(configurations).map((more) => ({ ...options, ...more })),
+];
+
 /**
  * Where Xcode builds, and what to copy to where Nx stores it. A target that
  * someone wrote has no productsPath. If Nx puts anything back in its
@@ -194,23 +200,29 @@ export function buildFolders(
         : {}),
     };
   const nodes = context.projectGraph?.nodes ?? {};
-  const isShared = Object.entries(nodes).some(([name, { data }]) =>
-    Object.values(data.targets ?? {}).some(
-      (target) =>
-        outputsInside(derivedDataPath, target, undefined, {
-          name,
-          root: data.root,
-        }).length > 0,
-    ),
-  );
+  const name = context.projectName ?? '';
+  // These can have options that someone typed.
+  const own = outputsInside(derivedDataPath, context.target, options, {
+    name,
+    root: nodes[name]?.data.root,
+  });
+  const isShared =
+    own.length > 0 ||
+    Object.entries(nodes).some(([name, { data }]) =>
+      Object.values(data.targets ?? {}).some((target) =>
+        optionsOf(target).some(
+          (filledIn) =>
+            outputsInside(derivedDataPath, target, filledIn, {
+              name,
+              root: data.root,
+            }).length > 0,
+        ),
+      ),
+    );
   if (!isShared) return { derivedDataPath };
   const from = toolFolder(derivedDataPath);
   if (action !== 'build') return { derivedDataPath: from };
-  const name = context.projectName ?? '';
-  const files = outputsInside(derivedDataPath, context.target, options, {
-    name,
-    root: nodes[name]?.data.root,
-  }).map((path) => {
+  const files = own.map((path) => {
     // What a folder holds, when a pattern in it needs more than a name.
     const parts = path.split('/');
     const end = parts.findIndex((part) => /\*\*|[{}()[\]!]/.test(part));
@@ -272,7 +284,9 @@ export default async function appleXcodeExecutor(
       child.once('close', (code) => fulfill({ success: code === 0 }));
     });
   const moved = movesProducts(options.xcodebuildArgs ?? []);
-  return buildAndPublish(context, derivedDataPath, published, build, {
+  // Nx fills in `outputs` with the configuration's options, and typed ones.
+  const merged = { ...context, target: { ...context.target, options } };
+  return buildAndPublish(merged, derivedDataPath, published, build, {
     unknown: moved && `\`${moved}\` can change what's built or where`,
     isBuild: options.action === 'build',
   });
