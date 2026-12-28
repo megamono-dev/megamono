@@ -220,7 +220,9 @@ describe('the folder Xcode builds in', () => {
         to: 'dd',
         files: [
           'Build/Products/Release/*.app',
-          'Build/Products/Release-*/*.app',
+          expect.stringMatching(
+            /^Build\/Products\/Release-\{iphoneos,.*\}\/\*\.app$/,
+          ),
         ],
       },
     });
@@ -272,7 +274,14 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
     root = await mkdtemp(join(tmpdir(), 'nx-apple-xcode-'));
     await writeFile(
       join(root, 'xcodebuild'),
-      '#!/bin/sh\necho v2 > "$PRODUCT"\nexit "$CODE"\n',
+      [
+        '#!/bin/sh',
+        'mkdir -p "$(dirname "$PRODUCT")" "$DATA"',
+        'echo v2 > "$PRODUCT"',
+        'echo "[\\"$PWD/$PRODUCT\\"]" > "$DATA/manifest.json"',
+        'exit "$CODE"',
+        '',
+      ].join('\n'),
       { mode: 0o755 },
     );
     for (const folder of ['dd', 'dd/.build'])
@@ -282,6 +291,10 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
     await writeFile(join(root, stored), 'v1\n');
     vi.stubEnv('PATH', `${root}${delimiter}${process.env.PATH}`);
     vi.stubEnv('PRODUCT', 'dd/.build/Build/Products/Debug/tool');
+    vi.stubEnv(
+      'DATA',
+      'dd/.build/Build/Intermediates.noindex/XCBuildData/a.xcbuilddata',
+    );
     vi.stubEnv('CODE', '0');
   });
   afterEach(async () => {
@@ -326,7 +339,17 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
     expect(await build({ xcodebuildArgs: ['SYMROOT=x'] })).toEqual([
       true,
       'nothing',
-      expect.stringContaining('because of SYMROOT'),
+      expect.stringContaining('because `SYMROOT` can change'),
+    ]);
+  });
+
+  it("leaves no older one when a setting it can't see moves them", async () => {
+    await writeFile(join(root, `dd/.build/${stored.slice(3)}`), 'v1\n');
+    vi.stubEnv('PRODUCT', 'out/Debug/tool');
+    expect(await build()).toEqual([
+      true,
+      'nothing',
+      expect.stringContaining('Xcode put no products in dd/.build'),
     ]);
   });
 

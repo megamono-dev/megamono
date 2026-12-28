@@ -61,17 +61,59 @@ const FOLDER_SETTINGS =
   'SYMROOT|BUILD_DIR|BUILD_ROOT|CONFIGURATION_BUILD_DIR|BUILT_PRODUCTS_DIR|TARGET_BUILD_DIR';
 
 /**
- * The argument that builds the products in another folder or with other names,
- * so that nobody knows where they are. An -xcconfig file can do that too.
+ * The xcodebuild argument that builds the products in another folder or with
+ * other names, so that nobody knows where they are. An -xcconfig file can do
+ * that too.
  */
 export const movesProducts = (args: readonly string[]): string | undefined =>
   args
     .map((word) => word.split('=')[0])
     .find((word) =>
       new RegExp(
-        `^(-(derivedDataPath|archivePath|configuration|xcconfig)|--(scratch-path|build-path|build-system|arch|triple|sdk|swift-sdk)|${FOLDER_SETTINGS}|CONFIGURATION|DSTROOT|(FULL_)?PRODUCT_NAME|(EXECUTABLE|WRAPPER)_NAME)$`,
+        `^(-(derivedDataPath|archivePath|configuration|xcconfig)|${FOLDER_SETTINGS}|CONFIGURATION|DSTROOT|(FULL_)?PRODUCT_NAME|(EXECUTABLE|WRAPPER)_NAME)$`,
       ).test(word),
     );
+
+/** What `swift build` can be given without a change to where products go. */
+const SWIFT_FLAGS = new Set([
+  ...['-v', '--verbose', '--very-verbose', '--vv', '-q', '--quiet'],
+  ...['--color-diagnostics', '--no-color-diagnostics', '--disable-sandbox'],
+  ...['--build-tests', '--enable-all-traits', '--disable-default-traits'],
+  ...['--static-swift-stdlib', '--no-static-swift-stdlib', '--skip-update'],
+  ...['--force-resolved-versions', '--disable-automatic-resolution'],
+  ...['--enable-code-coverage', '--disable-code-coverage'],
+]);
+const SWIFT_VALUES = new Set([
+  ...['-j', '--jobs', '--traits', '--sanitize'],
+  ...['-Xcc', '-Xcxx', '-Xlinker', '-Xswiftc'],
+]);
+
+/**
+ * Which configuration `swift build` builds with these arguments. Everything
+ * has to be known: SwiftPM has several ways to write an option, and an older
+ * product of another configuration can be right beside the new one.
+ */
+export function swiftConfiguration(args: readonly string[]): {
+  configuration: 'debug' | 'release';
+  unclear?: string;
+} {
+  let configuration: 'debug' | 'release' = 'debug';
+  for (let index = 0; index < args.length; index++) {
+    const word = args[index];
+    const [, option, joined] = /^(--?[^=]+)(?:=(.*))?$/.exec(word) ?? [];
+    const isConfiguration = option === '-c' || option === '--configuration';
+    if (joined === undefined && SWIFT_FLAGS.has(word)) continue;
+    if (!isConfiguration && !SWIFT_VALUES.has(option))
+      return { configuration, unclear: word };
+    const value = joined ?? args[++index] ?? '';
+    if (isConfiguration && (value === 'debug' || value === 'release'))
+      configuration = value;
+    // A shell could make something else of the other characters.
+    else if (isConfiguration || !/^[\w@%+=:,./-]+$/.test(value))
+      return { configuration, unclear: `${word} ${value}`.trim() };
+  }
+  return { configuration };
+}
 
 /** From a project, or from a workspace and the projects in it. */
 export async function xcodeProducts(
@@ -101,10 +143,10 @@ export async function xcodeProducts(
 export const toolFolder = (folder: string) => `${folder}/.build`;
 
 /**
- * Products are named with patterns: `*` is any part of a name, and `[*]` is a
- * `*` that the name has itself.
+ * Products are named with patterns: `*` is any part of a name, `{a,b}` is one
+ * of these, and `[*]` is a `*` that the name has itself.
  */
-export const exact = (name: string) => name.replace(/[*?[]/g, '[$&]');
+export const exact = (name: string) => name.replace(/[*?[{]/g, '[$&]');
 
 /** Nx reads outputs as globs, and a name can have brackets in it. */
 export const literal = (path: string) =>
@@ -148,20 +190,27 @@ export function xcodeProductNames(
         : `*.${extension}`;
     }),
   );
-  if (names.some(isLoose))
-    // Dynamic products of Swift packages go in a folder of their own.
-    for (const file of [...BESIDE_A_TOOL, 'PackageFrameworks']) files.add(file);
+  if (names.some(isLoose)) for (const file of BESIDE_A_TOOL) files.add(file);
   return [...files].sort();
 }
+
+/**
+ * What Xcode adds to a configuration's name for every SDK except the Mac's, as
+ * in Debug-iphonesimulator. A configuration can have a name like Debug-Staging.
+ */
+const SDKS = `-{${[
+  ...['iphoneos', 'iphonesimulator', 'appletvos', 'appletvsimulator'],
+  ...['watchos', 'watchsimulator', 'xros', 'xrsimulator'],
+  ...['maccatalyst', 'driverkit'],
+].join()}}`;
 
 /** Where a configuration's products are, below DerivedData. */
 export const xcodeProductFiles = (
   configuration: string,
   names: readonly string[],
 ): string[] =>
-  // Every SDK except the Mac's adds its name, as in Debug-iphonesimulator.
   names.flatMap((name) =>
-    ['', '-*'].map(
+    ['', SDKS].map(
       (sdk) => `Build/Products/${exact(configuration)}${sdk}/${name}`,
     ),
   );
@@ -175,7 +224,7 @@ export function xcodeOutputs(
 ): string[] {
   const folder = `{workspaceRoot}/${literal(derivedData)}/Build/Products`;
   return xcodeProductNames(products, scheme).flatMap((name) =>
-    ['', '-*'].map(
+    ['', SDKS].map(
       (sdk) => `${folder}/${configuration}${sdk}/${asOutput(name)}`,
     ),
   );
@@ -217,6 +266,10 @@ export function swiftProductFiles(
     '*-*/{configuration}',
   ].flatMap((folder) => files.map((file) => `${folder}/${file}`));
 }
+
+/** Whether these are files of `swift build`, which has two configurations. */
+export const isFromSwift = (products?: { files?: readonly string[] }) =>
+  products?.files?.some((file) => /\{[cC]onfiguration\}/.test(file)) ?? false;
 
 /** Those files as outputs, without the scratch folder around them. */
 export const swiftOutputs = (

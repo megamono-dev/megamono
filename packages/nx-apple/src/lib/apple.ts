@@ -1302,11 +1302,14 @@ export function projectsFromAppleManifests(
         resolve(workspaceRoot, record.root),
         targetDefaults,
       );
-      if (own)
-        Object.assign(
-          target,
-          described(target.metadata?.description ?? '', own),
-        );
+      if (!own) continue;
+      Object.assign(
+        target,
+        described(target.metadata?.description ?? '', own.because),
+      );
+      // Xcode says what it built, whatever the command is. SwiftPM doesn't.
+      if (own.unknown && record.kind === 'package')
+        target.options.products.unknown = own.because;
     }
     for (const target of Object.values(targets ?? {}))
       if (target.cache === false && target.outputs)

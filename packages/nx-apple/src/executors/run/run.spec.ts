@@ -20,7 +20,8 @@ const put = async (path: string, source: string) => {
 };
 const read = (path: string) =>
   readFile(join(root, path), 'utf8').catch(() => undefined);
-const products = { from: "it's/.build", to: "it's", files: ['tool'] };
+const swift = '{configuration}/tool';
+const products = { from: "it's/.build", to: "it's", files: [swift] };
 
 describe('the run executor', () => {
   it('runs a command with nx:run-commands, then copies what it built', async () => {
@@ -28,8 +29,8 @@ describe('the run executor', () => {
       'write.cjs',
       "require('fs').writeFileSync(process.argv[2], 'v1')",
     );
-    await put("it's/.build/x", '');
-    const command = `node write.cjs "it's/.build/tool"`;
+    await put("it's/.build/debug/x", '');
+    const command = `node write.cjs "it's/.build/debug/tool"`;
     expect(
       await run(
         // Nx adds the last two from the schema.
@@ -37,23 +38,23 @@ describe('the run executor', () => {
         context(),
       ),
     ).toMatchObject({ success: true });
-    expect(await read("it's/tool")).toBe('v1');
+    expect(await read("it's/debug/tool")).toBe('v1');
   });
 
   it('passes on the options and leaves the products alone after a failure', async () => {
-    await put("it's/.build/tool", 'v2');
-    await put("it's/tool", 'v1');
+    await put("it's/.build/debug/tool", 'v2');
+    await put("it's/debug/tool", 'v1');
     const commands = vi.fn(async () => ({ success: false }));
     const options = {
       command: "swift 'it'\\''s/.build'",
-      args: ['--a'],
-      __unparsed__: ['-b'],
+      args: ['-v'],
+      __unparsed__: ['-q'],
     };
     expect(await run({ ...options, products }, context(), commands)).toEqual({
       success: false,
     });
     expect(commands).toHaveBeenCalledWith(options, context());
-    expect(await read("it's/tool")).toBe('v1');
+    expect(await read("it's/debug/tool")).toBe('v1');
   });
 
   const passes = async () => ({ success: true });
@@ -77,14 +78,33 @@ describe('the run executor', () => {
     [{ command: 'make' }, 'its own command'],
     [{ command, args: '--scratch-path x' }, '--scratch-path'],
     [{ command, __unparsed__: ['--arch', 'x86_64'] }, '--arch'],
+    // These build release too.
+    [{ command, __unparsed__: ['-vc', 'release'] }, '-vc'],
+    [{ command, args: '-c "release"' }, '-c "release"'],
+    [{ command, args: '-c $CONFIGURATION' }, '-c $CONFIGURATION'],
+    [{ command, configuration: 'release', triple: 'x' }, '--triple=x'],
+    // These don't build every product.
+    [{ command, __unparsed__: ['--product', 'Dyn'] }, '--product'],
+    [{ command, __unparsed__: ['--show-bin-path'] }, '--show-bin-path'],
+    [
+      { command, args: '-c release', forwardAllArgs: false },
+      '`forwardAllArgs` is false',
+    ],
+    [
+      { command, products: { ...products, unknown: 'project.json sets it' } },
+      'project.json sets it',
+    ],
   ])('leaves no old product for Nx to store after %j', async (options, why) => {
     const warn = heard('warn');
-    await put("it's/.build/tool", 'v2');
-    await put("it's/tool", 'v1');
-    expect(await run({ ...options, products }, context(), passes)).toEqual({
+    for (const configuration of ['debug', 'release']) {
+      await put(`it's/.build/${configuration}/tool`, 'v2');
+      await put(`it's/${configuration}/tool`, 'v1');
+    }
+    expect(await run({ products, ...options }, context(), passes)).toEqual({
       success: true,
     });
-    expect(await read("it's/tool")).toBeUndefined();
+    expect(await read("it's/debug/tool")).toBeUndefined();
+    expect(await read("it's/release/tool")).toBeUndefined();
     expect(warn.mock.lastCall?.[0]).toContain(why);
   });
 
@@ -94,7 +114,10 @@ describe('the run executor', () => {
     const both = { ...products, files: ['{configuration}'] };
     for (const [args, name] of [
       [['-c', 'release'], 'release'],
+      [['-c=release'], 'release'],
       [['--configuration', 'debug'], 'debug'],
+      [['--configuration=release', '-v', '-Xswiftc', '-DX=1'], 'release'],
+      [['-c', 'release', '--jobs=2', '--configuration=debug'], 'debug'],
     ] as const) {
       await run(
         { command, products: both, __unparsed__: [...args] },
@@ -105,6 +128,31 @@ describe('the run executor', () => {
         [await read("it's/debug"), await read("it's/release")].filter(Boolean),
       ).toEqual([name[0]]);
     }
+  });
+
+  it('reads arguments that Nx takes for itself once', async () => {
+    await put("it's/.build/release/tool", 'r');
+    const args = '--configuration=release';
+    await run(
+      { command, products, args, __unparsed__: [`--args=${args}`] },
+      context(),
+      passes,
+    );
+    expect(await read("it's/release/tool")).toBe('r');
+  });
+
+  it('reads options of project.json when others are typed too', async () => {
+    await put("it's/.build/debug/tool", 'd');
+    await put("it's/.build/release/tool", 'r');
+    const target = { options: { command, configuration: 'release' } };
+    await run(
+      // Nx puts what someone types in the options too.
+      { ...target.options, products, v: true, __unparsed__: ['-v'] },
+      { ...context(), target } as unknown as ExecutorContext,
+      passes,
+    );
+    expect(await read("it's/release/tool")).toBe('r');
+    expect(await read("it's/debug/tool")).toBeUndefined();
   });
 
   it("fails when Nx would put anything into the tool's folder", async () => {
@@ -122,11 +170,11 @@ describe('the run executor', () => {
 
   it('says when the outputs leave out the products', async () => {
     const warn = heard('warn');
-    await put("it's/.build/tool", 'v2');
+    await put("it's/.build/debug/tool", 'v2');
     for (const [outputs, isHeard] of [
       [['{projectRoot}/dist'], true],
       [['{workspaceRoot}/dist'], true],
-      [["{workspaceRoot}/it's/tool"], false],
+      [["{workspaceRoot}/it's/debug/tool"], false],
       [[], true],
     ] as const) {
       warn.mockClear();
@@ -146,7 +194,7 @@ describe('the run executor', () => {
     const warn = heard('warn');
     const none = { ...products, files: ['Build/Products/Debug/*.app'] };
     await run({ command, products: none }, context(), passes);
-    expect(warn.mock.lastCall?.[0]).toContain('there are no products');
+    expect(warn.mock.lastCall?.[0]).toContain('Xcode put no products in');
   });
 
   it("fails when the products can't be copied", async () => {

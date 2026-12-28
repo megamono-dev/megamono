@@ -3,9 +3,14 @@ import {
   type ExecutorContext,
   type TargetConfiguration,
 } from '@nx/devkit';
-import { posix } from 'node:path';
+import { join, posix } from 'node:path';
 import { literal } from './products';
-import { publishProducts, type PublishedProducts } from './publish';
+import { productsIn, publishProducts, type PublishedProducts } from './publish';
+import {
+  builtByXcode,
+  lastXcodeBuild,
+  loadsFromBuildFolder,
+} from './xcode-build';
 
 interface Project {
   name?: string;
@@ -77,39 +82,46 @@ const storesNothing = (folder: string, context: ExecutorContext) =>
   );
 
 /**
- * Builds, then copies the products to where Nx stores them. When something
- * moved them, it only removes the older ones, so Nx can't store those.
+ * Builds, then copies the products to where Nx stores them. When it can't tell
+ * what this build made, it only removes the older ones, so Nx can't store
+ * those. The configuration is for Swift, and Xcode says itself what it built.
  */
 export async function buildAndPublish(
   context: ExecutorContext,
   from: string,
   products: PublishedProducts | undefined,
   build: () => Promise<{ success: boolean }>,
-  movedBy?: string,
+  unknown?: string,
   configuration?: 'debug' | 'release',
 ): Promise<{ success: boolean }> {
-  const warn = (because?: string) =>
+  const { root } = context;
+  const warn = (because: string) =>
     logger.warn(
-      `Nx stored none of what this built, because ${because ? `of ${because}` : `there are no products in ${from}`}. Set \`cache\` to false for this target, or a build from the cache leaves you without them.`,
+      `Nx stored none of what this built, because ${because}. Set \`cache\` to false for this target, or a build from the cache leaves you without it.`,
     );
   try {
     checkOutputs(from, context);
-    if (products && movedBy)
-      await publishProducts(context.root, products, null);
+    if (products && unknown) await publishProducts(root, products, []);
+    const before = await lastXcodeBuild(join(root, from));
     const result = await build();
     if (!result.success || !products) return result;
-    if (movedBy) warn(movedBy);
-    else {
-      const count = await publishProducts(
-        context.root,
-        products,
-        configuration,
-      );
-      // A Swift package can have nothing but a library that isn't a file.
-      if (count === 0 && products.files[0]?.startsWith('Build/')) warn();
-      else if (storesNothing(products.to, context))
-        warn("the target's `outputs`");
+    if (unknown) {
+      warn(unknown);
+      return result;
     }
+    const found = await productsIn(root, products, configuration);
+    const built = configuration
+      ? found
+      : await builtByXcode(root, from, found, before);
+    const library = await loadsFromBuildFolder(join(root, from), built);
+    await publishProducts(root, products, library ? [] : built);
+    if (library)
+      warn(`it uses ${library} in ${from}, which a later build replaces`);
+    // A Swift package can have nothing but a library that isn't a file.
+    else if (built.length === 0 && !configuration)
+      warn(`Xcode put no products in ${from}`);
+    else if (storesNothing(products.to, context))
+      warn("the target's `outputs` leave it out");
     return result;
   } catch (error) {
     logger.error((error as Error).message);

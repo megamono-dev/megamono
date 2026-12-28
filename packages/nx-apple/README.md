@@ -97,7 +97,11 @@ there.
   are only part of its `derivedDataPath`, Xcode builds in `.build` below it.
 - If you replace the command of an inferred `build` target, build in the folder that
   `products.from` names. The target fails if the command builds in `products.to`.
-  A command of your own isn't cached.
+  A command of your own isn't cached, and for a Swift package, what it builds stays
+  in `products.from`.
+- A target that you write with `nx:run-commands` isn't. If it stores an app from its
+  own DerivedData, Nx can still bring back an older app that Xcode then keeps. Use
+  `@megamono/nx-apple:xcode` for it.
 - Give each build target its own `derivedDataPath`. Two targets with the same one
   can store each other's apps.
 
@@ -105,7 +109,8 @@ there.
 are. The target's description says why, in `nx show project <project> --json`:
 
 - `xcodebuildArgs` or `args` with a setting such as `-derivedDataPath`, `-xcconfig`,
-  `SYMROOT` or `PRODUCT_NAME`.
+  `SYMROOT` or `PRODUCT_NAME`. For a Swift package, `args` that the plugin doesn't
+  know, or that build only a part, such as `--product`.
 - An Xcode project that sets `SYMROOT`, `CONFIGURATION_BUILD_DIR` or a similar build
   setting.
 - `outputs` of your own that leave out the products. That's often a `build` entry in
@@ -116,9 +121,18 @@ are. The target's description says why, in `nx show project <project> --json`:
   `cache: true` and `inputs`, Nx caches the build without its products, and the
   build warns you.
 
-If you pass a setting such as `SYMROOT=out` after `--` for a single run, the build
-warns you that Nx stored nothing. `-- -c release` for a Swift package is fine: Nx stores the
-release products.
+**Some builds warn you that Nx stored nothing,** because it only shows once they've
+run. Set `cache` to `false` for the target in its `project.json`. Otherwise a later
+build can come from the cache without its products:
+
+- **A product that uses a dynamic library from a Swift package.** Xcode makes a debug
+  build look for that library in `.build` first, even when an app has its own copy. An
+  app from the cache would run with the library of a later build. Archives are fine.
+- **A setting that sends the products somewhere else,** such as `SYMROOT` in an
+  `.xcconfig` file. The plugin only stores what Xcode says it built.
+- **A setting that you pass after `--` for a single run,** such as `SYMROOT=out`.
+  `-- -c release` and `-- --configuration=release` for a Swift package are fine: Nx
+  stores the release products.
 
 In a new worktree, or after a build comes back from the cache, the next build that
 has to compile starts from what's in `.build`. So do tests.

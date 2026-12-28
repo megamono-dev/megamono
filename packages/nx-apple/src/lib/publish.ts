@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { cp, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
@@ -15,10 +16,13 @@ export interface PublishedProducts {
   /** The folder Nx stores products from, from the workspace root. */
   to: string;
   /**
-   * Below both. `*` is any part of a name, and `[*]` is a `*` in one. Swift's
-   * have `{configuration}` or `{Configuration}` for debug and release.
+   * Below both. `*` is any part of a name, `{a,b}` is one of these, and `[*]`
+   * is a `*` in a name. Swift's have `{configuration}` or `{Configuration}`
+   * for debug and release.
    */
   files: readonly string[];
+  /** Why nobody knows where they are, when a setting changed the build. */
+  unknown?: string;
 }
 
 export const forConfiguration = (files: readonly string[], name: string) =>
@@ -30,12 +34,16 @@ export const forConfiguration = (files: readonly string[], name: string) =>
 
 const matcher = (pattern: string) =>
   new RegExp(
-    `^${pattern.replace(/\[(.)\]|([\s\S])/g, (_, one, other) =>
-      other === '*'
-        ? '.*'
-        : other === '?'
-          ? '.'
-          : (one ?? other).replace(/[\\^$.*+?()[\]{}|/-]/, '\\$&'),
+    `^${pattern.replace(
+      /\[(.)\]|\{([\w,]+)\}|([\s\S])/g,
+      (_, one, any, other) =>
+        any
+          ? `(?:${any.replaceAll(',', '|')})`
+          : other === '*'
+            ? '.*'
+            : other === '?'
+              ? '.'
+              : (one ?? other).replace(/[\\^$.*+?()[\]{}|/-]/, '\\$&'),
     )}$`,
     's',
   );
@@ -118,42 +126,78 @@ async function makeFolder(root: string, to: string, file: string) {
   await mkdir(folder, { recursive: true });
 }
 
+/** The products that are in the tool's folder, as paths from it. */
+export const productsIn = (
+  root: string,
+  { from, files }: PublishedProducts,
+  configuration: 'debug' | 'release' = 'debug',
+): Promise<string[]> =>
+  allMatching(inWorkspace(root, from), forConfiguration(files, configuration));
+
+/** Deletes what a copy left behind when something stopped it. */
+async function removeLeftovers(folder: string): Promise<void> {
+  for (const name of await readdir(folder).catch(() => [])) {
+    const [, pid] = /^\.products-(\d+)-/.exec(name) ?? [];
+    if (!pid) continue;
+    try {
+      process.kill(Number(pid), 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH')
+        await rm(join(folder, name), { recursive: true, force: true });
+    }
+  }
+}
+
+/** Another build can put its own copy there between the two steps. */
+async function replace(next: string, target: string, old: string) {
+  for (let attempt = 0; ; attempt++) {
+    await rename(target, `${old}-${attempt}`).catch(ignore('ENOENT'));
+    try {
+      return await rename(next, target);
+    } catch (error) {
+      if (attempt === 50) throw error;
+      ignore('ENOTEMPTY', 'EEXIST', 'EISDIR', 'ENOTDIR')(error);
+    }
+  }
+}
+
+const ignore =
+  (...codes: string[]) =>
+  (error: unknown) => {
+    if (!codes.includes((error as NodeJS.ErrnoException).code ?? ''))
+      throw error;
+  };
+
 /**
- * Replaces the products Nx stores with the ones the tool finished, and returns
- * how many there are. With null for the configuration, it only removes the old ones.
- * Each product is copied first and then renamed, so there's never half of one.
+ * Replaces the products Nx stores with these, which the tool finished. Each
+ * one is copied first and then renamed, so there's never half of one.
  */
 export async function publishProducts(
   root: string,
   { from, to, files }: PublishedProducts,
-  configuration: 'debug' | 'release' | null = 'debug',
-): Promise<number> {
+  built: readonly string[],
+): Promise<void> {
   const [source, target] = [inWorkspace(root, from), inWorkspace(root, to)];
-  const built = configuration
-    ? await allMatching(source, forConfiguration(files, configuration))
-    : [];
   const old = await allMatching(target, [
     ...forConfiguration(files, 'debug'),
     ...forConfiguration(files, 'release'),
   ]);
-  // In the tool's folder, which is the plugin's own.
-  const staging = join(source, '.products');
-  await rm(staging, { recursive: true, force: true });
+  await removeLeftovers(target);
+  if (built.length + old.length === 0) return;
+  // On the same disk as the products, which the tool's folder may not be.
+  const staging = join(target, `.products-${process.pid}-${randomUUID()}`);
   try {
+    await mkdir(join(staging, 'old'), { recursive: true });
     for (const file of built)
       await copy(join(source, file), join(staging, 'new', file));
     for (const file of built) await makeFolder(root, to, file);
-    for (const file of old) {
-      await mkdir(dirname(join(staging, 'old', file)), { recursive: true });
-      await rename(join(target, file), join(staging, 'old', file));
+    for (const [index, file] of [...new Set([...old, ...built])].entries()) {
+      const before = join(staging, 'old', String(index));
       if (built.includes(file))
-        await rename(join(staging, 'new', file), join(target, file));
+        await replace(join(staging, 'new', file), join(target, file), before);
+      else await rename(join(target, file), before).catch(ignore('ENOENT'));
     }
-    for (const file of built)
-      if (!old.includes(file))
-        await rename(join(staging, 'new', file), join(target, file));
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
-  return built.length;
 }

@@ -5,26 +5,66 @@ import {
 } from '@nx/devkit';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { movesProducts } from './products';
+import { nxRequire } from './nx-require';
+import { isFromSwift, movesProducts, swiftConfiguration } from './products';
 
 type Settings = Partial<TargetConfiguration<Record<string, unknown>>>;
-type Defaults = NxJsonConfiguration['targetDefaults'];
+type Defaults = NonNullable<NxJsonConfiguration['targetDefaults']>;
 
 const words = (value: unknown): string[] =>
-  [value ?? []].flat().flatMap((item) => String(item).split(/\s+/));
+  [value ?? []]
+    .flat()
+    .flatMap((item) => String(item).split(/\s+/).filter(Boolean));
 
 /** Which of its own options makes a build put its products somewhere else. */
-const ownBuild = ({ options, configurations = {} }: Settings) => {
+const ownBuild = (
+  { options, configurations = {} }: Settings,
+  isSwift: boolean,
+) => {
   for (const own of [options, ...Object.values(configurations)]) {
     const key = ['command', 'commands', 'cwd'].find((name) => own?.[name]);
-    const moved = movesProducts([
-      ...words(own?.args),
-      ...words(own?.xcodebuildArgs),
-    ]);
+    const args = [...words(own?.args), ...words(own?.xcodebuildArgs)];
+    const moved = isSwift
+      ? swiftConfiguration(args).unclear
+      : movesProducts(args);
     if (key ?? moved) return key ?? moved;
   }
   return undefined;
 };
+
+function matchesGlob(name: string, glob: string): boolean {
+  if (!/[*?[{(]/.test(glob)) return false;
+  try {
+    const { minimatch } = nxRequire().require('minimatch') as {
+      minimatch: (name: string, glob: string) => boolean;
+    };
+    return minimatch(name, glob);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The entries of `targetDefaults` that Nx can use for a target. It takes one
+ * key: the executor, the name, or else the longest glob. A `filter` can rule
+ * an entry out, so then the next key counts too.
+ */
+function defaultsFor(name: string, executor: string, defaults: Defaults) {
+  const found: Settings[] = [];
+  for (const key of [
+    ...[executor, name].filter((key) => key in defaults),
+    ...Object.keys(defaults)
+      .filter((key) => key !== name && matchesGlob(name, key))
+      .sort((a, b) => b.length - a.length),
+  ]) {
+    const entries = [defaults[key]].flat() as (Settings & {
+      filter?: unknown;
+    })[];
+    found.push(...entries);
+    if (entries.some(({ filter }) => !filter)) break;
+  }
+  return found;
+}
 
 /**
  * Whether Nx still stores all of a target's products. `...` in outputs stands
@@ -38,14 +78,15 @@ const covers = (own: readonly unknown[], outputs: readonly string[]) =>
 
 /**
  * Why Nx can't store what a target builds, when the project or nx.json changes
- * how it builds or which files Nx stores. Nx applies those settings after the plugin's.
+ * how it builds or which files Nx stores. Nx applies those settings after the
+ * plugin's, in this order. With `unknown`, nobody knows what it builds either.
  */
 export function ownBuildReason(
   name: string,
-  { executor = '', outputs = [] }: TargetConfiguration,
+  { executor = '', outputs = [], options }: TargetConfiguration,
   projectRoot: string,
   targetDefaults: Defaults = {},
-): string | undefined {
+): { because: string; unknown?: boolean } | undefined {
   const read = (file: string) => {
     try {
       return parseJson(readFileSync(join(projectRoot, file), 'utf8'));
@@ -54,24 +95,31 @@ export function ownBuildReason(
     }
   };
   const settings: [string, Settings | undefined][] = [
-    ...Object.entries(targetDefaults)
-      // A key can be a glob. One that might match counts.
-      .filter(([key]) => [name, executor].includes(key) || /[*?[{(]/.test(key))
-      .flatMap(([, own]) =>
-        [own]
-          .flat()
-          .map((entry): [string, Settings] => ['nx.json', entry as Settings]),
-      ),
-    ['project.json', read('project.json')?.targets?.[name]],
+    ...defaultsFor(name, executor, targetDefaults).map(
+      (own): [string, Settings] => ['nx.json', own],
+    ),
     ['package.json', read('package.json')?.nx?.targets?.[name]],
+    ['project.json', read('project.json')?.targets?.[name]],
   ];
+  const isSwift = isFromSwift(options?.products);
+  let last: { file: string; outputs: readonly unknown[] } | undefined;
   for (const [file, own] of settings) {
     // With an executor of its own, it isn't the plugin's target any more.
     if (!own || (own.executor && own.executor !== executor)) continue;
-    const key = ownBuild(own);
-    if (key) return `${file} sets \`${key}\` for it`;
-    if (own.outputs && !covers(own.outputs, outputs))
-      return `the \`outputs\` in ${file} leave out what it builds`;
+    const key = ownBuild(own, isSwift);
+    if (key)
+      return { because: `${file} sets \`${key}\` for it`, unknown: true };
+    if (own.outputs)
+      last = {
+        file,
+        outputs: own.outputs.flatMap((path) =>
+          (path as unknown) === '...' ? (last?.outputs ?? [path]) : [path],
+        ),
+      };
   }
-  return undefined;
+  return last && !covers(last.outputs, outputs)
+    ? {
+        because: `the \`outputs\` in ${last.file} leave out what it builds`,
+      }
+    : undefined;
 }

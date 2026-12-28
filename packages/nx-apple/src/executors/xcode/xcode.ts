@@ -271,11 +271,12 @@ export default async function appleXcodeExecutor(
       child.once('error', reject);
       child.once('close', (code) => fulfill({ success: code === 0 }));
     });
+  const moved = movesProducts(options.xcodebuildArgs ?? []);
   return buildAndPublish(
     context,
     derivedDataPath,
     published,
     build,
-    movesProducts(options.xcodebuildArgs ?? []),
+    moved && `\`${moved}\` can change what's built or where`,
   );
 }

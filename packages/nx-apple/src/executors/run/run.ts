@@ -1,8 +1,12 @@
 import { logger, type ExecutorContext } from '@nx/devkit';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
-import { movesProducts } from '../../lib/products';
+import { join } from 'node:path';
+import { nxRequire } from '../../lib/nx-require';
 import { buildAndPublish } from '../../lib/outputs';
+import {
+  isFromSwift,
+  movesProducts,
+  swiftConfiguration,
+} from '../../lib/products';
 import type { PublishedProducts } from '../../lib/publish';
 
 /** The options of nx:run-commands, and where the products go. */
@@ -22,16 +26,42 @@ type RunCommands = (
 
 /** Nx has moved this file, and lists where it is. */
 function runCommands(): RunCommands {
-  const require = createRequire(__filename);
-  const list = require.resolve('nx/executors.json');
-  const { executors } = require(list) as {
+  const { require, folder } = nxRequire();
+  const { executors } = require('./executors.json') as {
     executors: Record<string, { implementation: string }>;
   };
   return (
-    require(join(dirname(list), executors['run-commands'].implementation)) as {
+    require(join(folder, executors['run-commands'].implementation)) as {
       default: RunCommands;
     }
   ).default;
+}
+
+/** The options that nx:run-commands doesn't pass on to the command. */
+const KNOWN = new Set([
+  ...['command', 'commands', 'args', '__unparsed__', 'forwardAllArgs', 'cwd'],
+  ...['env', 'envFile', 'color', 'no-color', 'parallel', 'no-parallel'],
+  ...['readyWhen', 'usePty', 'streamOutput', 'verbose', 'tty', 'products'],
+]);
+
+/** Everything that nx:run-commands adds to the command. */
+function addedWords(
+  options: Partial<AppleRunOptions>,
+  { target, configurationName = '' }: ExecutorContext,
+): string[] {
+  const typed: string[] = options.__unparsed__ ?? [];
+  // What someone typed is in the options too, but not always by its own name.
+  const own = typed.length
+    ? { ...target?.options, ...target?.configurations?.[configurationName] }
+    : options;
+  return [
+    ...Object.entries(own)
+      .filter(([key]) => !KNOWN.has(key))
+      .map(([key, value]) => `--${key}=${value}`),
+    ...[options.args ?? []].flat(),
+    // Nx takes these for itself, as in `--args="-c release"`.
+    ...typed.filter((word) => !/^--(?:args|verbose)=/.test(word)),
+  ].flatMap((words) => words.split(/\s+/).filter(Boolean));
 }
 
 const unquoted = (value: unknown) =>
@@ -42,15 +72,21 @@ export default async function appleRunExecutor(
   context: ExecutorContext,
   run: RunCommands = runCommands(),
 ): Promise<{ success: boolean }> {
-  const args = [options.args ?? [], options.__unparsed__ ?? []]
-    .flat()
-    .flatMap((words) => words.split(/\s+/));
+  const args = addedWords(options, context);
   const command = unquoted([options.command, options.commands]);
   const isOwn = !command.includes(unquoted(products.from).trim());
-  const moved = isOwn ? 'its own command' : movesProducts(args);
-  const configuration = args
-    .filter((_, index) => /^(-c|--configuration)$/.test(args[index - 1] ?? ''))
-    .at(-1);
+  const swift = isFromSwift(products) ? swiftConfiguration(args) : undefined;
+  const added = swift ? swift.unclear : movesProducts(args);
+  const unknown =
+    products.unknown ??
+    (isOwn
+      ? 'it has its own command'
+      : added
+        ? `\`${added}\` can change what's built or where`
+        : // Nx leaves them out of the command then.
+          options.forwardAllArgs === false && args.length > 0
+          ? '`forwardAllArgs` is false'
+          : undefined);
   if (isOwn && command.includes(unquoted(products.to))) {
     logger.error(
       `This target's own command builds in ${products.to}, where Nx puts cached products back, so a later build could keep an old one. Make it build in ${products.from}.`,
@@ -62,7 +98,7 @@ export default async function appleRunExecutor(
     products.from,
     products,
     () => run(options, context),
-    moved,
-    configuration === 'release' ? 'release' : 'debug',
+    unknown,
+    swift?.configuration,
   );
 }

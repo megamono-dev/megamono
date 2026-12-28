@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmod,
   lstat,
@@ -14,8 +14,8 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { exact } from './products';
-import { matchingFiles, publishProducts } from './publish';
+import { exact, xcodeProductFiles } from './products';
+import { matchingFiles, productsIn, publishProducts } from './publish';
 
 let root: string;
 beforeEach(async () => {
@@ -38,8 +38,10 @@ const files = async (folder = root): Promise<string[]> =>
         .replaceAll('\\', '/'),
     )
     .sort();
-const publish = (...names: string[]) =>
-  publishProducts(root, { from: 'dd/.build', to: 'dd', files: names });
+const publish = async (...names: string[]) => {
+  const products = { from: 'dd/.build', to: 'dd', files: names };
+  await publishProducts(root, products, await productsIn(root, products));
+};
 
 describe('publishing what a tool built', () => {
   it('replaces the old products, and leaves the tool its own', async () => {
@@ -107,7 +109,7 @@ describe('publishing what a tool built', () => {
     'refuses %s, which is outside the workspace',
     async (to) => {
       await expect(
-        publishProducts(root, { from: 'dd/.build', to, files: ['P'] }),
+        publishProducts(root, { from: 'dd/.build', to, files: ['P'] }, []),
       ).rejects.toThrow("isn't in the workspace");
     },
   );
@@ -121,24 +123,57 @@ describe('publishing what a tool built', () => {
     await put('dd/.build/out/Debug/tool');
     await put('dd/.build/out/Release/tool');
     await put('dd/.build/arm64-apple/release/tool');
-    expect(await publishProducts(root, products)).toBe(1);
+    await publishProducts(root, products, await productsIn(root, products));
     expect(await files(join(root, 'dd/out'))).toEqual(['Debug/tool']);
-    expect(await publishProducts(root, products, 'release')).toBe(2);
+    const release = await productsIn(root, products, 'release');
+    expect(release).toHaveLength(2);
+    await publishProducts(root, products, release);
     expect(await files(join(root, 'dd/out'))).toEqual(['Release/tool']);
-    expect(await publishProducts(root, products, null)).toBe(0);
+    await publishProducts(root, products, []);
     expect(await files(join(root, 'dd/out'))).toEqual([]);
     expect(await read('dd/.build/out/Release/tool')).toBeDefined();
   });
 
-  it('clears what a stopped copy left', async () => {
-    await put('dd/.build/.products/new/P/One.app/half');
+  it('clears what a stopped copy left, and not one that still runs', async () => {
+    const { pid } = spawnSync(process.execPath, ['--version']);
+    await put(`dd/.products-${pid}-a/new/P/One.app/half`);
+    await put(`dd/.products-${process.pid}-a/new/P/One.app/half`);
+    await put('dd/.products-mine/yours');
     await put('dd/.build/P/One.app/exe', 'new');
     await publish('P/*.app');
     expect(await files(join(root, 'dd'))).toEqual([
       '.build/P/One.app/exe',
+      `.products-${process.pid}-a/new/P/One.app/half`,
+      '.products-mine/yours',
       'P/One.app/exe',
     ]);
   });
+
+  it('leaves a whole product when two builds copy it at once', async () => {
+    for (let index = 0; index < 40; index++)
+      await put(`dd/.build/P/One.app/${index}`);
+    for (let round = 0; round < 15; round++) {
+      await Promise.all(
+        [0, round, round * 2].map(async (wait) => {
+          await new Promise((resolve) => setTimeout(resolve, wait));
+          await publish('P/*.app');
+        }),
+      );
+      expect(await files(join(root, 'dd/P'))).toHaveLength(40);
+    }
+  });
+
+  // It can be a link to another disk, where a rename would fail.
+  it.skipIf(process.platform === 'win32')(
+    "writes nothing in the tool's folder",
+    async () => {
+      await put('dd/.build/P/tool', 'new');
+      await chmod(join(root, 'dd/.build'), 0o555);
+      await publish('P/tool');
+      expect(await read('dd/P/tool')).toBe('new');
+      await chmod(join(root, 'dd/.build'), 0o755);
+    },
+  );
 
   it.runIf(process.platform === 'darwin')(
     'keeps permissions, times and attributes, of folders too',
@@ -189,5 +224,19 @@ describe('names in a pattern', () => {
         path.replaceAll('\\', '/'),
       ),
     ).toEqual(['Debug-ios/A.app', 'Debug-tv/A.app']);
+  });
+
+  it('takes one of a list, such as the SDKs, and no other name', async () => {
+    for (const folder of ['Debug', 'Debug-iphoneos', 'Debug-Staging'])
+      await put(`Build/Products/${folder}/tool`);
+    const found = await Promise.all(
+      xcodeProductFiles('Debug', ['tool']).map((pattern) =>
+        matchingFiles(root, pattern),
+      ),
+    );
+    expect(found.flat().map((path) => path.replaceAll('\\', '/'))).toEqual([
+      'Build/Products/Debug/tool',
+      'Build/Products/Debug-iphoneos/tool',
+    ]);
   });
 });

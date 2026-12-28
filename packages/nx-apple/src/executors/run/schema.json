@@ -24,6 +24,10 @@
             "type": "string"
           },
           "description": "The products, from either folder. An asterisk is any part of a name."
+        },
+        "unknown": {
+          "type": "string",
+          "description": "Why the plugin can't tell what the command builds. Nx then stores nothing."
         }
       },
       "required": ["from", "to", "files"],

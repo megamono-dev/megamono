@@ -40,6 +40,8 @@ const scheme = (built: string, tested = 'StudioTests.xctest') => `<Scheme>
 </Scheme>
 `;
 const DATA = '{workspaceRoot}/.nx/apple/Studio/Build/Products';
+const SDKS =
+  '{iphoneos,iphonesimulator,appletvos,appletvsimulator,watchos,watchsimulator,xros,xrsimulator,maccatalyst,driverkit}';
 
 const folders: string[] = [];
 // Nothing here starts a tool. If that changes, it still can't use yours.
@@ -91,7 +93,7 @@ describe('what an Xcode build stores', () => {
     const targets = await infer(studio, [manifest]);
     expect(targets.build.outputs).toEqual([
       `${DATA}/Debug/*.app`,
-      `${DATA}/Debug-*/*.app`,
+      `${DATA}/Debug-${SDKS}/*.app`,
     ]);
     expect(targets.build.cache).toBe(true);
     expect(targets.archive.outputs).toEqual([
@@ -121,8 +123,11 @@ describe('what an Xcode build stores', () => {
     const data = `{workspaceRoot}/.nx/apple/Studio/build-ctl/Build/Products`;
     // The tool crashes without the bundles and frameworks beside it.
     expect(targets['build-ctl'].outputs).toEqual(
-      ['*.bundle', '*.dylib', '*.framework', 'PackageFrameworks', 'studioctl']
-        .map((file) => [`${data}/Release/${file}`, `${data}/Release-*/${file}`])
+      ['*.bundle', '*.dylib', '*.framework', 'studioctl']
+        .map((file) => [
+          `${data}/Release/${file}`,
+          `${data}/Release-${SDKS}/${file}`,
+        ])
         .flat(),
     );
     expect(targets['test-ctl']).not.toHaveProperty('outputs');
@@ -141,7 +146,6 @@ describe('what an Xcode build stores', () => {
       'x',
     ).map((path) => path.split('/').at(-1));
     expect(outputs.includes('*.bundle')).toBe(beside);
-    expect(outputs.includes('PackageFrameworks')).toBe(beside);
     if (names[0] === 'Studio.app') expect(outputs).toContain('*.app');
   });
 
@@ -159,7 +163,7 @@ describe('what an Xcode build stores', () => {
     };
     expect((await infer(files, [manifest])).build.outputs).toEqual([
       `${DATA}/{options.configuration}/*.app`,
-      `${DATA}/{options.configuration}-*/*.app`,
+      `${DATA}/{options.configuration}-${SDKS}/*.app`,
     ]);
     // Nx would read these brackets as part of a pattern.
     const { build } = await infer(files, [manifest], {
@@ -185,7 +189,7 @@ describe('what an Xcode build stores', () => {
     expect(new Set(await outputs('Unshared'))).toEqual(
       new Set([
         ...['*.app', '*.framework', 'studioctl'],
-        ...['*.bundle', '*.dylib', 'PackageFrameworks'],
+        ...['*.bundle', '*.dylib'],
       ]),
     );
   });
@@ -316,7 +320,6 @@ describe('products that nobody can find', () => {
     [['-derivedDataPath', 'x'], '-derivedDataPath'],
     [['-quiet', 'SYMROOT=/tmp/x'], 'SYMROOT'],
     [['-xcconfig', 'a.xcconfig'], '-xcconfig'],
-    [['--scratch-path=x'], '--scratch-path'],
     [['-quiet', 'clean', 'OTHER_FLAGS=-DSYMROOT', '-c', 'release'], undefined],
   ])('are moved by %j: %s', (args, moved) => {
     expect(movesProducts(args)).toBe(moved);
@@ -414,6 +417,63 @@ describe('products that nobody can find', () => {
       ...ALL,
       build: why ? expect.stringContaining(why) : true,
     });
+  });
+
+  it('are stored after all when project.json says where they are', async () => {
+    const outputs = ['{projectRoot}/dist'];
+    const products = ['{workspaceRoot}/.nx/apple/Studio/Build/Products'];
+    const own = (build: object) => ({
+      'app/project.json': JSON.stringify({ targets: { build } }),
+    });
+    for (const [files, why] of [
+      [{}, 'nx.json'],
+      [own({ outputs: products }), undefined],
+      // `...` stands for the ones in nx.json here.
+      [own({ outputs: ['...', '{projectRoot}/x'] }), 'project.json'],
+      [
+        {
+          ...own({ outputs: products }),
+          'app/package.json': JSON.stringify({
+            nx: { targets: { build: { outputs } } },
+          }),
+        },
+        undefined,
+      ],
+    ] as const)
+      expect((await isCached(files, {}, { build: { outputs } })).build).toEqual(
+        why ? expect.stringContaining(`\`outputs\` in ${why}`) : true,
+      );
+  });
+
+  it('counts only the entry of targetDefaults that Nx uses', async () => {
+    const own = { options: { command: 'make' } };
+    const cached = async (defaults: Record<string, object>) =>
+      (await isCached({}, {}, defaults)).build === true;
+    expect(await cached({ 'e2e-ci--**/*': own, 'deploy-*': own })).toBe(true);
+    expect(await cached({ 'b*': own, build: {} })).toBe(true);
+    expect(await cached({ 'b*': own, 'bui*': {} })).toBe(true);
+    expect(await cached({ 'b*': {}, 'bui*': own })).toBe(false);
+    // The filter can leave this project out, and then the next key counts.
+    expect(await cached({ 'b*': own, build: [{ filter: {} }] })).toBe(false);
+  });
+
+  it("aren't copied after a command of your own for a Swift package", async () => {
+    const unknown = async (build: object) => {
+      const files = {
+        'kit/Package.swift': '',
+        'kit/project.json': JSON.stringify({ targets: { build } }),
+      };
+      const targets = await infer(files, ['kit/Package.swift']);
+      return targets.build.options.products.unknown;
+    };
+    expect(await unknown({ options: { command: 'swift build' } })).toContain(
+      'project.json sets `command`',
+    );
+    expect(await unknown({ options: { args: '-c release' } })).toBeUndefined();
+    expect(await unknown({ options: { args: '--arch x' } })).toContain(
+      '--arch',
+    );
+    expect(await unknown({ outputs: ['x'] })).toBeUndefined();
   });
 
   it("aren't cached because of targetDefaults", async () => {
