@@ -26,7 +26,19 @@
       "type": "string",
       "description": "Explicit xcodebuild destination; otherwise build uses a generic simulator, tests select an installed simulator, and archive uses a generic device."
     },
-    "derivedDataPath": { "type": "string" },
+    "derivedDataPath": {
+      "type": "string",
+      "description": "Workspace-relative folder that Xcode builds in. If a target's outputs are only part of this folder, Xcode builds in .build below it, and the finished products are copied to where the outputs are."
+    },
+    "productsPath": {
+      "type": "string",
+      "description": "Workspace-relative folder to copy the finished products of a build to, outside derivedDataPath's Build folder, so that Nx can store and restore them. Set by the plugin."
+    },
+    "products": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Names of the products to copy to productsPath. An asterisk is any part of a name. Set by the plugin."
+    },
     "archivePath": { "type": "string" },
     "codeSigningAllowed": {
       "type": "boolean",

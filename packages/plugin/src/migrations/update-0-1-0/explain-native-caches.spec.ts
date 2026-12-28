@@ -26,6 +26,9 @@ describe('the note about Apple and Rust caches', () => {
     ]);
     expect(apple).toHaveLength(1);
     expect(apple[0]).toMatch(/first build of each Apple project .* once/);
+    expect(apple[0]).toContain('delete `.nx/apple`');
+    expect(apple[0]).not.toContain('more than one');
+    expect(apple[0]).toContain('prints the setting to add to `project.json`');
 
     const rust = await said(['@megamono/nx-cargo']);
     expect(rust).toHaveLength(1);
@@ -34,6 +37,27 @@ describe('the note about Apple and Rust caches', () => {
     expect(
       await said(['@megamono/nx-apple', '@megamono/nx-cargo']),
     ).toHaveLength(2);
+  });
+
+  it("names the folder of a repository that chose its own, and what's new in it", async () => {
+    const [line] = await said([
+      { plugin: '@megamono/nx-apple', options: { derivedDataPath: 'out' } },
+    ]);
+    expect(line).toContain('delete `out/Build`');
+    expect(line).toMatch(/more than one Xcode project, .* own in `out`/);
+  });
+
+  it('names the folder of every entry for the plugin', async () => {
+    const [line, ...more] = await said([
+      { plugin: '@megamono/nx-apple', options: { derivedDataPath: 'out' } },
+      { plugin: '@megamono/nx-apple', options: { derivedDataPath: 'qa/dd' } },
+      '@megamono/nx-apple',
+    ]);
+    expect(more).toEqual([]);
+    expect(line).toContain(
+      'delete `out/Build`, `qa/dd/Build`, and `.nx/apple`',
+    );
+    expect(line).toContain('own in `out` or `qa/dd`');
   });
 
   it('says nothing to a repository without them', async () => {

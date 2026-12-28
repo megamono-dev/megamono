@@ -84,9 +84,111 @@ Nx stores what a build finishes, not the folder it was built in:
 | `archive`         | The `.xcarchive`                                                            |
 | `test`, `lint`    | That it passed, and what it printed                                         |
 
-The build folder stays in `.nx/apple/<project>` in each Git worktree, because
-Xcode writes full paths into it. After a build comes back from the cache, the next
-one that has to compile starts without that folder's earlier work. So do tests.
+Xcode and Swift build in a `.build` folder, in `.nx/apple/<project>` in each Git
+worktree. After a build, the plugin copies its products out, and Nx stores and
+restores the copies. For an app, that's to `Build/Products/<configuration>`, next to
+`.build`. On a Mac, the copy takes no more space.
+
+**Don't let Nx put anything into a folder that Xcode or Swift builds in.** They
+can take an older app from the cache for the one they just built, and leave it
+there.
+
+- A target that you write with `@megamono/nx-apple:xcode` is safe. If its `outputs`
+  are only part of its `derivedDataPath`, Xcode builds in `.build` below it. Write that
+  folder's path out in `outputs`. With a pattern such as `*` before it, Xcode builds in
+  the folder itself, and can keep an older app.
+- A target that you write with `nx:run-commands` isn't safe. If it stores an app from its
+  own DerivedData, Nx can still bring back an older app that Xcode then keeps. Use
+  `@megamono/nx-apple:xcode` for it.
+- If you replace the command of an inferred `build` target, build in the folder that
+  `products.from` names. The target fails if the command builds in `products.to`.
+  A command of your own isn't cached.
+- Give each build target its own `derivedDataPath`. Two targets with the same one
+  can store each other's apps.
+
+**Some builds aren't cached.** They run every time, and leave their products in the
+usual place. If a setting sends the products somewhere else,
+[the build says where to look](#builds-that-put-their-products-somewhere-else). The
+target's description says why it isn't cached, in `nx show project <project> --json`:
+
+- `xcodebuildArgs` or `args` with a setting such as `-derivedDataPath`, `-xcconfig`,
+  `SYMROOT` or `PRODUCT_NAME`. For a Swift package, `args` that the plugin doesn't
+  know, or that build only a part, such as `--product`.
+- An Xcode project that sets `SYMROOT`, `CONFIGURATION_BUILD_DIR` or a similar build
+  setting.
+- `outputs` of your own that leave out the products. That's often a `build` entry in
+  `targetDefaults` in `nx.json`, such as `{projectRoot}/dist`. To cache an Xcode
+  project all the same, set `outputs` for `build` in its `project.json` to
+  `["{workspaceRoot}/<folder>/Build/Products"]`. The folder is `products.to` or
+  `productsPath` in the target's options. If the entry also sets
+  `cache: true` and `inputs`, Nx caches the build without its products, and the
+  build warns you.
+- A package library that Xcode keeps in its build folder. See the next section.
+
+### Apps that share a package library
+
+Xcode turns some package libraries into dynamic ones, and makes your app look for
+them in `.build` first, even when the app has its own copy. An app from the cache
+would then run with the library of a later build, so Nx mustn't store it. This
+happens when:
+
+- The package declares the library with `type: .dynamic`.
+- An app and a framework that it links both use the same package library, or two of
+  its frameworks do. The package doesn't have to say anything for that.
+
+These are fine, and stay cached: an app and its app extension, because each gets its
+own copy, and a local package with only a prebuilt framework.
+
+You don't have to do anything if the plugin sees this in your project. The target
+isn't cached, its description says why, and each build leaves the app in its usual
+place. Archives are still cached.
+
+The plugin can't see what's in a package from a URL, so a library from one that your
+targets share turns caching off too. If the package only has a prebuilt framework, you
+can cache the app: set `"cache": true` on the target in `project.json`. The build then
+checks the app itself, and stops if it isn't safe to store.
+
+Sometimes only the build shows the problem, for example when two packages use the same
+third one, or when a package from a URL declares `type: .dynamic`. Then **the build
+stops** with "Nx can't cache it", because a stored app could run with the wrong
+library. Add what it prints to the project's `project.json`:
+
+```json
+{
+  "targets": {
+    "build": { "cache": false }
+  }
+}
+```
+
+It also stops if `targetDefaults` in `nx.json` sets both `cache: true` and `inputs`
+for the target. The same setting fixes that.
+
+To cache the app again, link the library only in the framework, and use it through
+that. A library that its package declares with `type: .dynamic` turns caching off too,
+and linking it in one place doesn't change that. If that package comes from a URL, the
+plugin can't see it, so the build stops instead.
+
+### Builds that put their products somewhere else
+
+If a setting sends the products to another folder, the build passes and warns you
+where to look for them:
+
+- `SYMROOT` or `CONFIGURATION_BUILD_DIR`, also in an `.xcconfig` file. The plugin
+  only copies what Xcode says it built.
+- Arguments after `--` for a single run, such as `SYMROOT=out`, or `--product` for a
+  Swift package. With `--scratch-path`, nothing is copied. `-- -c release` and
+  `-- --configuration=release` are fine: Nx stores the release products.
+
+If you do that every time, set `cache` to `false` for the target. Otherwise a build
+from the cache can leave you without the products.
+
+A build that passes doesn't leave an older product in the usual place without a word.
+It deletes the ones it didn't make. If the plugin can't tell, as with `--product` or
+`--arch` for a Swift package that isn't cached, it names the ones that could be older.
+
+In a new worktree, or after a build comes back from the cache, the next build that
+has to compile starts from what's in `.build`. So do tests.
 
 Worktrees don't download the same Swift packages twice: SwiftPM keeps its
 downloads in one place for your whole account. Each worktree has its own checkout
@@ -143,7 +245,7 @@ Swift package inspection uses isolated temporary SwiftPM cache, configuration, s
 
 Swift packages receive `build` and `test` targets. A `lint` target appears only when `.swiftlint.yml` or `.swiftlint.yaml` opts the project into SwiftLint. Xcode build, test, and archive targets use the sole shared scheme automatically; zero or multiple shared schemes require an explicit `scheme` option and produce an actionable diagnostic otherwise. Setting `fastlaneLane` adds a non-cacheable deploy target.
 
-`derivedDataPath` is relative to the workspace root, so Nx can find the finished products in it and restore them to the same place.
+`derivedDataPath` is relative to the workspace root, so Nx can find the finished products in it and restore them to the same place. If the plugin finds more than one Xcode project, each one gets a folder of its own in it, with the project's name. A Swift package always does. Logs and test results are in its `.build` folder.
 
 Repositories with several shared schemes can map each one to an independently named Nx target. `project` is optional and may select the discovered Xcode name, root, or manifest when the plugin covers multiple projects:
 

@@ -743,7 +743,7 @@ describe('extra xcodebuild arguments', () => {
 
   it('leaves every command as it was without them', () => {
     expect(infer(xcode, base).targets?.test.options?.command).toBe(
-      "'xcodebuild' '-project' 'apps/apple/Studio.xcodeproj' '-scheme' 'studio-mac' '-configuration' 'Debug' '-destination' 'platform=macOS' '-derivedDataPath' '.nx/apple/Studio' 'test'",
+      "'xcodebuild' '-project' 'apps/apple/Studio.xcodeproj' '-scheme' 'studio-mac' '-configuration' 'Debug' '-destination' 'platform=macOS' '-derivedDataPath' '.nx/apple/Studio/.build' 'test'",
     );
     for (const record of [xcode, configured, swift])
       expect(
@@ -761,7 +761,7 @@ describe('extra xcodebuild arguments', () => {
       xcodebuildArgs: { test: workers },
     }).targets;
     expect(targets?.test.options?.command).toBe(
-      "'xcodebuild' '-project' 'apps/apple/Studio.xcodeproj' '-scheme' 'studio-mac' '-configuration' 'Debug' '-destination' 'platform=macOS' '-derivedDataPath' '.nx/apple/Studio' '-parallel-testing-worker-count' '3' 'test'",
+      "'xcodebuild' '-project' 'apps/apple/Studio.xcodeproj' '-scheme' 'studio-mac' '-configuration' 'Debug' '-destination' 'platform=macOS' '-derivedDataPath' '.nx/apple/Studio/.build' '-parallel-testing-worker-count' '3' 'test'",
     );
     expect({ ...targets, test: null }).toEqual({ ...plain, test: null });
   });

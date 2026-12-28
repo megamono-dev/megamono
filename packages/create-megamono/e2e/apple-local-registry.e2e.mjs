@@ -308,7 +308,7 @@ try {
     await readFile(
       resolve(
         destination,
-        project.targets.build.options.derivedDataPath,
+        project.targets.build.options.productsPath,
         selectedPlatform === 'ios'
           ? `Build/Products/Debug-iphonesimulator/${nativeProjectName}.app/Info.plist`
           : `Build/Products/Debug/${nativeProjectName}.app/Contents/Info.plist`,

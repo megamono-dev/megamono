@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "version": 2,
+  "title": "Run a Swift or Xcode command",
+  "description": "Run a command as nx:run-commands does, with the same options, then copy what it built to where Nx stores it.",
+  "type": "object",
+  "outputCapture": "pipe",
+  "properties": {
+    "products": {
+      "type": "object",
+      "description": "What the command builds, and where Nx stores it from.",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "The folder the command builds in, from the workspace root."
+        },
+        "to": {
+          "type": "string",
+          "description": "The folder to copy the products to, from the workspace root."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The products, from either folder. An asterisk is any part of a name."
+        },
+        "unknown": {
+          "type": "string",
+          "description": "Why the plugin can't tell what the command builds. Nx then stores nothing."
+        }
+      },
+      "required": ["from", "to", "files"],
+      "additionalProperties": false
+    },
+    "command": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "description": "The command to run."
+    },
+    "commands": {
+      "type": "array",
+      "description": "Commands to run instead of one."
+    },
+    "args": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "description": "Extra arguments."
+    },
+    "cwd": {
+      "type": "string",
+      "description": "The folder to run in, from the workspace root."
+    },
+    "parallel": {
+      "type": "boolean",
+      "default": true
+    },
+    "color": {
+      "type": "boolean",
+      "default": false
+    },
+    "forwardAllArgs": {
+      "type": "boolean",
+      "default": true
+    },
+    "__unparsed__": {
+      "hidden": true,
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "$default": {
+        "$source": "unparsed"
+      },
+      "x-priority": "internal"
+    }
+  },
+  "additionalProperties": true,
+  "required": ["products"]
+}
