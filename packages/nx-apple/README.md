@@ -84,11 +84,10 @@ Nx stores what a build finishes, not the folder it was built in:
 | `archive`         | The `.xcarchive`                                                            |
 | `test`, `lint`    | That it passed, and what it printed                                         |
 
-Xcode and Swift build in `.nx/apple/<project>/.build`, in each Git worktree. After
-a build, the plugin copies its products next to that folder, and Nx stores and
-restores the copies. For an app, that's in
-`.nx/apple/<project>/Build/Products/<configuration>`. On a Mac, the copy takes no
-more space.
+Xcode and Swift build in a `.build` folder, in `.nx/apple/<project>` in each Git
+worktree. After a build, the plugin copies its products out, and Nx stores and
+restores the copies. For an app, that's to `Build/Products/<configuration>`, next to
+`.build`. On a Mac, the copy takes no more space.
 
 **Don't let Nx put anything into a folder that Xcode or Swift builds in.** They
 can take an older app from the cache for the one they just built, and leave it
@@ -112,12 +111,13 @@ are. The target's description says why, in `nx show project <project> --json`:
 - `outputs` of your own that leave out the products. That's often a `build` entry in
   `targetDefaults` in `nx.json`, such as `{projectRoot}/dist`. To cache an Xcode
   project all the same, set `outputs` for `build` in its `project.json` to
-  `["{workspaceRoot}/.nx/apple/<project>/Build/Products"]`. If the entry also sets
+  `["{workspaceRoot}/<folder>/Build/Products"]`. The folder is `products.to` or
+  `productsPath` in the target's options. If the entry also sets
   `cache: true` and `inputs`, Nx caches the build without its products, and the
   build warns you.
 
-If you pass one of those after `--` for a single run, the build works, and warns you
-that Nx stored nothing. `-- -c release` for a Swift package is fine: Nx stores the
+If you pass a setting such as `SYMROOT=out` after `--` for a single run, the build
+warns you that Nx stored nothing. `-- -c release` for a Swift package is fine: Nx stores the
 release products.
 
 In a new worktree, or after a build comes back from the cache, the next build that
