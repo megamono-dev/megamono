@@ -3,9 +3,15 @@ import {
   type ExecutorContext,
   type TargetConfiguration,
 } from '@nx/devkit';
+import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { literal } from './products';
-import { productsIn, publishProducts, type PublishedProducts } from './publish';
+import {
+  inAnyConfiguration,
+  productsIn,
+  publishProducts,
+  type PublishedProducts,
+} from './publish';
 import {
   builtByXcode,
   lastXcodeBuild,
@@ -72,9 +78,8 @@ function checkOutputs(folder: string, context: ExecutorContext): void {
     );
 }
 
-/** Whether Nx caches a target and stores nothing from a folder. */
+/** Whether a target's outputs leave out all of a folder. */
 const storesNothing = (folder: string, context: ExecutorContext) =>
-  context.target?.cache === true &&
   !outputPaths(context.target, projectOf(context)).some(
     (path) =>
       path.startsWith(prefixOf(folder)) ||
@@ -82,46 +87,136 @@ const storesNothing = (folder: string, context: ExecutorContext) =>
   );
 
 /**
- * Builds, then copies the products to where Nx stores them. When it can't tell
- * what this build made, it only removes the older ones, so Nx can't store
- * those. The configuration is for Swift, and Xcode says itself what it built.
+ * Different every time, so nothing comes from the cache even when
+ * `targetDefaults` sets `cache: true`, which a plugin can't override. If node
+ * isn't there, sh or cmd answers with the time and a number.
+ */
+export const NEVER_THE_SAME = {
+  runtime: 'node -p performance.timeOrigin || echo $$ $(date) %TIME% %RANDOM%',
+};
+
+/** Whether Nx can bring back what a target builds instead of building it. */
+function isCached({
+  target,
+  targetName = '',
+  nxJsonConfiguration,
+}: ExecutorContext): boolean {
+  const isNew = target?.inputs?.some(
+    (input) =>
+      typeof input === 'object' &&
+      'runtime' in input &&
+      input.runtime === NEVER_THE_SAME.runtime,
+  );
+  if (isNew) return false;
+  // Nx 18 to 20 can also have a list of names.
+  const { tasksRunnerOptions = {} } = (nxJsonConfiguration ?? {}) as {
+    tasksRunnerOptions?: Record<
+      string,
+      { options?: { cacheableOperations?: string[] } }
+    >;
+  };
+  return (
+    target?.cache ??
+    Object.values(tasksRunnerOptions).some(({ options }) =>
+      options?.cacheableOperations?.includes(targetName),
+    )
+  );
+}
+
+/** What to add to a project to turn caching off for this target. */
+function uncachedSetting(context: ExecutorContext): string {
+  const { name, root = '' } = projectOf(context);
+  const file = posix.join(root, 'project.json');
+  const targets = { [context.targetName ?? 'build']: { cache: false } };
+  // Without a name, Nx would name the project after its folder.
+  const [does, setting] = existsSync(join(context.root, file))
+    ? ['Add this to', JSON.stringify({ targets }, null, 2)]
+    : ['Create', JSON.stringify({ name, targets }, null, 2)];
+  return `${does} ${file}:\n\n${setting}\n`;
+}
+
+export interface BuildOptions {
+  /** Why nobody can tell what this built, or where. */
+  unknown?: string;
+  /** For Swift. Xcode says itself what it built. */
+  configuration?: 'debug' | 'release';
+  /** Whether it built in a folder that only its own command knows. */
+  isElsewhere?: boolean;
+}
+
+/**
+ * Builds, then copies the products to where Nx stores them. A build that
+ * passes leaves its product there, unless your own settings send it somewhere
+ * else, and then it says so. Nx only gets what this build made, and only what
+ * still runs with the right libraries when it comes back from the cache.
  */
 export async function buildAndPublish(
   context: ExecutorContext,
   from: string,
   products: PublishedProducts | undefined,
   build: () => Promise<{ success: boolean }>,
-  unknown?: string,
-  configuration?: 'debug' | 'release',
+  { unknown, configuration, isElsewhere }: BuildOptions = {},
 ): Promise<{ success: boolean }> {
   const { root } = context;
-  const warn = (because: string) =>
-    logger.warn(
-      `Nx stored none of what this built, because ${because}. Set \`cache\` to false for this target, or a build from the cache leaves you without it.`,
-    );
+  const cached = isCached(context);
   try {
     checkOutputs(from, context);
-    if (products && unknown) await publishProducts(root, products, []);
+    if (products && unknown && cached)
+      await publishProducts(root, products, []);
     const before = await lastXcodeBuild(join(root, from));
     const result = await build();
     if (!result.success || !products) return result;
-    if (unknown) {
-      warn(unknown);
+    const found = isElsewhere
+      ? []
+      : await productsIn(
+          root,
+          unknown ? inAnyConfiguration(products) : products,
+          unknown ? undefined : (configuration ?? 'debug'),
+        );
+    const { built, elsewhere } = configuration
+      ? { built: found, elsewhere: [] }
+      : await builtByXcode(root, from, products.files, found, before);
+    const warnNothing = (because: string) => {
+      const places = [
+        ...(configuration ? [] : built.map((file) => posix.join(from, file))),
+        ...elsewhere,
+      ];
+      logger.warn(
+        `This build left nothing in ${products.to}, where its products usually are, because ${because}. ${
+          places.length > 0
+            ? `Look for ${places.join(' and ')}.`
+            : configuration
+              ? `Look in ${from}, or where your own settings put them.`
+              : 'Look where your own build settings put them, such as `SYMROOT` in the project or an `.xcconfig` file.'
+        }${
+          cached
+            ? ' If this came from the cache, they may not be there. Build with `--skip-nx-cache`, or set `cache` to `false` for this target.'
+            : ''
+        }`,
+      );
+    };
+    // An older one could be beside it, and Nx would store that.
+    if (unknown && cached) {
+      warnNothing(unknown);
       return result;
     }
-    const found = await productsIn(root, products, configuration);
-    const built = configuration
-      ? found
-      : await builtByXcode(root, from, found, before);
-    const library = await loadsFromBuildFolder(join(root, from), built);
-    await publishProducts(root, products, library ? [] : built);
-    if (library)
-      warn(`it uses ${library} in ${from}, which a later build replaces`);
+    const library = cached
+      ? await loadsFromBuildFolder(join(root, from), built)
+      : undefined;
+    if (library) {
+      logger.error(
+        `Xcode built this, but Nx can't cache it. It uses ${library} in ${from}, and a later build replaces that, so a copy from the cache could run with the wrong library. Turn caching off for this target, and build again. ${uncachedSetting(context)}`,
+      );
+      return { success: false };
+    }
+    await publishProducts(root, products, built);
     // A Swift package can have nothing but a library that isn't a file.
-    else if (built.length === 0 && !configuration)
-      warn(`Xcode put no products in ${from}`);
-    else if (storesNothing(products.to, context))
-      warn("the target's `outputs` leave it out");
+    if (built.length === 0 && (unknown || !configuration))
+      warnNothing(unknown ?? `Xcode put no products in ${from}`);
+    else if (cached && storesNothing(products.to, context))
+      logger.warn(
+        "Nx stored none of what this built, because the target's `outputs` leave it out. Set `cache` to `false` for this target, or a build from the cache leaves you without it.",
+      );
     return result;
   } catch (error) {
     logger.error((error as Error).message);

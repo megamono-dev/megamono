@@ -35,7 +35,11 @@ const ownBuild = (
 function matchesGlob(name: string, glob: string): boolean {
   if (!/[*?[{(]/.test(glob)) return false;
   try {
-    const { minimatch } = nxRequire().require('minimatch') as {
+    const { require } = nxRequire();
+    const { version } = require('./package.json') as { version: string };
+    // Older versions only take a name or an executor.
+    if (/^(?:1[0-8]|19\.[0-4])\./.test(version)) return false;
+    const { minimatch } = require('minimatch') as {
       minimatch: (name: string, glob: string) => boolean;
     };
     return minimatch(name, glob);

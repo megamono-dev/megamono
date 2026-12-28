@@ -123,8 +123,10 @@ describe('publishing what a tool built', () => {
     await put('dd/.build/out/Debug/tool');
     await put('dd/.build/out/Release/tool');
     await put('dd/.build/arm64-apple/release/tool');
-    await publishProducts(root, products, await productsIn(root, products));
+    const debug = await productsIn(root, products, 'debug');
+    await publishProducts(root, products, debug);
     expect(await files(join(root, 'dd/out'))).toEqual(['Debug/tool']);
+    expect(await productsIn(root, products)).toHaveLength(3);
     const release = await productsIn(root, products, 'release');
     expect(release).toHaveLength(2);
     await publishProducts(root, products, release);

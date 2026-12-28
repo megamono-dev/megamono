@@ -98,7 +98,11 @@ export default async function appleRunExecutor(
     products.from,
     products,
     () => run(options, context),
-    unknown,
-    swift?.configuration,
+    {
+      unknown,
+      configuration: swift?.configuration,
+      // Xcode says where, and Swift doesn't.
+      isElsewhere: isOwn && swift !== undefined,
+    },
   );
 }

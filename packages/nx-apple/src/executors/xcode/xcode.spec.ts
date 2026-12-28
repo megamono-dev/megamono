@@ -9,6 +9,7 @@ import runXcode, {
   type AppleXcodeOptions,
 } from './xcode';
 import type { ExecutorContext, TargetConfiguration } from '@nx/devkit';
+import { NEVER_THE_SAME } from '../../lib/outputs';
 import { defaultAppleDestination } from '../../lib/platforms';
 
 const iphone = '00000000-0000-0000-0000-000000000001';
@@ -304,7 +305,14 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
   });
 
   const stored = 'dd/Build/Products/Debug/tool';
-  const build = async (more: object = {}, target: TargetConfiguration = {}) => {
+  const build = async (
+    more: object = {},
+    target: TargetConfiguration = {
+      cache: true,
+      outputs: ['{workspaceRoot}/dd'],
+    },
+    context: object = {},
+  ) => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const { success } = await runXcode(
       {
@@ -317,7 +325,7 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
         products: ['tool'],
         ...more,
       },
-      { root, target } as ExecutorContext,
+      { root, target, targetName: 'build', ...context } as ExecutorContext,
     );
     return [
       success,
@@ -333,6 +341,8 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
   it('leaves them alone after one that failed', async () => {
     vi.stubEnv('CODE', '65');
     expect(await build()).toEqual([false, 'v1\n', undefined]);
+    const args = { xcodebuildArgs: ['PRODUCT_NAME=x'] };
+    expect(await build(args, {})).toEqual([false, 'v1\n', undefined]);
   });
 
   it('leaves no older one for Nx when an argument moves them', async () => {
@@ -341,6 +351,25 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
       'nothing',
       expect.stringContaining('because `SYMROOT` can change'),
     ]);
+    expect(await build({ xcodebuildArgs: ['CONFIGURATION=x'] })).toEqual([
+      true,
+      'nothing',
+      expect.stringContaining(
+        `Look for dd/.build/${stored.slice(3)}. If this came from the cache`,
+      ),
+    ]);
+  });
+
+  it('leaves the new one there when Nx has nothing to store', async () => {
+    const target = { cache: false };
+    const args = { xcodebuildArgs: ['-configuration', 'Beta'] };
+    expect(await build(args, target)).toEqual([true, 'v2\n', undefined]);
+    // Also in the folder of another configuration, and no older one.
+    vi.stubEnv('PRODUCT', 'dd/.build/Build/Products/Beta/tool');
+    expect(await build(args, target)).toEqual([true, 'nothing', undefined]);
+    expect(
+      await readFile(join(root, 'dd/Build/Products/Beta/tool'), 'utf8'),
+    ).toBe('v2\n');
   });
 
   it("leaves no older one when a setting it can't see moves them", async () => {
@@ -349,33 +378,94 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
     expect(await build()).toEqual([
       true,
       'nothing',
-      expect.stringContaining('Xcode put no products in dd/.build'),
+      expect.stringMatching(
+        /Xcode put no products in dd\/\.build\. Look for \/.*\/out\/Debug\/tool\./,
+      ),
     ]);
   });
 
-  it('leaves none that would use a library in the build folder', async () => {
-    const products = join(root, 'dd/.build/Build/Products/Debug');
-    await mkdir(join(products, 'PackageFrameworks/Dyn.framework'), {
-      recursive: true,
-    });
-    const script = async (name: string, lines: string[]) =>
-      writeFile(join(root, name), ['#!/bin/sh', ...lines, ''].join('\n'), {
-        mode: 0o755,
+  describe('that uses a library in the build folder', () => {
+    beforeEach(async () => {
+      const products = join(root, 'dd/.build/Build/Products/Debug');
+      await mkdir(join(products, 'PackageFrameworks/Dyn.framework'), {
+        recursive: true,
       });
-    await script('otool', [
-      'echo "         path $PWD/PackageFrameworks (offset 12)"',
-      'echo "         name @rpath/Dyn.framework/Versions/A/Dyn (offset 24)"',
-    ]);
-    await script('xcodebuild', [
-      'mkdir -p "$DATA"',
-      `printf '\\317\\372\\355\\376' > "$PRODUCT"`,
-      'echo "[\\"$PWD/$PRODUCT\\"]" > "$DATA/manifest.json"',
-    ]);
-    expect(await build()).toEqual([
-      true,
-      'nothing',
-      expect.stringContaining('because it uses Dyn.framework in dd/.build'),
-    ]);
+      const script = async (name: string, lines: string[]) =>
+        writeFile(join(root, name), ['#!/bin/sh', ...lines, ''].join('\n'), {
+          mode: 0o755,
+        });
+      await script('otool', [
+        'echo "         path $PWD/PackageFrameworks (offset 12)"',
+        'echo "         name @rpath/Dyn.framework/Versions/A/Dyn (offset 24)"',
+      ]);
+      await script('xcodebuild', [
+        'mkdir -p "$DATA"',
+        `printf '\\317\\372\\355\\376' > "$PRODUCT"`,
+        'echo "[\\"$PWD/$PRODUCT\\"]" > "$DATA/manifest.json"',
+      ]);
+    });
+    const names = { tasksRunnerOptions: { x: { options: {} } } };
+    const listed = {
+      tasksRunnerOptions: {
+        x: { options: { cacheableOperations: ['build'] } },
+      },
+    };
+
+    // A build that passes leaves its product, and Nx never stores this one.
+    it.each<[TargetConfiguration, object, boolean]>([
+      [{ cache: true }, {}, false],
+      [{ cache: true, inputs: ['default', { runtime: 'x' }] }, {}, false],
+      [{ cache: false }, {}, true],
+      [{}, {}, true],
+      [{}, names, true],
+      [{}, listed, false],
+      [{ cache: false }, listed, true],
+      [{ cache: true, inputs: ['default', NEVER_THE_SAME] }, {}, true],
+    ])(
+      'passes with %j and %j: %s',
+      async (target, nxJsonConfiguration, passes) => {
+        const error = vi
+          .spyOn(logger, 'error')
+          .mockImplementation(() => undefined);
+        const [success, product, warning] = await build({}, target, {
+          nxJsonConfiguration,
+        });
+        expect([success, product !== 'v1\n', warning]).toEqual([
+          passes,
+          passes,
+          undefined,
+        ]);
+        if (!passes)
+          expect(error.mock.lastCall?.[0]).toContain(
+            'It uses Dyn.framework in dd/.build',
+          );
+      },
+    );
+
+    it('says what to add, and where', async () => {
+      const error = vi
+        .spyOn(logger, 'error')
+        .mockImplementation(() => undefined);
+      const context = {
+        projectName: 'mac',
+        projectGraph: { nodes: { mac: { data: { root: 'apps/mac' } } } },
+      };
+      const snippet = async () => {
+        await build({}, { cache: true }, context);
+        return String(error.mock.lastCall?.[0]).split(
+          'Turn caching off for this target, and build again. ',
+        )[1];
+      };
+      const targets = { build: { cache: false } };
+      const [does, json] = (await snippet()).split(':\n\n');
+      expect(does).toBe('Create apps/mac/project.json');
+      expect(JSON.parse(json)).toEqual({ name: 'mac', targets });
+      await mkdir(join(root, 'apps/mac'), { recursive: true });
+      await writeFile(join(root, 'apps/mac/project.json'), '{}');
+      const [adds, setting] = (await snippet()).split(':\n\n');
+      expect(adds).toBe('Add this to apps/mac/project.json');
+      expect(JSON.parse(setting)).toEqual({ targets });
+    });
   });
 
   it("fails when Nx would put anything into Xcode's folder", async () => {

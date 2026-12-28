@@ -32,7 +32,17 @@ export const forConfiguration = (files: readonly string[], name: string) =>
       .replace('{Configuration}', name[0].toUpperCase() + name.slice(1)),
   );
 
-const matcher = (pattern: string) =>
+/** The same products in the folder of every configuration. */
+export const inAnyConfiguration = (
+  products: PublishedProducts,
+): PublishedProducts => ({
+  ...products,
+  files: products.files.map((file) =>
+    file.replace(/^Build\/Products\/[^/]+\//, 'Build/Products/*/'),
+  ),
+});
+
+export const matcher = (pattern: string) =>
   new RegExp(
     `^${pattern.replace(
       /\[(.)\]|\{([\w,]+)\}|([\s\S])/g,
@@ -126,13 +136,22 @@ async function makeFolder(root: string, to: string, file: string) {
   await mkdir(folder, { recursive: true });
 }
 
+/** What a target can have built, whichever configuration it was. */
+const forEither = (files: readonly string[]) => [
+  ...forConfiguration(files, 'debug'),
+  ...forConfiguration(files, 'release'),
+];
+
 /** The products that are in the tool's folder, as paths from it. */
 export const productsIn = (
   root: string,
   { from, files }: PublishedProducts,
-  configuration: 'debug' | 'release' = 'debug',
+  configuration?: 'debug' | 'release',
 ): Promise<string[]> =>
-  allMatching(inWorkspace(root, from), forConfiguration(files, configuration));
+  allMatching(
+    inWorkspace(root, from),
+    configuration ? forConfiguration(files, configuration) : forEither(files),
+  );
 
 /** Deletes what a copy left behind when something stopped it. */
 async function removeLeftovers(folder: string): Promise<void> {
@@ -178,10 +197,7 @@ export async function publishProducts(
   built: readonly string[],
 ): Promise<void> {
   const [source, target] = [inWorkspace(root, from), inWorkspace(root, to)];
-  const old = await allMatching(target, [
-    ...forConfiguration(files, 'debug'),
-    ...forConfiguration(files, 'release'),
-  ]);
+  const old = await allMatching(target, forEither(files));
   await removeLeftovers(target);
   if (built.length + old.length === 0) return;
   // On the same disk as the products, which the tool's folder may not be.

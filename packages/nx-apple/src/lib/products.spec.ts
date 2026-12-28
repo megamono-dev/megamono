@@ -457,6 +457,43 @@ describe('products that nobody can find', () => {
     expect(await cached({ 'b*': own, build: [{ filter: {} }] })).toBe(false);
   });
 
+  it("aren't cached when the scheme's app needs a library in Xcode's folder", async () => {
+    const linked = (id: string, name: string, more = '') =>
+      `L${id} = {isa = PBXFrameworksBuildPhase; files = (F${id}${more}); };
+      F${id} = {isa = PBXBuildFile; productRef = P${id}; };
+      P${id} = {isa = XCSwiftPackageProductDependency; productName = Shared; };
+      T${id} = {isa = PBXNativeTarget; buildPhases = (L${id}); name = ${name}; productReference = R${id};`;
+    const shared = PROJECT.replace(
+      'BB =',
+      `${linked('1', 'App', ', K1')} productType = "com.apple.product-type.application"; };
+      K1 = {isa = PBXBuildFile; fileRef = R2; };
+      ${linked('2', 'Kit')} productType = "com.apple.product-type.framework"; };
+      BB =`,
+    );
+    const schemes = 'app/Studio.xcodeproj/xcshareddata/xcschemes';
+    const builds = (id: string) =>
+      `<Scheme><BuildAction><BuildableReference BlueprintIdentifier = "${id}" BuildableName = "Studio.app"/></BuildAction></Scheme>`;
+    const files = {
+      [Object.keys(studio)[0]]: shared,
+      [`${schemes}/Studio.xcscheme`]: builds('T1'),
+      [`${schemes}/Alone.xcscheme`]: builds('T2'),
+    };
+    const named = (scheme: string) => ({ action: 'build' as const, scheme });
+    const options = {
+      scheme: 'Studio',
+      targets: { alone: named('Alone'), again: named('Studio') },
+    };
+    const because = expect.stringContaining(
+      'Not cached: App and Kit both use the package library Shared',
+    );
+    expect(await isCached(files, options)).toEqual({
+      ...ALL,
+      build: because,
+      alone: true,
+      again: because,
+    });
+  });
+
   it("aren't copied after a command of your own for a Swift package", async () => {
     const unknown = async (build: object) => {
       const files = {

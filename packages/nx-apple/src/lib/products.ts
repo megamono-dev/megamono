@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { forConfiguration } from './publish';
+import { packageLibraries } from './xcode-packages';
 
 /** The file names an Xcode container can build, by scheme and altogether. */
 export interface XcodeProducts {
@@ -8,6 +9,8 @@ export interface XcodeProducts {
   all: readonly string[];
   /** A build setting that puts them somewhere else. */
   movedBy?: string;
+  /** Why the build of a scheme needs Xcode's build folder to run. */
+  boundBy?: Readonly<Record<string, string>>;
 }
 
 export interface SwiftProducts {
@@ -24,17 +27,23 @@ const unescapeXml = (value: string) =>
     .replaceAll('&gt;', '>')
     .replaceAll('&amp;', '&');
 
-/** What a scheme's build action builds. Its test action has bundles too. */
-export function parseSchemeProducts(source: string): string[] {
+/** An attribute of what a scheme's build action builds. */
+function inBuildAction(source: string, attribute: string): string[] {
   const action = /<BuildAction\b[\s\S]*?<\/BuildAction>/.exec(source)?.[0];
   return [
     ...new Set(
-      [...(action ?? '').matchAll(/\bBuildableName\s*=\s*"([^"]+)"/g)].map(
-        ([, name]) => unescapeXml(name),
-      ),
+      [
+        ...(action ?? '').matchAll(
+          new RegExp(`\\b${attribute}\\s*=\\s*"([^"]+)"`, 'g'),
+        ),
+      ].map(([, value]) => unescapeXml(value)),
     ),
-  ].filter((name) => !isTest(name));
+  ];
 }
+
+/** What a scheme's build action builds. Its test action has bundles too. */
+export const parseSchemeProducts = (source: string): string[] =>
+  inBuildAction(source, 'BuildableName').filter((name) => !isTest(name));
 
 /** Every product that a project's targets build. */
 export function parsePbxProducts(source: string): string[] {
@@ -120,23 +129,38 @@ export async function xcodeProducts(
   containers: readonly string[],
 ): Promise<XcodeProducts> {
   const schemes: Record<string, string[]> = {};
+  const targets: Record<string, string[]> = {};
   const all = new Set<string>();
+  const boundBy: Record<string, string> = {};
+  const projects: [string, string][] = [];
   let movedBy: string | undefined;
   for (const container of containers) {
     const folder = join(container, 'xcshareddata/xcschemes');
     for (const file of await readdir(folder).catch(() => []))
-      if (file.endsWith('.xcscheme'))
-        schemes[basename(file, '.xcscheme')] ??= parseSchemeProducts(
-          await readFile(join(folder, file), 'utf8').catch(() => ''),
+      if (file.endsWith('.xcscheme')) {
+        const scheme = basename(file, '.xcscheme');
+        const source = await readFile(join(folder, file), 'utf8').catch(
+          () => '',
         );
+        schemes[scheme] ??= parseSchemeProducts(source);
+        targets[scheme] ??= inBuildAction(source, 'BlueprintIdentifier');
+      }
     const project = join(container, 'project.pbxproj');
     const source = await readFile(project, 'utf8').catch(() => '');
+    projects.push([dirname(container), source]);
     for (const name of parsePbxProducts(source)) all.add(name);
     movedBy ??= new RegExp(`\\b(?:${FOLDER_SETTINGS})\\b(?=\\s*=)`).exec(
       source,
     )?.[0];
   }
-  return { schemes, all: [...all], ...(movedBy ? { movedBy } : {}) };
+  for (const [folder, source] of projects)
+    Object.assign(boundBy, packageLibraries(folder, source, targets));
+  return {
+    schemes,
+    all: [...all],
+    ...(movedBy ? { movedBy } : {}),
+    ...(Object.keys(boundBy).length > 0 ? { boundBy } : {}),
+  };
 }
 
 /** The folder a tool builds in. Target names can't have a dot in them. */

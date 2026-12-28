@@ -100,13 +100,12 @@ there.
   `@megamono/nx-apple:xcode` for it.
 - If you replace the command of an inferred `build` target, build in the folder that
   `products.from` names. The target fails if the command builds in `products.to`.
-  A command of your own isn't cached, and for a Swift package, what it builds stays
-  in `products.from`.
+  A command of your own isn't cached.
 - Give each build target its own `derivedDataPath`. Two targets with the same one
   can store each other's apps.
 
-**Some builds aren't cached,** because the plugin can't tell where their products
-are. The target's description says why, in `nx show project <project> --json`:
+**Some builds aren't cached.** They run every time, and leave their products in the
+usual place. The target's description says why, in `nx show project <project> --json`:
 
 - `xcodebuildArgs` or `args` with a setting such as `-derivedDataPath`, `-xcconfig`,
   `SYMROOT` or `PRODUCT_NAME`. For a Swift package, `args` that the plugin doesn't
@@ -121,18 +120,55 @@ are. The target's description says why, in `nx show project <project> --json`:
   `cache: true` and `inputs`, Nx caches the build without its products, and the
   build warns you.
 
-**Some builds warn you that Nx stored nothing,** because it only shows once they've
-run. Set `cache` to `false` for the target in its `project.json`. Otherwise a later
-build can come from the cache without its products:
+- A package library that Xcode keeps in its build folder. See the next section.
 
-- **An Xcode product that uses a dynamic library from a Swift package.** Xcode makes
-  it look for that library in `.build` first, even when an app has its own copy. An
-  app from the cache would run with the library of a later build. Archives are fine.
-- **A setting that sends the products somewhere else,** such as `SYMROOT` in an
-  `.xcconfig` file. The plugin only stores what Xcode says it built.
-- **A setting that you pass after `--` for a single run,** such as `SYMROOT=out`.
-  `-- -c release` and `-- --configuration=release` for a Swift package are fine: Nx
-  stores the release products.
+### Apps that share a package library
+
+Xcode turns some package libraries into dynamic ones, and makes your app look for
+them in `.build` first, even when the app has its own copy. An app from the cache
+would then run with the library of a later build, so Nx mustn't store it. This
+happens when:
+
+- The package declares the library with `type: .dynamic`.
+- An app and a framework that it links both use the same package library, or two of
+  its frameworks do. The package doesn't have to say anything for that. An app and
+  its app extension are fine, because each gets its own copy.
+
+You don't have to do anything if the plugin sees this in your project. The target
+isn't cached, its description says why, and each build leaves the app in its usual
+place. Archives are still cached.
+
+The plugin can't see it for a package from a URL, or when two packages use the same
+third one. Then **the build stops** with "Nx can't cache it", because a stored app
+could run with the wrong library. Add what it prints to the project's `project.json`:
+
+```json
+{
+  "targets": {
+    "build": { "cache": false }
+  }
+}
+```
+
+It also stops if `targetDefaults` in `nx.json` sets both `cache: true` and `inputs`
+for the target. The same setting fixes that.
+
+To keep the cache, link the library in only one place, such as the framework, and
+use it through that.
+
+### Builds that put their products somewhere else
+
+If a setting sends the products to another folder, the build passes and warns you
+where to look for them:
+
+- `SYMROOT` or `CONFIGURATION_BUILD_DIR`, also in an `.xcconfig` file. The plugin
+  only copies what Xcode says it built.
+- Arguments after `--` for a single run, such as `SYMROOT=out`, or `--product` for a
+  Swift package. `-- -c release` and `-- --configuration=release` are fine: Nx stores
+  the release products.
+
+If you do that every time, set `cache` to `false` for the target. Otherwise a build
+from the cache can leave you without the products.
 
 In a new worktree, or after a build comes back from the cache, the next build that
 has to compile starts from what's in `.build`. So do tests.

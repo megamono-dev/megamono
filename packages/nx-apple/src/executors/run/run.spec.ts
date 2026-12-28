@@ -101,12 +101,27 @@ describe('the run executor', () => {
       await put(`it's/.build/${configuration}/tool`, 'v2');
       await put(`it's/${configuration}/tool`, 'v1');
     }
-    expect(await run({ products, ...options }, context(), passes)).toEqual({
-      success: true,
-    });
+    const target = { cache: true, outputs: ['{workspaceRoot}'] };
+    const build = (target: object) =>
+      run(
+        { products, ...options },
+        { ...context(), target } as unknown as ExecutorContext,
+        passes,
+      );
+    expect(await build(target)).toEqual({ success: true });
     expect(await read("it's/debug/tool")).toBeUndefined();
     expect(await read("it's/release/tool")).toBeUndefined();
     expect(warn.mock.lastCall?.[0]).toContain(why);
+    expect(warn.mock.lastCall?.[0]).toContain("Look in it's/.build, or");
+    // Nx stores nothing now, so what's there is as new as in the build folder.
+    warn.mockClear();
+    const isElsewhere = options.command === 'make';
+    expect(await build({ cache: false })).toEqual({ success: true });
+    expect(await read("it's/debug/tool")).toBe(isElsewhere ? undefined : 'v2');
+    expect(await read("it's/release/tool")).toBe(
+      isElsewhere ? undefined : 'v2',
+    );
+    expect(warn).toHaveBeenCalledTimes(isElsewhere ? 1 : 0);
   });
 
   it('copies a release build that was asked for', async () => {
@@ -195,7 +210,9 @@ describe('the run executor', () => {
     const warn = heard('warn');
     const none = { ...products, files: ['Build/Products/Debug/*.app'] };
     await run({ command, products: none }, context(), passes);
-    expect(warn.mock.lastCall?.[0]).toContain('Xcode put no products in');
+    expect(warn.mock.lastCall?.[0]).toMatch(
+      /Xcode put no products in .* such as `SYMROOT` in/,
+    );
   });
 
   it("fails when the products can't be copied", async () => {

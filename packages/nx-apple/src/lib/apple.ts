@@ -39,6 +39,7 @@ import {
   type SwiftProducts,
   type XcodeProducts,
 } from './products';
+import { NEVER_THE_SAME } from './outputs';
 import { ownBuildReason } from './own-build';
 import type { PublishedProducts } from './publish';
 
@@ -808,15 +809,6 @@ function createPackageTargets(
   return targets;
 }
 
-/**
- * Different every time, so nothing comes from the cache even when
- * `targetDefaults` sets `cache: true`, which a plugin can't override. If node
- * isn't there, sh or cmd answers with the time and a number.
- */
-const NEVER_THE_SAME = {
-  runtime: 'node -p performance.timeOrigin || echo $$ $(date) %TIME% %RANDOM%',
-};
-
 /** A target whose products nobody can find isn't cached, and says so. */
 function described(
   description: string,
@@ -829,16 +821,20 @@ function described(
       }
     : { cache: true, metadata: { description } };
 }
-const movedBy = (
+/** Why Nx can't store what an Xcode target builds, when that's certain. */
+const notCached = (
   action: string,
   args: readonly string[] | undefined,
   record: AppleManifestRecord,
+  scheme: string,
 ): string | undefined => {
   const setting =
     movesProducts(args ?? []) ??
     (action === 'build' ? record.xcodeProducts?.movedBy : undefined);
-  return setting && action !== 'test'
-    ? `${setting} decides where its products are`
+  if (setting && action !== 'test')
+    return `${setting} decides where its products are`;
+  return action === 'build'
+    ? record.xcodeProducts?.boundBy?.[scheme]
     : undefined;
 };
 
@@ -878,7 +874,7 @@ function platformAwareTarget(
     executor: '@megamono/nx-apple:xcode',
     ...described(
       `${action} Xcode scheme ${scheme} for ${platform}.`,
-      movedBy(action, xcodebuildArgs, record),
+      notCached(action, xcodebuildArgs, record, scheme),
     ),
     inputs: [
       'default',
@@ -1059,7 +1055,7 @@ function createXcodeTargets(
       executor: RUN,
       ...described(
         `Build Xcode scheme ${scheme}.`,
-        movedBy('build', options.xcodebuildArgs?.build, record),
+        notCached('build', options.xcodebuildArgs?.build, record, scheme),
       ),
       inputs: ['default', '^default'],
       outputs: xcodeOutputs(
@@ -1104,7 +1100,7 @@ function createXcodeTargets(
       executor: 'nx:run-commands',
       ...described(
         `Archive Xcode scheme ${scheme}.`,
-        movedBy('archive', options.xcodebuildArgs?.archive, record),
+        notCached('archive', options.xcodebuildArgs?.archive, record, scheme),
       ),
       inputs: ['default', '^default'],
       outputs: [`{workspaceRoot}/${literal(archivePath)}`],
@@ -1213,7 +1209,7 @@ function createXcodeTargets(
       executor: target.action === 'build' ? RUN : 'nx:run-commands',
       ...described(
         `${target.action[0].toUpperCase()}${target.action.slice(1)} Xcode scheme ${target.scheme}.`,
-        movedBy(target.action, target.xcodebuildArgs, record),
+        notCached(target.action, target.xcodebuildArgs, record, target.scheme),
       ),
       ...(target.dependsOn ? { dependsOn: [...target.dependsOn] } : {}),
       inputs: ['default', '^default'],

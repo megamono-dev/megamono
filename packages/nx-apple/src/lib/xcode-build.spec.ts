@@ -30,8 +30,16 @@ const plan = (name: string, time: number, ...paths: string[]) =>
     time,
   );
 const app = 'Build/Products/Debug/A.app';
-const built = (files: string[], before = 1) =>
-  builtByXcode(root, 'dd/.build', files, before);
+const find = (files: string[], before = 1) =>
+  builtByXcode(
+    root,
+    'dd/.build',
+    ['Build/Products/Debug/*.app'],
+    files,
+    before,
+  );
+const built = async (files: string[], before?: number) =>
+  (await find(files, before)).built;
 
 describe('what Xcode built last', () => {
   it('is what its newest list names, by the full name', async () => {
@@ -43,9 +51,18 @@ describe('what Xcode built last', () => {
     expect(await built(['Build/Products/Debug/tool'])).toHaveLength(1);
   });
 
-  it('is nothing when the products went somewhere else', async () => {
-    await plan('a', NOW, '/x/out/Debug/A.app', '/x/dd/.build/A.app');
-    expect(await built([app])).toEqual([]);
+  it('is somewhere else when a setting moved it', async () => {
+    await put('out/Debug/A.app/Contents/Helper.app/exe', '');
+    await put('Mac.sdk/B.app/exe', '');
+    const [real, inside, sdk] = [
+      'out/Debug/A.app',
+      'out/Debug/A.app/Contents/Helper.app',
+      'Mac.sdk/B.app',
+    ].map((path) => join(root, path));
+    await plan('a', NOW, inside, sdk, '/x/gone/C.app', real, real);
+    expect(await find([app])).toEqual({ built: [], elsewhere: [real] });
+    await plan('b', NOW + 1, real, `/x/dd/.build/${app}`);
+    expect(await find([app])).toEqual({ built: [app], elsewhere: [] });
   });
 
   it('is nothing when Xcode ran and built nothing', async () => {
