@@ -9,7 +9,8 @@ export default [
         'error',
         {
           ignoredFiles: ['{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}'],
-          ignoredDependencies: ['nx', 'vitest'],
+          // minimatch is Nx's own copy, loaded from Nx's folder.
+          ignoredDependencies: ['nx', 'vitest', 'minimatch'],
         },
       ],
     },
