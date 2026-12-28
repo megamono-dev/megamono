@@ -513,9 +513,14 @@ describe('merged', () => {
     const path = await add('a');
     put('src/index.ts', text({ 2: 'branch' }), path);
     commit('Branch', path);
+    // The same words as elsewhere in the file, so only the place is new.
+    const place = await add('place');
+    put('src/index.ts', text({ 2: 'line 20' }), place);
+    commit('Place', place);
     put('src/index.ts', text({ 25: 'main' }));
     commit('Main');
     expect(state(path)).toBe('no');
+    expect(state(place)).toBe('no');
     git(['merge', '-q', '--squash', 'a']);
     git(['commit', '-q', '-m', 'A (#1)']);
     // What comes later on main doesn't take it back.

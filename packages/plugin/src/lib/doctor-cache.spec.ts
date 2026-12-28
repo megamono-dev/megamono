@@ -1,6 +1,7 @@
 import type { ProjectGraph } from '@nx/devkit';
 import { execFileSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -224,6 +225,37 @@ describe('the base branch', () => {
     git('checkout', '-q', 'main');
     const [{ fix }] = await only('base-branch');
     expect(fix?.commands[0]).toMatch(/git (-C \S+ )?pull --ff-only/);
+  });
+
+  it('never starts the program that checks signatures', async () => {
+    const started = join(base, 'started');
+    writeFileSync(
+      join(base, 'gpg'),
+      `#!/bin/sh\necho started >> '${started}'\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    // Git only starts it for a commit that has a signature.
+    writeFileSync(
+      join(base, 'signed'),
+      git('cat-file', 'commit', 'HEAD').replace(
+        '\n\n',
+        '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n',
+      ),
+    );
+    behind(new Date(NOW - 3 * DAY).toISOString());
+    git(
+      ...['update-ref', 'refs/remotes/origin/main'],
+      git(
+        ...['hash-object', '-t', 'commit', '-w', join(base, 'signed')],
+      ).trim(),
+    );
+    git('config', 'gpg.program', join(base, 'gpg'));
+    git('config', 'log.showSignature', 'true');
+    git('log', '-1', 'origin/main');
+    expect(existsSync(started)).toBe(true);
+    rmSync(started);
+    expect(await only('base-branch')).toHaveLength(1);
+    expect(existsSync(started)).toBe(false);
   });
 
   it('says nothing for less than a day', async () => {
