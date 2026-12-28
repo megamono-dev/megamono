@@ -22,7 +22,9 @@ export type DoctorCategory =
   | 'toolchain'
   | 'service'
   | 'env'
-  | 'port';
+  | 'port'
+  /** Worktrees and the cache that they share. */
+  | 'cache';
 
 export interface DoctorFix {
   /** Shell commands to run in order, from the workspace root. */

@@ -114,7 +114,8 @@
             "toolchain",
             "service",
             "env",
-            "port"
+            "port",
+            "cache"
           ],
           "description": "What the result is about. Version 1 can gain more of these."
         },

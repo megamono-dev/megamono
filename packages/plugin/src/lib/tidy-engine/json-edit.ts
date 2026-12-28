@@ -48,6 +48,81 @@ function insertIntoList(
   return `${source.slice(0, open)}${newline}${inner}${text}${newline}${outer}${source.slice(node.end - 1)}`;
 }
 
+/** The object in a JSON file, or undefined when it holds something else. */
+function rootObject(source: string):
+  | {
+      readonly file: ts.SourceFile;
+      readonly root: ts.ObjectLiteralExpression;
+    }
+  | undefined {
+  const file = ts.parseJsonText('file.json', source);
+  const problems = (
+    file as unknown as { parseDiagnostics?: readonly unknown[] }
+  ).parseDiagnostics;
+  const root = file.statements[0]?.expression;
+  return problems?.length || !root || !ts.isObjectLiteralExpression(root)
+    ? undefined
+    : { file, root };
+}
+
+/** Set a string at the top of a JSON file. The rest keeps its bytes. */
+export function setJsonString(
+  source: string,
+  name: string,
+  value: string,
+): string | undefined {
+  const parsed = rootObject(source);
+  if (!parsed) return undefined;
+  const { file, root } = parsed;
+  const text = JSON.stringify(value);
+  const property = propertyNamed(root, name);
+  if (!property)
+    return insertIntoList(
+      source,
+      file,
+      root,
+      `${JSON.stringify(name)}: ${text}`,
+    );
+  const { initializer } = property;
+  return `${source.slice(0, initializer.getStart(file))}${text}${source.slice(initializer.end)}`;
+}
+
+/** Take a property out of the top of a JSON file, with its line. */
+export function removeJsonProperty(
+  source: string,
+  name: string,
+): string | undefined {
+  const parsed = rootObject(source);
+  if (!parsed) return undefined;
+  const { file, root } = parsed;
+  const property = propertyNamed(root, name);
+  if (!property) return source;
+  const start = property.getStart(file);
+  const line = source.lastIndexOf('\n', start - 1);
+  const ownLine =
+    line >= root.getStart(file) && source.slice(line, start).trim() === '';
+  const from = ownLine ? (source[line - 1] === '\r' ? line - 1 : line) : start;
+  const index = root.properties.indexOf(property);
+  const next = root.properties[index + 1];
+  const before = root.properties[index - 1];
+  // A property's text starts right after the comma of the one before it.
+  if (next || root.properties.hasTrailingComma) {
+    const comma = next ? next.pos : root.properties.end;
+    const end = ownLine
+      ? comma
+      : comma + (/^[ \t]*/.exec(source.slice(comma))?.[0].length ?? 0);
+    return source.slice(0, from) + source.slice(end);
+  }
+  if (!before)
+    return (
+      source.slice(0, from) +
+      source.slice(property.end).replace(ownLine ? /^/ : /^[ \t]+/, '')
+    );
+  const comma = property.pos - 1;
+  const rest = ownLine ? source.slice(comma + 1, from) : '';
+  return source.slice(0, comma) + rest + source.slice(property.end);
+}
+
 /**
  * Add a string to a list in a JSON file, creating the list when it's missing.
  * Everything else keeps its bytes, comments and formatting, so the diff shows
@@ -58,13 +133,9 @@ export function addToJsonList(
   path: readonly string[],
   value: string,
 ): string | undefined {
-  const file = ts.parseJsonText('file.json', source);
-  const problems = (
-    file as unknown as { parseDiagnostics?: readonly unknown[] }
-  ).parseDiagnostics;
-  const root = file.statements[0]?.expression;
-  if (problems?.length || !root || !ts.isObjectLiteralExpression(root))
-    return undefined;
+  const parsed = rootObject(source);
+  if (!parsed) return undefined;
+  const { file, root } = parsed;
   let object = root;
   for (const [index, name] of path.entries()) {
     const property = propertyNamed(object, name);

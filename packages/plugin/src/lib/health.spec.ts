@@ -108,6 +108,44 @@ describe('repository health', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it('reports what Git does to the shared Nx cache, and never what one machine does', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'megamono-health-cache-'));
+    const home = process.env.HOME;
+    const find = async () =>
+      (
+        await runRepositoryHealth({
+          workspaceRoot: root,
+          graph: { nodes: {}, dependencies: {} },
+          config: DEFAULT_MEGAMONO_CONFIG,
+          documents: [],
+          checks: ['spec-drift'],
+        })
+      ).findings.filter(({ state }) => state.startsWith('nx-cache'));
+    try {
+      // A home folder that Nx can't use is this machine's problem.
+      process.env.HOME = join(root, 'none');
+      await writeFile(join(root, 'nx.json'), '{}');
+      await writeFile(join(root, '.env.local'), 'NX_CACHE_DIRECTORY=.cache\n');
+      await executeFile('git', ['init', '-q'], { cwd: root });
+      await executeFile('git', ['add', 'nx.json'], { cwd: root });
+      expect(await find()).toEqual([]);
+
+      await writeFile(join(root, 'nx.json'), '{"cacheDirectory":".nx/cache"}');
+      await writeFile(join(root, '.env'), 'NX_CACHE_DIRECTORY=.cache\n');
+      await executeFile('git', ['add', '.env'], { cwd: root });
+      expect(await find()).toMatchObject([
+        {
+          state: 'nx-cache-directory-set',
+          evidence: ['nx.json'],
+          recommendation: expect.stringContaining('Run megamono tidy.'),
+        },
+        { state: 'nx-cache-env-set', evidence: ['.env'] },
+      ]);
+    } finally {
+      process.env.HOME = home;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('integrates undeclared workspace imports as advisory dependency evidence', async () => {
     const root = await mkdtemp(
       join(tmpdir(), 'megamono-health-workspace-import-'),

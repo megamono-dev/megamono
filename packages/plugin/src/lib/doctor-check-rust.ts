@@ -362,6 +362,58 @@ function unreadableVersions(
   });
 }
 
+/** Whether megamono.json asks to share compiled crates between worktrees. */
+function wantsSccache(context: DoctorContext): boolean {
+  try {
+    const { worktrees } = JSON.parse(context.read('megamono.json') ?? '{}') as {
+      worktrees?: { rust?: unknown };
+    };
+    return worktrees?.rust === 'sccache';
+  } catch {
+    return false;
+  }
+}
+
+/** The targets build without it, so it's never a reason to exit 1. */
+async function checkSccache(
+  context: DoctorContext,
+  neededBy: readonly string[],
+): Promise<readonly DoctorFinding[]> {
+  if (!wantsSccache(context)) return [];
+  const outcome = await context.run('sccache', ['--version']);
+  const version =
+    outcome.status === 'ok'
+      ? versionIn(outcome.output, /sccache (\d+\.\d+\.\d+)/)
+      : undefined;
+  const base = { id: 'sccache', category: 'cache' as const, neededBy };
+  if (version)
+    return [
+      {
+        ...base,
+        status: 'ok',
+        message: `sccache ${version} shares compiled crates between worktrees`,
+        found: version,
+      },
+    ];
+  if (outcome.status !== 'missing')
+    return [{ ...brokenTool('sccache', outcome, neededBy), category: 'cache' }];
+  return [
+    {
+      ...base,
+      status: 'warning',
+      message:
+        "sccache isn't installed, so each worktree compiles every crate itself",
+      fix: {
+        commands:
+          context.platform === 'darwin' && context.which('brew')
+            ? ['brew install sccache']
+            : ['cargo install sccache --locked'],
+        note: 'worktrees.rust in megamono.json asks for it.',
+      },
+    },
+  ];
+}
+
 export const rustCheck: DoctorCheck = {
   id: 'rust',
   platform: 'rust',
@@ -384,6 +436,13 @@ export const rustCheck: DoctorCheck = {
         checkToolchain(context, group.projects, group.pin),
       ),
     );
-    return [...findings.flat(), ...unreadableVersions(context, projects)];
+    return [
+      ...findings.flat(),
+      ...unreadableVersions(context, projects),
+      ...(await checkSccache(
+        context,
+        projects.map(({ name }) => name),
+      )),
+    ];
   },
 };

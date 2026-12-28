@@ -626,6 +626,32 @@ describe('fixes', () => {
     });
   });
 
+  it('checks sccache only when megamono.json asks for it', async () => {
+    const files = {
+      'megamono.json': { ...CONFIG, worktrees: { rust: 'sccache' } },
+    };
+    const check = async (tools: Tools, asked = true) => {
+      const report = await doctor({
+        projects: [SYNC],
+        tools,
+        ...(asked ? { files } : {}),
+      });
+      expect(doctorExitCode(report)).toBe(0);
+      return result(report, 'sccache');
+    };
+    expect(await check({}, false)).toBeUndefined();
+    expect(await check({ sccache: 'echo "sccache 0.10.0"' })).toMatchObject({
+      status: 'ok',
+      category: 'cache',
+      found: '0.10.0',
+    });
+    expect(await check({})).toMatchObject({
+      status: 'warning',
+      neededBy: ['acme-sync'],
+      fix: { commands: [expect.stringMatching(/install sccache/)] },
+    });
+  });
+
   it('reads an inherited rust-version from the Cargo workspace', async () => {
     const report = await doctor({
       projects: [SYNC],
@@ -1389,6 +1415,7 @@ describe('the report', () => {
           ...CONFIG,
           ports: { web: 43999 },
           services: { runner: 'none', requirements: { postgres: '17' } },
+          worktrees: { packages: 'global-store' },
         },
       },
     });

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -13,6 +14,7 @@ import {
   inspectWorkspaceDependencies,
   type WorkspaceDependencyInspection,
 } from './workspace-dependency-health';
+import { committedCacheFindings } from './nx-cache/location';
 import { renderPrismaFindings } from './render-prisma-health';
 import {
   expoReadinessFindings,
@@ -716,6 +718,30 @@ async function projectUsesCloudflareVitest(
   return Boolean(
     dependencies['@cloudflare/vitest-plugin'] ??
     dependencies['@cloudflare/vitest-pool-workers'],
+  );
+}
+
+/**
+ * What a file in Git does to Nx's shared cache, for everyone. What's only true
+ * on one machine, such as a sandbox, is doctor's to report.
+ */
+function taskCacheFindings(workspaceRoot: string): HealthFinding[] {
+  return committedCacheFindings(workspaceRoot).map(
+    ({ id, message, source, fix }) => ({
+      check: 'spec-drift',
+      fingerprint: `${id}:${source}:${createHash('sha256').update(message).digest('hex').slice(0, 8)}`,
+      projects: [],
+      state: id,
+      confidence: 'complete',
+      summary: `${message}.`,
+      evidence: source ? [source] : [],
+      recommendation: [
+        ...fix.commands.map((command) => `Run ${command}.`),
+        fix.note,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    }),
   );
 }
 
@@ -1891,6 +1917,7 @@ export async function runRepositoryHealth(options: {
             ),
             ...databaseDrift,
             ...expoReadinessFindings(expo),
+            ...taskCacheFindings(options.workspaceRoot),
           ]
         : [],
       shouldRun('stale-plans')

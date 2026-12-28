@@ -362,6 +362,23 @@
             }
           }
         },
+        "cache": {
+          "description": "Nx's task cache. Null when Nx can't say where it is.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["path", "shared"],
+              "properties": {
+                "path": { "type": "string" },
+                "shared": {
+                  "type": "boolean",
+                  "description": "Whether every checkout of this repository uses it."
+                }
+              }
+            }
+          ]
+        },
         "startWith": {
           "type": "object",
           "required": ["doctor", "dev", "explain"],

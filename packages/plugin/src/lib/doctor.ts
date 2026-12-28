@@ -9,6 +9,7 @@ import {
   readMegamonoConfig,
   type MegamonoConfig,
 } from './config';
+import { worktreeAndCacheFindings } from './doctor-cache';
 import { appleCheck } from './doctor-check-apple.js';
 import { goCheck } from './doctor-check-go';
 import { laravelChecks, phpCheck } from './doctor-check-php.js';
@@ -70,6 +71,8 @@ const MAX_FILE = 5 * 1024 * 1024;
 export interface DoctorOptions {
   readonly root: string;
   readonly project?: string;
+  /** The environment before doctor's own changes to it. */
+  readonly env?: NodeJS.ProcessEnv;
   /** For tests. */
   readonly platform?: NodeJS.Platform;
   readonly node?: string;
@@ -534,6 +537,19 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
       appPorts(config.ports, projects, project === undefined),
       platform,
     ),
+    // They're about the whole repository, and one project doesn't need them.
+    project === undefined
+      ? worktreeAndCacheFindings({
+          root,
+          context,
+          config,
+          manager,
+          projects,
+          policy: RUNTIME_POLICY,
+          upgradeNx: nxCommand('migrate', 'latest'),
+          ...(options.env ? { env: options.env } : {}),
+        })
+      : [],
   ]);
   return doctorReport(findings.flat(), {
     complete,

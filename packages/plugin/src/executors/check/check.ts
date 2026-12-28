@@ -5,6 +5,7 @@ import {
   staleAgentsSections,
 } from '../../lib/agents/freshness';
 import { AGENTS_PATH } from '../../lib/agents/types';
+import { cargoCacheFindings } from '../../lib/cargo-cache-check';
 import { readMegamonoConfig, type MegamonoConfig } from '../../lib/config';
 import {
   adoptedStructuralRules,
@@ -111,6 +112,7 @@ export async function collectCheckFindings(
         `${finding.summary}${finding.state === 'multiple-installed-singletons' ? ` (${finding.evidence.join('; ')})` : ''} ${finding.recommendation ?? ''}`.trim(),
     })),
   );
+  add(cargoCacheFindings(context.root, context.projectGraph));
   add(validateInstalledSkills(context.root));
   add(findGeminiContext(context.root));
   add(validateManagedArtifactRegistry(context.root));

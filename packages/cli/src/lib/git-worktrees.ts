@@ -39,6 +39,8 @@ export function readGit(
   folder: string,
   args: readonly string[],
 ): string | undefined {
+  // Node throws for these, and no name in Git has one.
+  if (args.some((arg) => arg.includes('\0'))) return undefined;
   const { status, stdout } = spawnSync(
     'git',
     ['-c', 'core.fsmonitor=false', '-C', folder, ...args],

@@ -16,7 +16,7 @@
         { "type": "string" },
         { "type": "array", "items": { "type": "string" } }
       ],
-      "description": "Limit the run to some groups, such as docs,tags. The groups are agents, docs, managed, reports and tags."
+      "description": "Limit the run to some groups, such as docs,tags. The groups are agents, cache, docs, managed, reports, tags and worktrees."
     },
     "json": {
       "type": "boolean",

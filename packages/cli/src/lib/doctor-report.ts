@@ -161,14 +161,20 @@ function resultLines(result: DoctorResult, platform: string): string[] {
 
 export function renderDoctorReport(report: DoctorReport): string {
   const { summary, results, notes, project } = report;
+  const section = (cache: boolean) =>
+    results
+      .filter(({ category }) => (category === 'cache') === cache)
+      .flatMap((result) => resultLines(result, report.platform));
+  const cache = section(true);
   const lines = [
     `megamono doctor${project ? ` --project=${project}` : ''}`,
     '',
-    ...results.flatMap((result) => resultLines(result, report.platform)),
+    ...section(false),
     ...notes.map(
       ({ message, neededBy }) =>
         `  ${'note'.padEnd(9)}${message}${neededBy.length > 0 ? `: ${list(neededBy)}` : ''}`,
     ),
+    ...(cache.length > 0 ? ['', 'Worktrees and cache', ...cache] : []),
     '',
     summary.toFix > 0
       ? `${summary.toFix} to fix. Run megamono doctor again when done.`

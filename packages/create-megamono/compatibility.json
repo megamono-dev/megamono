@@ -51,6 +51,10 @@
       "npm": { "minimum": "9.0.0", "testedThrough": 11, "deny": [] },
       "yarn": { "minimum": "1.22.0", "testedThrough": 4, "deny": [] },
       "bun": { "minimum": "1.1.0", "testedThrough": 1, "deny": [] }
+    },
+    "nx": {
+      "minimum": "23.3.0",
+      "reason": "Older versions can report a task as passed without running it, after another checkout has cleaned the cache that they share"
     }
   },
   "toolchains": {

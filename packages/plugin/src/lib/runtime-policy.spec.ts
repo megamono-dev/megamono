@@ -61,6 +61,29 @@ const check = (state: RuntimeState) =>
 const summary = (state: RuntimeState) =>
   check(state).map(({ code, severity }) => `${severity} ${code}`);
 
+describe('the installed Nx', () => {
+  const nx = { minimum: '23.3.0', reason: 'It can repeat a pass' };
+  const codes = (
+    state: RuntimeState,
+    data: RuntimePolicy = { ...policy, nx },
+  ) => runtimePolicyIssue({ today, ...state }, data);
+
+  it('is a warning below the minimum, in CI too', () => {
+    for (const ci of [false, true])
+      expect(codes({ nx: '23.2.9', ci })).toEqual([
+        {
+          code: 'nx-outdated',
+          severity: 'warning',
+          message:
+            'Nx 23.2.9 is older than 23.3.0. It can repeat a pass. To upgrade Nx, run nx migrate latest.',
+          safeVersion: '23.3.0',
+        },
+      ]);
+    expect(codes({ nx: '23.3.0' })).toEqual([]);
+    expect(codes({ nx: '23.2.9' }, policy)).toEqual([]);
+  });
+});
+
 describe('running Node', () => {
   it.each([
     // version, existing repository, --ci, new workspace

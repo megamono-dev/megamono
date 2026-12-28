@@ -848,6 +848,28 @@ describe('formats', () => {
     );
   });
 
+  it('says where the Nx cache is, and whether every checkout uses it', async () => {
+    const line = async (cache: object | null) => {
+      const report = await explain();
+      if (!('workspace' in report) || !report.workspace)
+        throw new Error('No workspace.');
+      return renderExplainReport(
+        {
+          ...report,
+          workspace: { ...report.workspace, cache } as typeof report.workspace,
+        },
+        'text',
+      );
+    };
+    expect(await line({ path: '~/.nx/ab12/cache', shared: true })).toContain(
+      '~/.nx/ab12/cache, shared by every checkout',
+    );
+    expect(await line({ path: '.nx/cache', shared: false })).toMatch(
+      /\.nx\/cache, only for this checkout → megamono cache status/,
+    );
+    expect(await line(null)).not.toMatch(/^Cache/m);
+  });
+
   it('gives each name one meaning', async () => {
     const shapes = new Map<string, Set<string>>();
     const visit = (value: unknown): void => {
@@ -873,7 +895,7 @@ describe('formats', () => {
 
   it('has everything in JSON that text says', async () => {
     const fixed = new Set(
-      `Depends on Used by Tasks Services Docs Health Notes More Platforms Start with
+      `Depends on Used by Tasks Services Docs Health Cache Notes More Platforms Start with
       no other project projects in scope scopes tag type visibility platform none about this
       port continuous implicit declared for the whole repository and more
       finding findings saved days ago accepted specs spec in-progress plan plans open

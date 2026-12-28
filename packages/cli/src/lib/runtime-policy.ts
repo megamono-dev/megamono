@@ -45,11 +45,18 @@ export interface PackageManagerRuntimePolicy {
   readonly deny: readonly RuntimeDenyRule[];
 }
 
+export interface NxRuntimePolicy {
+  /** The first version whose results can be trusted in every checkout. */
+  readonly minimum: string;
+  readonly reason: string;
+}
+
 export interface RuntimePolicy {
   readonly node: NodeRuntimePolicy;
   readonly packageManagers: Readonly<
     Record<string, PackageManagerRuntimePolicy>
   >;
+  readonly nx?: NxRuntimePolicy;
 }
 
 export interface NodePin {
@@ -74,6 +81,8 @@ export interface RuntimeState {
     /** Why the version can't be read, though it is installed and works. */
     readonly unread?: string;
   };
+  /** The version of Nx that the repository has installed. */
+  readonly nx?: string;
   /** Leave out to check only what's running. */
   readonly declarations?: NodeDeclarations;
   /** A new workspace: Node below the minimum is always an error. */
@@ -98,7 +107,8 @@ export type RuntimeFindingCode =
   | 'package-manager-unread'
   | 'package-manager-denied'
   | 'package-manager-unsupported'
-  | 'package-manager-newer-than-tested';
+  | 'package-manager-newer-than-tested'
+  | 'nx-outdated';
 
 export interface RuntimeFinding {
   readonly code: RuntimeFindingCode;
@@ -355,6 +365,15 @@ export function runtimePolicyIssue(
       });
     }
   }
+
+  // A warning in CI too: the results there come from one checkout.
+  if (state.nx && policy.nx && lt(state.nx, policy.nx.minimum))
+    findings.push({
+      code: 'nx-outdated',
+      severity: 'warning',
+      message: `Nx ${state.nx} is older than ${policy.nx.minimum}. ${policy.nx.reason}. To upgrade Nx, run nx migrate latest.`,
+      safeVersion: policy.nx.minimum,
+    });
 
   if (state.declarations) {
     const { pins, range } = state.declarations;

@@ -1,6 +1,14 @@
 import type { ProjectGraph } from '@nx/devkit';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { basename, join, posix, resolve } from 'node:path';
+import {
+  basename,
+  isAbsolute,
+  join,
+  posix,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 import { z } from 'zod';
 import {
   isE2eProject,
@@ -48,7 +56,9 @@ import {
   documentedProjects,
   healthUsesDocs,
 } from './health';
+import { cacheLocation } from './nx-cache/location';
 import { packageManagerAdapter } from './package-manager';
+import { withoutHome } from './run-tool.js';
 import { missingTagFamilies } from './structural-check';
 import { HEALTH_GUIDES } from './tidy-engine/decisions';
 
@@ -56,6 +66,8 @@ export interface ExplainOptions {
   readonly root: string;
   /** Leave it out for the whole workspace. */
   readonly project?: string;
+  /** The environment before explain's own changes to it. */
+  readonly env?: NodeJS.ProcessEnv;
   readonly now?: Date;
   readonly loadGraph?: (root: string) => Promise<LoadedGraph | undefined>;
 }
@@ -456,6 +468,26 @@ function workspaceName(root: string): string {
   return typeof name === 'string' && name ? name : basename(root);
 }
 
+/** Where Nx keeps task results, or null when Nx can't say. */
+function taskCache(
+  root: string,
+  env: NodeJS.ProcessEnv | undefined,
+): ExplainWorkspace['cache'] {
+  try {
+    const { cache, shared } = cacheLocation(root, env ? { env } : {});
+    const inside = relative(root, cache);
+    return {
+      path:
+        shared || inside.startsWith('..') || isAbsolute(inside)
+          ? withoutHome(cache)
+          : inside.split(sep).join('/'),
+      shared,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function explainWorkspace(
   root: string,
   context: AgentsContext,
@@ -579,7 +611,10 @@ export async function runExplain(
     return explainReport({
       status: 'ok',
       graphWarnings,
-      workspace: await explainWorkspace(root, context, config, now),
+      workspace: {
+        ...(await explainWorkspace(root, context, config, now)),
+        cache: taskCache(root, options.env),
+      },
     });
   const found = context.projects.find(({ name }) => name === project);
   if (!found) {
