@@ -89,6 +89,25 @@ const storesNothing = (folder: string, context: ExecutorContext) =>
       prefixOf(folder).startsWith(`${path}/`),
   );
 
+/** A path up to the first thing in it that Nx reads as a pattern. */
+const beforePattern = (path: string) =>
+  path === '.' ? '' : `${path}/`.split(/[*?[\]{}()\\]|[@+!]\(/)[0];
+
+/**
+ * Whether Nx could store any of a folder. An output that starts with `!` is no
+ * proof that it doesn't: Nx copies a folder that it lists as a whole. With only
+ * those, it stores everything else in the workspace.
+ */
+function couldStore(folder: string, context: ExecutorContext): boolean {
+  const paths = outputPaths(context.target, projectOf(context));
+  const stored = paths.filter((path) => !path.startsWith('!'));
+  if (stored.length === 0) return paths.length > 0;
+  const inside = posix.join(folder, '/');
+  return stored
+    .map(beforePattern)
+    .some((path) => path.startsWith(inside) || inside.startsWith(path));
+}
+
 /**
  * Different every time, so nothing comes from the cache even when
  * `targetDefaults` sets `cache: true`, which a plugin can't override. If node
@@ -155,6 +174,8 @@ export interface BuildOptions {
   elsewhere?: string;
   /** What it certainly built, with nothing to compile too. */
   sure?: readonly string[];
+  /** A folder in the tool's own that it could use instead. */
+  other?: string;
   /** For Xcode, to check what's in a folder that Nx stores as it is. */
   isBuild?: boolean;
 }
@@ -177,6 +198,7 @@ export async function buildAndPublish(
     configuration,
     elsewhere: ownPlace,
     sure = [],
+    other,
     isBuild,
   }: BuildOptions = {},
 ): Promise<{ success: boolean }> {
@@ -223,7 +245,7 @@ export async function buildAndPublish(
     if (!result.success) return result;
     if (!products) {
       // Your own target can store all of DerivedData, with its full paths.
-      if (!isBuild || !cached || storesNothing(from, context)) return result;
+      if (!isBuild || !cached || !couldStore(from, context)) return result;
       const all = await matchingFiles(join(root, from), 'Build/Products/*/*');
       const { built } = await builtByXcode(
         root,
@@ -234,6 +256,10 @@ export async function buildAndPublish(
       );
       return { success: await isSafe(built) };
     }
+    const otherPlace =
+      other && existsSync(join(root, from, other))
+        ? ` The new ones could be in ${posix.join(from, other)}, which isn't copied.`
+        : '';
     const found = await find();
     const { built, elsewhere } = configuration
       ? { built: found, elsewhere: [] }
@@ -254,7 +280,7 @@ export async function buildAndPublish(
                     ? 'settings put them'
                     : 'build settings put them, such as `SYMROOT` in the project or an `.xcconfig` file'
                 }.`
-        }${
+        }${otherPlace}${
           cached
             ? ' If this came from the cache, they may not be there. Build with `--skip-nx-cache`, or set `cache` to `false` for this target.'
             : ''
@@ -275,7 +301,9 @@ export async function buildAndPublish(
       logger.warn(
         "Nx stored none of what this built, because the target's `outputs` leave it out. Set `cache` to `false` for this target, or a build from the cache leaves you without it.",
       );
-    const current = await productsIn(root, { ...products, files: sure });
+    const current = otherPlace
+      ? []
+      : await productsIn(root, { ...products, files: sure });
     const unchanged = [...(await states())]
       .filter(
         ([file, state]) => old.get(file) === state && !current.includes(file),
@@ -283,7 +311,7 @@ export async function buildAndPublish(
       .map(([file]) => posix.join(products.to, file));
     if (unchanged.length > 0)
       logger.warn(
-        `These can be from an earlier build, because ${unknown} and this build didn't change them: ${unchanged.join(', ')}`,
+        `These can be from an earlier build, because ${unknown} and this build didn't change them: ${unchanged.join(', ')}${otherPlace && `.${otherPlace}`}`,
       );
     return result;
   } catch (error) {

@@ -192,8 +192,111 @@ describe('the run executor', () => {
       /them: it's\/arm64-apple-macosx\/debug\/tool$/,
     );
     warn.mockClear();
+    // SwiftPM up to 6.3 builds in another folder for several of them.
     await build('--arch', 'x86_64', '--arch=arm64');
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn.mock.lastCall?.[0]).toMatch(
+      /them: it's\/arm64-apple-macosx\/debug\/tool, it's\/x86_64-apple-macosx\/debug\/tool$/,
+    );
+  });
+
+  describe('with more than one --arch', () => {
+    const older = 'arm64-apple-macosx/debug/tool';
+    const newer = 'out/Products/Debug/tool';
+    const files = [
+      'out/Products/{Configuration}/tool',
+      '*-*/{configuration}/tool',
+    ];
+    const build = (more: object = {}, cache = false) =>
+      run(
+        {
+          command,
+          products: { ...products, files },
+          __unparsed__: ['--arch', 'arm64', '--arch', 'x86_64'],
+          ...more,
+        },
+        { ...context(), target: { cache } } as unknown as ExecutorContext,
+        passes,
+      );
+    const other =
+      /could be in it's\/\.build\/apple\/Products, which isn't copied/;
+
+    it('says nothing about what the newer build system built', async () => {
+      const warn = heard('warn');
+      await put(`it's/.build/${newer}`, 'v1');
+      await build();
+      expect(warn).not.toHaveBeenCalled();
+      await put(`it's/.build/${older}`, 'v0');
+      await build();
+      expect(warn.mock.lastCall?.[0]).toMatch(
+        /them: it's\/arm64-apple-macosx\/debug\/tool$/,
+      );
+    });
+
+    it('says where the older one put them', async () => {
+      const warn = heard('warn');
+      await put("it's/.build/apple/Products/Debug/tool", 'v1');
+      await build();
+      expect(warn.mock.lastCall?.[0]).toContain("left nothing in it's");
+      expect(warn.mock.lastCall?.[0]).toMatch(other);
+      // Another version of Swift can have left one in either place.
+      for (const file of [older, newer]) {
+        await put(`it's/.build/${file}`, 'v0');
+        await build();
+        expect(warn.mock.lastCall?.[0]).toMatch(
+          new RegExp(
+            `change them: .*${file}.*\\. The new ones ${other.source}`,
+          ),
+        );
+      }
+      await build({}, true);
+      expect(await read(`it's/${older}`)).toBeUndefined();
+      expect(warn.mock.lastCall?.[0]).toMatch(other);
+      // It didn't build there with these.
+      for (const more of [
+        { __unparsed__: ['--arch', 'arm64'] },
+        { forwardAllArgs: false },
+      ]) {
+        warn.mockClear();
+        await build(more);
+        expect(warn.mock.calls.join()).not.toContain('apple/Products');
+      }
+    });
+  });
+
+  it.each<[object, string]>([
+    [{ forwardAllArgs: false }, '`forwardAllArgs` is false'],
+    [
+      { command: undefined, commands: [{ command, forwardAllArgs: false }] },
+      '`forwardAllArgs` is false',
+    ],
+    [
+      { command: `${command} {args.x}` },
+      'its command only takes some arguments',
+    ],
+    [
+      {
+        forwardAllArgs: false,
+        products: { ...products, unknown: 'project.json sets `--arch` for it' },
+      },
+      'project.json sets `--arch` for it',
+    ],
+  ])('trusts no argument that Nx leaves out, with %j', async (more, why) => {
+    const warn = heard('warn');
+    for (const configuration of ['debug', 'release'])
+      await put(`it's/.build/${configuration}/tool`, 'v1');
+    for (const args of [
+      ['--arch', 'x86_64'],
+      ['-c', 'release', '--arch', 'x86_64'],
+    ]) {
+      await run(
+        { command, products, __unparsed__: args, ...more },
+        context(),
+        passes,
+      );
+      expect(warn.mock.lastCall?.[0]).toBe(
+        `These can be from an earlier build, because ${why} and this build didn't change them: it's/debug/tool, it's/release/tool`,
+      );
+    }
   });
 
   it('names the products that an unclear build left as they were', async () => {

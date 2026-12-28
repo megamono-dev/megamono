@@ -127,9 +127,19 @@ export function swiftConfiguration(
   return { configuration };
 }
 
+/** The processors that `swift build` is told to build for. */
+export const swiftArchs = (args: readonly string[]) =>
+  args.flatMap((word, index) =>
+    /^--arch(?:=|$)/.test(word) ? [word.split('=')[1] ?? args[index + 1]] : [],
+  );
+
+/** Where an older `swift build` puts what it builds for several of those. */
+export const SEVERAL_ARCHS = 'apple/Products';
+
 /**
  * What `swift build` certainly builds with these arguments, even when it has
  * nothing to compile. `--arch` changes where that is, and still builds it all.
+ * With several, only the newer build system uses a folder that's known here.
  */
 export function swiftBuilds(
   args: readonly string[],
@@ -140,13 +150,14 @@ export function swiftBuilds(
     new Set([...SWIFT_VALUES, '--arch']),
   );
   if (unclear) return [];
-  const archs = args.flatMap((word, index) =>
-    /^--arch(?:=|$)/.test(word) ? [word.split('=')[1] ?? args[index + 1]] : [],
-  );
-  return forConfiguration(files, configuration).flatMap((file) =>
-    // SwiftPM's older build system has a folder for each one.
-    archs.map((arch) => file.replace(/^\*-\*\//, `${arch}-*/`)),
-  );
+  const archs = swiftArchs(args);
+  const built = forConfiguration(files, configuration);
+  return archs.length > 1
+    ? built.filter((file) => file.startsWith('out/Products/'))
+    : // SwiftPM's older build system has a folder for each one.
+      archs.flatMap((arch) =>
+        built.map((file) => file.replace(/^\*-\*\//, `${arch}-*/`)),
+      );
 }
 
 /** The folder that `swift build` is told to build in with these arguments. */

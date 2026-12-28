@@ -485,6 +485,54 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
       expect((await build(mine, target))[0]).toBe(true);
     });
 
+    it.each<[string[], string, boolean]>([
+      // Nx stores all of the folder, or part of it, with each of these.
+      [['{projectRoot}/**/*'], 'dd', false],
+      [['{projectRoot}/**'], 'dd', false],
+      [['{projectRoot}/*'], 'dd', false],
+      [['{workspaceRoot}/*/.build'], 'dd', false],
+      [['{workspaceRoot}/**/.build/**'], 'dd', false],
+      [['{projectRoot}/{.build,x}'], 'dd', false],
+      [['{projectRoot}/@(.build|x)'], 'dd', false],
+      [['{projectRoot}/.b*'], 'dd', false],
+      [['{projectRoot}/*/Build/Products'], 'dd', false],
+      [['{projectRoot}'], '.', false],
+      [['{projectRoot}/'], '.', false],
+      [['{projectRoot}/*'], '.', false],
+      // Everything but this, and Nx still copies the folder around it.
+      [['!{projectRoot}/dist'], 'dd', false],
+      [['{projectRoot}/**/*', '!{projectRoot}/.build/**'], 'dd', false],
+      // Nothing in the folder can match these.
+      [['{projectRoot}/dist'], 'dd', true],
+      [['{projectRoot}/dist/**/*', '!{projectRoot}/dist/x'], 'dd', true],
+      [['{projectRoot}/dist*'], 'dd', true],
+      [['{workspaceRoot}/dd-2/*'], 'dd', true],
+      [['{projectRoot}/dist'], '.', true],
+      [[], 'dd', true],
+    ])(
+      'when a target of yours stores %j of a project in %s: %s',
+      async (outputs, folder, passes) => {
+        const error = vi
+          .spyOn(logger, 'error')
+          .mockImplementation(() => undefined);
+        const own = { productsPath: undefined, products: undefined };
+        const context = {
+          projectName: 'mac',
+          projectGraph: { nodes: { mac: { data: { root: folder } } } },
+        };
+        const [success] = await build(own, { cache: true, outputs }, context);
+        expect([success, error.mock.calls.length]).toEqual(
+          passes ? [true, 0] : [false, 1],
+        );
+        if (!passes)
+          expect(error.mock.lastCall?.[0]).toContain(
+            'It uses Dyn.framework in',
+          );
+        const uncached = { cache: false, outputs };
+        expect((await build(own, uncached, context))[0]).toBe(true);
+      },
+    );
+
     it('says what to add, and where', async () => {
       const error = vi
         .spyOn(logger, 'error')

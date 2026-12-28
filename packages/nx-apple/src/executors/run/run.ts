@@ -5,6 +5,8 @@ import { buildAndPublish } from '../../lib/outputs';
 import {
   isFromSwift,
   movesProducts,
+  SEVERAL_ARCHS,
+  swiftArchs,
   swiftBuilds,
   swiftConfiguration,
   swiftFolder,
@@ -78,27 +80,33 @@ export default async function appleRunExecutor(
   const command = unquoted([options.command, options.commands]);
   const isOwn = !command.includes(unquoted(products.from).trim());
   const swift = isFromSwift(products) ? swiftConfiguration(args) : undefined;
+  // Why Nx leaves arguments out of the command.
+  const dropped =
+    args.length === 0
+      ? undefined
+      : options.forwardAllArgs === false ||
+          command.includes('forwardAllArgs:false')
+        ? '`forwardAllArgs` is false'
+        : command.includes('{args.')
+          ? 'its command only takes some arguments'
+          : undefined;
   const added = swift ? swift.unclear : movesProducts(args);
   const unknown =
     products.unknown ??
     (isOwn
       ? 'it has its own command'
-      : added
-        ? `\`${added}\` can change what's built or where`
-        : // Nx leaves them out of the command then.
-          options.forwardAllArgs === false && args.length > 0
-          ? '`forwardAllArgs` is false'
-          : undefined);
+      : (dropped ??
+        (added ? `\`${added}\` can change what's built or where` : undefined)));
   if (isOwn && command.includes(unquoted(products.to))) {
     logger.error(
       `This target's own command builds in ${products.to}, where Nx puts cached products back, so a later build could keep an old one. Make it build in ${products.from}.`,
     );
     return { success: false };
   }
-  const folder =
-    swift && options.forwardAllArgs !== false ? swiftFolder(args) : undefined;
+  const folder = swift && !dropped ? swiftFolder(args) : undefined;
   // Otherwise something else is unclear too, such as a command of your own.
   const isArgument =
+    !dropped &&
     swift?.unclear !== undefined &&
     (products.unknown ?? unknown)?.includes(`\`${swift.unclear}\``);
   return buildAndPublish(
@@ -113,6 +121,10 @@ export default async function appleRunExecutor(
         ? 'where your own command puts them'
         : folder && `in ${folder}`,
       sure: isArgument ? swiftBuilds(args, products.files) : [],
+      other:
+        swift && !dropped && !isOwn && !folder && swiftArchs(args).length > 1
+          ? SEVERAL_ARCHS
+          : undefined,
     },
   );
 }
