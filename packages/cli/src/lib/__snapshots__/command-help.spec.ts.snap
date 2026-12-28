@@ -41,6 +41,10 @@ exports[`--help --json > prints the help of \`megamono \`, and nothing else 1`] 
       "summary": "Say what a project is, what it uses and what uses it",
     },
     {
+      "name": "megamono worktree",
+      "summary": "Add, prepare, list and remove Git worktrees",
+    },
+    {
       "name": "megamono cache",
       "summary": "See, check and clean up Nx's task cache",
     },
@@ -2943,6 +2947,367 @@ megamono verify container [options]",
 }
 `;
 
+exports[`--help --json > prints the help of \`megamono worktree add\`, and nothing else 1`] = `
+{
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "The branch to check out. It's made when there isn't one with this name",
+      "name": "branch",
+      "required": true,
+      "type": "string",
+      "value": "<branch>",
+    },
+  ],
+  "commands": [],
+  "examples": [
+    "megamono worktree add feat/search",
+    "megamono worktree add fix/login --from=origin/release",
+  ],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "The worktree is ready",
+    },
+    {
+      "code": 1,
+      "description": "It's there but not ready: the install failed, or it doesn't share Nx's cache",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "Nothing was made, for example because the folder or the worktree exists",
+    },
+  ],
+  "name": "megamono worktree add",
+  "options": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "Where a new branch starts. Without it, that's the default branch on the remote",
+      "name": "--from",
+      "required": false,
+      "type": "string",
+      "value": "<ref>",
+    },
+    {
+      "choices": null,
+      "default": null,
+      "description": "Where to put it. Without it, worktrees.directory in megamono.json decides",
+      "name": "--path",
+      "required": false,
+      "type": "string",
+      "value": "<folder>",
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "Print only the report, as JSON",
+      "name": "--json",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+  ],
+  "schemaVersion": 1,
+  "summary": "Make a worktree for a branch, ready to work in",
+  "type": "megamono.help",
+  "usage": "megamono worktree add <branch> [--from=<ref>] [--path=<folder>] [--json]",
+}
+`;
+
+exports[`--help --json > prints the help of \`megamono worktree list\`, and nothing else 1`] = `
+{
+  "arguments": [],
+  "commands": [],
+  "examples": [
+    "megamono worktree list",
+  ],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "The list is complete",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example outside a Git repository",
+    },
+  ],
+  "name": "megamono worktree list",
+  "options": [
+    {
+      "choices": null,
+      "default": false,
+      "description": "Print only the report, as JSON",
+      "name": "--json",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+  ],
+  "schemaVersion": 1,
+  "summary": "Show every worktree, what state it is in and what it takes up",
+  "type": "megamono.help",
+  "usage": "megamono worktree list [--json]",
+}
+`;
+
+exports[`--help --json > prints the help of \`megamono worktree prune\`, and nothing else 1`] = `
+{
+  "arguments": [],
+  "commands": [],
+  "examples": [
+    "megamono worktree prune --merged",
+    "megamono worktree prune --merged --older-than=14 --yes",
+  ],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "The plan is complete, or everything in it was removed",
+    },
+    {
+      "code": 1,
+      "description": "Something in the plan couldn't be removed",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example outside a Git repository",
+    },
+  ],
+  "name": "megamono worktree prune",
+  "options": [
+    {
+      "choices": null,
+      "default": false,
+      "description": "Worktrees whose branch is merged",
+      "name": "--merged",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+    {
+      "choices": null,
+      "default": null,
+      "description": "Worktrees that nobody has committed or switched branches in for this many days",
+      "name": "--older-than",
+      "required": false,
+      "type": "number",
+      "value": "<number>",
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "Delete the branch too, but only when it is merged",
+      "name": "--delete-branch",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "Remove what the plan lists",
+      "name": "--yes",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "Print only the plan, or the result, as JSON",
+      "name": "--json",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+  ],
+  "schemaVersion": 1,
+  "summary": "Show which finished worktrees can go; --yes removes them",
+  "type": "megamono.help",
+  "usage": "megamono worktree prune [--merged] [--older-than=<number>] [--delete-branch] [--yes] [--json]",
+}
+`;
+
+exports[`--help --json > prints the help of \`megamono worktree remove\`, and nothing else 1`] = `
+{
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "The branch it has checked out, or its folder",
+      "name": "branch-or-path",
+      "required": true,
+      "type": "string",
+      "value": "<branch-or-path>",
+    },
+  ],
+  "commands": [],
+  "examples": [
+    "megamono worktree remove feat/search",
+    "megamono worktree remove feat/search --delete-branch --yes",
+  ],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "The plan is complete, or the worktree was removed",
+    },
+    {
+      "code": 1,
+      "description": "Something in the plan couldn't be removed",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "It can't be removed, for example because it has uncommitted changes",
+    },
+  ],
+  "name": "megamono worktree remove",
+  "options": [
+    {
+      "choices": null,
+      "default": false,
+      "description": "Delete the branch too, but only when it is merged",
+      "name": "--delete-branch",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "Remove what the plan lists",
+      "name": "--yes",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "Print only the plan, or the result, as JSON",
+      "name": "--json",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+  ],
+  "schemaVersion": 1,
+  "summary": "Show what removing a worktree deletes; --yes removes it",
+  "type": "megamono.help",
+  "usage": "megamono worktree remove <branch-or-path> [--delete-branch] [--yes] [--json]",
+}
+`;
+
+exports[`--help --json > prints the help of \`megamono worktree setup\`, and nothing else 1`] = `
+{
+  "arguments": [
+    {
+      "choices": null,
+      "default": null,
+      "description": "The worktree. Without it, that's the one you're in",
+      "name": "path",
+      "required": false,
+      "type": "string",
+      "value": "<path>",
+    },
+  ],
+  "commands": [],
+  "examples": [
+    "megamono worktree setup",
+  ],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "The worktree is ready",
+    },
+    {
+      "code": 1,
+      "description": "The install failed, or it doesn't share Nx's cache",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example outside a Git repository",
+    },
+  ],
+  "name": "megamono worktree setup",
+  "options": [
+    {
+      "choices": null,
+      "default": false,
+      "description": "Print only the report, as JSON",
+      "name": "--json",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+  ],
+  "schemaVersion": 1,
+  "summary": "Prepare a worktree that something else made",
+  "type": "megamono.help",
+  "usage": "megamono worktree setup [path] [--json]",
+}
+`;
+
+exports[`--help --json > prints the help of \`megamono worktree\`, and nothing else 1`] = `
+{
+  "arguments": [],
+  "commands": [
+    {
+      "name": "megamono worktree add",
+      "summary": "Make a worktree for a branch, ready to work in",
+    },
+    {
+      "name": "megamono worktree setup",
+      "summary": "Prepare a worktree that something else made",
+    },
+    {
+      "name": "megamono worktree list",
+      "summary": "Show every worktree, what state it is in and what it takes up",
+    },
+    {
+      "name": "megamono worktree remove",
+      "summary": "Show what removing a worktree deletes; --yes removes it",
+    },
+    {
+      "name": "megamono worktree prune",
+      "summary": "Show which finished worktrees can go; --yes removes them",
+    },
+  ],
+  "examples": [],
+  "exitCodes": [],
+  "name": "megamono worktree",
+  "options": [],
+  "schemaVersion": 1,
+  "summary": "Add, prepare, list and remove Git worktrees",
+  "type": "megamono.help",
+  "usage": "megamono worktree add <branch> [--from=<ref>] [--path=<folder>] [--json]
+megamono worktree setup [path] [--json]
+megamono worktree list [--json]
+megamono worktree remove <branch-or-path> [--delete-branch] [--yes] [--json]
+megamono worktree prune [--merged] [--older-than=<number>] [--delete-branch] [--yes] [--json]",
+}
+`;
+
 exports[`plain help > \`megamono \` prints this 1`] = `
 "Usage: megamono <command> [options]
 
@@ -2966,6 +3331,8 @@ Commands:
   tidy                 Show how to fix what health finds; --yes applies safe fixes
   doctor               Check this machine for what the projects need
   explain [project]    Say what a project is, what it uses and what uses it
+  worktree add|setup|list|remove|prune
+                       Add, prepare, list and remove Git worktrees
   cache status|verify|prune
                        See, check and clean up Nx's task cache
   verify runtime|artifacts|dependencies|container
@@ -4145,4 +4512,166 @@ Verification is read-only unless container --smoke is explicitly requested.
 
 Each command has its own help, with its options and exit codes:
 megamono verify container --help"
+`;
+
+exports[`plain help > \`megamono worktree add\` prints this 1`] = `
+"Usage: megamono worktree add <branch> [--from=<ref>] [--path=<folder>] [--json]
+
+Make a worktree for a branch, ready to work in.
+
+It fetches first, so a new branch starts from the remote's latest commit. Then
+it does what megamono worktree setup does.
+
+Arguments:
+  <branch>             The branch to check out. It's made when there isn't one
+                       with this name
+
+Options:
+  --from=<ref>         Where a new branch starts. Without it, that's the default
+                       branch on the remote
+  --path=<folder>      Where to put it. Without it, worktrees.directory in
+                       megamono.json decides
+  --json               Print only the report, as JSON
+
+Exit codes:
+  0  The worktree is ready
+  1  It's there but not ready: the install failed, or it doesn't share Nx's
+     cache
+  2  An argument or option isn't valid
+  3  Nothing was made, for example because the folder or the worktree exists
+
+Examples:
+  megamono worktree add feat/search
+  megamono worktree add fix/login --from=origin/release"
+`;
+
+exports[`plain help > \`megamono worktree list\` prints this 1`] = `
+"Usage: megamono worktree list [--json]
+
+Show every worktree, what state it is in and what it takes up.
+
+It only reads.
+
+Options:
+  --json               Print only the report, as JSON
+
+Exit codes:
+  0  The list is complete
+  2  An argument or option isn't valid
+  3  It couldn't start, for example outside a Git repository
+
+Examples:
+  megamono worktree list"
+`;
+
+exports[`plain help > \`megamono worktree prune\` prints this 1`] = `
+"Usage: megamono worktree prune [--merged] [--older-than=<number>] [--delete-branch] [--yes] [--json]
+
+Show which finished worktrees can go; --yes removes them.
+
+Give --merged, --older-than or both. With both, a worktree has to match both.
+Nothing changes without --yes.
+
+It leaves a worktree alone when it has uncommitted changes, commits that aren't
+on a remote, a lock, or an unfinished merge or rebase. It never removes the main
+checkout or the worktree you're in.
+
+Options:
+  --merged             Worktrees whose branch is merged
+  --older-than=<number>
+                       Worktrees that nobody has committed or switched branches
+                       in for this many days
+  --delete-branch      Delete the branch too, but only when it is merged
+  --yes                Remove what the plan lists
+  --json               Print only the plan, or the result, as JSON
+
+Exit codes:
+  0  The plan is complete, or everything in it was removed
+  1  Something in the plan couldn't be removed
+  2  An argument or option isn't valid
+  3  It couldn't start, for example outside a Git repository
+
+Examples:
+  megamono worktree prune --merged
+  megamono worktree prune --merged --older-than=14 --yes"
+`;
+
+exports[`plain help > \`megamono worktree remove\` prints this 1`] = `
+"Usage: megamono worktree remove <branch-or-path> [--delete-branch] [--yes] [--json]
+
+Show what removing a worktree deletes; --yes removes it.
+
+It stops the worktree's Nx daemon, and deletes the worktree and what the daemon
+left outside of it. Nothing changes without --yes.
+
+It leaves a worktree alone when it has uncommitted changes, commits that aren't
+on a remote, a lock, or an unfinished merge or rebase. It never removes the main
+checkout or the worktree you're in.
+
+Arguments:
+  <branch-or-path>     The branch it has checked out, or its folder
+
+Options:
+  --delete-branch      Delete the branch too, but only when it is merged
+  --yes                Remove what the plan lists
+  --json               Print only the plan, or the result, as JSON
+
+Exit codes:
+  0  The plan is complete, or the worktree was removed
+  1  Something in the plan couldn't be removed
+  2  An argument or option isn't valid
+  3  It can't be removed, for example because it has uncommitted changes
+
+Examples:
+  megamono worktree remove feat/search
+  megamono worktree remove feat/search --delete-branch --yes"
+`;
+
+exports[`plain help > \`megamono worktree setup\` prints this 1`] = `
+"Usage: megamono worktree setup [path] [--json]
+
+Prepare a worktree that something else made.
+
+It copies the files that worktrees.copy in megamono.json lists, installs what the
+lockfile says, and checks that the worktree shares Nx's cache. It never
+overwrites a file, so you can run it again.
+
+Arguments:
+  [path]               The worktree. Without it, that's the one you're in
+
+Options:
+  --json               Print only the report, as JSON
+
+Exit codes:
+  0  The worktree is ready
+  1  The install failed, or it doesn't share Nx's cache
+  2  An argument or option isn't valid
+  3  It couldn't start, for example outside a Git repository
+
+Examples:
+  megamono worktree setup"
+`;
+
+exports[`plain help > \`megamono worktree\` prints this 1`] = `
+"Usage: megamono worktree add <branch> [--from=<ref>] [--path=<folder>] [--json]
+       megamono worktree setup [path] [--json]
+       megamono worktree list [--json]
+       megamono worktree remove <branch-or-path> [--delete-branch] [--yes] [--json]
+       megamono worktree prune [--merged] [--older-than=<number>] [--delete-branch] [--yes] [--json]
+
+Add, prepare, list and remove Git worktrees.
+
+Commands:
+  add <branch>         Make a worktree for a branch, ready to work in
+  setup [path]         Prepare a worktree that something else made
+  list                 Show every worktree, what state it is in and what it
+                       takes up
+  remove <branch-or-path>
+                       Show what removing a worktree deletes; --yes removes it
+  prune                Show which finished worktrees can go; --yes removes them
+
+A worktree is a second checkout of the same repository, with its own branch.
+
+Each command has its own help, with its options and exit codes:
+megamono worktree add --help"
 `;

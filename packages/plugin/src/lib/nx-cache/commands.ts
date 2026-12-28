@@ -17,7 +17,7 @@ import {
   readNxSettings,
   type CacheLocation,
 } from './location';
-import { applyRemoval, planRemoval, type Removal } from './removal';
+import { applyRemoval, planRemoval, type Removal } from '../safe-removal.js';
 import {
   cacheReport,
   type CacheCheck,

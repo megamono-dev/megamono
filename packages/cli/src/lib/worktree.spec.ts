@@ -1,0 +1,745 @@
+import { execFileSync, spawn } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+  describe,
+} from 'vitest';
+import { gitEnvironment, listWorktrees } from './git-worktrees.js';
+import { packageManagerAdapter } from './package-manager.js';
+import {
+  addWorktree,
+  listAll,
+  pruneWorktrees,
+  removeWorktree,
+  setupWorktree,
+  type WorktreeResult,
+} from './worktree.js';
+import { daemonLeftovers, readDaemon, stopDaemon } from './worktree-daemon.js';
+import { renderWorktreeReport, worktreeExitCode } from './worktree-report.js';
+import type { SetupIo } from './worktree-setup.js';
+import { baseBranch, mergedState, staleWorktrees } from './worktree-state.js';
+
+// The plugin has Ajv, and this package doesn't need it to run.
+const { default: Ajv2020 } = createRequire(
+  join(__dirname, '../../../plugin/package.json'),
+)('ajv/dist/2020');
+const validate = new Ajv2020({ strict: false }).compile(
+  JSON.parse(
+    readFileSync(
+      join(__dirname, '../../schemas/worktree-report.schema.json'),
+      'utf8',
+    ),
+  ),
+);
+// Each test runs Git dozens of times.
+vi.setConfig({ testTimeout: 60_000 });
+
+const DAY = 24 * 60 * 60 * 1000;
+const kept = {
+  HOME: process.env.HOME,
+  GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
+  GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+};
+
+let base: string;
+let root: string;
+let worktrees: string;
+let ran: string[];
+let exitCode: number;
+
+const io: SetupIo = {
+  say: () => undefined,
+  run: async (command, args, cwd) => {
+    ran.push(`${command} ${args.join(' ')} in ${cwd}`);
+    return { exitCode };
+  },
+  read: async () => ({ exitCode: 1 }),
+  packageManager: async () => 'pnpm',
+};
+const plan = { yes: false, deleteBranch: false };
+const go = { yes: true, deleteBranch: false };
+
+const git = (args: readonly string[], cwd = root) =>
+  execFileSync('git', [...args], {
+    cwd,
+    encoding: 'utf8',
+    env: gitEnvironment(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+function put(path: string, content: string, folder = root) {
+  const file = join(folder, path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, content);
+}
+function commit(message: string, cwd = root) {
+  git(['add', '-A'], cwd);
+  git(['commit', '-q', '-m', message], cwd);
+}
+async function add(branch: string) {
+  const { report } = checked(await addWorktree(root, branch, {}, io));
+  return report.setup?.path as string;
+}
+/** Every report has to be what the schema says, and has to print. */
+function checked(result: WorktreeResult): WorktreeResult {
+  expect(validate(result.report), JSON.stringify(validate.errors)).toBe(true);
+  expect(renderWorktreeReport(result.report)).toContain('megamono worktree');
+  return result;
+}
+const reasons = ({ report }: WorktreeResult) =>
+  report.refused.flatMap((entry) => entry.reasons.map(({ code }) => code));
+const remove = async (target: string, options = plan, cwd = root) =>
+  checked(await removeWorktree(cwd, target, options));
+
+beforeAll(() => {
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+});
+beforeEach(() => {
+  base = realpathSync(mkdtempSync(join(tmpdir(), 'megamono-worktrees-')));
+  root = join(base, 'shop');
+  worktrees = join(base, 'shop.worktrees');
+  ran = [];
+  exitCode = 0;
+  mkdirSync(join(base, 'home'));
+  process.env.HOME = join(base, 'home');
+  process.env.GIT_CONFIG_GLOBAL = join(base, 'gitconfig');
+  writeFileSync(
+    join(base, 'gitconfig'),
+    '[user]\n\tname = Fixture\n\temail = f@example.com\n',
+  );
+  put('package.json', '{ "scripts": { "dev": "vite" } }');
+  put('nx.json', '{ "defaultBase": "main" }');
+  put('.gitignore', 'node_modules\n.nx\n.env.local\n/inside\n');
+  put('src/index.ts', 'one\n');
+  git(['init', '-q', '-b', 'main']);
+  commit('Start');
+  git(['init', '-q', '--bare', '-b', 'main', join(base, 'remote.git')]);
+  git(['remote', 'add', 'origin', join(base, 'remote.git')]);
+  git(['push', '-q', '-u', 'origin', 'main']);
+});
+afterEach(() => rmSync(base, { recursive: true, force: true }));
+afterAll(() => {
+  for (const [name, value] of Object.entries(kept))
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+});
+
+describe('worktree add', () => {
+  it('starts a new branch from the latest commit on the remote', async () => {
+    const other = join(base, 'other');
+    git(['clone', '-q', join(base, 'remote.git'), other]);
+    put('src/new.ts', 'new\n', other);
+    commit('Newer', other);
+    git(['push', '-q'], other);
+
+    const { report } = checked(await addWorktree(root, 'feat/a', {}, io));
+    expect(report).toMatchObject({
+      status: 'ok',
+      setup: {
+        path: join(worktrees, 'feat/a'),
+        branch: 'feat/a',
+        base: 'origin/main',
+        created: 'new-branch',
+        next: [`cd ${join(worktrees, 'feat/a')}`, 'pnpm run dev'],
+      },
+    });
+    expect(existsSync(join(worktrees, 'feat/a/src/new.ts'))).toBe(true);
+    expect(ran).toEqual([
+      `pnpm install --frozen-lockfile in ${join(worktrees, 'feat/a')}`,
+    ]);
+    // Without this, a plain `git push` would go to main.
+    expect(() =>
+      git(['rev-parse', '--abbrev-ref', 'feat/a@{upstream}']),
+    ).toThrow();
+  });
+
+  it('checks out a branch that exists, here or on the remote', async () => {
+    git(['branch', 'local']);
+    git(['push', '-q', 'origin', 'main:remote-only']);
+    const local = checked(await addWorktree(root, 'local', {}, io));
+    expect(local.report.setup?.created).toBe('local-branch');
+    const remote = checked(await addWorktree(root, 'remote-only', {}, io));
+    expect(remote.report.setup?.created).toBe('remote-branch');
+    await expect(
+      addWorktree(root, 'local', { path: join(base, 'x') }, io),
+    ).rejects.toThrow(/checked out already, in .*local\. To prepare it/);
+  });
+
+  it('starts from another ref, but not for a branch that exists', async () => {
+    git(['branch', 'old']);
+    put('src/index.ts', 'two\n');
+    commit('Two');
+    const { report } = await addWorktree(root, 'fix', { from: 'old' }, io);
+    expect(git(['rev-parse', 'HEAD'], report.setup?.path)).toBe(
+      git(['rev-parse', 'old']),
+    );
+    await expect(
+      addWorktree(root, 'old', { from: 'main' }, io),
+    ).rejects.toThrow(/exists already, so --from/);
+    await expect(
+      addWorktree(root, 'new', { from: 'nowhere' }, io),
+    ).rejects.toThrow("Git doesn't know nowhere");
+    expect(existsSync(join(worktrees, 'new'))).toBe(false);
+  });
+
+  it.each(['-b', 'a..b', 'a b', '@{-1}', '../up'])(
+    'refuses %j as a branch',
+    async (branch) => {
+      await expect(addWorktree(root, branch, {}, io)).rejects.toThrow(
+        "isn't a name that a branch can have",
+      );
+    },
+  );
+
+  it('keeps out of folders with files, and out of checkouts', async () => {
+    put('taken/file', '', base);
+    await expect(
+      addWorktree(root, 'a', { path: join(base, 'taken') }, io),
+    ).rejects.toThrow("isn't an empty folder");
+    await expect(
+      addWorktree(root, 'a', { path: 'packages/a' }, io),
+    ).rejects.toThrow("Git doesn't ignore it there");
+    symlinkSync(root, join(base, 'link'));
+    await expect(
+      addWorktree(root, 'a', { path: join(base, 'link/packages/a') }, io),
+    ).rejects.toThrow("Git doesn't ignore it there");
+    expect(git(['branch', '--list', 'a'])).toBe('');
+    // A folder that Git ignores is fine.
+    const { report } = await addWorktree(root, 'a', { path: 'inside/a' }, io);
+    expect(report.status).toBe('ok');
+  });
+
+  it('goes on when the remote is away, and says so', async () => {
+    git(['remote', 'set-url', 'origin', join(base, 'gone.git')]);
+    const { report } = checked(await addWorktree(root, 'a', {}, io));
+    expect(report.status).toBe('ok');
+    expect(report.setup?.warnings[0]).toMatch(
+      /^Fetching origin failed, so main can be out of date here\. Git says: fatal/,
+    );
+  });
+
+  it('never prints the password in a remote address', async () => {
+    git(['remote', 'set-url', 'origin', 'nope://me:hunter2@example.com/a.git']);
+    const { report } = checked(await addWorktree(root, 'a', {}, io));
+    expect(JSON.stringify(report)).not.toContain('hunter2');
+  });
+
+  it('uses the worktrees folder in megamono.json', async () => {
+    put(
+      'megamono.json',
+      '{ "worktrees": { "directory": "../all/{repo}/trees" } }',
+    );
+    expect(await add('a')).toBe(join(base, 'all/shop/trees/a'));
+    put('megamono.json', '{ "worktrees": { "directory": "../{branch}" } }');
+    await expect(addWorktree(root, 'b', {}, io)).rejects.toThrow('{repo}');
+  });
+
+  it('works from a bare repository', async () => {
+    const bare = join(base, 'remote.git');
+    const { report } = checked(await addWorktree(bare, 'a', {}, io));
+    expect(report.setup?.path).toBe(join(base, 'remote.worktrees/a'));
+    expect(
+      checked(listAll(bare)).report.worktrees.map(({ bare }) => bare),
+    ).toEqual([true, false]);
+  });
+});
+
+describe('worktree setup', () => {
+  const settings = (copy: readonly string[]) =>
+    put('megamono.json', JSON.stringify({ worktrees: { copy } }));
+
+  it('copies local files, and never overwrites one', async () => {
+    settings(['.env.local', 'apps/api/.env.local', 'nope', 'src']);
+    commit('Settings');
+    git(['push', '-q']);
+    put('.env.local', 'A=1');
+    chmodSync(join(root, '.env.local'), 0o600);
+    put('apps/api/.env.local', 'B=1');
+    const { report } = checked(await addWorktree(root, 'a', {}, io));
+    const path = report.setup?.path as string;
+    expect(report.setup).toMatchObject({
+      copied: ['.env.local', 'apps/api/.env.local'],
+      notCopied: [
+        { path: 'nope', why: "it isn't in the main checkout" },
+        { path: 'src', why: "it isn't a file" },
+      ],
+    });
+    expect(lstatSync(join(path, '.env.local')).mode & 0o777).toBe(0o600);
+    put('.env.local', 'A=mine', path);
+    const again = checked(await setupWorktree(path, undefined, io));
+    expect(again.report.setup?.copied).toEqual([]);
+    expect(readFileSync(join(path, '.env.local'), 'utf8')).toBe('A=mine');
+  });
+
+  it('never copies through a link', async () => {
+    settings(['.env.local', 'linked/.env.local', 'out/.env.local']);
+    commit('Settings');
+    git(['push', '-q']);
+    put('secret', 'S', base);
+    put('there/.env.local', 'S', base);
+    symlinkSync(join(base, 'secret'), join(root, '.env.local'));
+    symlinkSync(join(base, 'there'), join(root, 'linked'));
+    put('out/.env.local', 'O');
+    git(['worktree', 'add', '-q', '-b', 'a', join(base, 'a')]);
+    symlinkSync(join(base, 'home'), join(base, 'a/out'));
+    const { report } = checked(await setupWorktree(join(base, 'a'), '.', io));
+    expect(report.setup?.notCopied.map(({ why }) => why)).toEqual([
+      "it's a link",
+      "it's behind a link",
+      'its folder here is behind a link',
+    ]);
+    expect(readdirSync(join(base, 'home'))).toEqual([]);
+  });
+
+  it('refuses a path outside of the workspace', async () => {
+    settings(['../secret']);
+    const { report } = checked(await setupWorktree(root, undefined, io));
+    expect(report).toMatchObject({ status: 'failed' });
+    expect(report.error?.message).toContain('worktrees.copy');
+  });
+
+  it('warns about a copied file that Git would add', async () => {
+    settings(['local.txt']);
+    commit('Settings');
+    git(['push', '-q']);
+    put('local.txt', '');
+    const { report } = await addWorktree(root, 'a', {}, io);
+    expect(report.setup?.warnings).toContain(
+      "Git doesn't ignore local.txt, so it shows up as a new file. Add it to .gitignore.",
+    );
+  });
+
+  it('fails when the install does', async () => {
+    exitCode = 1;
+    const result = checked(await setupWorktree(root, undefined, io));
+    expect(worktreeExitCode(result.report)).toBe(1);
+    expect(result.report.error?.message).toContain(
+      'pnpm install --frozen-lockfile failed',
+    );
+  });
+
+  it("fails when the worktree wouldn't share Nx's cache", async () => {
+    put('node_modules/@megamono/plugin/package.json', '{}');
+    put('node_modules/@megamono/plugin/dist/setup.js', '');
+    const answer = (shared: boolean) =>
+      setupWorktree(root, undefined, {
+        ...io,
+        read: async () => ({
+          exitCode: 0,
+          stdout: JSON.stringify({
+            cache: { location: { shared }, findings: [] },
+            cacheText: 'megamono cache status',
+            env: [],
+          }),
+        }),
+      });
+    expect(checked(await answer(true)).report.status).toBe('ok');
+    const { report, cacheText } = checked(await answer(false));
+    expect(report.status).toBe('failed');
+    expect(renderWorktreeReport(report, { cacheText })).toContain(
+      '\nmegamono cache status\n',
+    );
+  });
+
+  it('prepares the workspace in a folder of the repository', async () => {
+    put('web/package.json', '{}');
+    put('web/nx.json', '{ "defaultBase": "main" }');
+    put('web/megamono.json', '{ "worktrees": { "copy": [".env.local"] } }');
+    commit('Web');
+    git(['push', '-q']);
+    put('web/.env.local', 'A=1');
+    const { report } = await addWorktree(join(root, 'web'), 'a', {}, io);
+    expect(ran).toEqual([
+      `pnpm install --frozen-lockfile in ${join(worktrees, 'a/web')}`,
+    ]);
+    expect(report.setup?.copied).toEqual(['.env.local']);
+    expect(existsSync(join(worktrees, 'a/web/.env.local'))).toBe(true);
+  });
+});
+
+describe('merged', () => {
+  const state = (path: string) =>
+    mergedState(
+      path,
+      git(['rev-parse', 'HEAD'], path).trim(),
+      baseBranch(root),
+    );
+  const change = (path: string, name: string) => {
+    put(`src/${name}.ts`, `${name}\n`, path);
+    commit(name, path);
+  };
+
+  it('knows a merge, a rebase and a squash', async () => {
+    const [merge, rebase, squash, open, fresh] = [
+      await add('merge'),
+      await add('rebase'),
+      await add('squash'),
+      await add('open'),
+      await add('fresh'),
+    ];
+    for (const [path, name] of [
+      [merge, 'merge'],
+      [rebase, 'rebase'],
+      [squash, 'squash'],
+      [open, 'open'],
+    ])
+      change(path, name);
+    change(squash, 'squash-two');
+    git(['merge', '-q', '--no-ff', '-m', 'Merge', 'merge']);
+    git(['cherry-pick', 'rebase']);
+    git(['merge', '-q', '--squash', 'squash']);
+    git(['commit', '-q', '-m', 'Squash (#3)']);
+    git(['push', '-q']);
+    expect([merge, rebase, squash, open, fresh].map(state)).toEqual([
+      'yes',
+      'yes',
+      'yes',
+      'no',
+      'no-commits',
+    ]);
+    // One more commit, and it isn't finished any more.
+    change(squash, 'squash-three');
+    expect(state(squash)).toBe('no');
+  });
+
+  it('is never finished for the base branch itself', async () => {
+    git(['switch', '-q', '-c', 'elsewhere']);
+    git(['worktree', 'add', '-q', join(base, 'main'), 'main']);
+    change(join(base, 'main'), 'on-main');
+    git(['push', '-q', 'origin', 'main']);
+    expect(checked(listAll(root)).report.worktrees[1].merged).toBe(
+      'no-commits',
+    );
+    expect(staleWorktrees(root, listWorktrees(root) ?? [])).toEqual([]);
+    expect(
+      reasons(await remove('main', { yes: true, deleteBranch: true })),
+    ).toEqual(['branch-not-merged']);
+  });
+});
+
+describe('worktree remove', () => {
+  it('shows a plan, and only removes with --yes', async () => {
+    const path = await add('feat/deep/a');
+    const { report } = await remove('feat/deep/a');
+    expect(report.status).toBe('planned');
+    expect(report.plan[0].paths.map(({ path }) => path)).toEqual([
+      path,
+      join(root, '.git/worktrees/a'),
+      join(worktrees, 'feat/deep'),
+      join(worktrees, 'feat'),
+    ]);
+    expect(existsSync(path)).toBe(true);
+    const done = await remove(path, go);
+    expect(done.report.status).toBe('applied');
+    expect(done.report.removed).toEqual(
+      report.plan[0].paths.map(({ path }) => path),
+    );
+    expect(readdirSync(worktrees)).toEqual([]);
+    expect(git(['branch', '--list', 'feat/deep/a'])).toContain('feat/deep/a');
+  });
+
+  it('refuses a worktree with work in it', async () => {
+    const path = await add('a');
+    put('new.txt', '', path);
+    expect(reasons(await remove('a', go))).toEqual(['uncommitted-changes']);
+    commit('New', path);
+    expect(reasons(await remove('a', go))).toEqual(['unpushed-commits']);
+    git(['push', '-q', 'origin', 'a'], path);
+    expect(reasons(await remove('a'))).toEqual([]);
+    expect(
+      reasons(await remove('a', { yes: true, deleteBranch: true })),
+    ).toEqual(['branch-not-merged']);
+    // Git can be told to say nothing about a file.
+    git(['update-index', '--assume-unchanged', 'src/index.ts'], path);
+    put('src/index.ts', 'hidden\n', path);
+    expect(reasons(await remove('a', go))).toEqual(['uncommitted-changes']);
+    expect(existsSync(path)).toBe(true);
+  });
+
+  it('refuses when only untracked files are hidden by a setting', async () => {
+    const path = await add('a');
+    git(['config', 'status.showUntrackedFiles', 'no']);
+    put('new.txt', '', path);
+    expect(reasons(await remove('a', go))).toEqual(['uncommitted-changes']);
+  });
+
+  it('refuses the main checkout, and the one it runs in', async () => {
+    const path = await add('a');
+    expect(reasons(await remove('main', go))).toEqual(['main-checkout']);
+    expect(reasons(await remove(root, go))).toEqual(['main-checkout']);
+    expect(reasons(await remove('a', go, join(path, 'src')))).toEqual([
+      'current-folder',
+    ]);
+  });
+
+  it('refuses a locked one, and one in the middle of a merge', async () => {
+    const path = await add('a');
+    git(['worktree', 'lock', '--reason', 'on a USB drive', path]);
+    const locked = await remove('a', go);
+    expect(reasons(locked)).toEqual(['locked']);
+    expect(renderWorktreeReport(locked.report)).toContain('on a USB drive');
+    git(['worktree', 'unlock', path]);
+    writeFileSync(join(root, '.git/worktrees/a/MERGE_HEAD'), '');
+    expect(reasons(await remove('a', go))).toContain('git-operation');
+  });
+
+  it('refuses one with another checkout or repository in it', async () => {
+    const path = await add('a');
+    git(['worktree', 'add', '-q', '-b', 'b', join(path, 'inside/b')]);
+    expect(reasons(await remove('a', go))).toEqual(['contains-repository']);
+    git(['worktree', 'remove', join(path, 'inside/b')]);
+    git(['init', '-q', join(path, 'inside/deep/repository')]);
+    expect(reasons(await remove('a', go))).toEqual(['contains-repository']);
+  });
+
+  it('says what to do about a folder that is gone', async () => {
+    rmSync(await add('a'), { recursive: true });
+    const result = await remove('a', go);
+    expect(reasons(result)).toEqual(['gone']);
+    expect(renderWorktreeReport(result.report)).toContain('git worktree prune');
+  });
+
+  it("refuses a folder that isn't that worktree any more", async () => {
+    const path = await add('a');
+    rmSync(path, { recursive: true });
+    symlinkSync(root, path);
+    expect(reasons(await remove('a', go))).toContain('behind-a-link');
+    rmSync(path);
+    mkdirSync(path);
+    put('mine.txt', 'mine', path);
+    expect(reasons(await remove('a', go))).toEqual(['unreadable']);
+    expect(existsSync(join(path, 'mine.txt'))).toBe(true);
+    expect(existsSync(join(root, 'src/index.ts'))).toBe(true);
+  });
+
+  it('deletes links in a worktree, and not what they lead to', async () => {
+    const path = await add('a');
+    put('outside/file.txt', 'mine', base);
+    mkdirSync(join(path, 'node_modules'));
+    symlinkSync(join(base, 'outside'), join(path, 'node_modules/linked'));
+    expect((await remove('a', go)).report.status).toBe('applied');
+    expect(readFileSync(join(base, 'outside/file.txt'), 'utf8')).toBe('mine');
+  });
+
+  it('names local files that are only there', async () => {
+    put('.env.local', 'A=1');
+    const path = await add('a');
+    put('.env.local', 'A=1', path);
+    put('node_modules/x/index.js', '', path);
+    expect((await remove('a')).report.plan[0].onlyHere).toEqual([]);
+    put('.env.local', 'A=2', path);
+    expect((await remove('a')).report.plan[0].onlyHere).toEqual(['.env.local']);
+  });
+
+  it('deletes a merged branch when asked, and says where it was', async () => {
+    const path = await add('a');
+    put('a.txt', '', path);
+    commit('A', path);
+    git(['merge', '-q', '--squash', 'a']);
+    git(['commit', '-q', '-m', 'A (#1)']);
+    const commitHash = git(['rev-parse', 'a']).trim();
+    const { report } = await remove('a', { yes: true, deleteBranch: true });
+    expect(report.status).toBe('applied');
+    expect(report.plan[0].deleteBranch).toEqual({
+      name: 'a',
+      commit: commitHash,
+    });
+    expect(git(['branch', '--list', 'a'])).toBe('');
+  });
+
+  it('leaves alone what changed after the plan', async () => {
+    const path = await add('a');
+    const { report } = await remove('a', {
+      ...go,
+      beforeRemoving: () => put('late.txt', '', path),
+    } as typeof go);
+    expect(report.status).toBe('failed');
+    expect(report.error?.message).toContain('late.txt');
+    expect(report.removed).toEqual([]);
+    expect(existsSync(join(path, 'late.txt'))).toBe(true);
+  });
+
+  it('asks which one, when a name is a branch and a folder', async () => {
+    await add('a');
+    git(['worktree', 'add', '-q', '-b', 'b', join(root, 'inside/a')]);
+    await expect(
+      removeWorktree(join(root, 'inside'), 'a', plan),
+    ).rejects.toThrow('Give the full path');
+    await expect(removeWorktree(root, 'nope', plan)).rejects.toThrow(
+      'No worktree has the branch or the path nope',
+    );
+  });
+});
+
+describe('worktree prune', () => {
+  const prune = async (
+    options: { merged?: boolean; olderThan?: number; yes?: boolean },
+    now?: number,
+  ) =>
+    checked(
+      await pruneWorktrees(
+        root,
+        { merged: false, yes: false, deleteBranch: false, ...options },
+        now,
+      ),
+    );
+  const paths = ({ report }: WorktreeResult) =>
+    report.plan.map(({ branch }) => branch);
+
+  it('takes merged ones, old ones, or those that are both', async () => {
+    const done = await add('done');
+    const open = await add('open');
+    for (const [path, name] of [
+      [done, 'done'],
+      [open, 'open'],
+    ]) {
+      put(`${name}.txt`, '', path);
+      commit(name, path);
+      git(['push', '-q', 'origin', name], path);
+    }
+    git(['merge', '-q', 'done']);
+    await add('fresh');
+    expect(paths(await prune({ merged: true }))).toEqual(['done']);
+    expect(paths(await prune({ olderThan: 3 }))).toEqual([]);
+    const later = Date.now() + 4 * DAY;
+    expect(paths(await prune({ olderThan: 3 }, later))).toEqual([
+      'done',
+      'fresh',
+      'open',
+    ]);
+    expect(paths(await prune({ merged: true, olderThan: 3 }, later))).toEqual([
+      'done',
+    ]);
+  });
+
+  it('removes the clean ones, and names the others', async () => {
+    const first = await add('group/a');
+    const second = await add('group/b');
+    const busy = await add('busy');
+    put('new.txt', '', busy);
+    const result = await prune({ olderThan: 0, yes: true });
+    expect(result.report.status).toBe('applied');
+    expect([first, second, busy].map((path) => existsSync(path))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(reasons(result)).toEqual(['uncommitted-changes']);
+    // Empty only once both are gone.
+    expect(existsSync(join(worktrees, 'group'))).toBe(false);
+  });
+});
+
+describe('the Nx daemon', () => {
+  const daemonFile = (folder: string) =>
+    join(folder, '.nx/workspace-data/d/server-process.json');
+
+  it('never stops a process that only has the same number', async () => {
+    // What a daemon left behind, with a number that is another program now.
+    const other = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], {
+      cwd: base,
+      stdio: 'ignore',
+    });
+    try {
+      put(
+        '.nx/workspace-data/d/server-process.json',
+        JSON.stringify({ processId: other.pid }),
+      );
+      expect(readDaemon(root)).toEqual({ pid: other.pid, running: false });
+      expect(await stopDaemon(root)).toBe(true);
+      expect(other.exitCode).toBeNull();
+      expect(() => process.kill(other.pid as number, 0)).not.toThrow();
+    } finally {
+      other.kill();
+    }
+  });
+
+  it.each(['', '{}', '{ "processId": "1" }', '{ "processId": -1 }'])(
+    'reads %j as no daemon',
+    (content) => {
+      put('.nx/workspace-data/d/server-process.json', content);
+      expect(existsSync(daemonFile(root))).toBe(true);
+      expect(readDaemon(root)).toBeUndefined();
+    },
+  );
+
+  it('only finds the socket folders of this workspace', () => {
+    const sockets = join(base, 'sockets');
+    mkdirSync(join(sockets, 'another'), { recursive: true });
+    expect(daemonLeftovers(root, [sockets])).toEqual([]);
+    expect(daemonLeftovers(root, [join(base, 'nowhere')])).toEqual([]);
+  });
+});
+
+it('finds worktrees that nobody used for a month', async () => {
+  await add('a');
+  const gone = await add('gone');
+  rmSync(gone, { recursive: true });
+  const later = Date.now() + 40 * DAY;
+  expect(
+    staleWorktrees(root, listWorktrees(root) ?? [], later).map(
+      ({ worktree, reason, days }) => [worktree.branch, reason, days],
+    ),
+  ).toEqual([
+    ['a', 'unused', 40],
+    ['gone', 'gone', undefined],
+  ]);
+});
+
+it('installs what the lockfile says with every package manager', () => {
+  const args = (manager: 'npm' | 'pnpm' | 'yarn' | 'bun') =>
+    packageManagerAdapter(manager).frozenInstallArgs(root).join(' ');
+  expect(args('npm')).toBe('ci');
+  expect(args('pnpm')).toBe('install --frozen-lockfile');
+  expect(args('bun')).toBe('install --frozen-lockfile');
+  expect(args('yarn')).toBe('install --immutable');
+  put('package.json', '{ "packageManager": "yarn@1.22.22" }');
+  expect(args('yarn')).toBe('install --frozen-lockfile');
+});
+
+it('skips npm ci when everything is installed', async () => {
+  const npm = { ...io, packageManager: async () => 'npm' as const };
+  const entry = { version: '1.0.0', integrity: 'x' };
+  put(
+    'package-lock.json',
+    JSON.stringify({
+      packages: {
+        '': {},
+        'node_modules/a': entry,
+        'node_modules/b': { ...entry, optional: true },
+      },
+    }),
+  );
+  put(
+    'node_modules/.package-lock.json',
+    JSON.stringify({ packages: { 'node_modules/a': entry } }),
+  );
+  await setupWorktree(root, undefined, npm);
+  expect(ran).toHaveLength(1);
+  mkdirSync(join(root, 'node_modules/a'));
+  utimesSync(join(root, 'node_modules/a'), 1, 1);
+  const { report } = await setupWorktree(root, undefined, npm);
+  expect(ran).toHaveLength(1);
+  expect(report.setup?.install?.status).toBe('up-to-date');
+});

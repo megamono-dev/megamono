@@ -141,7 +141,7 @@ export function doctorRoot(start: string): string | undefined {
 /** The plugin's file for a command: a path, or why there isn't one. */
 export function pluginEntry(
   root: string,
-  command: 'doctor' | 'explain' | 'cache',
+  command: 'doctor' | 'explain' | 'cache' | 'setup',
 ): { readonly path: string } | { readonly missing: 'plugin' | 'command' } {
   let manifest: string;
   try {

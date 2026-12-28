@@ -1,0 +1,449 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://megamono.com/schemas/worktree-report.schema.json",
+  "title": "Megamono worktree report",
+  "description": "What the `megamono worktree` commands print with `--json`. Version 1 can gain optional fields, so ignore the ones you don't know. Anything else that changes gets a new schemaVersion. It never contains an env value.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "type",
+    "command",
+    "status",
+    "worktrees",
+    "setup",
+    "plan",
+    "refused",
+    "removed",
+    "warnings"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "type": {
+      "const": "megamono.worktree"
+    },
+    "command": {
+      "enum": ["add", "setup", "list", "remove", "prune"]
+    },
+    "status": {
+      "enum": ["ok", "planned", "applied", "refused", "failed"],
+      "description": "ok: the list is complete, or the worktree is ready. planned: what would be removed, and nothing was. applied: everything in the plan was removed. refused: nothing was done, and refused or error says why. failed: error says what went wrong."
+    },
+    "worktrees": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "main",
+          "bare",
+          "branch",
+          "merged",
+          "lastCommit",
+          "uncommitted",
+          "unpushed",
+          "daemon",
+          "disk",
+          "locked",
+          "gone"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "main": {
+            "type": "boolean",
+            "description": "The clone itself, or the bare repository."
+          },
+          "bare": {
+            "type": "boolean"
+          },
+          "branch": {
+            "type": ["string", "null"],
+            "description": "Null when no branch is checked out."
+          },
+          "merged": {
+            "enum": ["yes", "no", "no-commits", "unknown", null],
+            "description": "yes: every change is in the base branch, by a merge, a rebase or a squash. no-commits: nothing has been committed here yet. unknown: there's no base branch. Null for the main checkout, and when the folder is gone."
+          },
+          "lastCommit": {
+            "description": "Null when nothing can be read.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": ["hash", "subject", "date"],
+                "properties": {
+                  "hash": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "date": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "uncommitted": {
+            "type": ["integer", "null"],
+            "description": "Changed and new files. Null when Git can't say."
+          },
+          "unpushed": {
+            "type": ["integer", "null"],
+            "description": "Commits that are on no remote and not in the base branch. Null when Git can't say."
+          },
+          "daemon": {
+            "description": "The Nx daemon that this checkout started last.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": ["pid", "running"],
+                "properties": {
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "running": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            ]
+          },
+          "disk": {
+            "description": "In bytes. Files that share their blocks with another checkout count in full.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": ["total", "byKind"],
+                "properties": {
+                  "total": {
+                    "type": "integer"
+                  },
+                  "byKind": {
+                    "type": "object",
+                    "required": [
+                      "source",
+                      "installs",
+                      "nx",
+                      "cargo",
+                      "apple",
+                      "other"
+                    ],
+                    "properties": {
+                      "source": {
+                        "type": "integer"
+                      },
+                      "installs": {
+                        "type": "integer"
+                      },
+                      "nx": {
+                        "type": "integer"
+                      },
+                      "cargo": {
+                        "type": "integer"
+                      },
+                      "apple": {
+                        "type": "integer"
+                      },
+                      "other": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "locked": {
+            "type": ["string", "null"],
+            "description": "Why someone locked it, which can be empty. Null when it isn't locked."
+          },
+          "gone": {
+            "type": "boolean",
+            "description": "Its folder is gone, but Git still lists it."
+          }
+        }
+      },
+      "description": "Only for list."
+    },
+    "setup": {
+      "description": "Only for add and setup.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "path",
+            "branch",
+            "base",
+            "created",
+            "copied",
+            "notCopied",
+            "install",
+            "cache",
+            "missingEnv",
+            "warnings",
+            "next"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "branch": {
+              "type": ["string", "null"]
+            },
+            "base": {
+              "type": ["string", "null"],
+              "description": "The branch that nx affected compares with, such as origin/main."
+            },
+            "created": {
+              "enum": ["new-branch", "local-branch", "remote-branch", null],
+              "description": "Null for setup, because the worktree was there before."
+            },
+            "copied": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notCopied": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "why"],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "why": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "install": {
+              "description": "Null without a package.json, or when nothing says which package manager to use.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "required": ["command", "status"],
+                  "properties": {
+                    "command": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": ["ran", "up-to-date", "failed"]
+                    }
+                  }
+                }
+              ]
+            },
+            "cache": {
+              "description": "What `megamono cache status --json` prints, in the shape of cache-report.schema.json in @megamono/plugin. Null when it wasn't checked.",
+              "type": ["object", "null"]
+            },
+            "missingEnv": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["contract", "file", "names"],
+                "properties": {
+                  "contract": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string",
+                    "description": "The file to add them to."
+                  },
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "description": "Required env names that aren't set here."
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "next": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The commands to start with."
+            }
+          }
+        }
+      ]
+    },
+    "plan": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "branch",
+          "merged",
+          "paths",
+          "daemon",
+          "deleteBranch",
+          "onlyHere"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "branch": {
+            "type": ["string", "null"]
+          },
+          "merged": {
+            "enum": ["yes", "no", "no-commits", "unknown"]
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["path", "kind", "bytes"],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": ["worktree", "git", "socket", "empty-folder"]
+                },
+                "bytes": {
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Everything that's deleted. A folder goes with all that's in it."
+          },
+          "daemon": {
+            "type": ["integer", "null"],
+            "description": "The process id of the Nx daemon that's stopped first."
+          },
+          "deleteBranch": {
+            "description": "The branch that's deleted, with the commit to bring it back from.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": ["name", "commit"],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "commit": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "onlyHere": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files that Git ignores and that are only in this worktree, such as .env.local."
+          }
+        }
+      },
+      "description": "What remove or prune deletes."
+    },
+    "refused": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "branch", "reasons"],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "branch": {
+            "type": ["string", "null"]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["code", "message"],
+              "properties": {
+                "code": {
+                  "enum": [
+                    "main-checkout",
+                    "current-folder",
+                    "locked",
+                    "gone",
+                    "uncommitted-changes",
+                    "unpushed-commits",
+                    "git-operation",
+                    "contains-repository",
+                    "submodules",
+                    "branch-not-merged",
+                    "behind-a-link",
+                    "unreadable"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "description": "Worktrees that are left alone, and why."
+    },
+    "removed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Paths that were deleted."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": ["invalid-options", "preflight", "failed"]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,330 @@
+import { existsSync, readdirSync, rmdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  diskUsage,
+  isInside,
+  listWorktrees,
+  readGit,
+  realPath,
+  type GitWorktree,
+} from './git-worktrees.js';
+import { applyRemoval, planRemoval } from './safe-removal.js';
+import { daemonLeftovers, readDaemon, stopDaemon } from './worktree-daemon.js';
+import { nestedRepositories, onlyHere } from './worktree-disk.js';
+import { changeGit } from './worktree-git.js';
+import type {
+  PlannedPath,
+  Refusal,
+  WorktreeRemoval,
+} from './worktree-report.js';
+import {
+  gitOperation,
+  mergedState,
+  uncommittedFiles,
+  unpushedCommits,
+  worktreeGitDirectory,
+  type BaseBranch,
+  type MergedState,
+} from './worktree-state.js';
+
+export interface RemovalContext {
+  readonly worktrees: readonly GitWorktree[];
+  readonly base: BaseBranch | undefined;
+  /** Where the workspace is in a checkout, or empty for its root. */
+  readonly prefix: string;
+  /** The folder that the command runs in. */
+  readonly cwd: string;
+  /** The folder for new worktrees. Empty folders in it are cleaned up. */
+  readonly directory: string;
+  readonly deleteBranch: boolean;
+}
+
+type Reason = Refusal['reasons'][number];
+
+const files = (paths: readonly string[]) =>
+  `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`;
+
+const isBaseBranch = (
+  { branch }: GitWorktree,
+  { base }: Pick<RemovalContext, 'base'>,
+) => branch !== undefined && branch === base?.name;
+
+/** Whether a worktree's work is done, which the base branch's never is. */
+export function mergedStateOf(
+  worktree: GitWorktree,
+  context: Pick<RemovalContext, 'base'>,
+): MergedState {
+  if (!worktree.head) return 'unknown';
+  const state = mergedState(worktree.path, worktree.head, context.base);
+  return state === 'yes' && isBaseBranch(worktree, context)
+    ? 'no-commits'
+    : state;
+}
+
+/** Every reason to leave a worktree alone. */
+export function removalReasons(
+  worktree: GitWorktree,
+  merged: MergedState,
+  context: RemovalContext,
+): Reason[] {
+  const { path, head, branch, locked } = worktree;
+  if (worktree.main)
+    return [
+      {
+        code: 'main-checkout',
+        message: "It's the main checkout, which is never removed.",
+      },
+    ];
+  if (!existsSync(path))
+    return [
+      {
+        code: 'gone',
+        message:
+          'Its folder is gone. To make Git forget it, run: git worktree prune',
+      },
+    ];
+  const reasons: Reason[] = [];
+  if (
+    isInside(path, context.cwd) ||
+    isInside(path, fileURLToPath(import.meta.url))
+  )
+    reasons.push({
+      code: 'current-folder',
+      message:
+        "This command is running in it. Run it from another checkout, with that one's megamono.",
+    });
+  if (locked !== undefined)
+    reasons.push({
+      code: 'locked',
+      message: `It's locked${locked ? ` (${locked})` : ''}. To unlock it, run: git worktree unlock ${path}`,
+    });
+  const link = planRemoval(dirname(path), path);
+  if (typeof link === 'string')
+    reasons.push({ code: 'behind-a-link', message: `Its folder: ${link}.` });
+  const git = worktreeGitDirectory(path);
+  const changed = uncommittedFiles(path);
+  // The folder has to be this worktree, and not one that something put there.
+  if (
+    git === undefined ||
+    changed === undefined ||
+    !listWorktrees(path)?.some(
+      (other) => realPath(other.path) === realPath(path),
+    ) ||
+    realPath(
+      readGit(path, ['rev-parse', '--show-toplevel'])?.replace(/\n$/, '') ?? '',
+    ) !== realPath(path)
+  ) {
+    reasons.push({
+      code: 'unreadable',
+      message: "Git can't read it, so nothing says whether it holds work.",
+    });
+    return reasons;
+  }
+  if (changed.length > 0)
+    reasons.push({
+      code: 'uncommitted-changes',
+      message: `It has uncommitted changes: ${files(changed)}. Commit them or undo them first.`,
+    });
+  const operation = gitOperation(git);
+  if (operation)
+    reasons.push({
+      code: 'git-operation',
+      message: `A ${operation} isn't finished in it.`,
+    });
+  if (merged !== 'yes') {
+    const unpushed = head
+      ? unpushedCommits(path, head, context.base)
+      : undefined;
+    if (unpushed === undefined)
+      reasons.push({
+        code: 'unreadable',
+        message: "Git can't say whether its commits are on a remote.",
+      });
+    else if (unpushed > 0)
+      reasons.push({
+        code: 'unpushed-commits',
+        message: `It has ${unpushed} ${unpushed === 1 ? "commit that isn't" : "commits that aren't"} on a remote or in ${context.base?.name ?? 'another branch'}. Push ${branch ?? 'them to a branch'} first.`,
+      });
+  }
+  if (existsSync(join(git, 'modules')))
+    reasons.push({
+      code: 'submodules',
+      message:
+        "It has submodules, and Git doesn't remove such a worktree safely. Check them, then use git worktree remove yourself.",
+    });
+  const inside = [
+    ...context.worktrees
+      .filter((other) => other.path !== path && isInside(path, other.path))
+      .map((other) => other.path),
+    ...nestedRepositories(path),
+  ];
+  if (inside.length > 0)
+    reasons.push({
+      code: 'contains-repository',
+      message: `It has another checkout or repository in it: ${files(inside)}. Move or remove that first.`,
+    });
+  if (context.deleteBranch && branch && merged !== 'yes')
+    reasons.push({
+      code: 'branch-not-merged',
+      message: isBaseBranch(worktree, context)
+        ? `${branch} is the base branch, so it isn't deleted. Leave out --delete-branch.`
+        : `${branch} isn't merged, so it isn't deleted. Leave out --delete-branch to keep it.`,
+    });
+  return reasons;
+}
+
+/** Folders between a worktree and the worktrees folder that end up empty. */
+function emptyFolders(
+  removed: readonly string[],
+  directory: string,
+): PlannedPath[] {
+  const gone = new Set(removed.map(realPath));
+  const top = realPath(directory);
+  const found: PlannedPath[] = [];
+  for (const path of removed)
+    for (
+      let folder = dirname(realPath(path));
+      folder !== top && isInside(top, folder) && !gone.has(folder);
+      folder = dirname(folder)
+    ) {
+      if (!readdirSync(folder).every((name) => gone.has(join(folder, name))))
+        break;
+      gone.add(folder);
+      found.push({ path: folder, kind: 'empty-folder', bytes: 0 });
+    }
+  return found;
+}
+
+/** What removing these worktrees deletes. Each has to have no reasons against. */
+export function planRemovals(
+  worktrees: readonly {
+    readonly worktree: GitWorktree;
+    readonly merged: MergedState;
+  }[],
+  { deleteBranch, directory, prefix, worktrees: all }: RemovalContext,
+): WorktreeRemoval[] {
+  const main = all[0];
+  const plans = worktrees.map(({ worktree, merged }): WorktreeRemoval => {
+    const { path, branch, head } = worktree;
+    const root = join(path, prefix);
+    const git = worktreeGitDirectory(path);
+    const daemon = readDaemon(root);
+    return {
+      path,
+      branch: branch ?? null,
+      merged,
+      paths: [
+        { path, kind: 'worktree', bytes: diskUsage(path).bytes },
+        ...(git
+          ? [{ path: git, kind: 'git' as const, bytes: diskUsage(git).bytes }]
+          : []),
+        ...daemonLeftovers(root).map((leftover) => ({
+          path: leftover.path,
+          kind: 'socket' as const,
+          bytes: diskUsage(leftover.path).bytes,
+        })),
+      ],
+      daemon: daemon?.running ? daemon.pid : null,
+      deleteBranch:
+        deleteBranch && branch && head && merged === 'yes'
+          ? { name: branch, commit: head }
+          : null,
+      onlyHere: onlyHere(path, main.bare ? undefined : main.path),
+    };
+  });
+  // Several worktrees can leave one folder empty together, so the last has it.
+  const empty = emptyFolders(
+    plans.map(({ path }) => path),
+    directory,
+  );
+  return plans.map((plan, index) =>
+    index === plans.length - 1
+      ? { ...plan, paths: [...plan.paths, ...empty] }
+      : plan,
+  );
+}
+
+export interface RemovalResult {
+  readonly removed: string[];
+  readonly problems: string[];
+}
+
+/** Carry out a plan. Whatever has changed since then is left alone. */
+export async function applyRemovals(
+  plan: readonly WorktreeRemoval[],
+  context: RemovalContext,
+): Promise<RemovalResult> {
+  const removed: string[] = [];
+  const problems: string[] = [];
+  const [main] = context.worktrees;
+  for (const removal of plan) {
+    const { path, branch, deleteBranch } = removal;
+    const name = branch ?? path;
+    const now = listWorktrees(main.path)?.find((other) => other.path === path);
+    const before = context.worktrees.find((other) => other.path === path);
+    const reasons =
+      now && now.head === before?.head && now.branch === before?.branch
+        ? removalReasons(now, mergedStateOf(now, context), context)
+        : [{ message: 'It changed after the plan was made.' }];
+    if (reasons.length > 0) {
+      problems.push(
+        `${name} was left alone. ${reasons.map(({ message }) => message).join(' ')}`,
+      );
+      continue;
+    }
+    const root = join(path, context.prefix);
+    const planned = new Set(removal.paths.map((entry) => entry.path));
+    // Their names come from the daemon's file, which is gone once it stops.
+    const sockets = daemonLeftovers(root).filter((leftover) =>
+      planned.has(leftover.path),
+    );
+    if (!(await stopDaemon(root))) {
+      problems.push(
+        `${name} was left alone, because its Nx daemon didn't stop.`,
+      );
+      continue;
+    }
+    // Without --force, so Git makes its own checks too.
+    const { ok, message } = changeGit(main.path, ['worktree', 'remove', path]);
+    if (!ok) {
+      problems.push(`${name} wasn't removed. ${message}`);
+      continue;
+    }
+    for (const { path: gone, kind } of removal.paths)
+      if (kind === 'worktree' || kind === 'git') {
+        if (existsSync(gone)) problems.push(`${gone} is still there.`);
+        else removed.push(gone);
+      }
+    for (const socket of sockets) {
+      // The daemon deletes its own when it stops in time.
+      const problem = existsSync(socket.path)
+        ? applyRemoval(socket)
+        : undefined;
+      if (problem) problems.push(`${socket.path} is still there: ${problem}.`);
+      else removed.push(socket.path);
+    }
+    if (deleteBranch) {
+      const ref = `refs/heads/${deleteBranch.name}`;
+      const commit = readGit(main.path, ['rev-parse', '--verify', ref])?.trim();
+      const result =
+        commit === deleteBranch.commit
+          ? changeGit(main.path, ['branch', '-D', '--', deleteBranch.name])
+          : { ok: false, message: 'It has changed.' };
+      if (!result.ok)
+        problems.push(
+          `The branch ${deleteBranch.name} wasn't deleted. ${result.message}`,
+        );
+    }
+  }
+  for (const { path, kind } of plan.flatMap(({ paths }) => paths))
+    if (kind === 'empty-folder')
+      try {
+        // This only deletes an empty folder.
+        rmdirSync(path);
+        removed.push(path);
+      } catch {
+        // Something is in it after all, or a worktree in it was left alone.
+      }
+  return { removed, problems };
+}

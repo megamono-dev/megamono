@@ -534,11 +534,17 @@ describe('the definitions and the code', () => {
 
   /** Options that Megamono passes to Git, a package manager or its own plugin. */
   const PASSED_ON = new Set(
-    `--dev --exact --exclude-standard --full-name --get --ignore-scripts
-     --is-inside-work-tree --localPackages --name-only --no-audit --no-frozen-lockfile
-     --no-fund --no-package-lock --no-pure --others --planOnly --porcelain --quiet
-     --root --save-dev --save-exact --short --show-prefix --skip-nx-cache --symref --type
-     --untracked-files`.split(/\s+/),
+    `--absolute-git-dir --branch --count --dev --end-of-options --exact
+     --exclude-standard --first-parent --frozen-lockfile --full-index
+     --full-name --get --ignore-scripts --ignore-submodules --ignored
+     --immutable --is-ancestor --is-inside-work-tree --localPackages
+     --max-count --name-only --no-audit --no-color --no-empty-directory
+     --no-ext-diff --no-frozen-lockfile --no-fund --no-merges
+     --no-package-lock --no-pure --no-renames --no-show-signature
+     --no-textconv --no-track --not --others --planOnly --porcelain --quiet
+     --remotes --root --save-dev --save-exact --short --show-prefix
+     --show-toplevel --skip-nx-cache --stable --stage --symref --track --type
+     --untracked-files --verify`.split(/\s+/),
   );
   /** Other ways to write an option that has help. */
   const SPELLINGS: Readonly<Record<string, string>> = {

@@ -101,6 +101,22 @@ import {
   type PackageManager,
 } from './package-manager.js';
 import {
+  addWorktree,
+  listAll,
+  pruneWorktrees,
+  removeWorktree,
+  setupWorktree,
+  WorktreeError,
+  type WorktreeResult,
+} from './worktree.js';
+import {
+  renderWorktreeReport,
+  worktreeExitCode,
+  worktreeReport,
+  type WorktreeReport,
+} from './worktree-report.js';
+import type { SetupIo } from './worktree-setup.js';
+import {
   DEFAULT_HOSTED_API_URL,
   serviceOrigin,
   type HostedAccount,
@@ -3493,6 +3509,120 @@ async function runCache(
   return { exitCode };
 }
 
+async function runWorktree(
+  args: readonly string[],
+  io: MegamonoCliIo,
+): Promise<MegamonoCliResult> {
+  const json = args.includes('--json');
+  const command = subcommandName('worktree', args[0]);
+  const show = (
+    { report, cacheText }: WorktreeResult,
+    options: { readonly applying?: boolean } = {},
+  ) => {
+    if (json) io.stdout(JSON.stringify(report, null, 2));
+    else {
+      const text = renderWorktreeReport(report, {
+        ...options,
+        ...(cacheText ? { cacheText } : {}),
+      });
+      if (report.error) io.stderr(text);
+      else io.stdout(text);
+    }
+    return { exitCode: worktreeExitCode(report) };
+  };
+  const failure = (
+    code: 'invalid-options' | 'preflight',
+    message: string,
+  ): WorktreeResult => ({
+    report: worktreeReport(
+      (command ?? 'list') as WorktreeReport['command'],
+      code === 'preflight' ? 'refused' : 'failed',
+      { error: { code, message } },
+    ),
+  });
+  const invalid = (message: string, path: CommandPath) => {
+    if (json) show(failure('invalid-options', message));
+    return new CliError(`${message}\n\n${HELP_PAGES[path]}`, 2);
+  };
+  if (
+    command !== 'add' &&
+    command !== 'setup' &&
+    command !== 'list' &&
+    command !== 'remove' &&
+    command !== 'prune'
+  )
+    throw invalid(
+      'Use megamono worktree with add, setup, list, remove or prune.',
+      'worktree',
+    );
+  const path = `worktree ${command}` as const;
+  const options = commandArguments(path, COMMANDS[path], args.slice(1));
+  if ('invalid' in options) throw invalid(options.invalid, path);
+  const { flags, values, words } = options;
+  const setupIo: SetupIo = {
+    say: (message) => {
+      if (!json) io.stdout(message);
+    },
+    run: async (program, given, cwd) => {
+      const result = await io.runCommand(program, given, {
+        cwd,
+        capture: json,
+      });
+      // Only the report may be on stdout, but a failure has to be explained.
+      if (json && result.exitCode !== 0)
+        io.stderr(
+          [result.stdout, result.stderr].filter(Boolean).join('\n') ||
+            `${program} exited with ${result.exitCode}.`,
+        );
+      return result;
+    },
+    read: (program, given, cwd) =>
+      io.runCommand(program, given, { cwd, capture: true }),
+    packageManager: detectPackageManager,
+  };
+  const beforeRemoving = (report: WorktreeReport) => {
+    if (!json) show({ report }, { applying: true });
+  };
+  try {
+    if (command === 'add')
+      return show(
+        await addWorktree(
+          io.cwd,
+          words[0],
+          { from: values['--from'], path: values['--path'] },
+          setupIo,
+        ),
+      );
+    if (command === 'setup')
+      return show(await setupWorktree(io.cwd, words[0], setupIo));
+    if (command === 'list') return show(listAll(io.cwd));
+    const removal = {
+      yes: flags.has('--yes'),
+      deleteBranch: flags.has('--delete-branch'),
+      beforeRemoving,
+    };
+    if (command === 'remove')
+      return show(await removeWorktree(io.cwd, words[0], removal));
+    const merged = flags.has('--merged');
+    const days = values['--older-than'];
+    if (!merged && days === undefined)
+      throw invalid(
+        'Say which worktrees: --merged, --older-than=<number>, or both.',
+        path,
+      );
+    return show(
+      await pruneWorktrees(io.cwd, {
+        ...removal,
+        merged,
+        ...(days === undefined ? {} : { olderThan: Number(days) }),
+      }),
+    );
+  } catch (error) {
+    if (!(error instanceof WorktreeError)) throw error;
+    return show(failure('preflight', error.message));
+  }
+}
+
 /** Started the way doctor is, for the same reason: explain changes nothing. */
 async function runExplain(
   args: readonly string[],
@@ -3954,6 +4084,9 @@ export async function runMegamonoCli(
     }
     if (command === 'cache') {
       return await runCache(args.slice(1), io);
+    }
+    if (command === 'worktree') {
+      return await runWorktree(args.slice(1), io);
     }
     if (command === 'verify') {
       return await runVerify(args.slice(1), io);

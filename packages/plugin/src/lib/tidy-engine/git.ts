@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+export { gitOperation } from '../worktree-state.js';
 
 function git(root: string, args: readonly string[]): string | undefined {
   const { status, stdout } = spawnSync('git', ['-C', root, ...args], {
@@ -140,21 +142,6 @@ export function markdownInGit(root: string): readonly string[] {
         /\.(?:md|mdx|markdown)$/i.test(path) &&
         lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile(),
     );
-}
-
-/** What Git is in the middle of, from the files it keeps while it is. */
-const OPERATIONS: readonly (readonly [string, string])[] = [
-  ['MERGE_HEAD', 'merge'],
-  ['rebase-merge', 'rebase'],
-  ['rebase-apply', 'rebase'],
-  ['CHERRY_PICK_HEAD', 'cherry-pick'],
-  ['REVERT_HEAD', 'revert'],
-  ['sequencer', 'cherry-pick or revert'],
-  ['BISECT_LOG', 'bisect'],
-];
-
-export function gitOperation(gitDirectory: string): string | undefined {
-  return OPERATIONS.find(([name]) => existsSync(join(gitDirectory, name)))?.[1];
 }
 
 /** The day of the last commit under a path, such as 2026-08-14. */

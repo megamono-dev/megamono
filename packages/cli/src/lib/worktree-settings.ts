@@ -1,0 +1,72 @@
+import { readFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import type { GitWorktree } from './git-worktrees.js';
+
+/** `worktrees` in megamono.json, as far as these commands use it. */
+export interface WorktreeSettings {
+  readonly directory: string;
+  readonly copy: readonly string[];
+}
+
+const DEFAULT_DIRECTORY = '../{repo}.worktrees';
+
+/** The same rule as the plugin's schema. The plugin can be missing here. */
+const isInsideWorkspace = (path: unknown): path is string =>
+  typeof path === 'string' &&
+  path.length > 0 &&
+  !isAbsolute(path) &&
+  !path.includes('\\') &&
+  !path.split('/').includes('..');
+
+export class SettingsError extends Error {}
+
+export function worktreeSettings(root: string): WorktreeSettings {
+  let source: string;
+  try {
+    source = readFileSync(join(root, 'megamono.json'), 'utf8');
+  } catch {
+    return { directory: DEFAULT_DIRECTORY, copy: [] };
+  }
+  let worktrees: { directory?: unknown; copy?: unknown } | undefined;
+  try {
+    ({ worktrees } = JSON.parse(source) as { worktrees?: typeof worktrees });
+  } catch {
+    throw new SettingsError(
+      `${join(root, 'megamono.json')} isn't valid JSON, so its worktree settings can't be read.`,
+    );
+  }
+  const { directory = DEFAULT_DIRECTORY, copy = [] } = worktrees ?? {};
+  if (
+    typeof directory !== 'string' ||
+    !directory ||
+    /[{}]/.test(directory.replaceAll('{repo}', ''))
+  )
+    throw new SettingsError(
+      'worktrees.directory in megamono.json has to be a path. The only name it can hold in braces is {repo}.',
+    );
+  if (!Array.isArray(copy) || !copy.every(isInsideWorkspace))
+    throw new SettingsError(
+      'worktrees.copy in megamono.json has to be a list of paths inside the workspace, such as apps/api/.env.local.',
+    );
+  return { directory, copy };
+}
+
+/** The repository's folder name. A bare one can end in .git, or be named that. */
+export function repositoryName(main: GitWorktree): string {
+  const name = basename(main.path);
+  if (!main.bare) return name;
+  return /^\.?(?:git|bare)$/.test(name)
+    ? basename(dirname(main.path))
+    : name.replace(/\.git$/, '');
+}
+
+/** The folder for new worktrees. `directory` counts from the main checkout. */
+export function worktreeDirectory(
+  main: GitWorktree,
+  { directory }: WorktreeSettings,
+): string {
+  return resolve(
+    main.path,
+    directory.replaceAll('{repo}', repositoryName(main)),
+  );
+}

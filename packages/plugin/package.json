@@ -45,6 +45,7 @@
     "./schemas/playstack-integration.schema.json": "./schemas/playstack-integration.schema.json",
     "./schemas/tidy-plan.schema.json": "./schemas/tidy-plan.schema.json",
     "./schemas/doctor-report.schema.json": "./schemas/doctor-report.schema.json",
+    "./schemas/cache-report.schema.json": "./schemas/cache-report.schema.json",
     "./schemas/explain-report.schema.json": "./schemas/explain-report.schema.json",
     "./eslint": {
       "types": "./dist/eslint/plugin.d.ts",
@@ -135,6 +136,7 @@
             "node packages/plugin/e2e/agents.e2e.mjs",
             "node packages/plugin/e2e/adopt-then-add.e2e.mjs",
             "node packages/plugin/e2e/doctor.e2e.mjs",
+            "node packages/plugin/e2e/worktrees.e2e.mjs",
             "node packages/plugin/e2e/upgrade.e2e.mjs"
           ],
           "parallel": false

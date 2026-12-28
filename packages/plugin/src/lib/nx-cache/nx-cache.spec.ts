@@ -20,7 +20,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { gitEnvironment } from '../git-worktrees.js';
 import { cachePrune, cacheStatus, cacheVerify } from './commands';
 import { cacheLocation, committedCacheFindings } from './location';
-import { applyRemoval, planRemoval, type Removal } from './removal';
+import { applyRemoval, planRemoval, type Removal } from '../safe-removal.js';
 import { cacheExitCode, renderCacheReport, type CacheReport } from './report';
 
 const workspace = join(__dirname, '../../../../..');

@@ -1,3 +1,8 @@
+/*
+ * Deletes a folder, and only that folder. The CLI ships a copy of this file.
+ * Edit it only in packages/plugin/src/lib/safe-removal.ts, then run
+ * `node tools/sync-shared-files.mjs`.
+ */
 import { lstatSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
