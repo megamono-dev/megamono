@@ -44,6 +44,7 @@ export type RefusalCode =
   | 'branch-not-merged'
   | 'behind-a-link'
   | 'read-only-folder'
+  | 'local-settings'
   | 'unreadable';
 
 export interface Refusal {

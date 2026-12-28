@@ -17,6 +17,7 @@ import {
 } from './package-manager.js';
 import type { SetupReport } from './worktree-report.js';
 import { changeGit } from './worktree-git.js';
+import { rememberCopies } from './worktree-local-files.js';
 import { worktreeSettings } from './worktree-settings.js';
 import { baseBranch, type BaseBranch } from './worktree-state.js';
 
@@ -314,6 +315,7 @@ export async function setUp(
           }
         : copyFiles(copy, join(main.path, prefix), root);
   warnings.push(...files.warnings);
+  rememberCopies(worktree.path, prefix, files.copied);
 
   let manager: PackageManager | undefined;
   let install: SetupReport['install'] = null;

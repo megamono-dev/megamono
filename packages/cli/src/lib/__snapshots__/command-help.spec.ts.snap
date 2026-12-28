@@ -3176,7 +3176,7 @@ exports[`--help --json > prints the help of \`megamono worktree remove\`, and no
     },
     {
       "code": 3,
-      "description": "It can't be removed, for example because it has uncommitted changes",
+      "description": "It can't be removed, for example because of uncommitted changes or local settings that are only there",
     },
   ],
   "name": "megamono worktree remove",
@@ -4580,8 +4580,9 @@ Nothing changes without --yes.
 
 It leaves a worktree alone when it has uncommitted changes, commits that aren't
 on a remote, a lock, or an unfinished merge or rebase. The same goes for one with
-another Git repository in it. It never removes the main checkout or the worktree
-you're in.
+another Git repository in it, or with an .env file or a file from worktrees.copy
+that the main checkout doesn't have like that. It never removes the main checkout
+or the worktree you're in.
 
 The plan names every ignored file and folder that nothing is known to make again.
 
@@ -4615,8 +4616,9 @@ left outside of it. Nothing changes without --yes.
 
 It leaves a worktree alone when it has uncommitted changes, commits that aren't
 on a remote, a lock, or an unfinished merge or rebase. The same goes for one with
-another Git repository in it. It never removes the main checkout or the worktree
-you're in.
+another Git repository in it, or with an .env file or a file from worktrees.copy
+that the main checkout doesn't have like that. It never removes the main checkout
+or the worktree you're in.
 
 The plan names every ignored file and folder that nothing is known to make again.
 
@@ -4632,7 +4634,8 @@ Exit codes:
   0  The plan is complete, or the worktree was removed
   1  Something in the plan couldn't be removed
   2  An argument or option isn't valid
-  3  It can't be removed, for example because it has uncommitted changes
+  3  It can't be removed, for example because of uncommitted changes or local
+     settings that are only there
 
 Examples:
   megamono worktree remove feat/search

@@ -281,9 +281,15 @@ megamono worktree prune --merged --older-than=30
   aren't pushed or merged, a lock, or a merge or rebase in progress. They also keep
   one with another Git repository in it, or with a folder that can't be read or
   emptied. They never remove the main checkout or the one you're in.
+- **Local settings** also keep a worktree: an ignored `.env` file, or a file in
+  `worktrees.copy`, that's different from the main checkout's or isn't there. The
+  message names the files, and never what's in them. Copy what you need to the main
+  checkout, or keep it somewhere else and delete it here. Then run the command
+  again. A copy that `setup` made and nobody edited doesn't stop it, also when the
+  main checkout's file has changed since. For that, `setup` keeps a hash of each
+  copy in Git's own folder for the worktree.
 - **The plan** has the commit of each worktree, so you can bring it back. It also
-  names every file and folder that Git ignores, such as an edited `.env.local`,
-  `dist` or `.wrangler`. It leaves out what a tool makes again, such as
+  names every file and folder that Git ignores, such as `dist` or `.wrangler`. It leaves out what a tool makes again, such as
   `node_modules`, and files that are the same in the main checkout.
 - **`--merged`** means that the base branch has every change, exactly. That can be
   through a merge, a rebase or a squash. When it isn't clear, the worktree doesn't

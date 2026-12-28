@@ -334,7 +334,8 @@ try {
   ]);
   assert.deepEqual(
     reasons(json(['worktree', 'remove', 'two', '--yes'], join(two, 'apps'))),
-    ['current-folder'],
+    // Its .env.local was edited above.
+    ['current-folder', 'local-settings'],
   );
 
   step('list says what each worktree is and costs');
@@ -412,8 +413,17 @@ try {
   assert.ok(existsSync(join(cache, hash)), 'the shared cache lost a result');
 
   step('files that are only in a worktree are named');
+  const edited = megamono(['worktree', 'remove', 'two', '--yes']);
+  assert.equal(edited.status, 3);
+  assert.match(
+    edited.output,
+    /\.env\.local \(differs from the one in the main/,
+  );
+  assert.doesNotMatch(edited.output, /changed-here/);
+  assert.ok(existsSync(join(two, '.env.local')));
+  put('.env.local', readFileSync(join(root, '.env.local'), 'utf8'), two);
   const last = json(['worktree', 'remove', 'two']);
-  assert.deepEqual(last.plan[0].onlyHere, ['.env.local', 'dist/']);
+  assert.deepEqual(last.plan[0].onlyHere, ['dist/']);
   assert.equal(json(['worktree', 'remove', 'two', '--yes']).status, 'applied');
   assert.ok(!existsSync(two));
   assert.ok(!isAlive(other.processId));

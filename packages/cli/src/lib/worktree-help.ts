@@ -158,7 +158,7 @@ export const WORKTREE_COMMANDS = {
       {
         code: 3,
         description:
-          "It can't be removed, for example because it has uncommitted changes",
+          "It can't be removed, for example because of uncommitted changes or local settings that are only there",
       },
     ],
   },
@@ -206,8 +206,9 @@ const intro = ({ usage, summary }: CommandDefinition) =>
 
 const REFUSES = `It leaves a worktree alone when it has uncommitted changes, commits that aren't
 on a remote, a lock, or an unfinished merge or rebase. The same goes for one with
-another Git repository in it. It never removes the main checkout or the worktree
-you're in.
+another Git repository in it, or with an .env file or a file from worktrees.copy
+that the main checkout doesn't have like that. It never removes the main checkout
+or the worktree you're in.
 
 The plan names every ignored file and folder that nothing is known to make again.`;
 

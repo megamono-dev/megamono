@@ -13,6 +13,7 @@ import { applyRemoval, planRemoval } from './safe-removal.js';
 import { daemonLeftovers, readDaemon, stopDaemon } from './worktree-daemon.js';
 import { folderProblems, onlyHere } from './worktree-disk.js';
 import { changeGit } from './worktree-git.js';
+import { lostLocalFiles } from './worktree-local-files.js';
 import type {
   PlannedPath,
   Refusal,
@@ -37,6 +38,8 @@ export interface RemovalContext {
   readonly cwd: string;
   /** The folder for new worktrees. Empty folders in it are cleaned up. */
   readonly directory: string;
+  /** `worktrees.copy`: local files that a worktree gets from the main checkout. */
+  readonly copy: readonly string[];
   readonly deleteBranch: boolean;
 }
 
@@ -60,6 +63,25 @@ export function mergedStateOf(
   return state === 'yes' && isBaseBranch(worktree, context)
     ? 'no-commits'
     : state;
+}
+
+/** Local settings that would be gone for good. The names, and never a value. */
+function localSettingsReason(
+  worktree: GitWorktree,
+  context: RemovalContext,
+): Reason | undefined {
+  const lost = lostLocalFiles(worktree, context.worktrees[0], context);
+  if (!lost)
+    return {
+      code: 'unreadable',
+      message: "Git can't say which local settings are in it.",
+    };
+  return lost.length === 0
+    ? undefined
+    : {
+        code: 'local-settings',
+        message: `It has local settings that would be lost: ${lost.map(({ path, why }) => `${path} (${why})`).join(', ')}. Copy what you need to the main checkout, or keep it somewhere else and delete it here. Then run the command again.`,
+      };
 }
 
 /** Every reason to leave a worktree alone. */
@@ -128,6 +150,8 @@ export function removalReasons(
       code: 'uncommitted-changes',
       message: `It has uncommitted changes: ${files(changed)}. Commit them or undo them first.`,
     });
+  const settings = localSettingsReason(worktree, context);
+  if (settings) reasons.push(settings);
   const operation = gitOperation(git);
   if (operation)
     reasons.push({
@@ -281,7 +305,7 @@ export async function applyRemovals(
       now && now.head === before?.head && now.branch === before?.branch
         ? removalReasons(now, mergedStateOf(now, context), context)
         : [{ message: 'It changed after the plan was made.' }];
-    if (reasons.length > 0) {
+    if (!now || reasons.length > 0) {
       problems.push(
         `${name} was left alone. ${reasons.map(({ message }) => message).join(' ')}`,
       );
@@ -307,6 +331,12 @@ export async function applyRemovals(
       problems.push(
         `${name} was left alone, because an Nx daemon is still running in it.`,
       );
+      continue;
+    }
+    // Stopping a daemon takes a while, and Git doesn't look at ignored files.
+    const late = localSettingsReason(now, context);
+    if (late) {
+      problems.push(`${name} was left alone. ${late.message}`);
       continue;
     }
     // Without --force, so Git makes its own checks too.

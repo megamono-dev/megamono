@@ -126,7 +126,8 @@ function isMarkedAsCache(folder: string): boolean {
   }
 }
 
-function isRebuilt(root: string, path: string): boolean {
+/** Whether a tool is known to make this path again. */
+export function isRebuilt(root: string, path: string): boolean {
   const parts = path.replace(/\/$/, '').split('/');
   return parts.some((name, index) => {
     const folder = join(root, ...parts.slice(0, index + 1));

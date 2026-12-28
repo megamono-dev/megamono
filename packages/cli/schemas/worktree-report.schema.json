@@ -413,6 +413,7 @@
                     "branch-not-merged",
                     "behind-a-link",
                     "read-only-folder",
+                    "local-settings",
                     "unreadable"
                   ]
                 },

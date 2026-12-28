@@ -37,6 +37,7 @@ import {
   type WorktreeResult,
 } from './worktree.js';
 import { daemonLeftovers, readDaemon, stopDaemon } from './worktree-daemon.js';
+import * as daemon from './worktree-daemon.js';
 import * as disk from './worktree-disk.js';
 import {
   applyRemovals,
@@ -696,6 +697,7 @@ describe('worktree remove', () => {
       prefix: '',
       cwd: root,
       directory: worktrees,
+      copy: [],
       deleteBranch: false,
     };
     const plans = planRemovals(
@@ -752,14 +754,173 @@ describe('worktree remove', () => {
     expect(readFileSync(join(base, 'outside/file.txt'), 'utf8')).toBe('mine');
   });
 
-  it('names local files that are only there', async () => {
-    put('.env.local', 'A=1');
-    const path = await add('a');
-    put('.env.local', 'A=1', path);
-    put('node_modules/x/index.js', '', path);
-    expect((await remove('a')).report.plan[0].onlyHere).toEqual([]);
-    put('.env.local', 'A=2', path);
-    expect((await remove('a')).report.plan[0].onlyHere).toEqual(['.env.local']);
+  describe('with local settings', () => {
+    const secret = 'sk-do-not-print';
+    const changed = `TOKEN=${secret}-changed\n`;
+    /** The reasons for one worktree. No output may hold a value. */
+    const why = (result: WorktreeResult) => {
+      expect(JSON.stringify(result.report)).not.toContain(secret);
+      expect(renderWorktreeReport(result.report)).not.toContain(secret);
+      return result.report.refused.flatMap((entry) =>
+        entry.reasons.map(({ code, message }) => `${code}: ${message}`),
+      );
+    };
+    const lost = (files: string) =>
+      `local-settings: It has local settings that would be lost: ${files}. Copy what you need to the main checkout, or keep it somewhere else and delete it here. Then run the command again.`;
+
+    beforeEach(() => {
+      put('megamono.json', '{ "worktrees": { "copy": ["certs/dev.pem"] } }');
+      put(
+        '.gitignore',
+        'node_modules\n.nx\n.env*\n!.env.example\ncerts\n/inside\n',
+      );
+      put('.env.example', 'TOKEN=\n');
+      commit('Settings');
+      git(['push', '-q']);
+      put('.env.local', `TOKEN=${secret}\n`);
+      put('certs/dev.pem', secret);
+    });
+
+    it("removes it when they're the same in the main checkout", async () => {
+      const path = await add('a');
+      put('.env.local', `TOKEN=${secret}\n`, path);
+      put('node_modules/x/.env', changed, path);
+      expect(existsSync(join(path, 'certs/dev.pem'))).toBe(true);
+      const result = await remove('a', go);
+      expect(why(result)).toEqual([]);
+      // A folder that's ignored as a whole is named as one.
+      expect(result.report.plan[0].onlyHere).toEqual(['certs/']);
+      expect(result.report.status).toBe('applied');
+    });
+
+    it('refuses ones that are different, or only there', async () => {
+      const path = await add('a');
+      put('.env.local', changed, path);
+      put('certs/dev.pem', changed, path);
+      put('apps/api/.env.test', changed, path);
+      const all =
+        ".env.local (differs from the one in the main checkout), apps/api/.env.test (isn't in the main checkout), certs/dev.pem (differs from the one in the main checkout)";
+      for (const options of [plan, go]) {
+        const result = await remove('a', options);
+        expect(why(result)).toEqual([lost(all)]);
+        expect(worktreeExitCode(result.report)).toBe(3);
+        expect(readFileSync(join(path, '.env.local'), 'utf8')).toBe(changed);
+      }
+      // Each way forward from the message works.
+      put('.env.local', changed);
+      put('certs/dev.pem', changed);
+      rmSync(join(path, 'apps/api/.env.test'));
+      const result = await remove('a', go);
+      expect(why(result)).toEqual([]);
+      expect(result.report.status).toBe('applied');
+    });
+
+    it('goes by what a link leads to', async () => {
+      const path = await add('a');
+      put('outside.env', changed, base);
+      symlinkSync(join(base, 'outside.env'), join(path, '.env.local'));
+      expect(why(await remove('a'))).toEqual([]);
+      rmSync(join(path, '.env.local'));
+      put('.env.shared', changed, path);
+      symlinkSync('.env.shared', join(path, '.env.local'));
+      const shared = ".env.shared (isn't in the main checkout)";
+      expect(why(await remove('a'))).toEqual([
+        lost(
+          `.env.local (differs from the one in the main checkout), ${shared}`,
+        ),
+      ]);
+      // The main checkout's one is gone too, when it leads here.
+      rmSync(join(root, '.env.local'));
+      symlinkSync(join(path, '.env.shared'), join(root, '.env.local'));
+      expect(why(await remove('a'))).toEqual([
+        lost(
+          `.env.local (the one in the main checkout is a link to it), ${shared}`,
+        ),
+      ]);
+    });
+
+    it("counts one that can't be read as different", async () => {
+      if (process.getuid?.() === 0) return;
+      const path = await add('a');
+      put('.env.local', `TOKEN=${secret}\n`, path);
+      chmodSync(join(path, '.env.local'), 0);
+      expect(why(await remove('a', go))).toEqual([
+        lost(".env.local (can't be read, so it counts as different)"),
+      ]);
+      expect(existsSync(join(path, '.env.local'))).toBe(true);
+    });
+
+    it('lets go of a copy that nobody edited', async () => {
+      const path = await add('a');
+      put('certs/dev.pem', changed);
+      expect(why(await remove('a'))).toEqual([]);
+      const record = readFileSync(
+        join(root, '.git/worktrees/a/megamono-copied.json'),
+        'utf8',
+      );
+      expect(record).toContain('certs/dev.pem');
+      expect(record).not.toContain(secret);
+      put('certs/dev.pem', `${secret}-edited`, path);
+      expect(reasons(await remove('a'))).toEqual(['local-settings']);
+      put('certs/dev.pem', secret, path);
+      expect(reasons(await remove('a'))).toEqual([]);
+      // Now this copy is the only one.
+      rmSync(join(root, 'certs/dev.pem'));
+      expect(reasons(await remove('a'))).toEqual(['local-settings']);
+    });
+
+    it.each(['before', 'while'])(
+      'checks again %s it stops the daemon',
+      async (when) => {
+        const path = await add('a');
+        put('.env.local', `TOKEN=${secret}\n`, path);
+        const edit = () => put('.env.local', changed, path);
+        const stop = vi
+          .spyOn(daemon, 'stopDaemon')
+          .mockImplementation(async () => {
+            if (when === 'while') edit();
+            return true;
+          });
+        try {
+          const { report } = checked(
+            await removeWorktree(root, 'a', {
+              ...go,
+              beforeRemoving: () => {
+                if (when === 'before') edit();
+              },
+            }),
+          );
+          expect(report.status).toBe('failed');
+          expect(report.error?.message).toContain('.env.local (differs');
+          expect(report.removed).toEqual([]);
+          expect(JSON.stringify(report)).not.toContain(secret);
+          expect(readFileSync(join(path, '.env.local'), 'utf8')).toBe(changed);
+        } finally {
+          stop.mockRestore();
+        }
+      },
+    );
+
+    it('is skipped by prune, which goes on with the others', async () => {
+      const [first, kept, last] = [
+        await add('first'),
+        await add('kept'),
+        await add('last'),
+      ];
+      put('.env.local', changed, kept);
+      const result = checked(
+        await pruneWorktrees(root, { ...go, merged: false, olderThan: 0 }),
+      );
+      expect(result.report.status).toBe('applied');
+      expect(why(result)).toEqual([
+        lost('.env.local (differs from the one in the main checkout)'),
+      ]);
+      expect([first, kept, last].map((path) => existsSync(path))).toEqual([
+        false,
+        true,
+        false,
+      ]);
+    });
   });
 
   it('names every ignored path, except what tools make again', async () => {
@@ -777,7 +938,7 @@ describe('worktree remove', () => {
     const path = await add('a');
     const mine = [
       '.wrangler/state/v3/d1/db.sqlite',
-      '.vercel/.env.development.local',
+      '.vercel/project.json',
       'tmp/notes.md',
       'dist/index.js',
       'server.log',
@@ -888,6 +1049,7 @@ describe('worktree remove', () => {
       prefix: '',
       cwd: root,
       directory: worktrees,
+      copy: [],
       deleteBranch: false,
     };
     const [removal] = planRemovals(

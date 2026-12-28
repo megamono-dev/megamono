@@ -401,12 +401,14 @@ function removalContext(
   { deleteBranch }: RemovalOptions,
 ): RemovalContext {
   const { worktrees, current, main, prefix } = repository;
+  const settings = settingsOf(repository);
   return {
     worktrees,
     base: baseBranch(join((current ?? main).path, prefix)),
     prefix,
     cwd,
-    directory: worktreeDirectory(main, settingsOf(repository)),
+    directory: worktreeDirectory(main, settings),
+    copy: settings.copy,
     deleteBranch,
   };
 }
