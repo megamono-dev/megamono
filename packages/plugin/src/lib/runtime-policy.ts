@@ -48,8 +48,18 @@ export interface PackageManagerRuntimePolicy {
 export interface NxRuntimePolicy {
   /** The first version whose results can be trusted in every checkout. */
   readonly minimum: string;
+  /** A version that Megamono is tested with, for the advice to upgrade. */
+  readonly upgradeTo: string;
+  /** The first version whose worktrees share one cache. */
+  readonly sharedCacheSince: string;
   readonly reason: string;
+  /** The reason for a version from before that. */
+  readonly reasonBeforeSharedCache: string;
 }
+
+/** Why an Nx below the minimum should be upgraded. */
+export const outdatedNxReason = (version: string, nx: NxRuntimePolicy) =>
+  lt(version, nx.sharedCacheSince) ? nx.reasonBeforeSharedCache : nx.reason;
 
 export interface RuntimePolicy {
   readonly node: NodeRuntimePolicy;
@@ -371,7 +381,7 @@ export function runtimePolicyIssue(
     findings.push({
       code: 'nx-outdated',
       severity: 'warning',
-      message: `Nx ${state.nx} is older than ${policy.nx.minimum}. ${policy.nx.reason}. To upgrade Nx, run nx migrate latest.`,
+      message: `Nx ${state.nx} is older than ${policy.nx.minimum}. ${outdatedNxReason(state.nx, policy.nx)}. To upgrade Nx, run nx migrate ${policy.nx.upgradeTo}.`,
       safeVersion: policy.nx.minimum,
     });
 

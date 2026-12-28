@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { readArtifactRegistry } from '../managed-artifacts';
+import { RUNTIME_POLICY } from '../workspace-runtime';
 import { lastCommitDay } from './git';
 import type { TidyContext, TidyDecision, TidyFile, TidyFinding } from './types';
 
@@ -263,7 +264,7 @@ export const CODE_GUIDES: Readonly<Record<string, TidyGuide>> = {
     label: 'Nx version',
     decide: (_, { nx }) => ({
       next: 'Upgrade Nx, and read what its migrations change.',
-      command: `${nx} migrate latest`,
+      command: `${nx} migrate ${RUNTIME_POLICY.nx?.upgradeTo}`,
     }),
   },
   'skill-duplicate-name': otherTools,

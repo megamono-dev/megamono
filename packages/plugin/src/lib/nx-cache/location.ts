@@ -20,7 +20,8 @@ export class NxNotInstalledError extends Error {}
 /** The first Nx that keeps one cache for each repository, in `~/.nx`. */
 const SHARED_SINCE = '23.2.0';
 
-const NX_UPGRADE = 'To upgrade Nx, run nx migrate latest.';
+/** The version is the one in `runtimePolicy.nx`, which this can't import. */
+export const NX_UPGRADE = 'To upgrade Nx, run nx migrate 23.3.1.';
 
 /** Each of these gives a checkout its own cache or its own database. */
 const LOCATION_VARIABLES = [

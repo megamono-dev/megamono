@@ -125,7 +125,7 @@ async function section(
       { name: 'core', root: 'crates/core', tags: options.tags ?? [] },
     ] as never,
     policy: RUNTIME_POLICY,
-    upgradeNx: 'pnpm exec nx migrate latest',
+    upgradeNx: (version) => `pnpm exec nx migrate ${version}`,
     env: { HOME: home, ...options.env },
     now: NOW,
   })) as DoctorResult[];
@@ -181,9 +181,12 @@ describe('the version of Nx', () => {
         status: 'warning',
         found: '23.2.9',
         needed: minimum,
-        fix: { commands: ['pnpm exec nx migrate latest'] },
+        message: expect.stringContaining('cleaned the cache that they share'),
+        fix: { commands: ['pnpm exec nx migrate 23.3.1'] },
       },
     ]);
+    installNx('22.6.5');
+    expect((await only('nx'))[0].message).toContain('a cache of its own');
   });
 
   it('accepts that one and later ones', async () => {

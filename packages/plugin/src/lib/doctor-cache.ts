@@ -17,7 +17,11 @@ import {
 } from './nx-cache/location';
 import type { CacheReport } from './nx-cache/report';
 import { withoutHome } from './run-tool.js';
-import { runtimePolicyIssue, type RuntimePolicy } from './runtime-policy.js';
+import {
+  outdatedNxReason,
+  runtimePolicyIssue,
+  type RuntimePolicy,
+} from './runtime-policy.js';
 import { baseBranch, DAY } from './worktree-state.js';
 
 /** pnpm got `virtualStoreType` in this version. */
@@ -31,7 +35,7 @@ export interface CacheCheckOptions {
   readonly projects: readonly DoctorProject[];
   readonly policy: RuntimePolicy;
   /** The command that upgrades Nx with this package manager. */
-  readonly upgradeNx: string;
+  upgradeNx(version: string): string;
   /** The environment before doctor's own changes to it. */
   readonly env?: NodeJS.ProcessEnv;
   readonly now?: number;
@@ -125,16 +129,17 @@ function nxVersionFindings({
   upgradeNx,
 }: Pick<CacheCheckOptions, 'root' | 'policy' | 'upgradeNx'>): DoctorResult[] {
   const nx = installedNxVersion(root);
-  return nx === undefined
+  const needed = policy.nx;
+  return nx === undefined || needed === undefined
     ? []
     : runtimePolicyIssue({ nx }, policy).map(() => ({
         ...base,
         id: 'nx',
         status: 'warning',
-        message: `Nx ${nx} < ${policy.nx?.minimum}. ${policy.nx?.reason}`,
+        message: `Nx ${nx} < ${needed.minimum}. ${outdatedNxReason(nx, needed)}`,
         found: nx,
-        needed: policy.nx?.minimum,
-        fix: { commands: [upgradeNx] },
+        needed: needed.minimum,
+        fix: { commands: [upgradeNx(needed.upgradeTo)] },
       }));
 }
 

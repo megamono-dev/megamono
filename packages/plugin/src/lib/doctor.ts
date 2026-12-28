@@ -546,7 +546,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
           manager,
           projects,
           policy: RUNTIME_POLICY,
-          upgradeNx: nxCommand('migrate', 'latest'),
+          upgradeNx: (version) => nxCommand('migrate', version),
           ...(options.env ? { env: options.env } : {}),
         })
       : [],

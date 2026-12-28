@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { lt, major } from 'semver';
+import compatibility from '../../compatibility.json';
+import { NX_UPGRADE } from './nx-cache/location';
 import {
   cappedRangeFix,
   minimumNodeIssue,
@@ -10,6 +12,7 @@ import {
   packageManagerMatches,
   readNodeDeclarations,
   runtimePolicyIssue,
+  type NxRuntimePolicy,
   type RuntimePolicy,
   type RuntimeState,
 } from './runtime-policy';
@@ -62,7 +65,13 @@ const summary = (state: RuntimeState) =>
   check(state).map(({ code, severity }) => `${severity} ${code}`);
 
 describe('the installed Nx', () => {
-  const nx = { minimum: '23.3.0', reason: 'It can repeat a pass' };
+  const nx = {
+    minimum: '23.3.0',
+    upgradeTo: '23.3.1',
+    sharedCacheSince: '22.7.0',
+    reason: 'It can repeat a pass',
+    reasonBeforeSharedCache: 'It shares nothing',
+  };
   const codes = (
     state: RuntimeState,
     data: RuntimePolicy = { ...policy, nx },
@@ -75,10 +84,12 @@ describe('the installed Nx', () => {
           code: 'nx-outdated',
           severity: 'warning',
           message:
-            'Nx 23.2.9 is older than 23.3.0. It can repeat a pass. To upgrade Nx, run nx migrate latest.',
+            'Nx 23.2.9 is older than 23.3.0. It can repeat a pass. To upgrade Nx, run nx migrate 23.3.1.',
           safeVersion: '23.3.0',
         },
       ]);
+    expect(codes({ nx: '22.7.0' })[0].message).toContain('It can repeat');
+    expect(codes({ nx: '22.6.5' })[0].message).toContain('It shares nothing');
     expect(codes({ nx: '23.3.0' })).toEqual([]);
     expect(codes({ nx: '23.2.9' }, policy)).toEqual([]);
   });
@@ -492,6 +503,17 @@ describe('the data this version ships', () => {
       ).map(({ code }) => code);
     expect(pin('lts/iron')).toEqual(['node-pin-insecure']);
     expect(pin('lts/*')).toEqual([]);
+  });
+
+  it('sends an older Nx to a version that is tested', () => {
+    const { minimum, upgradeTo } = RUNTIME_POLICY.nx as NxRuntimePolicy;
+    expect(lt(upgradeTo, minimum)).toBe(false);
+    // Another major is a decision of its own.
+    expect(major(upgradeTo)).toBe(major(minimum));
+    expect(compatibility.compatibilityTests.stable).toContainEqual(
+      expect.objectContaining({ nx: upgradeTo }),
+    );
+    expect(NX_UPGRADE).toContain(`nx migrate ${upgradeTo}.`);
   });
 
   it('treats 26.15.1 as a security release', () => {
