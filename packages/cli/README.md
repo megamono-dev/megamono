@@ -76,6 +76,8 @@ adoption changes. Pin CLI and plugin versions together when evaluating a release
 | Run structural, package-source and health checks  | `megamono health --profile=ci`                           |
 | Preview fixes for what health finds               | `megamono tidy`                                          |
 | Check this machine for what the projects need     | `megamono doctor`                                        |
+| Make a worktree that's ready to work in           | `megamono worktree add feat/search`                      |
+| See where the Nx cache is and how big it is       | `megamono cache status`                                  |
 | Learn what a project is and what uses it          | `megamono explain acme-api`                              |
 | Inspect runtime dependencies in an existing build | `megamono verify runtime api --outputPath=dist/apps/api` |
 | Compare installed package artifacts               | `megamono diagnostics packages --json`                   |
@@ -236,8 +238,9 @@ megamono doctor --json
 
 It checks Node and the package manager in every repository. The rest depends on
 the projects: Xcode, Rust, PHP, Go, Python, the services and ports in
-`megamono.json`, and the names in each `env.contract.json`. `--project` limits it
-to one project and what that project depends on.
+`megamono.json`, and the names in each `env.contract.json`. It also warns about
+what stops your worktrees from sharing Nx's cache. `--project` limits it to one
+project and what that project depends on.
 
 Doctor only reads. It installs nothing, starts nothing, doesn't change the
 repository and doesn't use the network. It never prints an env value. The tools it
@@ -254,6 +257,81 @@ adopt Megamono, but then it can only check Node and the package manager.
 
 With `--json`, the report is the only thing on stdout, in the shape of
 `@megamono/plugin/schemas/doctor-report.schema.json`.
+
+`megamono worktree` makes and removes Git worktrees. A worktree is a second
+checkout of the same repository, with its own branch:
+
+```sh
+megamono worktree add feat/search
+megamono worktree setup
+megamono worktree list
+megamono worktree remove feat/search
+megamono worktree prune --merged --older-than=30
+```
+
+- **`add`** fetches the base branch, makes the worktree and prepares it. A new
+  branch starts at the remote's default branch, or at `--from`.
+- **`setup`** only does the preparing, for a worktree that an agent tool made. It
+  copies the files in `worktrees.copy` from the main checkout, installs packages and
+  checks that the worktree shares Nx's cache. You can run it again. It installs
+  nothing when `node_modules` is a link to another checkout, because that would
+  change the other one too.
+- **`remove` and `prune`** print a plan and change nothing until you pass `--yes`.
+  They keep a worktree, and say why, when it has uncommitted changes, commits that
+  aren't pushed or merged, a lock, or a merge or rebase in progress. They also keep
+  one with another Git repository in it, or with a folder that can't be read or
+  emptied. They never remove the main checkout or the one you're in.
+- **Commits left behind** also keep a worktree. When you commit without a branch and
+  then switch away, only that worktree's history knows the commit. The message has
+  its hash. To keep it, run `git branch <name> <commit>`. The same goes for
+  `refs/worktree/*`, which only that worktree has. Commits that you only looked at,
+  such as a pull request that was pushed again later, don't keep a worktree.
+- **Local settings** also keep a worktree: an ignored `.env` or `.dev.vars` file, or
+  a file in `worktrees.copy`, that's different from the main checkout's or isn't there. The
+  message names the files, and never what's in them. Copy what you need to the main
+  checkout, or keep it somewhere else and delete it here. Then run the command
+  again. A copy that `setup` made and nobody edited doesn't stop it, also when the
+  main checkout's file has changed since. For that, `setup` keeps a hash of each
+  copy in Git's own folder for the worktree.
+- **The plan** has the commit of each worktree, so you can bring it back. It also
+  names older commits that no branch has any more, such as ones that an amend or a
+  rebase replaced, and every file and folder that
+  Git ignores, such as `dist` or `.wrangler`. It leaves out what a tool makes again,
+  such as `node_modules`, and files that are the same in the main checkout.
+- **Stop what runs in it first.** `remove` and `prune` stop the worktree's Nx daemon,
+  and look at everything again after that. They don't look for other programs, such
+  as a dev server or an agent. What one writes while the folder is being deleted is
+  gone.
+- **`--merged`** means that the base branch has every change, exactly. That can be
+  through a merge, a rebase or a squash. When it isn't clear, the worktree doesn't
+  count as merged.
+- **`--delete-branch`** deletes the branch too, but only when it's merged. A
+  branch's history goes with it, so a commit that only the history has, for example
+  after a reset, keeps the worktree. Leave out `--delete-branch` to remove only the
+  worktree.
+
+`megamono cache` is about the task cache that all those checkouts share:
+
+```sh
+megamono cache status
+megamono cache verify
+megamono cache prune
+```
+
+- **`status`** says where the cache is, how big it is, and what stops this checkout
+  from sharing it. It exits 1 when something does.
+- **`verify`** looks for results that one of Nx's databases lists but that have no
+  files any more. Nx before 23.3 can report such a task as passed without running
+  it, and then `verify` exits 1. Later versions run the task again.
+- **`prune`** plans what can go: old Apple builds with `--stale-outputs`, caches that
+  a checkout made for itself with `--fallbacks`, and caches of repositories that are
+  gone with `--orphans`. Without any of them, it looks for all three. It keeps what
+  an Nx before 23.3 still lists, and it deletes nothing until you pass `--yes`.
+
+Both commands print a report with `--json`, in the shape of
+`@megamono/cli/schemas/worktree-report.schema.json` and
+`@megamono/plugin/schemas/cache-report.schema.json`. The settings are in the
+[plugin's README](../plugin/README.md).
 
 `megamono explain` says what a project is, what it uses and what uses it. Without
 a project, it describes the whole workspace:

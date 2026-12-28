@@ -1350,15 +1350,18 @@ npm exec nx -- g @megamono/plugin:tidy --yes
 Nothing changes without `--yes`. Then it applies only these fixes, and runs the
 checks again to confirm what's left:
 
-| Fix                     | Group     | What it does                                                            |
-| ----------------------- | --------- | ----------------------------------------------------------------------- |
-| `docs-index`            | `docs`    | Writes both docs indexes again                                          |
-| `docs-archive-terminal` | `docs`    | Moves completed and aborted plans to the archive, and updates links     |
-| `docs-prune-expired`    | `reports` | Deletes reports past their retention period, and lists each one first   |
-| `managed-refresh`       | `managed` | Updates managed skills that nobody has edited                           |
-| `tags-infer`            | `tags`    | Adds a platform, app or visibility tag that has only one possible value |
-| `topics-extend`         | `docs`    | Adds a topic to `megamono.json` that an accepted document already uses  |
-| `agents-map`            | `agents`  | Writes the unedited Megamono sections of `AGENTS.md` again              |
+| Fix                             | Group     | What it does                                                                                                                    |
+| ------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `docs-index`                    | `docs`    | Writes both docs indexes again                                                                                                  |
+| `docs-archive-terminal`         | `docs`    | Moves completed and aborted plans to the archive, and updates links                                                             |
+| `docs-prune-expired`            | `reports` | Deletes reports past their retention period, and lists each one first                                                           |
+| `managed-refresh`               | `managed` | Updates managed skills that nobody has edited                                                                                   |
+| `tags-infer`                    | `tags`    | Adds a platform, app or visibility tag that has only one possible value                                                         |
+| `topics-extend`                 | `docs`    | Adds a topic to `megamono.json` that an accepted document already uses                                                          |
+| `agents-map`                    | `agents`  | Writes the unedited Megamono sections of `AGENTS.md` again                                                                      |
+| `remove-legacy-cache-directory` | `cache`   | Takes `"cacheDirectory": ".nx/cache"` out of `nx.json`, so that every checkout shares one cache. Any other folder is a question |
+| `set-max-cache-size`            | `cache`   | Writes `cache.maxSize` from `megamono.json` to `maxCacheSize` in `nx.json`. Without a `cache` block, it leaves the size alone   |
+| `set-global-store`              | `cache`   | Adds `virtualStoreType: global` to `pnpm-workspace.yaml` when `worktrees.packages` is `global-store`                            |
 
 - `--yes` refuses over uncommitted changes unless you pass `--allowDirty`. The
   fixes then end up in the same diff as your own work, so to undo them, restore
@@ -1373,6 +1376,9 @@ checks again to confirm what's left:
   After a run that was killed, it gives the Git commands that go back.
 - Tidy stages every fix before it writes. If one fails, nothing is written. If a
   write fails halfway, every file goes back, and tidy names any that couldn't.
+- It lists each worktree that's merged, unused for 30 days or missing its folder,
+  and never removes one. They're only on your machine, so health leaves them out of
+  the weekly issue.
 - It never moves docs between the nested and flat layouts. It asks, and names the
   `megamono-docs:relayout` command that previews the move.
 - If a relayout was interrupted, tidy stops before it plans or writes anything,
@@ -1442,8 +1448,17 @@ because running it through Nx would write to `.nx`.
 | `services` in `megamono.json`         | That Docker is running, or Springbar when it's the runner                                 |
 | A project with an `env.contract.json` | That each required name is set in the project's local env files. Values are never printed |
 | `ports` in `megamono.json`            | That each app's port is free. A port in use is a warning, because it can be the app       |
+| `worktrees.rust` is `sccache`         | That sccache is installed. If it isn't, that's a warning, because builds work without it  |
+| `nx.json` in the root                 | The Nx cache, the version of Nx, the base branch and pnpm's shared packages. See below    |
 | `@megamono/nx-phpnative` in the root  | Its new name, `@megamono/nx-nativephp`, and the commands that replace it                  |
 
+- **Worktrees and cache:** doctor says where the Nx cache is and how big it is, and
+  warns about whatever stops other checkouts from using it, as `megamono cache
+status` does. It also warns about Nx before 23.3, which can report a task as
+  passed after its files are gone. It warns when your local base branch has been
+  behind the remote's for over a day, because `nx affected` then runs too much.
+  With crates in two or more worktrees, it suggests sccache. Nothing here changes
+  the exit code, and `--project` leaves it out.
 - **One set of checks:** `workspace-init`, `megamono:verify-dependencies` and
   doctor all call `src/lib/toolchain-checks.ts` for Node and the package manager.
   Init carries on with any pnpm of the right major, and warns about what the other
@@ -1497,6 +1512,45 @@ An Nx plugin brings its own checks by exporting `doctorChecks` from its package:
 Doctor uses it once the repository lists the plugin in `nx.json`. A check with the
 same `id` as one of Megamono's replaces it.
 
+### Share the cache between worktrees
+
+`megamono worktree` and `megamono cache` read two blocks in `megamono.json`. Both
+are optional, and these are the defaults:
+
+```json
+{
+  "cache": { "maxSize": "20GB" },
+  "worktrees": {
+    "directory": "../{repo}.worktrees",
+    "copy": [],
+    "packages": "per-worktree",
+    "rust": "per-worktree"
+  }
+}
+```
+
+| Setting               | What it does                                                                                                               |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `cache.maxSize`       | How big Nx's cache may get. Nx reads it from `maxCacheSize` in `nx.json`, and `megamono tidy` writes it there              |
+| `worktrees.directory` | Where `megamono worktree add` puts new worktrees, from the main checkout                                                   |
+| `worktrees.copy`      | Files that Git doesn't track, such as `.env.local`. `setup` copies them from the main checkout, and never overwrites one   |
+| `worktrees.packages`  | `global-store` keeps one copy of installed packages for all worktrees. It needs pnpm 11.23 or later, and it's experimental |
+| `worktrees.rust`      | `sccache` shares compiled crates between worktrees, when it's installed                                                    |
+
+Nx keeps one cache for all checkouts of a repository, in `~/.nx`. These stop that,
+and doctor, `megamono cache status` and `megamono:health` report them:
+
+- `cacheDirectory` in `nx.json`. `megamono tidy` removes the old default.
+- `NX_CACHE_DIRECTORY` or `NX_WORKSPACE_DATA_DIRECTORY`, in the shell, an env file
+  or a target. Health only reports the ones in Git.
+- A home folder that Nx can't write to, as in an agent's sandbox. Nx then uses the
+  checkout's own `.nx` folder. Health leaves this out, because it's one machine's.
+
+`megamono:check` warns when a Cargo test or lint target is cached, but its `inputs`
+leave out the Rust compiler. The result has the code `cargo-cache-inputs`.
+
+The [CLI's README](../cli/README.md) has the commands.
+
 ### Describe a project with explain
 
 `megamono explain [project]` prints what the repository already knows. The CLI
@@ -1512,6 +1566,7 @@ has one source:
 | Docs                | The documents that `INDEX.md` lists for the project, with `health.projectAliases`                            |
 | Health              | `.megamono/health.json`, as the last health run saved it, and how old it is                                  |
 | Notes               | The project's own `AGENTS.md`                                                                                |
+| Cache               | Where Nx keeps task results, and whether every checkout uses it. Only for the whole workspace                |
 
 - **A missing tag** is one that `megamono:check` asks for. Explain calls the same
   code, so the two can't disagree.

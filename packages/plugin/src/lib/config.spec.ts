@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  DEFAULT_CACHE_SIZE,
   DEFAULT_MEGAMONO_CONFIG,
   getTopicVocabulary,
   megamonoConfigSchema,
@@ -199,7 +200,7 @@ describe('Megamono configuration', () => {
     ).toBe(false);
   });
 
-  it('accepts how worktrees share Rust builds, and writes no default', () => {
+  it('accepts how worktrees share work, and writes no default', () => {
     const parse = (worktrees: unknown) =>
       megamonoConfigSchema.safeParse({ ...DEFAULT_MEGAMONO_CONFIG, worktrees });
     const validate = publishedSchema();
@@ -210,6 +211,17 @@ describe('Megamono configuration', () => {
       [{ rust: 'per-worktree' }, true],
       [{ rust: 'cachepot' }, false],
       [{ swift: 'sccache' }, false],
+      [{ directory: '../{repo}.worktrees' }, true],
+      [{ directory: '.worktrees' }, true],
+      [{ directory: '' }, false],
+      [{ directory: '../{branch}' }, false],
+      [{ copy: ['.env.local', 'apps/api/.env.local'] }, true],
+      [{ copy: ['../secrets'] }, false],
+      [{ copy: ['/etc/passwd'] }, false],
+      [{ copy: ['apps\\api'] }, false],
+      [{ copy: [''] }, false],
+      [{ packages: 'global-store' }, true],
+      [{ packages: 'global' }, false],
     ] as const) {
       const result = parse(worktrees);
       expect(result.success, JSON.stringify(worktrees)).toBe(valid);
@@ -218,6 +230,29 @@ describe('Megamono configuration', () => {
         JSON.stringify(worktrees),
       ).toBe(valid);
       if (result.success) expect(result.data.worktrees).toEqual(worktrees);
+    }
+  });
+
+  it('accepts a size for the task cache that Nx accepts, and writes no default', () => {
+    const validate = publishedSchema();
+    expect(DEFAULT_MEGAMONO_CONFIG).not.toHaveProperty('cache');
+    for (const [cache, valid] of [
+      [{}, true],
+      [{ maxSize: DEFAULT_CACHE_SIZE }, true],
+      [{ maxSize: '1.5 GB' }, true],
+      [{ maxSize: '500MB' }, true],
+      [{ maxSize: '20gb' }, false],
+      [{ maxSize: '0' }, false],
+      [{ maxSize: '2TB' }, false],
+      [{ maxSize: 20 }, false],
+      [{ size: '20GB' }, false],
+    ] as const) {
+      const value = { ...DEFAULT_MEGAMONO_CONFIG, cache };
+      expect(
+        megamonoConfigSchema.safeParse(value).success,
+        JSON.stringify(cache),
+      ).toBe(valid);
+      expect(validate(value), JSON.stringify(cache)).toBe(valid);
     }
   });
 

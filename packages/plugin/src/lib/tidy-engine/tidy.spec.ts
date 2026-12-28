@@ -47,9 +47,10 @@ import {
 import { findRepository } from '../relayout-git';
 import { startRun } from '../relayout-journal';
 import { TIDY_FIXES } from './fixes';
+import { STALE_WORKTREE } from './fixes/stale-worktree';
 import { withTidyPlan } from './health';
 import { interruptedTidy, markWriting } from './interrupted';
-import { addToJsonList } from './json-edit';
+import { addToJsonList, removeJsonProperty, setJsonString } from './json-edit';
 import { parseGroups, planTidy, tidyGroups } from './plan';
 import { renderTidyPlan } from './render';
 import { TIDY_OUTPUT_FILE } from './recheck';
@@ -485,6 +486,14 @@ function older(name: string): ManagedSkillTemplate {
 /** One finding for each safe fix, and one for each kind of decision. */
 function seeded(): Fixture {
   return workspace({
+    config: {
+      cache: { maxSize: '5GB' },
+      conventions: {
+        ...DEFAULT_MEGAMONO_CONFIG.conventions,
+        packageManager: 'pnpm',
+      },
+      worktrees: { packages: 'global-store' },
+    },
     projects: [
       {
         ...WEB,
@@ -512,6 +521,8 @@ function seeded(): Fixture {
       { name: 'unused', root: 'packages/unused', tags: TAGS },
     ],
     files: {
+      'nx.json': '{ "cacheDirectory": ".nx/cache" }\n',
+      'pnpm-workspace.yaml': 'packages:\n  - apps/*\n',
       'apps/web/src/main.ts': 'export const main = 1;\n',
       'apps/web/package.json':
         '{ "name": "@fixture/web", "dependencies": { "zod": "^3.0.0" } }\n',
@@ -563,7 +574,12 @@ describe('megamono tidy', () => {
     expect(hashes(fixture.root)).toEqual(before);
     expect(
       [...new Set(safe(found.items).map(({ fix }) => fix))].sort(),
-    ).toEqual(TIDY_FIXES.map(({ id }) => id).sort());
+    ).toEqual(
+      TIDY_FIXES.map(({ id }) => id)
+        // Always a question.
+        .filter((id) => id !== STALE_WORKTREE)
+        .sort(),
+    );
     const needed = decisions(found.items);
     const decision = (code: string, about: string) =>
       needed.find(
@@ -588,7 +604,7 @@ describe('megamono tidy', () => {
       /spec-web-0001/,
     );
     expect(decision('managed-artifact-modified', 'drift-check')?.command).toBe(
-      'npm exec nx -- g @megamono/plugin:workspace-eject skill.drift-check',
+      'pnpm exec nx g @megamono/plugin:workspace-eject skill.drift-check',
     );
     expect(found.summary).toEqual({
       findings: found.items.length,
@@ -674,10 +690,12 @@ describe('megamono tidy', () => {
     expect(parseGroups('docs, tags')).toEqual(['docs', 'tags']);
     expect(tidyGroups()).toEqual([
       'agents',
+      'cache',
       'docs',
       'managed',
       'reports',
       'tags',
+      'worktrees',
     ]);
     const wrong = await tidy(fixture, { only: 'everything' });
     expect(wrong).toMatchObject({
@@ -685,7 +703,7 @@ describe('megamono tidy', () => {
       error: {
         code: 'invalid-options',
         message:
-          '--only takes agents, docs, managed, reports, tags, not everything.',
+          '--only takes agents, cache, docs, managed, reports, tags, worktrees, not everything.',
       },
     });
   });
@@ -1391,7 +1409,178 @@ describe('topics-extend', () => {
   });
 });
 
+describe('remove-legacy-cache-directory', () => {
+  const only = { yes: true, only: 'cache' } as const;
+
+  it('takes the old default out and leaves the rest as it was', async () => {
+    const fixture = workspace({
+      files: {
+        'nx.json':
+          '{\n  "defaultBase": "main",\n  "cacheDirectory": ".nx/cache"\n}\n',
+      },
+    });
+    const { report } = await planned(fixture);
+    expect(byFix(report.items, 'remove-legacy-cache-directory')).toHaveLength(
+      1,
+    );
+    const applied = await tidy(fixture, only);
+    expect(applied.error).toBeUndefined();
+    expect(read(fixture.root, 'nx.json')).toBe(
+      '{\n  "defaultBase": "main"\n}\n',
+    );
+    const again = await planned(fixture, { only: ['cache'] });
+    expect(again.report.items).toEqual([]);
+  });
+
+  it('asks about any other folder', async () => {
+    const nx = '{ "cacheDirectory": "../shared-cache" }\n';
+    const fixture = workspace({ files: { 'nx.json': nx } });
+    const { report } = await planned(fixture);
+    expect(decisions(report.items)).toContainEqual(
+      expect.objectContaining({
+        code: 'nx-cache-directory-set',
+        next: expect.stringContaining('cacheDirectory'),
+      }),
+    );
+    await tidy(fixture, only);
+    expect(read(fixture.root, 'nx.json')).toBe(nx);
+  });
+});
+
+describe('set-max-cache-size', () => {
+  const size = async (nx: string, cache?: Record<string, unknown>) => {
+    const fixture = workspace({
+      files: { 'nx.json': nx },
+      ...(cache ? { config: { cache } } : {}),
+    });
+    const applied = await tidy(fixture, { yes: true, only: 'cache' });
+    expect(applied.error).toBeUndefined();
+    return JSON.parse(read(fixture.root, 'nx.json')).maxCacheSize;
+  };
+
+  it('writes the size from megamono.json', async () => {
+    expect(await size('{}\n', { maxSize: '5GB' })).toBe('5GB');
+    expect(await size('{ "maxCacheSize": "1GB" }\n', { maxSize: '5GB' })).toBe(
+      '5GB',
+    );
+    expect(await size('{}\n', {})).toBe('20GB');
+  });
+
+  it("leaves nx.json alone when megamono.json doesn't mention the cache", async () => {
+    expect(await size('{}\n')).toBeUndefined();
+    expect(await size('{ "maxCacheSize": "1GB" }\n')).toBe('1GB');
+  });
+});
+
+describe('set-global-store', () => {
+  const store = (yaml: string, packages = 'global-store') =>
+    workspace({
+      files: { 'pnpm-workspace.yaml': yaml },
+      config: {
+        conventions: {
+          ...DEFAULT_MEGAMONO_CONFIG.conventions,
+          packageManager: 'pnpm',
+        },
+        worktrees: { packages },
+      },
+    });
+  const only = { yes: true, only: 'cache' } as const;
+
+  it('adds the pnpm setting', async () => {
+    const fixture = store('packages:\n  - apps/*');
+    expect((await tidy(fixture, only)).error).toBeUndefined();
+    expect(read(fixture.root, 'pnpm-workspace.yaml')).toBe(
+      'packages:\n  - apps/*\nvirtualStoreType: global\n',
+    );
+    const again = await planned(fixture, { only: ['cache'] });
+    expect(again.report.items).toEqual([]);
+  });
+
+  it("asks when the setting has another value, and says nothing when it isn't wanted", async () => {
+    const yaml = 'virtualStoreType: project\n';
+    const fixture = store(yaml);
+    const { report } = await planned(fixture, { only: ['cache'] });
+    expect(report.items).toMatchObject([
+      { code: 'pnpm-global-store', next: expect.stringContaining('project') },
+    ]);
+    expect(read(fixture.root, 'pnpm-workspace.yaml')).toBe(yaml);
+    const unwanted = await planned(store(yaml, 'per-worktree'), {
+      only: ['cache'],
+    });
+    expect(unwanted.report.items).toEqual([]);
+  });
+});
+
+describe('stale-worktree', () => {
+  /** A repository with one merged worktree, next to it. */
+  const withWorktree = () => {
+    const fixture = workspace();
+    const folder = `${fixture.root}-feat`;
+    roots.push(folder);
+    git(fixture.root, 'worktree', 'add', '-q', '-b', 'feat/done', folder);
+    writeFileSync(join(folder, 'done.txt'), 'Done.\n');
+    commit(folder);
+    git(fixture.root, 'merge', '-q', '--no-ff', '-m', 'merge', 'feat/done');
+    return { fixture, folder };
+  };
+
+  it('lists a merged worktree as a decision, and never removes it', async () => {
+    const { fixture, folder } = withWorktree();
+    const { report } = await planned(fixture, { only: ['worktrees'] });
+    expect(report.items).toMatchObject([
+      {
+        code: 'stale-worktree',
+        summary: 'The worktree feat/done is merged',
+        command: 'megamono worktree remove feat/done',
+      },
+    ]);
+    await tidy(fixture, { yes: true });
+    expect(existsSync(join(folder, 'done.txt'))).toBe(true);
+  });
+
+  it("stays out of the health issue, which isn't about one machine", async () => {
+    const { fixture } = withWorktree();
+    const { root, graph } = fixture;
+    const now = new Date(NOW);
+    const { health } = await surveyWorkspace({ root, graph, now });
+    if (!health) throw new Error('No health report.');
+    const report = await withTidyPlan(health, { root, graph, now });
+    expect(JSON.stringify(report)).not.toContain('feat/done');
+  });
+});
+
 describe('editing JSON', () => {
+  it.each([
+    ['{ "a": 1, "x": "y" }', '{ "a": 1 }'],
+    ['{ "x": "y", "a": 1 }', '{ "a": 1 }'],
+    ['{ "x": "y" }', '{ }'],
+    ['{\n  "x": "y"\n}\n', '{\n}\n'],
+    ['{\n  "x": "y",\n  "a": 1\n}\n', '{\n  "a": 1\n}\n'],
+    ['{\n  "a": 1,\n  "x": "y"\n}\n', '{\n  "a": 1\n}\n'],
+    [
+      '{\r\n  "a": 1,\r\n  "x": "y",\r\n  "b": 2\r\n}',
+      '{\r\n  "a": 1,\r\n  "b": 2\r\n}',
+    ],
+    ['{\n  "a": 1, // One\n  "x": "y"\n}\n', '{\n  "a": 1 // One\n}\n'],
+    ['{ "a": 1 }', '{ "a": 1 }'],
+    ['[]', undefined],
+  ])('takes a property out of %j', (source, expected) => {
+    expect(removeJsonProperty(source, 'x')).toBe(expected);
+  });
+
+  it.each([
+    ['{}\n', '{\n  "x": "y"\n}\n'],
+    ['{ "x": "old" }', '{ "x": "y" }'],
+    [
+      '{\n  "x": 1, // One\n  "a": 1\n}\n',
+      '{\n  "x": "y", // One\n  "a": 1\n}\n',
+    ],
+    ['{\n  "a": 1\n}\n', '{\n  "a": 1,\n  "x": "y"\n}\n'],
+    ['[]', undefined],
+  ])('sets a property in %j', (source, expected) => {
+    expect(setJsonString(source, 'x', 'y')).toBe(expected);
+  });
+
   it.each([
     ['{ "tags": ["a"] }', ['tags'], '{ "tags": ["a", "b"] }'],
     ['{ "tags": [] }', ['tags'], '{ "tags": ["b"] }'],
@@ -2204,6 +2393,7 @@ describe('health and tidy', () => {
       ['agents-instructions-outdated', 'agents-map'],
       ['agents-map-stale', 'agents-map'],
       ['managed-skill-outdated', 'managed-refresh'],
+      ['nx-cache-directory-set', 'remove-legacy-cache-directory'],
     ]);
     // `megamono explain` matches these with the findings, to name the skill.
     expect(

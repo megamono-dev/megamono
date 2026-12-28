@@ -47,6 +47,7 @@
       "default": "./dist/lib/yarn-loader.js"
     },
     "./schemas/command-help.schema.json": "./schemas/command-help.schema.json",
+    "./schemas/worktree-report.schema.json": "./schemas/worktree-report.schema.json",
     "./package.json": "./package.json",
     "./build-info.json": "./dist/build-info.json",
     ".": {

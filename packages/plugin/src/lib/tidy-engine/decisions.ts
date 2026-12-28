@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { readArtifactRegistry } from '../managed-artifacts';
+import { RUNTIME_POLICY } from '../workspace-runtime';
 import { lastCommitDay } from './git';
 import type { TidyContext, TidyDecision, TidyFile, TidyFinding } from './types';
 
@@ -235,6 +236,35 @@ export const CODE_GUIDES: Readonly<Record<string, TidyGuide>> = {
     decide: ({ subject }) => ({
       next: `Use a topic from the list, or add "${subject}" to topics.extend in megamono.json.`,
       skill: 'docs-placement',
+    }),
+  },
+  'nx-cache-directory-set': {
+    group: 'cache',
+    label: 'Nx cache',
+    decide: ({ path = 'nx.json' }) => ({
+      next: `Take cacheDirectory out of ${path} to share one cache between checkouts, or keep it if you want the cache there.`,
+    }),
+  },
+  'nx-cache-env-set': {
+    group: 'cache',
+    label: 'Nx cache',
+    decide: ({ path }) => ({
+      next: `Take the variable out of ${path ?? 'the file that sets it'}, or keep it if you want a cache for each checkout.`,
+    }),
+  },
+  'cargo-cache-inputs': {
+    group: 'cache',
+    label: 'Cargo cache',
+    decide: () => ({
+      next: "Take cache and inputs for this target out of nx.json and the project's own files, so that @megamono/nx-cargo sets both.",
+    }),
+  },
+  'nx-outdated': {
+    group: 'cache',
+    label: 'Nx version',
+    decide: (_, { nx }) => ({
+      next: 'Upgrade Nx, and read what its migrations change.',
+      command: `${nx} migrate ${RUNTIME_POLICY.nx?.upgradeTo}`,
     }),
   },
   'skill-duplicate-name': otherTools,

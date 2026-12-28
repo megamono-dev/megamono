@@ -4,6 +4,10 @@ import { docsArchiveTerminal } from './docs-archive-terminal';
 import { docsIndex } from './docs-index';
 import { docsPruneExpired } from './docs-prune-expired';
 import { managedRefresh } from './managed-refresh';
+import { removeLegacyCacheDirectory } from './remove-legacy-cache-directory';
+import { setGlobalStore } from './set-global-store';
+import { setMaxCacheSize } from './set-max-cache-size';
+import { staleWorktree } from './stale-worktree';
 import { tagsInfer } from './tags-infer';
 import { topicsExtend } from './topics-extend';
 
@@ -18,5 +22,9 @@ export const TIDY_FIXES: readonly TidyFix[] = [
   managedRefresh,
   tagsInfer,
   topicsExtend,
+  removeLegacyCacheDirectory,
+  setMaxCacheSize,
+  setGlobalStore,
+  staleWorktree,
   agentsMap,
 ];

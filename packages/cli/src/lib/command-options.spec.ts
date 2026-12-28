@@ -151,6 +151,14 @@ const SPELLINGS: Readonly<Record<string, readonly string[]>> = {
   '--playstack-': ['--playstack-web', '--playstack-api'],
 };
 
+/** Every way to write an option of any command. */
+const ALL_NAMES = [
+  ...Object.keys(SPELLINGS),
+  ...PATHS.flatMap((path) =>
+    commandHelp(path, COMMANDS).options.map(({ name }) => name),
+  ),
+];
+
 function optionsReadBy(
   path: string,
   sources: readonly ts.SourceFile[],
@@ -160,12 +168,6 @@ function optionsReadBy(
   const seen = new Set<ts.Node>();
   const add = (flag: string) =>
     (SPELLINGS[flag] ?? [flag]).forEach((name) => read.add(name));
-  const names = [
-    ...Object.keys(SPELLINGS),
-    ...PATHS.flatMap((other) =>
-      commandHelp(other, COMMANDS).options.map(({ name }) => name),
-    ),
-  ];
 
   function visit(node: ts.Node): void {
     if (seen.has(node)) return;
@@ -216,7 +218,7 @@ function optionsReadBy(
         node.text.slice(1, node.text.lastIndexOf('/')),
       );
       if (node.text.startsWith('/^--'))
-        names.filter((name) => expression.test(name)).forEach(add);
+        ALL_NAMES.filter((name) => expression.test(name)).forEach(add);
       node.text.match(/--[a-zA-Z][\w-]*/g)?.forEach((name) => {
         if (expression.test(name)) add(name);
       });
@@ -252,6 +254,8 @@ function optionsReadBy(
 const SOURCES = files.map((file) =>
   readFileSync(join(__dirname, file), 'utf8'),
 );
+/** Parsing takes most of the time, so every command shares the result. */
+const PARSED = parse(SOURCES);
 const RUN = PATHS.filter((path) => path && path !== 'help' && !isGroup(path));
 
 /** Read by a function that commands share, but not an option of these. */
@@ -291,11 +295,11 @@ const NOT_THEIRS: Readonly<Partial<Record<CommandPath, readonly string[]>>> =
   })();
 
 /** What a command reads and its own help doesn't have. */
-function undocumented(path: CommandPath, sources: readonly string[]) {
+function undocumented(path: CommandPath, sources: readonly ts.SourceFile[]) {
   const names = new Set(
     commandHelp(path, COMMANDS).options.map(({ name }) => name),
   );
-  return [...optionsReadBy(path, parse(sources))]
+  return [...optionsReadBy(path, sources)]
     .filter((name) => !names.has(name))
     .sort();
 }
@@ -303,7 +307,7 @@ function undocumented(path: CommandPath, sources: readonly string[]) {
 describe('the options that each command reads', () => {
   it.each(RUN)('`megamono %s` has them in its own help', (path) => {
     // Equal, so an exception that's no longer needed fails too.
-    expect(undocumented(path, SOURCES)).toEqual(
+    expect(undocumented(path, PARSED)).toEqual(
       [...(NOT_THEIRS[path] ?? [])].sort(),
     );
   });
@@ -345,10 +349,11 @@ describe('the options that each command reads', () => {
         return `${source.slice(0, body)}\nif (${code}) return { exitCode: 0 };${source.slice(body)}\n${constant ?? ''}`;
       });
       expect(changed).not.toEqual(SOURCES);
-      expect(undocumented(path, changed)).toContain('--submit');
+      const parsed = parse(changed);
+      expect(undocumented(path, parsed)).toContain('--submit');
       for (const other of RUN)
         if (other !== path && other !== 'feedback')
-          expect(undocumented(other, changed), other).not.toContain('--submit');
+          expect(undocumented(other, parsed), other).not.toContain('--submit');
     },
   );
 });
@@ -397,7 +402,7 @@ const propertyOf = (flag: string) =>
 
 /** The options in a command's help that nothing takes. */
 function untaken(path: CommandPath, names: readonly string[]) {
-  const read = optionsReadBy(path, parse(SOURCES));
+  const read = optionsReadBy(path, PARSED);
   const { properties } = takenBy(path);
   // Nx takes this one for itself.
   const byNx = path === 'tidy' ? ['--dry-run'] : [];

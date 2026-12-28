@@ -9,6 +9,7 @@ import {
   type RuntimeFinding,
   type RuntimePolicy,
 } from './runtime-policy';
+import { installedNxVersion } from './nx-cache/location';
 import { leaveLinked, linkOnPath } from './workspace-links';
 
 /** The policy this plugin version ships. Nothing fetches it at run time. */
@@ -18,14 +19,16 @@ export const RUNTIME_POLICY: RuntimePolicy = (
   ) as { runtimePolicy: RuntimePolicy }
 ).runtimePolicy;
 
-/** The running Node and every Node version the repository declares. */
+/** The running Node, the installed Nx and every Node version that's declared. */
 export function workspaceRuntimeFindings(
   workspaceRoot: string,
   options: { readonly ci?: boolean } = {},
 ): RuntimeFinding[] {
+  const nx = installedNxVersion(workspaceRoot);
   return runtimePolicyIssue(
     {
       node: process.version,
+      ...(nx ? { nx } : {}),
       declarations: readNodeDeclarations((path) => {
         try {
           return readFileSync(join(workspaceRoot, path), 'utf8');

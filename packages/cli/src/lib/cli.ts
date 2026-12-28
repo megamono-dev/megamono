@@ -72,13 +72,15 @@ import {
   artifactDiagnosticOptions,
   diagnoseArtifacts,
 } from './artifact-diagnostics.js';
+import { cacheFailure } from './cache.js';
+import { commandArguments } from './command-arguments.js';
 import {
-  declaresPlugin,
   DOCTOR_HELP,
   doctorArguments,
   doctorFailure,
   doctorRoot,
   doctorWithoutPlugin,
+  missingPluginMessage,
   pluginEntry,
   printDoctorReport,
 } from './doctor.js';
@@ -98,6 +100,22 @@ import {
   packageManagerAdapter,
   type PackageManager,
 } from './package-manager.js';
+import {
+  addWorktree,
+  listAll,
+  pruneWorktrees,
+  removeWorktree,
+  setupWorktree,
+  WorktreeError,
+  type WorktreeResult,
+} from './worktree.js';
+import {
+  renderWorktreeReport,
+  worktreeExitCode,
+  worktreeReport,
+  type WorktreeReport,
+} from './worktree-report.js';
+import type { SetupIo } from './worktree-setup.js';
 import {
   DEFAULT_HOSTED_API_URL,
   serviceOrigin,
@@ -3428,6 +3446,183 @@ async function runDoctor(
   };
 }
 
+async function missingPlugin(
+  root: string,
+  command: string,
+  missing: 'plugin' | 'command',
+): Promise<string> {
+  const manager = await detectPackageManager(root);
+  return missingPluginMessage(root, missing, {
+    command,
+    manager,
+    installPlugin: pluginInstallInstruction(root, manager, 'registry'),
+  });
+}
+
+/** Started the way doctor is, because Nx would write to the cache itself. */
+async function runCache(
+  args: readonly string[],
+  io: MegamonoCliIo,
+): Promise<MegamonoCliResult> {
+  const json = args.includes('--json');
+  const command = subcommandName('cache', args[0]);
+  const invalid = (message: string, path: CommandPath) => {
+    if (json)
+      io.stdout(cacheFailure(command ?? 'status', 'invalid-options', message));
+    return new CliError(`${message}\n\n${HELP_PAGES[path]}`, 2);
+  };
+  if (command !== 'status' && command !== 'verify' && command !== 'prune')
+    throw invalid('Use megamono cache with status, verify or prune.', 'cache');
+  const path = `cache ${command}` as const;
+  const options = commandArguments(path, COMMANDS[path], args.slice(1));
+  if ('invalid' in options) throw invalid(options.invalid, path);
+  const { flags } = options;
+  let kinds: readonly string[] = [];
+  if (command === 'prune')
+    kinds = ['--stale-outputs', '--fallbacks', '--orphans', '--yes'].filter(
+      (flag) => flags.has(flag),
+    );
+  const refuse = (message: string) => {
+    if (json) io.stdout(cacheFailure(command, 'preflight', message));
+    else io.stderr(message);
+    return { exitCode: 3 };
+  };
+  const root = doctorRoot(io.cwd);
+  if (!root || !existsSync(join(root, 'nx.json')))
+    return refuse(
+      'There is no Nx workspace in this folder or above it, so there is no task cache. Run this inside a repository that uses Nx.',
+    );
+  const entry = pluginEntry(root, 'cache');
+  if ('missing' in entry)
+    return refuse(await missingPlugin(root, path, entry.missing));
+  const { exitCode } = await io.runCommand(
+    process.execPath,
+    [
+      entry.path,
+      command,
+      `--root=${root}`,
+      ...(json ? ['--json'] : []),
+      ...kinds,
+    ],
+    { cwd: root },
+  );
+  return { exitCode };
+}
+
+async function runWorktree(
+  args: readonly string[],
+  io: MegamonoCliIo,
+): Promise<MegamonoCliResult> {
+  const json = args.includes('--json');
+  const command = subcommandName('worktree', args[0]);
+  const show = (
+    { report, cacheText }: WorktreeResult,
+    options: { readonly applying?: boolean } = {},
+  ) => {
+    if (json) io.stdout(JSON.stringify(report, null, 2));
+    else {
+      const text = renderWorktreeReport(report, {
+        ...options,
+        ...(cacheText ? { cacheText } : {}),
+      });
+      if (report.error) io.stderr(text);
+      else io.stdout(text);
+    }
+    return { exitCode: worktreeExitCode(report) };
+  };
+  const failure = (
+    code: 'invalid-options' | 'preflight',
+    message: string,
+  ): WorktreeResult => ({
+    report: worktreeReport(
+      (command ?? 'list') as WorktreeReport['command'],
+      code === 'preflight' ? 'refused' : 'failed',
+      { error: { code, message } },
+    ),
+  });
+  const invalid = (message: string, path: CommandPath) => {
+    if (json) show(failure('invalid-options', message));
+    return new CliError(`${message}\n\n${HELP_PAGES[path]}`, 2);
+  };
+  if (
+    command !== 'add' &&
+    command !== 'setup' &&
+    command !== 'list' &&
+    command !== 'remove' &&
+    command !== 'prune'
+  )
+    throw invalid(
+      'Use megamono worktree with add, setup, list, remove or prune.',
+      'worktree',
+    );
+  const path = `worktree ${command}` as const;
+  const options = commandArguments(path, COMMANDS[path], args.slice(1));
+  if ('invalid' in options) throw invalid(options.invalid, path);
+  const { flags, values, words } = options;
+  const setupIo: SetupIo = {
+    say: (message) => {
+      if (!json) io.stdout(message);
+    },
+    run: async (program, given, cwd) => {
+      const result = await io.runCommand(program, given, {
+        cwd,
+        capture: json,
+      });
+      // Only the report may be on stdout, but a failure has to be explained.
+      if (json && result.exitCode !== 0)
+        io.stderr(
+          [result.stdout, result.stderr].filter(Boolean).join('\n') ||
+            `${program} exited with ${result.exitCode}.`,
+        );
+      return result;
+    },
+    read: (program, given, cwd) =>
+      io.runCommand(program, given, { cwd, capture: true }),
+    packageManager: detectPackageManager,
+  };
+  const beforeRemoving = (report: WorktreeReport) => {
+    if (!json) show({ report }, { applying: true });
+  };
+  try {
+    if (command === 'add')
+      return show(
+        await addWorktree(
+          io.cwd,
+          words[0],
+          { from: values['--from'], path: values['--path'] },
+          setupIo,
+        ),
+      );
+    if (command === 'setup')
+      return show(await setupWorktree(io.cwd, words[0], setupIo));
+    if (command === 'list') return show(listAll(io.cwd));
+    const removal = {
+      yes: flags.has('--yes'),
+      deleteBranch: flags.has('--delete-branch'),
+      beforeRemoving,
+    };
+    if (command === 'remove')
+      return show(await removeWorktree(io.cwd, words[0], removal));
+    const merged = flags.has('--merged');
+    const days = values['--older-than'];
+    if (!merged && days === undefined)
+      throw invalid(
+        'Say which worktrees: --merged, --older-than=<number>, or both.',
+        path,
+      );
+    return show(
+      await pruneWorktrees(io.cwd, {
+        ...removal,
+        merged,
+        ...(days === undefined ? {} : { olderThan: Number(days) }),
+      }),
+    );
+  } catch (error) {
+    if (!(error instanceof WorktreeError)) throw error;
+    return show(failure('preflight', error.message));
+  }
+}
+
 /** Started the way doctor is, for the same reason: explain changes nothing. */
 async function runExplain(
   args: readonly string[],
@@ -3455,17 +3650,8 @@ async function runExplain(
       'There is no megamono.json here, which explain needs. megamono adopt shows what Megamono would add, and changes nothing.',
     );
   const entry = pluginEntry(root, 'explain');
-  if ('missing' in entry) {
-    const manager = await detectPackageManager(root);
-    const manifest = await readFile(join(root, 'package.json'), 'utf8');
-    return refuse(
-      entry.missing === 'command'
-        ? `The installed @megamono/plugin doesn't have explain yet. To update it, run: ${pluginInstallInstruction(root, manager, 'registry')}.`
-        : declaresPlugin(manifest)
-          ? `The repository's dependencies aren't installed, and explain needs them. To install them, run: ${manager} install`
-          : `Explain needs @megamono/plugin, which package.json doesn't list. To add it, run: ${pluginInstallInstruction(root, manager, 'registry')}.`,
-    );
-  }
+  if ('missing' in entry)
+    return refuse(await missingPlugin(root, 'explain', entry.missing));
   const { exitCode } = await io.runCommand(
     process.execPath,
     [
@@ -3895,6 +4081,12 @@ export async function runMegamonoCli(
     }
     if (command === 'explain') {
       return await runExplain(args.slice(1), io);
+    }
+    if (command === 'cache') {
+      return await runCache(args.slice(1), io);
+    }
+    if (command === 'worktree') {
+      return await runWorktree(args.slice(1), io);
     }
     if (command === 'verify') {
       return await runVerify(args.slice(1), io);

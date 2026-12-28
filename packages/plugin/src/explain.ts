@@ -14,6 +14,7 @@ import {
 } from './lib/explain-report';
 
 async function main(): Promise<void> {
+  const env = { ...process.env };
   // Nx makes folders in ~/.nx as it loads, unless both of these name others.
   // Nothing is written to them: the graph has a process and a folder of its own.
   const unused = join(tmpdir(), 'megamono-explain-unused');
@@ -29,6 +30,7 @@ async function main(): Promise<void> {
   });
   const report = await runExplain({
     root: values.root ?? process.cwd(),
+    env,
     ...(values.project === undefined ? {} : { project: values.project }),
   }).catch(() =>
     // The cause can quote a file, so it isn't printed.

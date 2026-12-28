@@ -372,7 +372,16 @@ Socket.prototype.connect = function (...args) {
       'node',
       'npm',
       ...apple,
-      ...['cargo', 'rustc', 'php', 'composer', 'go', 'uv', 'env:apps/web'],
+      ...[
+        'cargo',
+        'rustc',
+        'php',
+        'composer',
+        'go',
+        'uv',
+        'env:apps/web',
+        'nx-cache',
+      ],
     ],
   );
   assert.equal(

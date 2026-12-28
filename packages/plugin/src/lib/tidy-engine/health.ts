@@ -1,4 +1,6 @@
 import type { RepositoryHealthReport } from '../health';
+import { TIDY_FIXES } from './fixes';
+import { STALE_WORKTREE } from './fixes/stale-worktree';
 import { planTidy } from './plan';
 import { unfinishedRelayout } from './relayout';
 import { surveyWorkspace, type TidySurveyOptions } from './survey';
@@ -17,7 +19,10 @@ export async function withTidyPlan(
 ): Promise<RepositoryHealthReport> {
   if (await unfinishedRelayout(options.root)) return report;
   const { items, summary } = (
-    await planTidy(await surveyWorkspace({ ...options, health: report }))
+    await planTidy(await surveyWorkspace({ ...options, health: report }), {
+      // Worktrees are on one machine, and other people read this report.
+      fixes: TIDY_FIXES.filter(({ id }) => id !== STALE_WORKTREE),
+    })
   ).report;
   // Tidy lists a managed file once when check reports it too, without the
   // health fingerprint, so those match on the file.

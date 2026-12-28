@@ -138,6 +138,12 @@ export interface ExplainWorkspace {
       readonly findingCount: number;
     }[];
   };
+  /** Nx's task cache. Null when Nx can't say where it is. */
+  readonly cache?: {
+    readonly path: string;
+    /** Whether every checkout of this repository uses it. */
+    readonly shared: boolean;
+  } | null;
   readonly startWith: {
     readonly doctor: string;
     readonly dev: readonly string[];
@@ -484,7 +490,7 @@ function projectPage(project: ExplainProject): Page {
 type OverviewForm = 'names' | 'counts' | 'few';
 
 function workspacePage(workspace: ExplainWorkspace, form: OverviewForm): Page {
-  const { docs, health, scopes, startWith } = workspace;
+  const { cache, docs, health, scopes, startWith } = workspace;
   const shown = form === 'few' ? scopes.slice(0, 10) : scopes;
   const scopePart = ({ scope, types }: ExplainScope): Part => ({
     label: scope || 'no scope tag',
@@ -576,6 +582,22 @@ function workspacePage(workspace: ExplainWorkspace, form: OverviewForm): Page {
           ...incomplete(health),
         ],
       },
+      ...(cache
+        ? [
+            {
+              label: 'Cache',
+              layout: 'lines' as const,
+              items: [
+                cache.shared
+                  ? [`${cache.path}, shared by every checkout`]
+                  : [
+                      `${cache.path}, only for this checkout → `,
+                      name('megamono cache status'),
+                    ],
+              ],
+            },
+          ]
+        : []),
       {
         label: 'Start with',
         layout: 'lines',

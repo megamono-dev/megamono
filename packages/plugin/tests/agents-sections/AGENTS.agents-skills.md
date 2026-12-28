@@ -9,6 +9,7 @@ Replace this paragraph with what someone new to this repository needs to know: w
 
 ### Before you change anything
 
+- Start with `megamono worktree add <branch>`, or `megamono worktree setup` in a worktree.
 - Read `docs/DESIGN.md` and the repository guidance above.
 - Run `megamono explain <project> --format=md` before changing a project you haven't worked on.
 - Before UI work, read `docs/DESIGN.md` and any `docs/design/` handoff. If a visual reference and an accepted spec disagree, follow the spec and report it.
@@ -23,6 +24,8 @@ Replace this paragraph with what someone new to this repository needs to know: w
 - Run the commands under Verify in the map, in order.
 - If a task fails because a tool, service or env name is missing, run `megamono doctor` first.
 - After structural work, run `megamono tidy`. Add `--yes` only if its plan is what you expect.
+- Don't run `nx reset` unasked: it clears every worktree's cache. Use `--skip-nx-cache`.
+- If `megamono cache status` reports `nx-cache-fallback`, say so.
 
 ### When a check disagrees
 

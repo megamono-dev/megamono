@@ -65,8 +65,11 @@ export const sharedFiles = [
   ...[
     'doctor-report.ts',
     'doctor-toolchain.ts',
+    'git-worktrees.ts',
     'run-tool.ts',
+    'safe-removal.ts',
     'toolchain-checks.ts',
+    'worktree-state.ts',
   ].map((file) => ({
     canonical: `packages/plugin/src/lib/${file}`,
     copies: inPackages(['cli'], file),

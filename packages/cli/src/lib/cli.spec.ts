@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import {
+  chmod,
   mkdtemp,
   mkdir,
   readFile,
@@ -20,6 +22,7 @@ import {
   type PlaystackSurfaceChoice,
 } from './cli.js';
 import { COMMANDS } from './commands.js';
+import { gitEnvironment } from './git-worktrees.js';
 import type { HostedAuthOperations, HostedProfile } from './hosted-auth.js';
 
 describe('optional Springbar handoff', () => {
@@ -578,6 +581,8 @@ describe('@megamono/cli', () => {
     ['tidy', 'Usage: megamono tidy'],
     ['doctor', 'Usage: megamono doctor'],
     ['explain', 'Usage: megamono explain'],
+    ['worktree', 'Usage: megamono worktree add'],
+    ['cache', 'Usage: megamono cache status'],
     ['verify', 'Usage: megamono verify runtime'],
   ])('renders command-specific help for %s', async (topic, usage) => {
     const root = await workspace('npm');
@@ -2206,6 +2211,73 @@ describe('@megamono/cli', () => {
     });
   });
 
+  describe('cache', () => {
+    async function withCache() {
+      const root = await workspace('pnpm');
+      const entry = join(root, 'node_modules/@megamono/plugin/dist/cache.js');
+      await mkdir(dirname(entry), { recursive: true });
+      await writeFile(entry, '');
+      return { root, entry: await realpath(entry) };
+    }
+
+    it.each([
+      [['status'], ['status', '--root']],
+      [
+        ['prune', '--yes', '--orphans', '--json'],
+        ['prune', '--root', '--json', '--orphans', '--yes'],
+      ],
+    ])('starts the local plugin without Nx for %j', async (args, passed) => {
+      const { root, entry } = await withCache();
+      const harness = io(root, () => ({ exitCode: 1 }));
+      expect(await runMegamonoCli(['cache', ...args], harness.value)).toEqual({
+        exitCode: 1,
+      });
+      expect(harness.invocations).toMatchObject([
+        {
+          command: process.execPath,
+          args: [
+            entry,
+            ...passed.map((part) =>
+              part === '--root' ? `--root=${root}` : part,
+            ),
+          ],
+          cwd: root,
+        },
+      ]);
+    });
+
+    it.each([
+      [[], 'Use megamono cache with status, verify or prune.'],
+      [['clear'], 'Use megamono cache with status, verify or prune.'],
+      [['status', '--fix'], "megamono cache status doesn't take --fix."],
+      [['prune', 'all'], "megamono cache prune doesn't take all."],
+    ])('exits 2 for %j, in JSON too', async (args, message) => {
+      const { root } = await withCache();
+      const harness = io(root);
+      expect(
+        await runMegamonoCli(['cache', ...args, '--json'], harness.value),
+      ).toEqual({ exitCode: 2 });
+      expect(harness.stderr.join('')).toContain(message);
+      expect(JSON.parse(harness.stdout.join(''))).toMatchObject({
+        type: 'megamono.cache',
+        status: 'failed',
+        error: { code: 'invalid-options', message },
+      });
+      expect(harness.invocations).toEqual([]);
+    });
+
+    it('says what to install when the plugin cannot answer', async () => {
+      const root = await workspace('pnpm');
+      const harness = io(root);
+      expect(await runMegamonoCli(['cache', 'status'], harness.value)).toEqual({
+        exitCode: 3,
+      });
+      expect(harness.stderr.join('')).toContain(
+        "The installed @megamono/plugin doesn't have cache status yet",
+      );
+    });
+  });
+
   describe('doctor', () => {
     async function withDoctor() {
       const root = await workspace('pnpm');
@@ -3466,7 +3538,15 @@ describe('the exit codes in the help', () => {
   interface Run {
     readonly args: string;
     /** Where it runs. An Nx workspace that's ready, unless this says so. */
-    readonly in?: 'nowhere' | 'no-plugin' | 'drifted' | 'aligned';
+    readonly in?:
+      | 'nowhere'
+      | 'no-plugin'
+      | 'drifted'
+      | 'aligned'
+      /** With a worktree for the branch `done`. */
+      | 'repository'
+      /** The same, but that worktree can't be deleted. */
+      | 'stuck';
     /** What Nx, a generator or Playstack exits with. */
     readonly returns?: number;
     readonly uncommitted?: boolean;
@@ -3519,6 +3599,29 @@ describe('the exit codes in the help', () => {
     });
     if (kind === 'no-plugin')
       await rm(join(root, 'node_modules/@megamono'), { recursive: true });
+    if (kind === 'repository' || kind === 'stuck') {
+      await writeFile(join(root, '.gitignore'), 'node_modules\nworktrees\n');
+      await json(join(root, 'megamono.json'), {
+        version: 1,
+        worktrees: { directory: 'worktrees' },
+      });
+      for (const args of [
+        ['init', '-q', '-b', 'main'],
+        ['add', '-A'],
+        ['commit', '-q', '-m', 'Start'],
+        ['worktree', 'add', '-q', '-b', 'done', 'worktrees/done'],
+      ])
+        execFileSync(
+          'git',
+          [
+            ...['-c', 'user.name=Fixture', '-c', 'user.email=f@example.com'],
+            ...['-c', 'commit.gpgsign=false', '-C', root],
+            ...args,
+          ],
+          { env: { ...gitEnvironment(), GIT_CONFIG_GLOBAL: '/dev/null' } },
+        );
+      if (kind === 'stuck') await chmod(join(root, 'worktrees'), 0o500);
+    }
     if (kind === 'drifted' || kind === 'aligned') {
       await json(join(root, 'vendor/plugin/package.json'), {
         name: '@megamono/plugin',
@@ -3537,9 +3640,9 @@ describe('the exit codes in the help', () => {
   async function exitCodeOf(run: Run): Promise<number> {
     const root = await folder(run.in);
     const [entry] =
-      /^(?:doctor|diagnostics|explain)/
+      /^(?:doctor|diagnostics|explain|cache)/
         .exec(run.args)
-        ?.map((command) => (command === 'explain' ? 'explain' : 'doctor')) ??
+        ?.map((command) => (command === 'diagnostics' ? 'doctor' : command)) ??
       [];
     if (entry && !['nowhere', 'no-plugin'].includes(run.in ?? '')) {
       await mkdir(join(root, 'node_modules/@megamono/plugin/dist'), {
@@ -3588,6 +3691,7 @@ describe('the exit codes in the help', () => {
         message: 'Springbar',
       }),
     });
+    if (run.in === 'stuck') await chmod(join(root, 'worktrees'), 0o700);
     return exitCode;
   }
 
@@ -3778,6 +3882,80 @@ describe('the exit codes in the help', () => {
       2: [{ args: 'doctor --nope' }],
       3: [{ args: 'doctor', in: 'nowhere' }],
     },
+    'worktree add': {
+      0: [{ args: 'worktree add feat/one', in: 'repository' }],
+      1: [{ args: 'worktree add feat/one', in: 'repository', returns: 1 }],
+      2: [
+        { args: 'worktree add', in: 'repository' },
+        { args: 'worktree add feat/one --from', in: 'repository' },
+      ],
+      3: [
+        { args: 'worktree add main', in: 'repository' },
+        { args: 'worktree add feat/one', in: 'nowhere' },
+      ],
+    },
+    'worktree setup': {
+      0: [{ args: 'worktree setup', in: 'repository' }],
+      1: [{ args: 'worktree setup', in: 'repository', returns: 1 }],
+      2: [{ args: 'worktree setup . extra', in: 'repository' }],
+      3: [
+        { args: 'worktree setup', in: 'nowhere' },
+        { args: 'worktree setup no-such-folder', in: 'repository' },
+      ],
+    },
+    'worktree list': {
+      0: [{ args: 'worktree list', in: 'repository' }],
+      2: [{ args: 'worktree list --yes', in: 'repository' }],
+      3: [{ args: 'worktree list', in: 'nowhere' }],
+    },
+    'worktree remove': {
+      0: [
+        { args: 'worktree remove done', in: 'repository' },
+        { args: 'worktree remove done --yes', in: 'repository' },
+      ],
+      1: [{ args: 'worktree remove done --yes', in: 'stuck' }],
+      2: [{ args: 'worktree remove', in: 'repository' }],
+      3: [
+        { args: 'worktree remove main --yes', in: 'repository' },
+        { args: 'worktree remove no-such-branch', in: 'repository' },
+      ],
+    },
+    'worktree prune': {
+      0: [
+        { args: 'worktree prune --merged', in: 'repository' },
+        { args: 'worktree prune --older-than=0 --yes', in: 'repository' },
+      ],
+      1: [{ args: 'worktree prune --older-than=0 --yes', in: 'stuck' }],
+      2: [
+        { args: 'worktree prune', in: 'repository' },
+        { args: 'worktree prune --older-than=soon', in: 'repository' },
+      ],
+      3: [{ args: 'worktree prune --merged', in: 'nowhere' }],
+    },
+    'cache status': {
+      0: [{ args: 'cache status' }],
+      1: [{ args: 'cache status', returns: 1 }],
+      2: [{ args: 'cache status --nope' }, { args: 'cache status --yes' }],
+      3: [
+        { args: 'cache status', in: 'nowhere' },
+        { args: 'cache status', in: 'no-plugin' },
+      ],
+    },
+    'cache verify': {
+      0: [{ args: 'cache verify' }],
+      1: [{ args: 'cache verify', returns: 1 }],
+      2: [{ args: 'cache verify --nope' }],
+      3: [{ args: 'cache verify', in: 'no-plugin' }],
+    },
+    'cache prune': {
+      0: [
+        { args: 'cache prune' },
+        { args: 'cache prune --orphans --fallbacks --yes' },
+      ],
+      1: [{ args: 'cache prune --yes', returns: 1 }],
+      2: [{ args: 'cache prune --nope' }, { args: 'cache prune --yes=1' }],
+      3: [{ args: 'cache prune', in: 'no-plugin' }],
+    },
     'verify runtime': {
       0: [{ args: 'verify runtime api' }],
       1: [{ args: 'verify runtime api', returns: 1 }],
@@ -3857,7 +4035,11 @@ describe('the exit codes in the help', () => {
   it.each(
     (Object.keys(COMMANDS) as (keyof typeof COMMANDS)[]).filter(
       // Its generator gets every word, and `help` takes a command's own words.
-      (path) => RUNS[path] && !['generate', 'help'].includes(path),
+      // `worktree` needs a repository, and worktree.spec.ts gives it one.
+      (path) =>
+        RUNS[path] &&
+        !['generate', 'help'].includes(path) &&
+        !path.startsWith('worktree '),
     ),
   )(
     '`megamono %s` takes the arguments in its help, and no more',
@@ -3912,9 +4094,14 @@ describe('the exit codes in the help', () => {
     expect([...names(runs), 'tidy: 0'].sort()).toEqual(names(documented));
   });
 
-  it.each(runs)('$code: megamono $run.args $run', async ({ code, run }) => {
-    expect(await exitCodeOf(run)).toBe(code);
-  });
+  // Removing a worktree runs Git dozens of times.
+  it.each(runs)(
+    '$code: megamono $run.args $run',
+    { timeout: 60_000 },
+    async ({ code, run }) => {
+      expect(await exitCodeOf(run)).toBe(code);
+    },
+  );
 
   it.each([
     ['add library client --local-packages=yalc'],
@@ -3992,7 +4179,7 @@ describe('the exit codes in the help', () => {
     for (const { path, code, description } of documented) {
       if (code !== 1) continue;
       // These are Megamono's own programs, with no codes but these.
-      if (['doctor', 'explain'].includes(path)) continue;
+      if (/^(?:doctor|explain|cache )/.test(path)) continue;
       const [run] = RUNS[path as keyof typeof COMMANDS]?.[1] ?? [];
       if (run?.returns === undefined) continue;
       const passes = (await exitCodeOf({ ...run, returns: 7 })) === 7;

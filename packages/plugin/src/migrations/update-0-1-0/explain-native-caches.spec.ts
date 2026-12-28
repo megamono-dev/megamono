@@ -65,9 +65,14 @@ describe('the note about Apple and Rust caches', () => {
     expect(await said(['@nx/js', { plugin: '@nx/vite/plugin' }])).toEqual([]);
   });
 
-  it("names no command, because there isn't one to run", async () => {
-    for (const line of await said(['@megamono/nx-apple', '@megamono/nx-cargo']))
-      expect(line).not.toMatch(/megamono [a-z]|\bnx [a-z]+ /);
+  it('names one command, which lists the old Apple entries', async () => {
+    const [apple, rust] = await said([
+      '@megamono/nx-apple',
+      '@megamono/nx-cargo',
+    ]);
+    expect(apple).toContain('run `megamono cache prune --stale-outputs`.');
+    expect(apple.match(/megamono [a-z]+/g)).toHaveLength(1);
+    expect(rust).not.toMatch(/megamono [a-z]/);
   });
 
   it('runs when a repository comes from an earlier prerelease', () => {

@@ -1,5 +1,7 @@
 import { DEFAULT_ARTIFACT_MANIFEST } from './artifact-alignment.js';
 import { DIAGNOSTICS_COMMANDS } from './artifact-diagnostics.js';
+import { CACHE_COMMANDS } from './cache.js';
+import { WORKTREE_COMMANDS } from './worktree-help.js';
 import type {
   ArgumentDefinition,
   CommandDefinition,
@@ -1053,9 +1055,18 @@ const definitions = {
       {
         name: '--only',
         type: 'array',
-        choices: ['agents', 'docs', 'managed', 'reports', 'tags'],
+        choices: [
+          'agents',
+          'cache',
+          'docs',
+          'managed',
+          'reports',
+          'tags',
+          'worktrees',
+        ],
         value: '<groups>',
-        description: 'Limit it to agents, docs, managed, reports, or tags',
+        description:
+          'Limit it to agents, cache, docs, managed, reports, tags, or worktrees',
       },
       {
         name: '--allow-dirty',
@@ -1101,6 +1112,8 @@ const definitions = {
   },
   doctor: DOCTOR_COMMAND,
   explain: EXPLAIN_COMMAND,
+  ...WORKTREE_COMMANDS,
+  ...CACHE_COMMANDS,
   verify: {
     summary: 'Verify runtime, dependency, or container portability',
     usage: Object.values(VERIFY_USAGE).join('\n'),
