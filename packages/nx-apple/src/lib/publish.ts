@@ -153,6 +153,16 @@ export const productsIn = (
     configuration ? forConfiguration(files, configuration) : forEither(files),
   );
 
+/** Changes when a tool writes a product again, or anything in it. */
+export async function stateOf(path: string): Promise<string> {
+  const stats = await lstat(path).catch(() => undefined);
+  const inside = stats?.isDirectory() ? await readdir(path) : [];
+  return [
+    `${stats?.ino} ${stats?.size} ${stats?.mtimeMs}`,
+    ...(await Promise.all(inside.map((name) => stateOf(join(path, name))))),
+  ].join();
+}
+
 /** Deletes what a copy left behind when something stopped it. */
 async function removeLeftovers(folder: string): Promise<void> {
   for (const name of await readdir(folder).catch(() => [])) {

@@ -6,6 +6,7 @@ import {
   isFromSwift,
   movesProducts,
   swiftConfiguration,
+  swiftFolder,
 } from '../../lib/products';
 import type { PublishedProducts } from '../../lib/publish';
 
@@ -93,6 +94,8 @@ export default async function appleRunExecutor(
     );
     return { success: false };
   }
+  const folder =
+    swift && options.forwardAllArgs !== false ? swiftFolder(args) : undefined;
   return buildAndPublish(
     context,
     products.from,
@@ -101,8 +104,9 @@ export default async function appleRunExecutor(
     {
       unknown,
       configuration: swift?.configuration,
-      // Xcode says where, and Swift doesn't.
-      isElsewhere: isOwn && swift !== undefined,
+      elsewhere: isOwn
+        ? 'where your own command puts them'
+        : folder && `in ${folder}`,
     },
   );
 }

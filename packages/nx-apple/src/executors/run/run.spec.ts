@@ -112,16 +112,79 @@ describe('the run executor', () => {
     expect(await read("it's/debug/tool")).toBeUndefined();
     expect(await read("it's/release/tool")).toBeUndefined();
     expect(warn.mock.lastCall?.[0]).toContain(why);
-    expect(warn.mock.lastCall?.[0]).toContain("Look in it's/.build, or");
-    // Nx stores nothing now, so what's there is as new as in the build folder.
-    warn.mockClear();
-    const isElsewhere = options.command === 'make';
-    expect(await build({ cache: false })).toEqual({ success: true });
-    expect(await read("it's/debug/tool")).toBe(isElsewhere ? undefined : 'v2');
-    expect(await read("it's/release/tool")).toBe(
-      isElsewhere ? undefined : 'v2',
+    const place =
+      options.command === 'make'
+        ? 'Look where your own command puts them.'
+        : 'args' in options && options.args === '--scratch-path x'
+          ? 'Look in x.'
+          : undefined;
+    expect(warn.mock.lastCall?.[0]).toContain(
+      place ?? "Look in it's/.build, or",
     );
-    expect(warn).toHaveBeenCalledTimes(isElsewhere ? 1 : 0);
+    // Nx stores nothing now, so what could be new is there.
+    for (const configuration of ['debug', 'release'])
+      await put(`it's/${configuration}/tool`, 'v1');
+    warn.mockClear();
+    expect(await build({ cache: false })).toEqual({ success: true });
+    const expected = place ? undefined : 'v2';
+    expect(await read("it's/debug/tool")).toBe(expected);
+    expect(await read("it's/release/tool")).toBe(expected);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.lastCall?.[0]).toContain(
+      place ?? "didn't change them: it's/debug/tool, it's/release/tool",
+    );
+  });
+
+  it('names the products that an unclear build left as they were', async () => {
+    const warn = heard('warn');
+    const files = [swift, '{configuration}/K.bundle'];
+    const build = (...names: string[]) =>
+      run(
+        {
+          command,
+          products: { ...products, files },
+          __unparsed__: ['--arch', 'x86_64', '-c', 'release'],
+        },
+        context(),
+        async () => {
+          for (const name of names) await put(`it's/.build/${name}`, 'v2');
+          return { success: true };
+        },
+      );
+    for (const name of ['debug/tool', 'debug/K.bundle/a/b'])
+      await put(`it's/.build/${name}`, 'v1');
+    await build('release/tool', 'debug/K.bundle/a/b');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.lastCall?.[0]).toMatch(
+      /because `--arch` can .* didn't change them: it's\/debug\/tool$/,
+    );
+    expect(await read("it's/release/tool")).toBe('v2');
+    // Nothing else is there now, so there's nothing to say.
+    warn.mockClear();
+    await build('release/tool', 'debug/tool', 'debug/K.bundle/a/b');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [['--scratch-path', 'x'], 'x'],
+    [['-v', '--scratch-path=x'], 'x'],
+    [['--build-path', 'z'], 'z'],
+  ])('copies nothing for %j', async (args, folder) => {
+    const warn = heard('warn');
+    await put("it's/.build/debug/tool", 'v1');
+    await put("it's/debug/tool", 'v0');
+    const build = (more: object) =>
+      run(
+        { command, products, __unparsed__: args, ...more },
+        context(),
+        passes,
+      );
+    await build({});
+    expect(await read("it's/debug/tool")).toBeUndefined();
+    expect(warn.mock.lastCall?.[0]).toContain(`Look in ${folder}.`);
+    // Nx leaves the arguments out, so it did build in the usual folder.
+    await build({ forwardAllArgs: false });
+    expect(await read("it's/debug/tool")).toBe('v1');
   });
 
   it('copies a release build that was asked for', async () => {
@@ -211,13 +274,27 @@ describe('the run executor', () => {
     const none = { ...products, files: ['Build/Products/Debug/*.app'] };
     await run({ command, products: none }, context(), passes);
     expect(warn.mock.lastCall?.[0]).toMatch(
-      /Xcode put no products in .* such as `SYMROOT` in/,
+      /Xcode didn't list any products in .* Look in it's\/.build, or .* such as `SYMROOT` in/,
     );
     const own = { ...none, unknown: 'it has its own command' };
     await run({ command: 'make', products: own }, context(), passes);
     expect(warn.mock.lastCall?.[0]).toContain(
-      'Look where your own command or settings put them.',
+      'Look where your own command puts them.',
     );
+  });
+
+  it("copies what Xcode lists, even after a project's own command", async () => {
+    const app = 'Build/Products/Debug/A.app';
+    const xcode = { ...products, files: ['Build/Products/Debug/*.app'] };
+    await run({ command: 'make', products: xcode }, context(), async () => {
+      await put(`it's/.build/${app}/exe`, 'v1');
+      await put(
+        "it's/.build/Build/Intermediates.noindex/XCBuildData/a.xcbuilddata/manifest.json",
+        JSON.stringify([`/x/it's/.build/${app}`]),
+      );
+      return { success: true };
+    });
+    expect(await read(`it's/${app}/exe`)).toBe('v1');
   });
 
   it("fails when the products can't be copied", async () => {

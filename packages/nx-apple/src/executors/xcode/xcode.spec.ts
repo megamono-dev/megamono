@@ -379,7 +379,7 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
       true,
       'nothing',
       expect.stringMatching(
-        /Xcode put no products in dd\/\.build\. Look for \/.*\/out\/Debug\/tool\./,
+        /Xcode didn't list any products in dd\/\.build\. Look for \/.*\/out\/Debug\/tool\./,
       ),
     ]);
   });

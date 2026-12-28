@@ -465,18 +465,24 @@ describe('products that nobody can find', () => {
       T${id} = {isa = PBXNativeTarget; buildPhases = (L${id}); name = ${name}; productReference = R${id};`;
     const shared = PROJECT.replace(
       'BB =',
-      `${linked('1', 'App', ', K1')} productType = "com.apple.product-type.application"; };
+      `S1 = {isa = XCLocalSwiftPackageReference; relativePath = Shared; };
+      ${linked('1', 'App', ', K1')} productType = "com.apple.product-type.application"; };
       K1 = {isa = PBXBuildFile; fileRef = R2; };
       ${linked('2', 'Kit')} productType = "com.apple.product-type.framework"; };
       BB =`,
     );
     const schemes = 'app/Studio.xcodeproj/xcshareddata/xcschemes';
-    const builds = (id: string) =>
-      `<Scheme><BuildAction><BuildableReference BlueprintIdentifier = "${id}" BuildableName = "Studio.app"/></BuildAction></Scheme>`;
+    const entry = (id: string, running = 'YES') =>
+      `<BuildActionEntry buildForTesting = "YES" buildForRunning = "${running}"><BuildableReference BlueprintIdentifier = "${id}" BuildableName = "Studio.app"/></BuildActionEntry>`;
+    const builds = (...entries: string[]) =>
+      `<Scheme><BuildAction>${entries.join('')}</BuildAction></Scheme>`;
     const files = {
       [Object.keys(studio)[0]]: shared,
-      [`${schemes}/Studio.xcscheme`]: builds('T1'),
-      [`${schemes}/Alone.xcscheme`]: builds('T2'),
+      'app/Shared/Package.swift':
+        '.library(name: "Shared", targets: ["Shared"]) .target(name: "Shared")',
+      [`${schemes}/Studio.xcscheme`]: builds(entry('T2', 'NO'), entry('T1')),
+      // Xcode only builds the app for its tests here.
+      [`${schemes}/Alone.xcscheme`]: builds(entry('T1', 'NO'), entry('T2')),
     };
     const named = (scheme: string) => ({ action: 'build' as const, scheme });
     const options = {

@@ -71,6 +71,15 @@ function project(targets: Record<string, Target>, more = ''): string {
 }
 const reasons = (source: string, schemes = {}) =>
   packageLibraries(root, source, schemes);
+/** Writes a local package, and returns what the project says about it. */
+const declare = async (name: string, contents: string) => {
+  const file = join(root, 'packages', name, 'Package.swift');
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, `let p = Package(${contents})`);
+  return `R${name} = {isa = XCLocalSwiftPackageReference; relativePath = "packages/${name}"; };`;
+};
+const P =
+  'products: [.library(name: "P", targets: ["P"])], targets: [.target(name: "P")]';
 const K = { type: FRAMEWORK, uses: ['P'] };
 
 describe('a package library that Xcode keeps in its build folder', () => {
@@ -140,35 +149,83 @@ describe('a package library that Xcode keeps in its build folder', () => {
     ],
     ['nothing else', { M: { links: ['K'] }, K }, false],
     ['an app of its own', { M: { uses: ['P'] }, N: { uses: ['P'] } }, false],
-  ])('is one that a target shares with %s: %#', (_, targets, isShared) => {
-    const found = reasons(project(targets), { Beta: ['TM'], Other: ['gone'] });
-    expect(Boolean(found.M)).toBe(isShared);
-    expect(found.Beta).toBe(found.M);
-    expect(found.Other).toBeUndefined();
-    if (isShared) expect(found.M).toMatch(/both use the package library P,/);
+  ])(
+    'is one that a target shares with %s: %#',
+    async (_, targets, isShared) => {
+      const found = reasons(project(targets, await declare('P', P)), {
+        Beta: ['TM'],
+        Other: ['gone'],
+      });
+      expect(Boolean(found.M)).toBe(isShared);
+      expect(found.Beta).toBe(found.M);
+      expect(found.Other).toBeUndefined();
+      if (isShared) expect(found.M).toMatch(/both use the package library P,/);
+    },
+  );
+
+  // Also measured with Xcode 27.3, apart from the last three.
+  it.each([
+    ['its own code', P, true],
+    [
+      'its own code around a binary framework',
+      'products: [.library(name: "P", targets: ["P", "B"])], targets: [.target(name: "P", dependencies: ["B"]), .binaryTarget(name: "B", path: "B.xcframework")]',
+      true,
+    ],
+    [
+      'only a binary framework',
+      'products: [.library(name: "P", targets: ["P"])], targets: [.binaryTarget(name: "P", path: "P.xcframework")]',
+      false,
+    ],
+    [
+      '`type: .static`',
+      P.replace('"P", targets', '"P", type: .static, targets'),
+      false,
+    ],
+    [
+      'a type that something decides',
+      P.replace('"P", targets', '"P", type: linking, targets'),
+      false,
+    ],
+    ['targets that something decides', P.replace('["P"]', 'all'), false],
+    ['no such library', 'products: []', false],
+  ])('is a shared one with %s: %#', async (_, contents, isShared) => {
+    const targets = { M: { uses: ['P'], links: ['K'] }, K };
+    const source = project(targets, await declare('P', contents));
+    expect(Boolean(reasons(source).M)).toBe(isShared);
   });
 
-  it('goes by what a scheme builds, whatever its name is', () => {
+  it("isn't guessed for a package from a URL", () => {
+    const targets = { M: { uses: ['P'], links: ['K'] }, K };
+    const more =
+      'RP = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://example.com/P"; };';
+    expect(reasons(project(targets, more))).toEqual({});
+  });
+
+  it('is found when the ids have quotes', async () => {
+    const targets = { M: { uses: ['P'], links: ['K'] }, K };
+    const source = project(targets, await declare('P', P));
+    expect(
+      reasons(source.replace(/\b[A-Z]\w+(?= (?:\/\*.*?\*\/ )?= \{)/g, '"$&"')),
+    ).toEqual(reasons(source));
+  });
+
+  it('goes by what a scheme builds, whatever its name is', async () => {
     const targets = { M: { uses: ['P'], links: ['K'] }, K, N: {} };
-    expect(reasons(project(targets), { M: ['TN'], N: ['TM'] })).toEqual({
+    const source = project(targets, await declare('P', P));
+    expect(reasons(source, { M: ['TN'], N: ['TM'] })).toEqual({
       N: expect.stringContaining('M and K both use'),
     });
   });
 
-  it("isn't guessed when a framework could be static", () => {
+  it("isn't guessed when a framework could be static", async () => {
     const targets = { M: { uses: ['P'], links: ['K'] }, K };
     const more =
       'B1 = {isa = XCBuildConfiguration; buildSettings = {MACH_O_TYPE = staticlib; }; name = Debug; };';
-    expect(reasons(project(targets, more))).toEqual({});
+    const source = project(targets, more + (await declare('P', P)));
+    expect(reasons(source)).toEqual({});
   });
 
   it('is one that a local package makes dynamic', async () => {
-    const declare = async (name: string, library: string) => {
-      const file = join(root, 'packages', name, 'Package.swift');
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, `let p = Package(products: [${library}])`);
-      return `R${name} = {isa = XCLocalSwiftPackageReference; relativePath = "packages/${name}"; };`;
-    };
     const more = [
       await declare('Dyn', '.library(\n name: "Dyn",\n type: .dynamic, '),
       await declare('Stat', '.library(name: "Stat", type: .static, '),

@@ -27,7 +27,7 @@ const unescapeXml = (value: string) =>
     .replaceAll('&gt;', '>')
     .replaceAll('&amp;', '&');
 
-/** An attribute of what a scheme's build action builds. */
+/** An attribute of what a scheme's build action has. */
 function inBuildAction(source: string, attribute: string): string[] {
   const action = /<BuildAction\b[\s\S]*?<\/BuildAction>/.exec(source)?.[0];
   return [
@@ -124,6 +124,15 @@ export function swiftConfiguration(args: readonly string[]): {
   return { configuration };
 }
 
+/** The folder that `swift build` is told to build in with these arguments. */
+export function swiftFolder(args: readonly string[]): string | undefined {
+  const index = args.findIndex((word) =>
+    /^["']?--(?:scratch|build)-path(?:["']?$|=)/.test(word),
+  );
+  if (index < 0) return undefined;
+  return /=(.*)/.exec(args[index])?.[1] ?? args[index + 1];
+}
+
 /** From a project, or from a workspace and the projects in it. */
 export async function xcodeProducts(
   containers: readonly string[],
@@ -143,7 +152,14 @@ export async function xcodeProducts(
           () => '',
         );
         schemes[scheme] ??= parseSchemeProducts(source);
-        targets[scheme] ??= inBuildAction(source, 'BlueprintIdentifier');
+        targets[scheme] ??= inBuildAction(
+          // `xcodebuild build` leaves these out, such as tests.
+          source.replace(
+            /<BuildActionEntry\b[^>]*\bbuildForRunning\s*=\s*"NO"[\s\S]*?<\/BuildActionEntry>/g,
+            '',
+          ),
+          'BlueprintIdentifier',
+        );
       }
     const project = join(container, 'project.pbxproj');
     const source = await readFile(project, 'utf8').catch(() => '');

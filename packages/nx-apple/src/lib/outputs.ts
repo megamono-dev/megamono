@@ -10,6 +10,7 @@ import {
   inAnyConfiguration,
   productsIn,
   publishProducts,
+  stateOf,
   type PublishedProducts,
 } from './publish';
 import {
@@ -140,39 +141,56 @@ export interface BuildOptions {
   unknown?: string;
   /** For Swift. Xcode says itself what it built. */
   configuration?: 'debug' | 'release';
-  /** Whether it built in a folder that only its own command knows. */
-  isElsewhere?: boolean;
+  /** Where to look for them, if it didn't build in the plugin's folder. */
+  elsewhere?: string;
 }
 
 /**
  * Builds, then copies the products to where Nx stores them. A build that
  * passes leaves its product there, unless your own settings send it somewhere
- * else, and then it says so. Nx only gets what this build made, and only what
- * still runs with the right libraries when it comes back from the cache.
+ * else, and then it says so. An older product never stays there silently: it's
+ * deleted, or named if it could be this build's too. Nx only gets what this
+ * build made, and only what still runs with the right libraries when it comes
+ * back from the cache.
  */
 export async function buildAndPublish(
   context: ExecutorContext,
   from: string,
   products: PublishedProducts | undefined,
   build: () => Promise<{ success: boolean }>,
-  { unknown, configuration, isElsewhere }: BuildOptions = {},
+  { unknown, configuration, elsewhere: ownPlace }: BuildOptions = {},
 ): Promise<{ success: boolean }> {
   const { root } = context;
   const cached = isCached(context);
+  const find = async () =>
+    !products || (ownPlace && configuration)
+      ? []
+      : productsIn(
+          root,
+          unknown ? inAnyConfiguration(products) : products,
+          unknown ? undefined : (configuration ?? 'debug'),
+        );
+  /** Xcode has a list of what it built. Swift only leaves the files. */
+  const states = async () =>
+    new Map(
+      unknown && configuration
+        ? await Promise.all(
+            (await find()).map(
+              async (file) =>
+                [file, await stateOf(join(root, from, file))] as const,
+            ),
+          )
+        : [],
+    );
   try {
     checkOutputs(from, context);
     if (products && unknown && cached)
       await publishProducts(root, products, []);
     const before = await lastXcodeBuild(join(root, from));
+    const old = await states();
     const result = await build();
     if (!result.success || !products) return result;
-    const found = isElsewhere
-      ? []
-      : await productsIn(
-          root,
-          unknown ? inAnyConfiguration(products) : products,
-          unknown ? undefined : (configuration ?? 'debug'),
-        );
+    const found = await find();
     const { built, elsewhere } = configuration
       ? { built: found, elsewhere: [] }
       : await builtByXcode(root, from, products.files, found, before);
@@ -185,11 +203,13 @@ export async function buildAndPublish(
         `This build left nothing in ${products.to}, where its products usually are, because ${because}. ${
           places.length > 0
             ? `Look for ${places.join(' and ')}.`
-            : configuration
-              ? `Look in ${from}, or where your own settings put them.`
-              : unknown
-                ? 'Look where your own command or settings put them.'
-                : 'Look where your own build settings put them, such as `SYMROOT` in the project or an `.xcconfig` file.'
+            : ownPlace
+              ? `Look ${ownPlace}.`
+              : `Look in ${from}, or where your own ${
+                  unknown
+                    ? 'settings put them'
+                    : 'build settings put them, such as `SYMROOT` in the project or an `.xcconfig` file'
+                }.`
         }${
           cached
             ? ' If this came from the cache, they may not be there. Build with `--skip-nx-cache`, or set `cache` to `false` for this target.'
@@ -214,10 +234,17 @@ export async function buildAndPublish(
     await publishProducts(root, products, built);
     // A Swift package can have nothing but a library that isn't a file.
     if (built.length === 0 && (unknown || !configuration))
-      warnNothing(unknown ?? `Xcode put no products in ${from}`);
+      warnNothing(unknown ?? `Xcode didn't list any products in ${from}`);
     else if (cached && storesNothing(products.to, context))
       logger.warn(
         "Nx stored none of what this built, because the target's `outputs` leave it out. Set `cache` to `false` for this target, or a build from the cache leaves you without it.",
+      );
+    const unchanged = [...(await states())]
+      .filter(([file, state]) => old.get(file) === state)
+      .map(([file]) => posix.join(products.to, file));
+    if (unchanged.length > 0)
+      logger.warn(
+        `These can be from an earlier build, because ${unknown} and this build didn't change them: ${unchanged.join(', ')}`,
       );
     return result;
   } catch (error) {

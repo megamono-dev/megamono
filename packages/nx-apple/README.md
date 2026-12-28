@@ -105,7 +105,9 @@ there.
   can store each other's apps.
 
 **Some builds aren't cached.** They run every time, and leave their products in the
-usual place. The target's description says why, in `nx show project <project> --json`:
+usual place. If a setting sends the products somewhere else,
+[the build says where to look](#builds-that-put-their-products-somewhere-else). The
+target's description says why it isn't cached, in `nx show project <project> --json`:
 
 - `xcodebuildArgs` or `args` with a setting such as `-derivedDataPath`, `-xcconfig`,
   `SYMROOT` or `PRODUCT_NAME`. For a Swift package, `args` that the plugin doesn't
@@ -119,7 +121,6 @@ usual place. The target's description says why, in `nx show project <project> --
   `productsPath` in the target's options. If the entry also sets
   `cache: true` and `inputs`, Nx caches the build without its products, and the
   build warns you.
-
 - A package library that Xcode keeps in its build folder. See the next section.
 
 ### Apps that share a package library
@@ -131,16 +132,19 @@ happens when:
 
 - The package declares the library with `type: .dynamic`.
 - An app and a framework that it links both use the same package library, or two of
-  its frameworks do. The package doesn't have to say anything for that. An app and
-  its app extension are fine, because each gets its own copy.
+  its frameworks do. The package doesn't have to say anything for that.
+
+These are fine, and stay cached: an app and its app extension, because each gets its
+own copy, and a package with only a binary framework.
 
 You don't have to do anything if the plugin sees this in your project. The target
 isn't cached, its description says why, and each build leaves the app in its usual
 place. Archives are still cached.
 
-The plugin can't see it for a package from a URL, or when two packages use the same
-third one. Then **the build stops** with "Nx can't cache it", because a stored app
-could run with the wrong library. Add what it prints to the project's `project.json`:
+Sometimes only the build shows it, for example when the package comes from a URL, or
+when two packages use the same third one. Then **the build stops** with "Nx can't
+cache it", because a stored app could run with the wrong library. Add what it prints
+to the project's `project.json`:
 
 ```json
 {
@@ -164,11 +168,15 @@ where to look for them:
 - `SYMROOT` or `CONFIGURATION_BUILD_DIR`, also in an `.xcconfig` file. The plugin
   only copies what Xcode says it built.
 - Arguments after `--` for a single run, such as `SYMROOT=out`, or `--product` for a
-  Swift package. `-- -c release` and `-- --configuration=release` are fine: Nx stores
-  the release products.
+  Swift package. With `--scratch-path`, nothing is copied. `-- -c release` and
+  `-- --configuration=release` are fine: Nx stores the release products.
 
 If you do that every time, set `cache` to `false` for the target. Otherwise a build
 from the cache can leave you without the products.
+
+A build that passes doesn't leave an older product in the usual place without a word.
+It deletes the ones it didn't make. If the plugin can't tell, as with `--product` or
+`--arch` for a Swift package that isn't cached, it names the ones that could be older.
 
 In a new worktree, or after a build comes back from the cache, the next build that
 has to compile starts from what's in `.build`. So do tests.
