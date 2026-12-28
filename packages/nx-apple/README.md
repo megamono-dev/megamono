@@ -95,13 +95,13 @@ there.
 
 - A target that you write with `@megamono/nx-apple:xcode` is safe. If its `outputs`
   are only part of its `derivedDataPath`, Xcode builds in `.build` below it.
+- A target that you write with `nx:run-commands` isn't safe. If it stores an app from its
+  own DerivedData, Nx can still bring back an older app that Xcode then keeps. Use
+  `@megamono/nx-apple:xcode` for it.
 - If you replace the command of an inferred `build` target, build in the folder that
   `products.from` names. The target fails if the command builds in `products.to`.
   A command of your own isn't cached, and for a Swift package, what it builds stays
   in `products.from`.
-- A target that you write with `nx:run-commands` isn't. If it stores an app from its
-  own DerivedData, Nx can still bring back an older app that Xcode then keeps. Use
-  `@megamono/nx-apple:xcode` for it.
 - Give each build target its own `derivedDataPath`. Two targets with the same one
   can store each other's apps.
 
@@ -125,8 +125,8 @@ are. The target's description says why, in `nx show project <project> --json`:
 run. Set `cache` to `false` for the target in its `project.json`. Otherwise a later
 build can come from the cache without its products:
 
-- **A product that uses a dynamic library from a Swift package.** Xcode makes a debug
-  build look for that library in `.build` first, even when an app has its own copy. An
+- **An Xcode product that uses a dynamic library from a Swift package.** Xcode makes
+  it look for that library in `.build` first, even when an app has its own copy. An
   app from the cache would run with the library of a later build. Archives are fine.
 - **A setting that sends the products somewhere else,** such as `SYMROOT` in an
   `.xcconfig` file. The plugin only stores what Xcode says it built.
