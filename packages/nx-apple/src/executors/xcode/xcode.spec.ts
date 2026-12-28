@@ -442,6 +442,49 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
       },
     );
 
+    it.each<[string, TargetConfiguration, object, boolean]>([
+      ['all of DerivedData', {}, {}, false],
+      ['a folder around it', { outputs: ['{workspaceRoot}/dd'] }, {}, false],
+      ['it after a test', {}, { action: 'test' }, true],
+      ['nothing', { cache: false }, {}, true],
+      ['another folder', { outputs: ['{projectRoot}/dist'] }, {}, true],
+    ])('when a target of yours stores %s', async (_, own, more, passes) => {
+      const error = vi
+        .spyOn(logger, 'error')
+        .mockImplementation(() => undefined);
+      const mine = {
+        derivedDataPath: 'dd/.build',
+        productsPath: undefined,
+        products: undefined,
+        ...more,
+      };
+      const target = {
+        cache: true,
+        outputs: ['{workspaceRoot}/dd/.build'],
+        ...own,
+      };
+      expect((await build(mine, target))[0]).toBe(passes);
+      expect(error).toHaveBeenCalledTimes(passes ? 0 : 1);
+      if (!passes)
+        expect(error.mock.lastCall?.[0]).toContain('It uses Dyn.framework in');
+      // An older build left these, and this one has nothing that uses them.
+      const folder = join(root, 'dd/.build/Build/Products/Debug');
+      await writeFile(join(folder, 'old'), Buffer.from('cffaedfe', 'hex'));
+      await writeFile(
+        join(folder, 'PackageFrameworks/Dyn.framework/Dyn'),
+        Buffer.from('cffaedfe', 'hex'),
+      );
+      await writeFile(
+        join(root, 'xcodebuild'),
+        [
+          '#!/bin/sh',
+          'echo text > "$PRODUCT"',
+          `echo "[\\"$PWD/$PRODUCT\\", \\"$PWD/dd/.build/Build/Products/Debug/PackageFrameworks/x\\"]" > "$DATA/manifest.json"`,
+        ].join('\n'),
+      );
+      expect((await build(mine, target))[0]).toBe(true);
+    });
+
     it('says what to add, and where', async () => {
       const error = vi
         .spyOn(logger, 'error')

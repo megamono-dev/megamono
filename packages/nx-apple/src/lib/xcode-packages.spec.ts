@@ -48,7 +48,10 @@ function project(
     );
     return `\t\t\tbuildConfigurationList = CL${id} /* "${id}" */;\n`;
   };
-  add('Project', 'PBXProject', configure('Project', projectKinds));
+  // As Xcode nests them.
+  const attributes =
+    '\t\t\tattributes = {\n\t\t\t\tLastUpgradeCheck = 2700;\n\t\t\t\tTargetAttributes = {\n\t\t\t\t\tTM = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 27.3;\n\t\t\t\t\t};\n\t\t\t\t};\n\t\t\t};\n';
+  add('Project', 'PBXProject', attributes + configure('Project', projectKinds));
   for (const [name, target] of Object.entries(targets)) {
     const { type = 'application', uses = [], links = [], needs = [] } = target;
     const files = [

@@ -131,8 +131,69 @@ describe('the run executor', () => {
     expect(await read("it's/release/tool")).toBe(expected);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.lastCall?.[0]).toContain(
-      place ?? "didn't change them: it's/debug/tool, it's/release/tool",
+      place ??
+        // It builds everything for debug then, so that's as new as it gets.
+        `didn't change them: ${
+          '__unparsed__' in options && options.__unparsed__[0] === '--arch'
+            ? ''
+            : "it's/debug/tool, "
+        }it's/release/tool`,
     );
+  });
+
+  it.each<[string[], object, string | undefined]>([
+    [['--arch', 'x86_64'], {}, 'release'],
+    [['--arch=x86_64', '-c', 'release'], {}, 'debug'],
+    [['--product', 'tool'], {}, 'debug, release'],
+    [['--show-bin-path'], {}, 'debug, release'],
+    [['--arch', 'x86_64', '--product', 'tool'], {}, 'debug, release'],
+    // The command can have a --product of its own.
+    [
+      ['--arch', 'x86_64'],
+      { unknown: 'project.json sets `command` for it' },
+      'debug, release',
+    ],
+    [
+      ['--arch', 'x86_64'],
+      { unknown: 'project.json sets `--arch` for it' },
+      'release',
+    ],
+  ])(
+    'names only what could be older after a repeat with %j and %j',
+    async (args, more, older) => {
+      const warn = heard('warn');
+      for (const configuration of ['debug', 'release'])
+        await put(`it's/.build/${configuration}/tool`, 'v1');
+      await run(
+        { command, products: { ...products, ...more }, __unparsed__: args },
+        context(),
+        passes,
+      );
+      const names = older?.split(', ').map((name) => `it's/${name}/tool`);
+      expect(warn.mock.lastCall?.[0].split('change them: ')[1]).toBe(
+        names?.join(', '),
+      );
+    },
+  );
+
+  it('names a product for another processor', async () => {
+    const warn = heard('warn');
+    const files = ['*-*/{configuration}/tool'];
+    for (const arch of ['arm64', 'x86_64'])
+      await put(`it's/.build/${arch}-apple-macosx/debug/tool`, 'v1');
+    const build = (...args: string[]) =>
+      run(
+        { command, products: { ...products, files }, __unparsed__: args },
+        context(),
+        passes,
+      );
+    await build('--arch', 'x86_64');
+    expect(warn.mock.lastCall?.[0]).toMatch(
+      /them: it's\/arm64-apple-macosx\/debug\/tool$/,
+    );
+    warn.mockClear();
+    await build('--arch', 'x86_64', '--arch=arm64');
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('names the products that an unclear build left as they were', async () => {

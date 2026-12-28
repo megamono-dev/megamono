@@ -5,6 +5,7 @@ import { buildAndPublish } from '../../lib/outputs';
 import {
   isFromSwift,
   movesProducts,
+  swiftBuilds,
   swiftConfiguration,
   swiftFolder,
 } from '../../lib/products';
@@ -96,6 +97,10 @@ export default async function appleRunExecutor(
   }
   const folder =
     swift && options.forwardAllArgs !== false ? swiftFolder(args) : undefined;
+  // Otherwise something else is unclear too, such as a command of your own.
+  const isArgument =
+    swift?.unclear !== undefined &&
+    (products.unknown ?? unknown)?.includes(`\`${swift.unclear}\``);
   return buildAndPublish(
     context,
     products.from,
@@ -107,6 +112,7 @@ export default async function appleRunExecutor(
       elsewhere: isOwn
         ? 'where your own command puts them'
         : folder && `in ${folder}`,
+      sure: isArgument ? swiftBuilds(args, products.files) : [],
     },
   );
 }

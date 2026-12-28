@@ -9,6 +9,7 @@ import { cachedBy } from './own-build';
 import { literal } from './products';
 import {
   inAnyConfiguration,
+  matchingFiles,
   productsIn,
   publishProducts,
   stateOf,
@@ -152,6 +153,10 @@ export interface BuildOptions {
   configuration?: 'debug' | 'release';
   /** Where to look for them, if it didn't build in the plugin's folder. */
   elsewhere?: string;
+  /** What it certainly built, with nothing to compile too. */
+  sure?: readonly string[];
+  /** For Xcode, to check what's in a folder that Nx stores as it is. */
+  isBuild?: boolean;
 }
 
 /**
@@ -167,7 +172,13 @@ export async function buildAndPublish(
   from: string,
   products: PublishedProducts | undefined,
   build: () => Promise<{ success: boolean }>,
-  { unknown, configuration, elsewhere: ownPlace }: BuildOptions = {},
+  {
+    unknown,
+    configuration,
+    elsewhere: ownPlace,
+    sure = [],
+    isBuild,
+  }: BuildOptions = {},
 ): Promise<{ success: boolean }> {
   const { root } = context;
   const cached = isCached(context);
@@ -191,6 +202,17 @@ export async function buildAndPublish(
           )
         : [],
     );
+  /** Stops a build that Nx would store and that needs this build folder. */
+  const isSafe = async (built: readonly string[]) => {
+    const library = cached
+      ? await loadsFromBuildFolder(join(root, from), built)
+      : undefined;
+    if (library)
+      logger.error(
+        `Xcode built this, but Nx can't cache it. It uses ${library} in ${from}, and a later build replaces that, so a copy from the cache could run with the wrong library. Turn caching off for this target, and build again. ${uncachedSetting(context)}`,
+      );
+    return !library;
+  };
   try {
     checkOutputs(from, context);
     if (products && unknown && cached)
@@ -198,7 +220,20 @@ export async function buildAndPublish(
     const before = await lastXcodeBuild(join(root, from));
     const old = await states();
     const result = await build();
-    if (!result.success || !products) return result;
+    if (!result.success) return result;
+    if (!products) {
+      // Your own target can store all of DerivedData, with its full paths.
+      if (!isBuild || !cached || storesNothing(from, context)) return result;
+      const all = await matchingFiles(join(root, from), 'Build/Products/*/*');
+      const { built } = await builtByXcode(
+        root,
+        from,
+        [],
+        all.filter((file) => posix.basename(file) !== 'PackageFrameworks'),
+        before,
+      );
+      return { success: await isSafe(built) };
+    }
     const found = await find();
     const { built, elsewhere } = configuration
       ? { built: found, elsewhere: [] }
@@ -231,15 +266,7 @@ export async function buildAndPublish(
       warnNothing(unknown);
       return result;
     }
-    const library = cached
-      ? await loadsFromBuildFolder(join(root, from), built)
-      : undefined;
-    if (library) {
-      logger.error(
-        `Xcode built this, but Nx can't cache it. It uses ${library} in ${from}, and a later build replaces that, so a copy from the cache could run with the wrong library. Turn caching off for this target, and build again. ${uncachedSetting(context)}`,
-      );
-      return { success: false };
-    }
+    if (!(await isSafe(built))) return { success: false };
     await publishProducts(root, products, built);
     // A Swift package can have nothing but a library that isn't a file.
     if (built.length === 0 && (unknown || !configuration))
@@ -248,8 +275,11 @@ export async function buildAndPublish(
       logger.warn(
         "Nx stored none of what this built, because the target's `outputs` leave it out. Set `cache` to `false` for this target, or a build from the cache leaves you without it.",
       );
+    const current = await productsIn(root, { ...products, files: sure });
     const unchanged = [...(await states())]
-      .filter(([file, state]) => old.get(file) === state)
+      .filter(
+        ([file, state]) => old.get(file) === state && !current.includes(file),
+      )
       .map(([file]) => posix.join(products.to, file));
     if (unchanged.length > 0)
       logger.warn(

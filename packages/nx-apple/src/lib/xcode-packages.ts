@@ -7,15 +7,24 @@ type PbxObject = {
   get(key: string): string[];
 };
 
+/** What an object has. The attributes of a project go three levels deep. */
+const TEXT = String.raw`[^{}"]|"(?:\\.|[^"\\])*"`;
+const BODY = [1, 2, 3].reduce(
+  (inside) => String.raw`(?:${TEXT}|\{${inside}\})*`,
+  `(?:${TEXT})*`,
+);
+const OBJECT = new RegExp(
+  String.raw`"?(\w+)"?\s*=\s*\{\s*isa\s*=\s*(\w+)\s*;(${BODY})\}`,
+  'g',
+);
+
 /** The objects in a project file, by id. Values are ids, names or paths. */
 function pbxObjects(source: string): Map<string, PbxObject> {
   const text = source.replace(/"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\//g, (match) =>
     match[0] === '"' ? match : '',
   );
   const objects = new Map<string, PbxObject>();
-  for (const [, id, isa, body] of text.matchAll(
-    /"?(\w+)"?\s*=\s*\{\s*isa\s*=\s*(\w+)\s*;((?:[^{}"]|"(?:\\.|[^"\\])*"|\{[^{}]*\})*)\}/g,
-  ))
+  for (const [, id, isa, body] of text.matchAll(OBJECT))
     objects.set(id, {
       isa,
       body,

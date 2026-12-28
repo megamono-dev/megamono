@@ -102,7 +102,10 @@ const SWIFT_VALUES = new Set([
  * has to be known: SwiftPM has several ways to write an option, and an older
  * product of another configuration can be right beside the new one.
  */
-export function swiftConfiguration(args: readonly string[]): {
+export function swiftConfiguration(
+  args: readonly string[],
+  values: ReadonlySet<string> = SWIFT_VALUES,
+): {
   configuration: 'debug' | 'release';
   unclear?: string;
 } {
@@ -112,7 +115,7 @@ export function swiftConfiguration(args: readonly string[]): {
     const [, option, joined] = /^(--?[^=]+)(?:=(.*))?$/.exec(word) ?? [];
     const isConfiguration = option === '-c' || option === '--configuration';
     if (joined === undefined && SWIFT_FLAGS.has(word)) continue;
-    if (!isConfiguration && !SWIFT_VALUES.has(option))
+    if (!isConfiguration && !values.has(option))
       return { configuration, unclear: word };
     const value = joined ?? args[++index] ?? '';
     if (isConfiguration && (value === 'debug' || value === 'release'))
@@ -122,6 +125,28 @@ export function swiftConfiguration(args: readonly string[]): {
       return { configuration, unclear: `${word} ${value}`.trim() };
   }
   return { configuration };
+}
+
+/**
+ * What `swift build` certainly builds with these arguments, even when it has
+ * nothing to compile. `--arch` changes where that is, and still builds it all.
+ */
+export function swiftBuilds(
+  args: readonly string[],
+  files: readonly string[],
+): string[] {
+  const { configuration, unclear } = swiftConfiguration(
+    args,
+    new Set([...SWIFT_VALUES, '--arch']),
+  );
+  if (unclear) return [];
+  const archs = args.flatMap((word, index) =>
+    /^--arch(?:=|$)/.test(word) ? [word.split('=')[1] ?? args[index + 1]] : [],
+  );
+  return forConfiguration(files, configuration).flatMap((file) =>
+    // SwiftPM's older build system has a folder for each one.
+    archs.map((arch) => file.replace(/^\*-\*\//, `${arch}-*/`)),
+  );
 }
 
 /** The folder that `swift build` is told to build in with these arguments. */

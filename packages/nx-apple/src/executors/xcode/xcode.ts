@@ -274,5 +274,6 @@ export default async function appleXcodeExecutor(
   const moved = movesProducts(options.xcodebuildArgs ?? []);
   return buildAndPublish(context, derivedDataPath, published, build, {
     unknown: moved && `\`${moved}\` can change what's built or where`,
+    isBuild: options.action === 'build',
   });
 }
