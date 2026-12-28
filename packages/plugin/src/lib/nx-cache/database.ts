@@ -65,8 +65,8 @@ function loadSqlite(): Sqlite | undefined {
 
 /**
  * Every database in a folder. Each layout has a file of its own, so two versions
- * of Nx can share the results and list them apart. Nx's other databases, which
- * start with `workspace-`, aren't about results.
+ * of Nx can share the results and list them apart. The name before that can be
+ * anything, so it doesn't say whether a file lists results.
  */
 function databaseFiles(folder: string): string[] {
   let names: string[];
@@ -77,7 +77,7 @@ function databaseFiles(folder: string): string[] {
     throw error;
   }
   return names
-    .filter((name) => name.endsWith('.db') && !name.startsWith('workspace-'))
+    .filter((name) => name.endsWith('.db'))
     .sort()
     .map((name) => join(folder, name));
 }

@@ -532,7 +532,7 @@ describe('prune', () => {
       databases,
       ['1', '2', '3', '4'].map((hash) => ({ hash, task })),
     );
-    database(databases, [{ hash: '2', task }], 'machine-v3.db');
+    database(databases, [{ hash: '2', task }], 'workspace-x-v3.db');
     database(
       databases,
       [
