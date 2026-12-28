@@ -19,6 +19,7 @@ import { diskByKind } from './worktree-disk.js';
 import { changeGit } from './worktree-git.js';
 import {
   applyRemovals,
+  branchesToDelete,
   mergedStateOf,
   planRemovals,
   removalReasons,
@@ -350,14 +351,23 @@ export interface RemovalOptions {
 async function removeAll(
   command: 'remove' | 'prune',
   chosen: readonly GitWorktree[],
-  context: RemovalContext,
+  settings: Omit<RemovalContext, 'deleted'>,
   { yes, beforeRemoving }: RemovalOptions,
 ): Promise<WorktreeResult> {
   const refused: Refusal[] = [];
-  const allowed = chosen.flatMap((worktree) => {
-    const merged = existsSync(worktree.path)
-      ? mergedStateOf(worktree, context)
-      : 'unknown';
+  const all = chosen.map((worktree) => ({
+    worktree,
+    merged: existsSync(worktree.path)
+      ? mergedStateOf(worktree, settings)
+      : ('unknown' as const),
+  }));
+  // Some of them can still be refused. Then their branches stay too, and this
+  // counts them as deleted, which only keeps more.
+  const context: RemovalContext = {
+    ...settings,
+    deleted: settings.deleteBranch ? branchesToDelete(all) : [],
+  };
+  const allowed = all.flatMap(({ worktree, merged }) => {
     const reasons = removalReasons(worktree, merged, context);
     if (reasons.length === 0) return [{ worktree, merged }];
     refused.push({
@@ -399,7 +409,7 @@ function removalContext(
   cwd: string,
   repository: Repository,
   { deleteBranch }: RemovalOptions,
-): RemovalContext {
+): Omit<RemovalContext, 'deleted'> {
   const { worktrees, current, main, prefix } = repository;
   const settings = settingsOf(repository);
   return {

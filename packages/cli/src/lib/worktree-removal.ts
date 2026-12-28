@@ -14,7 +14,11 @@ import { applyRemoval, planRemoval } from './safe-removal.js';
 import { daemonLeftovers, readDaemon, stopDaemon } from './worktree-daemon.js';
 import { folderProblems, onlyHere } from './worktree-disk.js';
 import { changeGit } from './worktree-git.js';
-import { worktreeHistory, type WorktreeHistory } from './worktree-history.js';
+import {
+  worktreeHistory,
+  type DeletedBranch,
+  type WorktreeHistory,
+} from './worktree-history.js';
 import { lostLocalFiles } from './worktree-local-files.js';
 import type {
   PlannedPath,
@@ -43,6 +47,8 @@ export interface RemovalContext {
   /** `worktrees.copy`: local files that a worktree gets from the main checkout. */
   readonly copy: readonly string[];
   readonly deleteBranch: boolean;
+  /** Every branch that goes with a worktree, in the whole command. */
+  readonly deleted: readonly DeletedBranch[];
 }
 
 type Reason = Refusal['reasons'][number];
@@ -67,17 +73,21 @@ export function mergedStateOf(
     : state;
 }
 
-/** The commits that would go, which is more when their branch goes too. */
-const historyOf = (
-  { path, branch }: GitWorktree,
-  merged: MergedState,
-  { base, deleteBranch }: Pick<RemovalContext, 'base' | 'deleteBranch'>,
-) =>
-  worktreeHistory(
-    path,
-    base,
-    deleteBranch && merged === 'yes' ? branch : undefined,
+/** The branches that --delete-branch deletes together with these worktrees. */
+export const branchesToDelete = (
+  worktrees: readonly {
+    readonly worktree: GitWorktree;
+    readonly merged: MergedState;
+  }[],
+): DeletedBranch[] =>
+  worktrees.flatMap(({ worktree: { branch, head }, merged }) =>
+    branch && head && merged === 'yes' ? [{ name: branch, commit: head }] : [],
   );
+
+const historyOf = (
+  worktree: GitWorktree,
+  { base, deleted }: Pick<RemovalContext, 'base' | 'deleted'>,
+) => worktreeHistory(worktree, base, deleted);
 
 function historyReasons(history: WorktreeHistory | undefined): Reason[] {
   if (!history)
@@ -87,7 +97,7 @@ function historyReasons(history: WorktreeHistory | undefined): Reason[] {
         message: "Git can't say which commits were made in it.",
       },
     ];
-  const { leftBehind, refs } = history;
+  const { leftBehind, leftOnBranch, refs } = history;
   const keep =
     'To keep one with those before it, run: git branch <name> <commit>. If they can go, use git worktree remove yourself.';
   return [
@@ -95,7 +105,15 @@ function historyReasons(history: WorktreeHistory | undefined): Reason[] {
       ? [
           {
             code: 'left-behind-commits' as const,
-            message: `Commits were made in it that no branch, tag, remote or stash has: ${leftBehind.join(', ')}. ${keep}`,
+            message: `No branch, tag, remote or stash has these commits, so they could be lost: ${leftBehind.join(', ')}. ${keep}`,
+          },
+        ]
+      : []),
+    ...(leftOnBranch.length > 0
+      ? [
+          {
+            code: 'left-behind-commits' as const,
+            message: `Only the history of a branch that would be deleted has these commits: ${leftOnBranch.join(', ')}. Leave out --delete-branch to keep that branch and its history. Or keep one with those before it, with: git branch <name> <commit>.`,
           },
         ]
       : []),
@@ -220,7 +238,7 @@ export function removalReasons(
         message: `It has ${unpushed} ${unpushed === 1 ? "commit that isn't" : "commits that aren't"} on a remote or in ${context.base?.name ?? 'another branch'}. Push ${branch ?? 'them to a branch'} first.`,
       });
   }
-  reasons.push(...historyReasons(historyOf(worktree, merged, context)));
+  reasons.push(...historyReasons(historyOf(worktree, context)));
   if (existsSync(join(git, 'modules')))
     reasons.push({
       code: 'submodules',
@@ -317,9 +335,7 @@ export function planRemovals(
           ? { name: branch, commit: head }
           : null,
       onlyHere: onlyHere(path, main.bare ? undefined : main.path) ?? [],
-      replacedCommits: [
-        ...(historyOf(worktree, merged, context)?.replaced ?? []),
-      ],
+      replacedCommits: [...(historyOf(worktree, context)?.replaced ?? [])],
     };
   });
   // Several worktrees can leave one folder empty together, so the last has it.
@@ -369,7 +385,7 @@ function whyNot(
   if (daemon?.running && daemon.pid !== removal.daemon)
     return 'An Nx daemon has started in it.';
   // Something new could be only here, and nobody has seen it in the plan.
-  const replaced = historyOf(now, merged, context)?.replaced;
+  const replaced = historyOf(now, context)?.replaced;
   const ignored = onlyHere(path, main.bare ? undefined : main.path);
   if (!replaced || !ignored) return `${changed}.`;
   const added = [

@@ -284,7 +284,8 @@ megamono worktree prune --merged --older-than=30
 - **Commits left behind** also keep a worktree. When you commit without a branch and
   then switch away, only that worktree's history knows the commit. The message has
   its hash. To keep it, run `git branch <name> <commit>`. The same goes for
-  `refs/worktree/*`, which only that worktree has.
+  `refs/worktree/*`, which only that worktree has. Commits that you only looked at,
+  such as a pull request that was pushed again later, don't keep a worktree.
 - **Local settings** also keep a worktree: an ignored `.env` or `.dev.vars` file, or
   a file in `worktrees.copy`, that's different from the main checkout's or isn't there. The
   message names the files, and never what's in them. Copy what you need to the main
@@ -293,7 +294,8 @@ megamono worktree prune --merged --older-than=30
   main checkout's file has changed since. For that, `setup` keeps a hash of each
   copy in Git's own folder for the worktree.
 - **The plan** has the commit of each worktree, so you can bring it back. It also
-  names commits that an amend or a rebase replaced, and every file and folder that
+  names older commits that no branch has any more, such as ones that an amend or a
+  rebase replaced, and every file and folder that
   Git ignores, such as `dist` or `.wrangler`. It leaves out what a tool makes again,
   such as `node_modules`, and files that are the same in the main checkout.
 - **Stop what runs in it first.** `remove` and `prune` stop the worktree's Nx daemon,
@@ -303,7 +305,10 @@ megamono worktree prune --merged --older-than=30
 - **`--merged`** means that the base branch has every change, exactly. That can be
   through a merge, a rebase or a squash. When it isn't clear, the worktree doesn't
   count as merged.
-- **`--delete-branch`** deletes the branch too, but only when it's merged.
+- **`--delete-branch`** deletes the branch too, but only when it's merged. A
+  branch's history goes with it, so a commit that only the history has, for example
+  after a reset, keeps the worktree. Leave out `--delete-branch` to remove only the
+  worktree.
 
 `megamono cache` is about the task cache that all those checkouts share:
 

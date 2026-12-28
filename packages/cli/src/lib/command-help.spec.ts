@@ -537,12 +537,12 @@ describe('the definitions and the code', () => {
     `--absolute-git-dir --all --batch --batch-check --branch --branches
      --count --dev --end-of-options --exact --exclude --exclude-standard
      --first-parent --frozen-lockfile --full-name --full-tree --get
-     --ignore-missing --ignore-scripts --ignore-submodules --ignored
-     --immutable --is-ancestor --is-inside-work-tree --literal-pathspecs
+     --git-path --ignore-missing --ignore-scripts --ignore-submodules
+     --ignored --immutable --is-ancestor --is-inside-work-tree --literal-pathspecs
      --localPackages --max-count --name-only --no-abbrev --no-audit
      --no-empty-directory --no-frozen-lockfile --no-fund --no-package-lock
-     --no-pure --no-renames --no-show-signature --no-track --not --others
-     --parents --planOnly --porcelain --quiet --raw --remotes --root
+     --no-pure --no-renames --no-show-signature --no-track --no-walk --not
+     --others --parents --planOnly --porcelain --quiet --raw --remotes --root
      --save-dev --save-exact --short --show-prefix --show-toplevel
      --skip-nx-cache --stage --symref --tags --topo-order --track --type
      --untracked-files --verify`.split(/\s+/),

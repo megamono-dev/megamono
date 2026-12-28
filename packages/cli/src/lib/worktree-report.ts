@@ -84,8 +84,9 @@ export interface WorktreeRemoval {
    */
   readonly onlyHere: readonly string[];
   /**
-   * Commits that no branch, tag, remote or stash has any more, because an amend
-   * or a rebase replaced them, or because their changes are in the base branch.
+   * Commits that no branch, tag, remote or stash has, and that nobody has to
+   * keep. An amend or a rebase replaced them, they were made somewhere else, a
+   * branch's history still has them, or their changes are in the base branch.
    * Each one also brings back those before it.
    */
   readonly replacedCommits: readonly string[];
@@ -279,7 +280,7 @@ function removalLines(removal: WorktreeRemoval): string[] {
       : []),
     ...(replacedCommits.length > 0
       ? [
-          `    No branch has these replaced commits any more: ${replacedCommits.join(', ')}`,
+          `    No branch has these older commits any more: ${replacedCommits.join(', ')}`,
         ]
       : []),
     '',

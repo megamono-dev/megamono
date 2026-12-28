@@ -1,32 +1,46 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { readGit } from './git-worktrees.js';
-import {
-  mergedState,
-  worktreeGitDirectory,
-  type BaseBranch,
-} from './worktree-state.js';
+import { resolve } from 'node:path';
+import { readGit, type GitWorktree } from './git-worktrees.js';
+import { mergedState, type BaseBranch } from './worktree-state.js';
 
 /**
- * Commits that only the worktree's own history has: no branch, tag, remote or
- * stash does, and neither does the commit that's checked out. Each list has the
- * last ones, because keeping one also keeps the commits before it.
+ * Commits that no branch, tag, remote or stash has, and neither does the commit
+ * that's checked out. Each list has the last ones, because keeping one also
+ * keeps the commits before it.
  */
 export interface WorktreeHistory {
   /** Work that someone moved away from, and that would be gone for good. */
   readonly leftBehind: readonly string[];
-  /** Ones that an amend or a rebase replaced, or that are safe otherwise. */
+  /** The same, but it's safe when the command doesn't delete branches. */
+  readonly leftOnBranch: readonly string[];
+  /** Ones that nobody has to keep, for the plan to name. */
   readonly replaced: readonly string[];
   /** The worktree's own refs, with what only they have. */
   readonly refs: readonly { readonly name: string; readonly object: string }[];
 }
 
-/** One line of the reflog: where HEAD was, where it went, and why. */
+/** A branch that the command deletes, at the commit that the plan names. */
+export interface DeletedBranch {
+  readonly name: string;
+  readonly commit: string;
+}
+
+/** One line of a reflog: where a ref was, where it went, and why. */
 interface Move {
   readonly before: string;
   readonly after: string;
   readonly action: string;
 }
+
+interface Reflog {
+  readonly moves: readonly Move[];
+  /** Nothing is missing from it, from the first line to the last. */
+  readonly complete: boolean;
+}
+
+const NOWHERE = /^0+$/;
+
+const refOf = ({ name }: DeletedBranch) => `refs/heads/${name}`;
 
 /** `rebase (start): …`, and also `pull --rebase origin main (start): …`. */
 const rebaseStep = ({ action }: Move) =>
@@ -35,17 +49,24 @@ const rebaseStep = ({ action }: Move) =>
 /** Steps that make a copy of a commit, and nothing that wasn't there. */
 const COPIES = /^(?:pick|reword|edit|squash|fixup)$/;
 
-/** Steps that put another version in the place of the last commit. */
-const AMENDS = /^(?:reword|edit|squash|fixup|continue)$/;
+/** Steps that put another version in the place. A branch only has the last one. */
+const REPLACES = /^(?:reword|edit|squash|fixup|continue|finish)$/;
+
+/** What goes to a commit that was there already. All else could make one. */
+const ARRIVES =
+  /^(?:(?:checkout|reset|clone|branch|Branch): |(?:pull|merge|fetch)\b.*: (?:[Ff]ast-forward|forced-update|storing head)$|rebase: fast-forward$)/;
 
 const lines = (output: string | undefined) =>
   output?.split('\n').filter(Boolean);
 
-/** Every place HEAD has been, or undefined when that can't be read. */
-function headMoves(folder: string, git: string): Move[] | undefined {
+/** Every place a ref has been, or undefined when that can't be read. */
+function readReflog(folder: string, ref: string): Reflog | undefined {
+  const file = readGit(folder, ['rev-parse', '--git-path', `logs/${ref}`]);
+  if (file === undefined) return undefined;
   let entries: Move[];
+  let complete = true;
   try {
-    entries = readFileSync(join(git, 'logs', 'HEAD'), 'utf8')
+    entries = readFileSync(resolve(folder, file.replace(/\n$/, '')), 'utf8')
       .split('\n')
       .flatMap((line) => {
         const [, before, after, action = ''] =
@@ -55,33 +76,37 @@ function headMoves(folder: string, git: string): Move[] | undefined {
       });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
-    // Git's other format has no such file. What Git prints leaves out where
-    // HEAD came from, so there the reasons don't count.
+    // Git's other format has no such file. What Git prints leaves out where the
+    // ref came from, so there the reasons don't count.
     const places = lines(
-      readGit(folder, ['reflog', 'show', '--format=%H', 'HEAD']),
+      readGit(folder, ['reflog', 'show', '--format=%H', ref]),
     )?.reverse();
     if (!places) return undefined;
+    complete = false;
     entries = places.map((after, index) => ({
       before: places[index - 1] ?? after,
       after,
       action: '',
     }));
   }
-  const head = readGit(folder, ['rev-parse', '--verify', 'HEAD'])?.trim();
-  if (head) entries.push({ before: head, after: head, action: '' });
+  if (!NOWHERE.test(entries[0]?.before ?? '')) complete = false;
+  const now = readGit(folder, ['rev-parse', '--verify', ref])?.trim();
+  if (now) entries.push({ before: now, after: now, action: '' });
   // Git deletes old lines, and then the reason for that step isn't known.
-  return entries.flatMap((entry, index) => {
+  const moves = entries.flatMap((entry, index) => {
     const last = entries[index - 1]?.after;
-    return last === undefined || last === entry.before
-      ? [entry]
-      : [{ before: last, after: entry.before, action: '' }, entry];
+    if (last === undefined || last === entry.before) return [entry];
+    complete = false;
+    return [{ before: last, after: entry.before, action: '' }, entry];
   });
+  return { moves, complete };
 }
 
 /** The commits that only these have, each with the ones before it. */
 function commitsOnlyIn(
   folder: string,
   places: readonly string[],
+  deleted: readonly DeletedBranch[],
 ): Map<string, readonly string[]> | undefined {
   const stashes = lines(readGit(folder, ['stash', 'list', '--format=%H']));
   if (!stashes) return undefined;
@@ -89,6 +114,8 @@ function commitsOnlyIn(
     ...['--not', '--branches', '--tags', '--remotes'],
     ...(readGit(folder, ['rev-parse', '--verify', 'HEAD']) ? ['HEAD'] : []),
     ...stashes,
+    // The plan names these, so they can be brought back.
+    ...deleted.map(({ commit }) => commit),
   ];
   const found = new Map<string, readonly string[]>();
   // A command can only be so long.
@@ -110,77 +137,36 @@ function commitsOnlyIn(
 }
 
 /** What says that two commits are versions of one: who made it, when, and why. */
-function originOf(folder: string, commits: readonly string[]): string[] {
-  return commits.flatMap(
-    (commit) =>
+function originsOf(
+  folder: string,
+  commits: readonly string[],
+): ReadonlyMap<string, string> {
+  const found = new Map<string, string>();
+  // One command for many commits, because a rebase can have hundreds.
+  for (let index = 0; index < commits.length; index += 1000)
+    for (const line of lines(
       readGit(folder, [
-        ...['log', '-1', '--format=%an%x00%ae%x00%at%x00%s'],
-        ...[commit, '--'],
-      ]) ?? [],
+        ...['log', '--no-walk=unsorted', '--ignore-missing'],
+        '--format=%H%x00%an%x00%ae%x00%at%x00%s',
+        ...commits.slice(index, index + 1000),
+        '--',
+      ]),
+    ) ?? [])
+      found.set(line.slice(0, line.indexOf('\0')), line);
+  return new Map(
+    [...found].map(([commit, line]) => [commit, line.slice(commit.length)]),
   );
 }
 
-export function worktreeHistory(
+/** How a ref got away from a commit for the last time. */
+type Departure = 'replaced' | 'made-elsewhere' | 'left-behind';
+
+function departuresFrom(
   folder: string,
-  base: BaseBranch | undefined,
-  /** A branch that goes too, with its own history. */
-  deletedBranch?: string,
-): WorktreeHistory | undefined {
-  const git = worktreeGitDirectory(folder);
-  const moves = git === undefined ? undefined : headMoves(folder, git);
-  // Git keeps these for each worktree, and lists only this one's.
-  const refs = lines(
-    readGit(folder, [
-      'for-each-ref',
-      '--format=%(objectname) %(objecttype) %(refname)',
-      ...['refs/worktree', 'refs/bisect', 'refs/rewritten'],
-    ]),
-  )?.map((line) => {
-    const [object, type, ...name] = line.split(' ');
-    return { object, type, name: name.join(' ') };
-  });
-  if (!moves || !refs) return undefined;
-  const places = new Set([
-    ...moves.flatMap(({ before, after }) => [before, after]),
-    ...refs.filter(({ type }) => type === 'commit').map(({ object }) => object),
-  ]);
-  const only = commitsOnlyIn(
-    folder,
-    [...places].filter((place) => !/^0+$/.test(place)),
-  );
-  if (!only) return undefined;
-  const ownRefs = refs
-    // Anything but a commit can't be compared with what the branches have.
-    .filter(({ object, type }) => type !== 'commit' || only.has(object))
-    .map(({ name, object }) => ({ name, object }));
-  if (only.size === 0) return { leftBehind: [], replaced: [], refs: ownRefs };
-
-  const known = new Map<string, ReadonlySet<string>>();
+  { moves, complete }: Reflog,
   /** A commit and those before it, as far as nothing else has them. */
-  const upTo = (place: string): ReadonlySet<string> => {
-    const earlier = known.get(place);
-    if (earlier) return earlier;
-    const found = new Set<string>();
-    const next = [place];
-    for (let commit = next.pop(); commit; commit = next.pop())
-      if (!found.has(commit) && only.has(commit)) {
-        found.add(commit);
-        next.push(...(only.get(commit) ?? []));
-      }
-    known.set(place, found);
-    return found;
-  };
-  /** The last ones of these. */
-  const lastOf = (commits: ReadonlySet<string>): string[] => {
-    const before = new Set(
-      [...commits].flatMap((commit) =>
-        (only.get(commit) ?? []).flatMap((parent) => [...upTo(parent)]),
-      ),
-    );
-    return [...commits].filter((commit) => !before.has(commit));
-  };
-
-  // How HEAD got away from each of them for the last time.
+  upTo: (place: string) => ReadonlySet<string>,
+): Map<string, Departure> {
   const departures = new Map<string, number>();
   moves.forEach(({ before, after }, index) => {
     const still = upTo(after);
@@ -189,7 +175,6 @@ export function worktreeHistory(
   });
 
   /** Whether the rebase that starts here replaced what it started from. */
-  const replacedBy = new Map<number, boolean>();
   const isFinished = (start: number): boolean => {
     const copies: string[] = [];
     for (const move of moves.slice(start + 1)) {
@@ -201,16 +186,28 @@ export function worktreeHistory(
     }
     // Without a branch, Git writes no last line. It could have stopped halfway,
     // so there has to be a copy of each.
-    const made = originOf(folder, copies);
-    return originOf(
-      folder,
-      [...departures].flatMap(([commit, at]) => (at === start ? commit : [])),
-    ).every((origin) => {
-      const index = made.indexOf(origin);
-      if (index >= 0) made.splice(index, 1);
-      return index >= 0;
+    const originals = [...departures].flatMap(([commit, at]) =>
+      at === start ? commit : [],
+    );
+    const origins = originsOf(folder, [...new Set([...copies, ...originals])]);
+    const made = new Map<string | undefined, number>();
+    for (const copy of new Set(copies)) {
+      const origin = origins.get(copy);
+      made.set(origin, (made.get(origin) ?? 0) + 1);
+    }
+    return originals.every((commit) => {
+      const origin = origins.get(commit);
+      const count = made.get(origin) ?? 0;
+      made.set(origin, count - 1);
+      return origin !== undefined && count > 0;
     });
   };
+  const replacedBy = new Map<number, boolean>();
+  const copies = new Set(
+    moves.flatMap((move) =>
+      COPIES.test(rebaseStep(move) ?? '') ? move.after : [],
+    ),
+  );
   const isReplaced = (commit: string, at: number): boolean => {
     const move = moves[at];
     if (/^commit \(amend\): /.test(move.action)) return true;
@@ -222,41 +219,131 @@ export function worktreeHistory(
     }
     // Back to the commits it started from. What the rebase made are copies, and
     // what someone committed on the way isn't.
-    if (step === 'abort')
-      return moves.some(
-        (other) =>
-          other.after === commit && COPIES.test(rebaseStep(other) ?? ''),
-      );
-    return AMENDS.test(step);
+    if (step === 'abort') return copies.has(commit);
+    return REPLACES.test(step);
   };
 
-  // A branch has its own history, which stays when the worktree goes.
-  const inBranchHistory = new Set(
-    lines(
-      readGit(folder, [
-        ...['reflog', 'show', '--format=%H'],
-        ...(deletedBranch ? [`--exclude=${deletedBranch}`] : []),
-        '--branches',
-      ]),
-    )?.flatMap((place) => [...upTo(place)]),
+  const made = new Set(
+    moves.flatMap((move) => {
+      const { before, after, action } = move;
+      return ARRIVES.test(action) ||
+        rebaseStep(move) === 'start' ||
+        before === after ||
+        // The first line of a new worktree has no reason.
+        (action === '' && NOWHERE.test(before))
+        ? []
+        : after;
+    }),
   );
-  const unclear = new Set(
-    [...departures]
-      .filter(
-        ([commit, at]) =>
-          !inBranchHistory.has(commit) && !isReplaced(commit, at),
-      )
-      .map(([commit]) => commit),
+  return new Map(
+    [...departures].map(([commit, at]) => [
+      commit,
+      isReplaced(commit, at)
+        ? 'replaced'
+        : complete && !made.has(commit)
+          ? 'made-elsewhere'
+          : 'left-behind',
+    ]),
   );
-  const leftBehind = lastOf(unclear).filter(
-    (commit) => mergedState(folder, commit, base) !== 'yes',
+}
+
+export function worktreeHistory(
+  { path: folder, branch }: Pick<GitWorktree, 'path' | 'branch'>,
+  base: BaseBranch | undefined,
+  /** Every branch that the command deletes, also those of other worktrees. */
+  deleted: readonly DeletedBranch[] = [],
+): WorktreeHistory | undefined {
+  // The history of its own branch goes with it. Another worktree's branch is
+  // looked at together with that one.
+  const goes = ({ name }: DeletedBranch) => name === branch;
+  const reflogs = ['HEAD', ...deleted.filter(goes).map(refOf)].map((ref) =>
+    readReflog(folder, ref),
   );
-  const kept = new Set(leftBehind.flatMap((commit) => [...upTo(commit)]));
-  return {
-    leftBehind,
-    replaced: lastOf(
-      new Set([...departures.keys()].filter((commit) => !kept.has(commit))),
+  // Git keeps these for each worktree, and lists only this one's.
+  const refs = lines(
+    readGit(folder, [
+      'for-each-ref',
+      '--format=%(objectname) %(objecttype) %(refname)',
+      ...['refs/worktree', 'refs/bisect', 'refs/rewritten'],
+    ]),
+  )?.map((line) => {
+    const [object, type, ...name] = line.split(' ');
+    return { object, type, name: name.join(' ') };
+  });
+  if (!reflogs.every((reflog) => reflog !== undefined) || !refs)
+    return undefined;
+  const places = new Set([
+    ...reflogs.flatMap(({ moves }) =>
+      moves.flatMap(({ before, after }) => [before, after]),
     ),
+    ...refs.filter(({ type }) => type === 'commit').map(({ object }) => object),
+  ]);
+  const only = commitsOnlyIn(
+    folder,
+    [...places].filter((place) => !NOWHERE.test(place)),
+    deleted,
+  );
+  if (!only) return undefined;
+  const ownRefs = refs
+    // Anything but a commit can't be compared with what the branches have.
+    .filter(({ object, type }) => type !== 'commit' || only.has(object))
+    .map(({ name, object }) => ({ name, object }));
+  if (only.size === 0)
+    return { leftBehind: [], leftOnBranch: [], replaced: [], refs: ownRefs };
+
+  /** These commits and those before them, as far as nothing else has them. */
+  const allUpTo = (commits: readonly string[]): ReadonlySet<string> => {
+    const found = new Set<string>();
+    const next = [...commits];
+    for (let commit = next.pop(); commit; commit = next.pop())
+      if (!found.has(commit) && only.has(commit)) {
+        found.add(commit);
+        next.push(...(only.get(commit) ?? []));
+      }
+    return found;
+  };
+  const known = new Map<string, ReadonlySet<string>>();
+  const upTo = (place: string): ReadonlySet<string> => {
+    const found = known.get(place) ?? allUpTo([place]);
+    known.set(place, found);
+    return found;
+  };
+  /** The last ones of these. */
+  const lastOf = (commits: readonly string[]): string[] => {
+    const before = allUpTo(commits.flatMap((commit) => only.get(commit) ?? []));
+    return commits.filter((commit) => !before.has(commit));
+  };
+  /** What the histories of all branches have, except for these. */
+  const inBranches = (except: readonly DeletedBranch[]) =>
+    allUpTo(
+      lines(
+        readGit(folder, [
+          ...['reflog', 'show', '--format=%H'],
+          ...except.flatMap(({ name }) => [`--exclude=${name}`]),
+          '--branches',
+        ]),
+      ) ?? [],
+    );
+
+  const departures = reflogs.map((reflog) =>
+    departuresFrom(folder, reflog, upTo),
+  );
+  const gone = [...new Set(departures.flatMap((each) => [...each.keys()]))];
+  // A branch has its own history, which stays when the worktree goes.
+  const kept = inBranches(deleted);
+  const left = lastOf(
+    gone.filter(
+      (commit) =>
+        !kept.has(commit) &&
+        departures.some((each) => each.get(commit) === 'left-behind'),
+    ),
+  ).filter((commit) => mergedState(folder, commit, base) !== 'yes');
+  const onBranch = deleted.length > 0 ? inBranches([]) : kept;
+  const named = allUpTo(left);
+  return {
+    leftBehind: left.filter((commit) => !onBranch.has(commit)),
+    leftOnBranch: left.filter((commit) => onBranch.has(commit)),
+    replaced: lastOf(gone.filter((commit) => !named.has(commit))),
     refs: ownRefs,
   };
 }

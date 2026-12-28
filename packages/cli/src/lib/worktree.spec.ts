@@ -700,6 +700,7 @@ describe('worktree remove', () => {
       directory: worktrees,
       copy: [],
       deleteBranch: false,
+      deleted: [],
     };
     const plans = planRemovals(
       [{ worktree: repository[1], merged: 'no-commits' }],
@@ -795,7 +796,7 @@ describe('worktree remove', () => {
       expect(report.refused[0].reasons).toEqual([
         {
           code: 'left-behind-commits',
-          message: `Commits were made in it that no branch, tag, remote or stash has: ${hash}. To keep one with those before it, run: git branch <name> <commit>. If they can go, use git worktree remove yourself.`,
+          message: `No branch, tag, remote or stash has these commits, so they could be lost: ${hash}. To keep one with those before it, run: git branch <name> <commit>. If they can go, use git worktree remove yourself.`,
         },
       ]);
     }
@@ -823,24 +824,70 @@ describe('worktree remove', () => {
     const result = await remove('a');
     expect(result.report.plan[0].replacedCommits).toEqual([hash]);
     expect(renderWorktreeReport(result.report)).toContain(
-      `No branch has these replaced commits any more: ${hash}`,
+      `No branch has these older commits any more: ${hash}`,
     );
     expect((await remove('a', go)).report.status).toBe('applied');
   });
 
-  it("counts a commit that only a deleted branch's history has", async () => {
-    const path = await add('a');
-    put('work.txt', 'work\n', path);
-    commit('Work', path);
-    put('wrong.txt', 'wrong\n', path);
-    commit('Undone', path);
-    git(['reset', '-q', '--hard', 'HEAD~1'], path);
-    git(['push', '-q', 'origin', 'a:main'], path);
-    git(['fetch', '-q']);
-    expect(reasons(await remove('a', { ...plan, deleteBranch: true }))).toEqual(
-      ['left-behind-commits'],
-    );
-    expect(reasons(await remove('a'))).toEqual([]);
+  describe('with --delete-branch', () => {
+    const both = { yes: true, deleteBranch: true };
+    let made: string;
+    let lost: string;
+    /** `a` is merged, and someone reset a commit away in `made`. */
+    beforeEach(async () => {
+      made = await add('a');
+      put('wrong.txt', 'wrong\n', made);
+      commit('Lost', made);
+      lost = git(['rev-parse', 'HEAD'], made).trim();
+      git(['reset', '-q', '--hard', 'HEAD~1'], made);
+      put('work.txt', 'work\n', made);
+      commit('Work', made);
+      git(['push', '-q', 'origin', 'a:main'], made);
+      git(['fetch', '-q']);
+    });
+
+    it('counts a commit that only the history of the branch has', async () => {
+      const { report } = await remove('a', both);
+      expect(report.refused[0].reasons).toEqual([
+        {
+          code: 'left-behind-commits',
+          message: `Only the history of a branch that would be deleted has these commits: ${lost}. Leave out --delete-branch to keep that branch and its history. Or keep one with those before it, with: git branch <name> <commit>.`,
+        },
+      ]);
+      // Both ways forward from the message work.
+      expect((await remove('a')).report.plan[0].replacedCommits).toEqual([
+        lost,
+      ]);
+      git(['branch', 'keep', lost]);
+      expect((await remove('a', both)).report.status).toBe('applied');
+    });
+
+    it('does so in another worktree than the one it was made in', async () => {
+      git(['switch', '-q', '-c', 'next'], made);
+      const other = join(base, 'other');
+      git(['worktree', 'add', '-q', other, 'a']);
+      expect(reasons(await remove(other, both))).toEqual([
+        'left-behind-commits',
+      ]);
+      const pruned = checked(
+        await pruneWorktrees(root, { ...both, merged: true }),
+      );
+      expect(reasons(pruned)).toEqual([
+        'left-behind-commits',
+        'left-behind-commits',
+      ]);
+      expect(pruned.report.removed).toEqual([]);
+      git(['branch', 'keep', lost]);
+      const again = checked(
+        await pruneWorktrees(root, { ...both, merged: true }),
+      );
+      expect(again.report.status).toBe('applied');
+      expect(again.report.plan.map(({ branch }) => branch).sort()).toEqual([
+        'a',
+        'next',
+      ]);
+      expect(git(['branch', '--format=%(refname:short)'])).toBe('keep\nmain\n');
+    });
   });
 
   describe('with local settings', () => {
@@ -1176,6 +1223,7 @@ describe('worktree remove', () => {
       directory: worktrees,
       copy: [],
       deleteBranch: false,
+      deleted: [],
     };
     const [removal] = planRemovals(
       [{ worktree: all[1], merged: 'yes' }],
@@ -1284,7 +1332,7 @@ describe('while the Nx daemon stops', () => {
         commitEmpty(path);
         git(['reset', '-q', '--hard', 'main'], path);
       },
-      'no branch, tag, remote or stash has',
+      'No branch, tag, remote or stash has',
     ],
     'a commit that was amended and then left': [
       () => {
