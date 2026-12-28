@@ -80,6 +80,35 @@ const covers = (own: readonly unknown[], outputs: readonly string[]) =>
     own.some((path) => `${output}/`.startsWith(`${path}/`)),
   );
 
+function read(projectRoot: string, file: string) {
+  try {
+    return parseJson(readFileSync(join(projectRoot, file), 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** A target's own settings, in the order that Nx applies them. */
+const ownSettings = (
+  name: string,
+  projectRoot: string,
+): [string, Settings | undefined][] => [
+  ['package.json', read(projectRoot, 'package.json')?.nx?.targets?.[name]],
+  ['project.json', read(projectRoot, 'project.json')?.targets?.[name]],
+];
+
+/** The file where someone turned caching on for this one target. */
+export function cachedBy(
+  name: string,
+  projectRoot: string,
+): string | undefined {
+  const [file, own] =
+    ownSettings(name, projectRoot)
+      .filter(([, own]) => own?.cache !== undefined)
+      .at(-1) ?? [];
+  return own?.cache ? file : undefined;
+}
+
 /**
  * Why Nx can't store what a target builds, when the project or nx.json changes
  * how it builds or which files Nx stores. Nx applies those settings after the
@@ -91,19 +120,11 @@ export function ownBuildReason(
   projectRoot: string,
   targetDefaults: Defaults = {},
 ): { because: string; unknown?: boolean } | undefined {
-  const read = (file: string) => {
-    try {
-      return parseJson(readFileSync(join(projectRoot, file), 'utf8'));
-    } catch {
-      return undefined;
-    }
-  };
   const settings: [string, Settings | undefined][] = [
     ...defaultsFor(name, executor, targetDefaults).map(
       (own): [string, Settings] => ['nx.json', own],
     ),
-    ['package.json', read('package.json')?.nx?.targets?.[name]],
-    ['project.json', read('project.json')?.targets?.[name]],
+    ...ownSettings(name, projectRoot),
   ];
   const isSwift = isFromSwift(options?.products);
   let last: { file: string; outputs: readonly unknown[] } | undefined;

@@ -135,16 +135,21 @@ happens when:
   its frameworks do. The package doesn't have to say anything for that.
 
 These are fine, and stay cached: an app and its app extension, because each gets its
-own copy, and a package with only a binary framework.
+own copy, and a local package with only a prebuilt framework.
 
 You don't have to do anything if the plugin sees this in your project. The target
 isn't cached, its description says why, and each build leaves the app in its usual
 place. Archives are still cached.
 
-Sometimes only the build shows it, for example when the package comes from a URL, or
-when two packages use the same third one. Then **the build stops** with "Nx can't
-cache it", because a stored app could run with the wrong library. Add what it prints
-to the project's `project.json`:
+The plugin can't see what's in a package from a URL, so a library from one that your
+targets share turns caching off too. If the package only has a prebuilt framework, you
+can cache the app: set `"cache": true` on the target in `project.json`. The build then
+checks the app itself, and stops if it isn't safe to store.
+
+Sometimes only the build shows the problem, for example when two packages use the same
+third one, or when a package from a URL declares `type: .dynamic`. Then **the build
+stops** with "Nx can't cache it", because a stored app could run with the wrong
+library. Add what it prints to the project's `project.json`:
 
 ```json
 {

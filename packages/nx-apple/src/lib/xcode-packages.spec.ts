@@ -14,11 +14,17 @@ interface Target {
   uses?: string[];
   links?: string[];
   needs?: string[];
+  /** MACH_O_TYPE in each configuration. */
+  kinds?: string[];
 }
 const FRAMEWORK = 'framework';
 
 /** A project file with the parts that matter, as Xcode writes them. */
-function project(targets: Record<string, Target>, more = ''): string {
+function project(
+  targets: Record<string, Target>,
+  more = '',
+  projectKinds?: string[],
+): string {
   const objects: string[] = [];
   const list = (ids: string[]) =>
     `(\n${ids.map((id) => `\t\t\t\t${id} /* it's "${id}" */,\n`).join('')}\t\t\t)`;
@@ -28,6 +34,21 @@ function project(targets: Record<string, Target>, more = ''): string {
     );
     return id;
   };
+  const configure = (id: string, kinds: string[] = ['', '']) => {
+    const ids = kinds.map((kind, index) => {
+      objects.push(
+        `\t\tC${index}${id} /* Debug */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n${kind && `\t\t\t\tMACH_O_TYPE = ${kind};\n`}\t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};`,
+      );
+      return `C${index}${id}`;
+    });
+    add(
+      `CL${id}`,
+      'XCConfigurationList',
+      `\t\t\tbuildConfigurations = ${list(ids)};\n`,
+    );
+    return `\t\t\tbuildConfigurationList = CL${id} /* "${id}" */;\n`;
+  };
+  add('Project', 'PBXProject', configure('Project', projectKinds));
   for (const [name, target] of Object.entries(targets)) {
     const { type = 'application', uses = [], links = [], needs = [] } = target;
     const files = [
@@ -64,7 +85,7 @@ function project(targets: Record<string, Target>, more = ''): string {
     add(
       `T${name}`,
       'PBXNativeTarget',
-      `\t\t\tbuildPhases = ${list([`S${name}`, `L${name}`])};\n\t\t\tdependencies = ${list(dependencies)};\n\t\t\tname = "${name}";\n\t\t\tproductReference = R${name};\n\t\t\tproductType = "com.apple.product-type.${type}";\n`,
+      `${configure(name, target.kinds)}\t\t\tbuildPhases = ${list([`S${name}`, `L${name}`])};\n\t\t\tdependencies = ${list(dependencies)};\n\t\t\tname = "${name}";\n\t\t\tproductReference = R${name};\n\t\t\tproductType = "com.apple.product-type.${type}";\n`,
     );
   }
   return `// !$*UTF8*$!\n{\n\tobjects = {\n${objects.join('\n')}\n${more}\n\t};\n}\n`;
@@ -163,8 +184,11 @@ describe('a package library that Xcode keeps in its build folder', () => {
     },
   );
 
-  // Also measured with Xcode 27.3, apart from the last three.
-  it.each([
+  const MAYBE =
+    'keeps in its build folder, unless its package only has a prebuilt framework. If so, set `"cache": true` on this target to cache it';
+
+  // Also measured with Xcode 27.3, apart from the ones that nobody can tell.
+  it.each<[string, string, boolean | string]>([
     ['its own code', P, true],
     [
       'its own code around a binary framework',
@@ -184,21 +208,50 @@ describe('a package library that Xcode keeps in its build folder', () => {
     [
       'a type that something decides',
       P.replace('"P", targets', '"P", type: linking, targets'),
-      false,
+      MAYBE,
     ],
-    ['targets that something decides', P.replace('["P"]', 'all'), false],
-    ['no such library', 'products: []', false],
+    ['targets that something decides', P.replace('["P"]', 'all'), MAYBE],
+    [
+      'targets that something adds to',
+      'products: [.library(name: "P", targets: ["B"] + more)], targets: [.binaryTarget(name: "B", path: "B.xcframework")]',
+      MAYBE,
+    ],
+    [
+      'a target that something makes',
+      P.replace('.target(name: "P")', 'target("P")'),
+      MAYBE,
+    ],
+    ['no such library', 'products: []', MAYBE],
   ])('is a shared one with %s: %#', async (_, contents, isShared) => {
     const targets = { M: { uses: ['P'], links: ['K'] }, K };
     const source = project(targets, await declare('P', contents));
-    expect(Boolean(reasons(source).M)).toBe(isShared);
+    expect(reasons(source).M).toEqual(
+      isShared
+        ? expect.stringMatching(
+            isShared === MAYBE ? /set `"cache": true` on/ : /build folder$/,
+          )
+        : undefined,
+    );
+    if (isShared === MAYBE) expect(reasons(source).M).toContain(MAYBE);
   });
 
-  it("isn't guessed for a package from a URL", () => {
+  it('could be one when the package comes from a URL', () => {
     const targets = { M: { uses: ['P'], links: ['K'] }, K };
     const more =
       'RP = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://example.com/P"; };';
-    expect(reasons(project(targets, more))).toEqual({});
+    expect(reasons(project(targets, more))).toEqual({
+      M: `M and K both use the package library P, which Xcode then ${MAYBE}`,
+    });
+    // With nothing to share it with, only the build can tell.
+    expect(reasons(project({ M: { uses: ['P'] } }, more))).toEqual({});
+  });
+
+  it('names a library that certainly is one first', async () => {
+    const uses = ['Remote', 'P'];
+    const targets = { M: { uses, links: ['K'] }, K: { ...K, uses } };
+    expect(reasons(project(targets, await declare('P', P))).M).toMatch(
+      /library P, .* folder$/,
+    );
   });
 
   it('is found when the ids have quotes', async () => {
@@ -217,12 +270,21 @@ describe('a package library that Xcode keeps in its build folder', () => {
     });
   });
 
-  it("isn't guessed when a framework could be static", async () => {
-    const targets = { M: { uses: ['P'], links: ['K'] }, K };
-    const more =
-      'B1 = {isa = XCBuildConfiguration; buildSettings = {MACH_O_TYPE = staticlib; }; name = Debug; };';
-    const source = project(targets, more + (await declare('P', P)));
-    expect(reasons(source)).toEqual({});
+  it('depends on whether the framework is static', async () => {
+    const local = await declare('P', P);
+    const reason = (kinds?: string[], inProject?: string[]) =>
+      reasons(
+        project(
+          { M: { uses: ['P'], links: ['K'] }, K: { ...K, kinds } },
+          local,
+          inProject,
+        ),
+      ).M;
+    const maybe = expect.stringContaining('unless one of them is static. If');
+    expect(reason(['staticlib', '"staticlib"'])).toBeUndefined();
+    expect(reason(['mh_dylib', 'mh_dylib'])).toMatch(/build folder$/);
+    expect(reason(['staticlib', 'mh_dylib'])).toEqual(maybe);
+    expect(reason(undefined, ['staticlib', ''])).toEqual(maybe);
   });
 
   it('is one that a local package makes dynamic', async () => {

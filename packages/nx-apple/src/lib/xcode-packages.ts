@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-type PbxObject = { isa: string; get(key: string): string[] };
+type PbxObject = {
+  isa: string;
+  body: string;
+  get(key: string): string[];
+};
 
 /** The objects in a project file, by id. Values are ids, names or paths. */
 function pbxObjects(source: string): Map<string, PbxObject> {
@@ -14,6 +18,7 @@ function pbxObjects(source: string): Map<string, PbxObject> {
   ))
     objects.set(id, {
       isa,
+      body,
       get: (key) =>
         [
           ...(new RegExp(
@@ -32,31 +37,41 @@ const uncommented = (source: string) =>
   );
 
 /**
- * Whether Xcode always makes a library of a local package dynamic, or only when
- * two of a project's targets share it. Without the ones that stay as they are:
- * `type: .static`, and binary frameworks with no code of the package's own.
+ * When Xcode makes a library dynamic: always, if two of a project's targets
+ * share it, or never. Never is for `type: .static`, and for binary frameworks
+ * with no code of the package's own.
  */
-function librariesIn(folder: string): [string, 'always' | 'shared'][] {
+type Dynamic = 'always' | 'shared' | 'never';
+
+/** The libraries of a local package, apart from what its own code decides. */
+function librariesIn(folder: string): [string, Dynamic][] {
   let manifest: string;
   try {
     manifest = uncommented(readFileSync(join(folder, 'Package.swift'), 'utf8'));
   } catch {
     return [];
   }
-  const compiled = [
-    ...manifest.matchAll(/\.target\(\s*name:\s*("[^"]+")/g),
-  ].map(([, name]) => name);
+  const declared = (kind: string) =>
+    [
+      ...manifest.matchAll(
+        new RegExp(`\\.${kind}\\(\\s*name:\\s*("[^"]+")`, 'g'),
+      ),
+    ].map(([, name]) => name);
+  const compiled = declared('target');
+  const binary = declared('binaryTarget');
   return [
     ...manifest.matchAll(
-      /\.library\(\s*name:\s*"([^"]+)"\s*,\s*(?:type:\s*\.(\w+)|targets:\s*\[([^\]]*)\])/g,
+      /\.library\(\s*name:\s*"([^"]+)"\s*,\s*(?:type:\s*\.(\w+)|targets:\s*\[([^\]]*)\]\s*,?\s*\))/g,
     ),
-  ].flatMap(([, name, type, targets = '']): [string, 'always' | 'shared'][] =>
-    type === 'dynamic'
-      ? [[name, 'always']]
-      : compiled.some((target) => targets.includes(target))
-        ? [[name, 'shared']]
-        : [],
-  );
+  ].flatMap(([, name, type, targets = '']): [string, Dynamic][] => {
+    if (type) return [[name, type === 'dynamic' ? 'always' : 'never']];
+    const names = targets.split(',').map((target) => target.trim());
+    if (names.some((target) => compiled.includes(target)))
+      return [[name, 'shared']];
+    return names.filter(Boolean).every((target) => binary.includes(target))
+      ? [[name, 'never']]
+      : [];
+  });
 }
 
 /** A framework or a dynamic library that a target can load. */
@@ -64,11 +79,11 @@ const LOADED = /\.(?:framework|library\.dynamic)$/;
 
 /**
  * Why a build's product would look for a package library in Xcode's build
- * folder, for each scheme or target of a project where that's certain. Xcode
- * makes a library dynamic when the package says so. It also does when a target
- * and a framework that it links use the same one, or two of its frameworks do.
- * An app extension or a static library gets a copy of its own. Nobody can tell
- * from the project what a package from a URL has, so only the build finds that.
+ * folder, for each scheme or target where the project shows it. Xcode makes a
+ * library dynamic when the package says so. It also does when a target and a
+ * framework that it links use the same one, or two of its frameworks do. An
+ * app extension or a static library gets a copy of its own. Nobody can tell
+ * from the project what a package from a URL has, so a shared one counts too.
  */
 export function packageLibraries(
   folder: string,
@@ -85,6 +100,22 @@ export function packageLibraries(
         .flatMap((path) => librariesIn(join(folder, path))),
     ),
   );
+  /** For how many of its configurations a target or the project is static. */
+  const staticIn = (object: PbxObject | undefined) => {
+    const configurations = (object?.get('buildConfigurationList') ?? [])
+      .flatMap((id) => objects.get(id)?.get('buildConfigurations') ?? [])
+      .map((id) => objects.get(id)?.body ?? '');
+    const found = configurations.filter((body) =>
+      /\bMACH_O_TYPE\s*=\s*"?staticlib\b/.test(body),
+    );
+    return {
+      some: found.length > 0,
+      all: found.length === configurations.length,
+    };
+  };
+  const mayBeStatic = all('PBXProject').some(
+    ([, object]) => staticIn(object).some,
+  );
   const targets = new Map(
     all('PBXNativeTarget').map(([id, target]) => {
       const linked = target
@@ -93,12 +124,16 @@ export function packageLibraries(
         .filter((phase) => phase?.isa === 'PBXFrameworksBuildPhase')
         .flatMap((phase) => phase?.get('files') ?? [])
         .map((file) => objects.get(file));
+      const isStatic = staticIn(target);
       return [
         id,
         {
           name: target.get('name')[0] ?? '',
           product: target.get('productReference')[0],
-          isLoaded: LOADED.test(target.get('productType')[0] ?? ''),
+          isLoaded:
+            LOADED.test(target.get('productType')[0] ?? '') &&
+            !(isStatic.some && isStatic.all),
+          mayBeStatic: mayBeStatic || isStatic.some,
           needs: target
             .get('dependencies')
             .flatMap((id) => objects.get(id)?.get('target') ?? []),
@@ -110,33 +145,36 @@ export function packageLibraries(
       ] as const;
     }),
   );
-  // A static framework gets a copy too, and only the build knows which it is.
-  const canShare = !/\bMACH_O_TYPE\b/.test(source);
   const linkedBy = (files: readonly string[]) =>
     [...targets.values()].filter(
       ({ product, isLoaded }) => isLoaded && files.includes(product),
     );
   const reasonFor = (roots: readonly string[]): string | undefined => {
     const seen = new Set(roots.filter((id) => targets.has(id)));
+    let unsure: string | undefined;
     for (const id of seen) {
       const target = targets.get(id);
       if (!target) continue;
       const users = [target, ...linkedBy(target.files)];
       const used = new Map<string, string>();
+      const isSure = !users.some((user) => user !== target && user.mayBeStatic);
       for (const { name, libraries } of users)
         for (const library of new Set(libraries)) {
           if (kinds.get(library) === 'always')
             return `${name} uses the dynamic package library ${library}, which Xcode keeps in its build folder`;
           const other = used.get(library);
-          if (other && canShare && kinds.get(library) === 'shared')
-            return `${other} and ${name} both use the package library ${library}, which Xcode then keeps in its build folder`;
+          if (other && kinds.get(library) !== 'never') {
+            const because = `${other} and ${name} both use the package library ${library}, which Xcode then keeps in its build folder`;
+            if (isSure && kinds.get(library) === 'shared') return because;
+            unsure ??= `${because}, unless ${isSure ? 'its package only has a prebuilt framework' : 'one of them is static'}. If so, set \`"cache": true\` on this target to cache it`;
+          }
           used.set(library, name);
         }
       for (const [other, { product }] of targets)
         if (target.needs.includes(other) || target.files.includes(product))
           seen.add(other);
     }
-    return undefined;
+    return unsure;
   };
   const reasons: Record<string, string> = {};
   for (const [name, roots] of [

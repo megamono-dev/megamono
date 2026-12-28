@@ -465,6 +465,19 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
       const [adds, setting] = (await snippet()).split(':\n\n');
       expect(adds).toBe('Add this to apps/mac/project.json');
       expect(JSON.parse(setting)).toEqual({ targets });
+      // Someone turned caching on there.
+      const own = { targets: { build: { cache: true } } };
+      for (const [file, contents, expected] of [
+        ['package.json', { nx: own }, { nx: { targets } }],
+        ['project.json', own, { targets }],
+      ] as const) {
+        await writeFile(join(root, 'apps/mac', file), JSON.stringify(contents));
+        const [changes, change] = (await snippet()).split(':\n\n');
+        expect(changes).toBe(
+          `Change \`cache\` to \`false\` in apps/mac/${file}`,
+        );
+        expect(JSON.parse(change)).toEqual(expected);
+      }
     });
   });
 

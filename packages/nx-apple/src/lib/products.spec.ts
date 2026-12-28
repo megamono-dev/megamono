@@ -498,6 +498,45 @@ describe('products that nobody can find', () => {
       alone: true,
       again: because,
     });
+    // Then the build decides, with what Xcode really made.
+    const cached = (cache: boolean) =>
+      JSON.stringify({ targets: { build: { cache } } });
+    const inPackage = `{"nx":${cached(true)}}`;
+    for (const [own, isOn] of [
+      [{ 'app/project.json': cached(true) }, true],
+      [{ 'app/package.json': inPackage }, true],
+      [
+        {
+          'app/project.json': '{"targets":{"build":{}}}',
+          'app/package.json': inPackage,
+        },
+        true,
+      ],
+      [{ 'app/project.json': cached(false) }, false],
+      [
+        { 'app/project.json': cached(false), 'app/package.json': inPackage },
+        false,
+      ],
+    ] as const)
+      expect(await isCached({ ...files, ...own }, options)).toEqual({
+        ...ALL,
+        build: isOn || because,
+        alone: true,
+        again: because,
+      });
+    // One setting for every project says nothing about this app.
+    expect(
+      (await isCached(files, options, { build: { cache: true } })).build,
+    ).toEqual(because);
+    // It can't change where the products are.
+    expect(
+      (
+        await isCached(
+          { ...files, 'app/project.json': cached(true) },
+          { ...options, xcodebuildArgs: { build: ['SYMROOT=x'] } },
+        )
+      ).build,
+    ).toContain('SYMROOT');
   });
 
   it("aren't copied after a command of your own for a Swift package", async () => {

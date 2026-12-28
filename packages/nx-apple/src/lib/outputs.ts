@@ -5,6 +5,7 @@ import {
 } from '@nx/devkit';
 import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { cachedBy } from './own-build';
 import { literal } from './products';
 import {
   inAnyConfiguration,
@@ -127,8 +128,16 @@ function isCached({
 /** What to add to a project to turn caching off for this target. */
 function uncachedSetting(context: ExecutorContext): string {
   const { name, root = '' } = projectOf(context);
+  const { targetName = 'build' } = context;
+  const targets = { [targetName]: { cache: false } };
+  const own = cachedBy(targetName, join(context.root, root));
+  if (own)
+    return `Change \`cache\` to \`false\` in ${posix.join(root, own)}:\n\n${JSON.stringify(
+      own === 'package.json' ? { nx: { targets } } : { targets },
+      null,
+      2,
+    )}\n`;
   const file = posix.join(root, 'project.json');
-  const targets = { [context.targetName ?? 'build']: { cache: false } };
   // Without a name, Nx would name the project after its folder.
   const [does, setting] = existsSync(join(context.root, file))
     ? ['Add this to', JSON.stringify({ targets }, null, 2)]

@@ -40,7 +40,7 @@ import {
   type XcodeProducts,
 } from './products';
 import { NEVER_THE_SAME } from './outputs';
-import { ownBuildReason } from './own-build';
+import { cachedBy, ownBuildReason } from './own-build';
 import type { PublishedProducts } from './publish';
 
 import {
@@ -809,6 +809,8 @@ function createPackageTargets(
   return targets;
 }
 
+const notCachedNote = (because: string) => ` Not cached: ${because}.`;
+
 /** A target whose products nobody can find isn't cached, and says so. */
 function described(
   description: string,
@@ -817,11 +819,11 @@ function described(
   return because
     ? {
         cache: false,
-        metadata: { description: `${description} Not cached: ${because}.` },
+        metadata: { description: description + notCachedNote(because) },
       }
     : { cache: true, metadata: { description } };
 }
-/** Why Nx can't store what an Xcode target builds, when that's certain. */
+/** Why Nx can't store what an Xcode target builds, when the project shows it. */
 const notCached = (
   action: string,
   args: readonly string[] | undefined,
@@ -1290,12 +1292,27 @@ export function projectsFromAppleManifests(
                 }
               : options,
           );
+    const projectRoot = resolve(workspaceRoot, record.root);
+    const bound = Object.values(record.xcodeProducts?.boundBy ?? {});
     for (const [targetName, target] of Object.entries(targets ?? {})) {
+      // Then the build looks at what Xcode made, and stops if it isn't safe.
+      const description = target.metadata?.description ?? '';
+      const because = bound.find((because) =>
+        description.endsWith(notCachedNote(because)),
+      );
+      if (because && cachedBy(targetName, projectRoot))
+        Object.assign(
+          target,
+          described(
+            description.slice(0, -notCachedNote(because).length),
+            undefined,
+          ),
+        );
       if (!target.cache || !target.outputs) continue;
       const own = ownBuildReason(
         targetName,
         target,
-        resolve(workspaceRoot, record.root),
+        projectRoot,
         targetDefaults,
       );
       if (!own) continue;
