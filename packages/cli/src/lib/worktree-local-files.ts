@@ -121,8 +121,8 @@ function whyLost(
 
 /**
  * The local settings in a worktree that the main checkout doesn't have: files in
- * `worktrees.copy`, and every other ignored `.env` file. They hold secrets, so
- * this gives their names only. Undefined when Git can't say what's there.
+ * `worktrees.copy`, and every other ignored `.env` or `.dev.vars` file. They hold
+ * secrets, so this gives their names only. Undefined when Git can't say what's there.
  */
 export function lostLocalFiles(
   { path: checkout }: GitWorktree,
@@ -145,6 +145,7 @@ export function lostLocalFiles(
   const ignored = readGit(checkout, [
     ...['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--'],
     ':(top,glob,icase)**/.env*',
+    ':(top,glob,icase)**/.dev.vars*',
     ...listed.map((path) => `:(top,literal)${path}`),
   ])
     ?.split('\0')
@@ -155,7 +156,8 @@ export function lostLocalFiles(
     .filter(
       (path) =>
         listed.some((each) => path === each || path.startsWith(`${each}/`)) ||
-        (/^\.env/i.test(posix.basename(path)) && !isRebuilt(checkout, path)),
+        (/^\.(?:env|dev\.vars(?:\.|$))/i.test(posix.basename(path)) &&
+          !isRebuilt(checkout, path)),
     )
     .flatMap((path) => {
       const why = whyLost(checkout, main, path, copied);

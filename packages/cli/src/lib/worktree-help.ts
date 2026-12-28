@@ -206,11 +206,14 @@ const intro = ({ usage, summary }: CommandDefinition) =>
 
 const REFUSES = `It leaves a worktree alone when it has uncommitted changes, commits that aren't
 on a remote, a lock, or an unfinished merge or rebase. The same goes for one with
-another Git repository in it, or with an .env file or a file from worktrees.copy
-that the main checkout doesn't have like that. It never removes the main checkout
-or the worktree you're in.
+another Git repository in it, with commits that no branch has any more, or with
+an .env or .dev.vars file or a file from worktrees.copy that the main checkout
+doesn't have like that. It never removes the main checkout or the worktree you're
+in.
 
-The plan names every ignored file and folder that nothing is known to make again.`;
+The plan names every ignored file and folder that nothing is known to make again,
+and the commits that an amend or a rebase replaced. Stop dev servers and other
+programs in the worktree first, because the command doesn't look for them.`;
 
 /** The pages `megamono worktree --help` and its commands print. */
 export const WORKTREE_HELP_PAGES = {

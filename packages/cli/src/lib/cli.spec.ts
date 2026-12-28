@@ -4094,9 +4094,14 @@ describe('the exit codes in the help', () => {
     expect([...names(runs), 'tidy: 0'].sort()).toEqual(names(documented));
   });
 
-  it.each(runs)('$code: megamono $run.args $run', async ({ code, run }) => {
-    expect(await exitCodeOf(run)).toBe(code);
-  });
+  // Removing a worktree runs Git dozens of times.
+  it.each(runs)(
+    '$code: megamono $run.args $run',
+    { timeout: 60_000 },
+    async ({ code, run }) => {
+      expect(await exitCodeOf(run)).toBe(code);
+    },
+  );
 
   it.each([
     ['add library client --local-packages=yalc'],

@@ -8,7 +8,7 @@ import {
   type Dirent,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { diskUsage, readGit } from './git-worktrees.js';
+import { diskUsage, isInside, readGit } from './git-worktrees.js';
 import type { DiskKind } from './worktree-report.js';
 import { MADE_A_COMMIT, uncommittedFiles } from './worktree-state.js';
 
@@ -167,9 +167,12 @@ export function onlyHere(
     .filter((path) => {
       if (isRebuilt(folder, path)) return false;
       if (path.endsWith('/') || main === undefined) return true;
+      const other = join(main, path);
       try {
-        return !readFileSync(join(folder, path)).equals(
-          readFileSync(join(main, path)),
+        // Main's can be a link to this one, and then this is the only file.
+        return (
+          isInside(folder, other) ||
+          !readFileSync(join(folder, path)).equals(readFileSync(other))
         );
       } catch {
         return true;

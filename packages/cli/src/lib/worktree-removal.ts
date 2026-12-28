@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, rmdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   diskUsage,
@@ -13,6 +14,7 @@ import { applyRemoval, planRemoval } from './safe-removal.js';
 import { daemonLeftovers, readDaemon, stopDaemon } from './worktree-daemon.js';
 import { folderProblems, onlyHere } from './worktree-disk.js';
 import { changeGit } from './worktree-git.js';
+import { worktreeHistory, type WorktreeHistory } from './worktree-history.js';
 import { lostLocalFiles } from './worktree-local-files.js';
 import type {
   PlannedPath,
@@ -63,6 +65,49 @@ export function mergedStateOf(
   return state === 'yes' && isBaseBranch(worktree, context)
     ? 'no-commits'
     : state;
+}
+
+/** The commits that would go, which is more when their branch goes too. */
+const historyOf = (
+  { path, branch }: GitWorktree,
+  merged: MergedState,
+  { base, deleteBranch }: Pick<RemovalContext, 'base' | 'deleteBranch'>,
+) =>
+  worktreeHistory(
+    path,
+    base,
+    deleteBranch && merged === 'yes' ? branch : undefined,
+  );
+
+function historyReasons(history: WorktreeHistory | undefined): Reason[] {
+  if (!history)
+    return [
+      {
+        code: 'unreadable',
+        message: "Git can't say which commits were made in it.",
+      },
+    ];
+  const { leftBehind, refs } = history;
+  const keep =
+    'To keep one with those before it, run: git branch <name> <commit>. If they can go, use git worktree remove yourself.';
+  return [
+    ...(leftBehind.length > 0
+      ? [
+          {
+            code: 'left-behind-commits' as const,
+            message: `Commits were made in it that no branch, tag, remote or stash has: ${leftBehind.join(', ')}. ${keep}`,
+          },
+        ]
+      : []),
+    ...(refs.length > 0
+      ? [
+          {
+            code: 'left-behind-commits' as const,
+            message: `Only its own refs lead to these: ${refs.map(({ name, object }) => `${object} (${name})`).join(', ')}. ${keep}`,
+          },
+        ]
+      : []),
+  ];
 }
 
 /** Local settings that would be gone for good. The names, and never a value. */
@@ -124,6 +169,8 @@ export function removalReasons(
   const link = planRemoval(dirname(path), path);
   if (typeof link === 'string')
     reasons.push({ code: 'behind-a-link', message: `Its folder: ${link}.` });
+  // This looks in every folder, so it goes before what can change meanwhile.
+  const { repositories, unreadable, readOnly } = folderProblems(path);
   const git = worktreeGitDirectory(path);
   const changed = uncommittedFiles(path);
   const ignored = onlyHere(path, undefined);
@@ -173,13 +220,13 @@ export function removalReasons(
         message: `It has ${unpushed} ${unpushed === 1 ? "commit that isn't" : "commits that aren't"} on a remote or in ${context.base?.name ?? 'another branch'}. Push ${branch ?? 'them to a branch'} first.`,
       });
   }
+  reasons.push(...historyReasons(historyOf(worktree, merged, context)));
   if (existsSync(join(git, 'modules')))
     reasons.push({
       code: 'submodules',
       message:
         "It has submodules, and Git doesn't remove such a worktree safely. Check them, then use git worktree remove yourself.",
     });
-  const { repositories, unreadable, readOnly } = folderProblems(path);
   if (unreadable.length > 0)
     reasons.push({
       code: 'unreadable',
@@ -239,8 +286,9 @@ export function planRemovals(
     readonly worktree: GitWorktree;
     readonly merged: MergedState;
   }[],
-  { deleteBranch, directory, prefix, worktrees: all }: RemovalContext,
+  context: RemovalContext,
 ): WorktreeRemoval[] {
+  const { deleteBranch, directory, prefix, worktrees: all } = context;
   const main = all[0];
   const plans = worktrees.map(({ worktree, merged }): WorktreeRemoval => {
     const { path, branch, head } = worktree;
@@ -269,6 +317,9 @@ export function planRemovals(
           ? { name: branch, commit: head }
           : null,
       onlyHere: onlyHere(path, main.bare ? undefined : main.path) ?? [],
+      replacedCommits: [
+        ...(historyOf(worktree, merged, context)?.replaced ?? []),
+      ],
     };
   });
   // Several worktrees can leave one folder empty together, so the last has it.
@@ -288,6 +339,48 @@ export interface RemovalResult {
   readonly problems: string[];
 }
 
+/**
+ * Why a worktree in the plan can't go after all, or undefined when it still can.
+ * Every check is in here, because it runs before the daemon stops, and again
+ * right before the worktree is deleted.
+ */
+function whyNot(
+  removal: WorktreeRemoval,
+  context: RemovalContext,
+): string | undefined {
+  const { path } = removal;
+  const [main] = context.worktrees;
+  const asPlanned = (): GitWorktree | undefined => {
+    const now = listWorktrees(main.path)?.find((other) => other.path === path);
+    return now &&
+      (now.head ?? null) === removal.commit &&
+      (now.branch ?? null) === removal.branch
+      ? now
+      : undefined;
+  };
+  const changed = 'It changed after the plan was made';
+  const now = asPlanned();
+  if (!now) return `${changed}.`;
+  const merged = mergedStateOf(now, context);
+  const reasons = removalReasons(now, merged, context);
+  if (reasons.length > 0)
+    return reasons.map(({ message }) => message).join(' ');
+  const daemon = readDaemon(join(path, context.prefix));
+  if (daemon?.running && daemon.pid !== removal.daemon)
+    return 'An Nx daemon has started in it.';
+  // Something new could be only here, and nobody has seen it in the plan.
+  const replaced = historyOf(now, merged, context)?.replaced;
+  const ignored = onlyHere(path, main.bare ? undefined : main.path);
+  if (!replaced || !ignored) return `${changed}.`;
+  const added = [
+    ...ignored.filter((file) => !removal.onlyHere.includes(file)),
+    ...replaced.filter((commit) => !removal.replacedCommits.includes(commit)),
+  ];
+  if (added.length > 0) return `${changed}: ${files(added)} is new.`;
+  // The checks take a while themselves, and Git looks at files, not at commits.
+  return asPlanned() ? undefined : `${changed}.`;
+}
+
 /** Carry out a plan. Whatever has changed since then is left alone. */
 export async function applyRemovals(
   plan: readonly WorktreeRemoval[],
@@ -299,25 +392,23 @@ export async function applyRemovals(
   for (const removal of plan) {
     const { path, branch, deleteBranch } = removal;
     const name = branch ?? path;
-    const now = listWorktrees(main.path)?.find((other) => other.path === path);
-    const before = context.worktrees.find((other) => other.path === path);
-    const reasons =
-      now && now.head === before?.head && now.branch === before?.branch
-        ? removalReasons(now, mergedStateOf(now, context), context)
-        : [{ message: 'It changed after the plan was made.' }];
-    if (!now || reasons.length > 0) {
+    const git = removal.paths.find(({ kind }) => kind === 'git')?.path;
+    const left = () => [path, git].filter((each) => each && existsSync(each));
+    /** Another command can be removing it too, and need a moment to finish. */
+    const isGone = async (isGoing = left().length === 1): Promise<boolean> => {
+      for (
+        let waited = 0;
+        isGoing && waited < 2000 && left().length > 0;
+        waited += 100
+      )
+        await wait(100);
+      return left().length === 0;
+    };
+    const gone = `${name} is gone already. Something else removed it.`;
+    const early = whyNot(removal, context);
+    if (early) {
       problems.push(
-        `${name} was left alone. ${reasons.map(({ message }) => message).join(' ')}`,
-      );
-      continue;
-    }
-    // Something new could be only here, and nobody has seen it in the plan.
-    const added = onlyHere(path, main.bare ? undefined : main.path)?.filter(
-      (file) => !removal.onlyHere.includes(file),
-    );
-    if (added?.length !== 0) {
-      problems.push(
-        `${name} was left alone. It changed after the plan was made${added ? `: ${files(added)} is new` : ''}.`,
+        (await isGone()) ? gone : `${name} was left alone. ${early}`,
       );
       continue;
     }
@@ -333,16 +424,22 @@ export async function applyRemovals(
       );
       continue;
     }
-    // Stopping a daemon takes a while, and Git doesn't look at ignored files.
-    const late = localSettingsReason(now, context);
+    // Stopping a daemon takes a while, and people and agents go on working.
+    const late = whyNot(removal, context);
     if (late) {
-      problems.push(`${name} was left alone. ${late.message}`);
+      problems.push(
+        (await isGone()) ? gone : `${name} was left alone. ${late}`,
+      );
       continue;
     }
     // Without --force, so Git makes its own checks too.
     const { ok, message } = changeGit(main.path, ['worktree', 'remove', path]);
     if (!ok) {
-      const git = removal.paths.find(({ kind }) => kind === 'git')?.path;
+      // Git can also stop because files disappear while it looks at them.
+      if (await isGone(true)) {
+        problems.push(gone);
+        continue;
+      }
       // Git deletes its own files last, and also when the folder didn't work.
       if (git === undefined || existsSync(git))
         problems.push(`${name} wasn't removed. ${message}`);
@@ -354,10 +451,10 @@ export async function applyRemovals(
       }
       continue;
     }
-    for (const { path: gone, kind } of removal.paths)
+    for (const { path: deleted, kind } of removal.paths)
       if (kind === 'worktree' || kind === 'git') {
-        if (existsSync(gone)) problems.push(`${gone} is still there.`);
-        else removed.push(gone);
+        if (existsSync(deleted)) problems.push(`${deleted} is still there.`);
+        else removed.push(deleted);
       }
     for (const socket of sockets) {
       // The daemon deletes its own when it stops in time.

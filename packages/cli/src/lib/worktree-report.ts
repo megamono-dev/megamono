@@ -45,6 +45,7 @@ export type RefusalCode =
   | 'behind-a-link'
   | 'read-only-folder'
   | 'local-settings'
+  | 'left-behind-commits'
   | 'unreadable';
 
 export interface Refusal {
@@ -82,6 +83,12 @@ export interface WorktreeRemoval {
    * to make again and files that the main checkout has too.
    */
   readonly onlyHere: readonly string[];
+  /**
+   * Commits that no branch, tag, remote or stash has any more, because an amend
+   * or a rebase replaced them, or because their changes are in the base branch.
+   * Each one also brings back those before it.
+   */
+  readonly replacedCommits: readonly string[];
 }
 
 export interface SetupReport {
@@ -238,8 +245,16 @@ const PATH_NOTES: Readonly<Record<PlannedPath['kind'], string>> = {
 };
 
 function removalLines(removal: WorktreeRemoval): string[] {
-  const { branch, commit, merged, paths, daemon, deleteBranch, onlyHere } =
-    removal;
+  const {
+    branch,
+    commit,
+    merged,
+    paths,
+    daemon,
+    deleteBranch,
+    onlyHere,
+    replacedCommits,
+  } = removal;
   return [
     `  ${branch ?? '(no branch)'}  ${MERGED[merged]}`,
     ...(daemon === null ? [] : [`    stop    its Nx daemon (${daemon})`]),
@@ -260,6 +275,11 @@ function removalLines(removal: WorktreeRemoval): string[] {
     ...(onlyHere.length > 0
       ? [
           `    Git ignores these, so they could be only here: ${onlyHere.join(', ')}`,
+        ]
+      : []),
+    ...(replacedCommits.length > 0
+      ? [
+          `    No branch has these replaced commits any more: ${replacedCommits.join(', ')}`,
         ]
       : []),
     '',

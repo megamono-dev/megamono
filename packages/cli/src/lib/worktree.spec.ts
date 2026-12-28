@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -39,6 +39,7 @@ import {
 import { daemonLeftovers, readDaemon, stopDaemon } from './worktree-daemon.js';
 import * as daemon from './worktree-daemon.js';
 import * as disk from './worktree-disk.js';
+import * as change from './worktree-git.js';
 import {
   applyRemovals,
   planRemovals,
@@ -754,6 +755,94 @@ describe('worktree remove', () => {
     expect(readFileSync(join(base, 'outside/file.txt'), 'utf8')).toBe('mine');
   });
 
+  it('says so when another command removes the same one', async () => {
+    const path = await add('a');
+    const { changeGit } = change;
+    const both = vi
+      .spyOn(change, 'changeGit')
+      .mockImplementation((folder, args) => {
+        changeGit(folder, args);
+        return changeGit(folder, args);
+      });
+    const gone = `a is gone already. Something else removed it.`;
+    try {
+      const { report } = await remove('a', go);
+      expect(both).toHaveBeenCalledOnce();
+      expect(report.error?.message).toBe(gone);
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      both.mockRestore();
+    }
+    await add('b');
+    const { report } = await remove('b', {
+      ...go,
+      beforeRemoving: () => {
+        git(['worktree', 'remove', join(worktrees, 'b')]);
+      },
+    } as typeof go);
+    expect(report.error?.message).toBe(gone.replace('a', 'b'));
+  });
+
+  it('refuses one with commits that someone left behind', async () => {
+    const path = join(base, 'loose');
+    git(['worktree', 'add', '-q', '--detach', path]);
+    put('work.txt', 'work\n', path);
+    commit('Work', path);
+    const hash = git(['rev-parse', 'HEAD'], path).trim();
+    git(['switch', '-q', '-c', 'other', 'main'], path);
+    for (const options of [plan, go]) {
+      const { report } = await remove(path, options);
+      expect(report.refused[0].reasons).toEqual([
+        {
+          code: 'left-behind-commits',
+          message: `Commits were made in it that no branch, tag, remote or stash has: ${hash}. To keep one with those before it, run: git branch <name> <commit>. If they can go, use git worktree remove yourself.`,
+        },
+      ]);
+    }
+    const pruned = checked(
+      await pruneWorktrees(root, { ...go, merged: false, olderThan: 0 }),
+    );
+    expect(reasons(pruned)).toEqual(['left-behind-commits']);
+    git(['update-ref', 'refs/worktree/mine', hash], path);
+    expect((await remove(path)).report.refused[0].reasons[1].message).toContain(
+      `${hash} (refs/worktree/mine)`,
+    );
+    git(['branch', 'kept', hash]);
+    const { report } = await remove(path, go);
+    expect(report.status).toBe('applied');
+    expect(report.plan[0].replacedCommits).toEqual([]);
+  });
+
+  it('names the commits that an amend replaced', async () => {
+    const path = await add('a');
+    put('work.txt', 'work\n', path);
+    commit('Work', path);
+    const hash = git(['rev-parse', 'HEAD'], path).trim();
+    git(['commit', '-q', '--amend', '-m', 'Better'], path);
+    git(['push', '-q', 'origin', 'a'], path);
+    const result = await remove('a');
+    expect(result.report.plan[0].replacedCommits).toEqual([hash]);
+    expect(renderWorktreeReport(result.report)).toContain(
+      `No branch has these replaced commits any more: ${hash}`,
+    );
+    expect((await remove('a', go)).report.status).toBe('applied');
+  });
+
+  it("counts a commit that only a deleted branch's history has", async () => {
+    const path = await add('a');
+    put('work.txt', 'work\n', path);
+    commit('Work', path);
+    put('wrong.txt', 'wrong\n', path);
+    commit('Undone', path);
+    git(['reset', '-q', '--hard', 'HEAD~1'], path);
+    git(['push', '-q', 'origin', 'a:main'], path);
+    git(['fetch', '-q']);
+    expect(reasons(await remove('a', { ...plan, deleteBranch: true }))).toEqual(
+      ['left-behind-commits'],
+    );
+    expect(reasons(await remove('a'))).toEqual([]);
+  });
+
   describe('with local settings', () => {
     const secret = 'sk-do-not-print';
     const changed = `TOKEN=${secret}-changed\n`;
@@ -837,6 +926,26 @@ describe('worktree remove', () => {
           `.env.local (the one in the main checkout is a link to it), ${shared}`,
         ),
       ]);
+    });
+
+    it('knows the local secrets of Cloudflare', async () => {
+      const path = await add('a');
+      put('.gitignore', '*\n', join(path, 'api'));
+      for (const name of ['.dev.vars', '.dev.vars.staging', '.dev.varsity'])
+        put(`api/${name}`, changed, path);
+      put('api/prod.env', changed, path);
+      const result = await remove('a');
+      expect(result.report.refused[0].reasons[0].message).toContain(
+        "api/.dev.vars (isn't in the main checkout), api/.dev.vars.staging (isn't in the main checkout). Copy",
+      );
+      expect(why(result)[0]).toContain('local-settings');
+      for (const name of ['.dev.vars', '.dev.vars.staging'])
+        put(`api/${name}`, changed);
+      expect(
+        (await remove('a')).report.refused.flatMap((entry) =>
+          entry.reasons.filter(({ code }) => code === 'local-settings'),
+        ),
+      ).toEqual([]);
     });
 
     it("counts one that can't be read as different", async () => {
@@ -980,6 +1089,22 @@ describe('worktree remove', () => {
     } as typeof go);
     expect(late.report.error?.message).toContain('late.log is new');
     expect(existsSync(join(path, 'late.log'))).toBe(true);
+  });
+
+  it("names a file that the main checkout's one is a link to", async () => {
+    const path = await add('a');
+    // Otherwise Git names the folder as a whole.
+    put('inside/tracked.txt', '', path);
+    put('inside/data.db', 'data', path);
+    put('inside/same.db', 'data', path);
+    put('inside/same.db', 'data');
+    symlinkSync(join(path, 'inside/data.db'), join(root, 'inside/data.db'));
+    put('.gitignore', 'node_modules\n.nx\n/inside/*.db\n', path);
+    put('.gitignore', 'node_modules\n.nx\n/inside/*.db\n');
+    commit('Ignore', path);
+    git(['push', '-q', 'origin', 'a'], path);
+    const { report } = await remove('a');
+    expect(report.plan[0].onlyHere).toEqual(['inside/data.db']);
   });
 
   it('gives the commit of what it removes, also without a branch', async () => {
@@ -1135,6 +1260,155 @@ describe('worktree prune', () => {
   });
 });
 
+describe('while the Nx daemon stops', () => {
+  /** Both commands, for a worktree without a branch. */
+  const commands = {
+    remove: () => remove(join(base, 'loose'), go),
+    prune: async () =>
+      checked(
+        await pruneWorktrees(root, { ...go, merged: false, olderThan: 0 }),
+      ),
+  };
+  const names = ['remove', 'prune'] as const;
+  let path: string;
+  beforeEach(() => {
+    path = join(base, 'loose');
+    git(['worktree', 'add', '-q', '--detach', path]);
+  });
+
+  /** What someone can do in the seconds that this takes, and what it says. */
+  const changes: Record<string, readonly [() => void, string]> = {
+    'a commit': [() => commitEmpty(path), 'It changed after the plan'],
+    'a commit that was left again': [
+      () => {
+        commitEmpty(path);
+        git(['reset', '-q', '--hard', 'main'], path);
+      },
+      'no branch, tag, remote or stash has',
+    ],
+    'a commit that was amended and then left': [
+      () => {
+        commitEmpty(path);
+        git(['commit', '-q', '--amend', '--allow-empty', '-m', 'B'], path);
+        git(['branch', 'keep'], path);
+        git(['switch', '-q', '--detach', 'main'], path);
+      },
+      'It changed after the plan',
+    ],
+    'another branch': [
+      () => git(['switch', '-q', '-c', 'late'], path),
+      'It changed after the plan',
+    ],
+    'an ignored file': [() => put('.nx/new.db', '', path), '.nx/new.db is new'],
+    'an unsaved change': [() => put('src/index.ts', 'x', path), 'uncommitted'],
+    'local settings': [() => put('.env.local', 'x', path), '.env.local'],
+    'a lock': [() => git(['worktree', 'lock', path]), "It's locked"],
+    'an unfinished merge': [
+      () => put('.git/worktrees/loose/MERGE_HEAD', ''),
+      "merge isn't finished",
+    ],
+    'another daemon': [
+      () => {
+        put(
+          '.nx/workspace-data/d/server-process.json',
+          JSON.stringify({ processId: process.pid }),
+          path,
+        );
+        vi.spyOn(daemon, 'readDaemon').mockReturnValue({
+          pid: process.pid,
+          running: true,
+        });
+      },
+      'An Nx daemon has started in it',
+    ],
+  };
+
+  it.each(names.flatMap((name) => Object.keys(changes).map((c) => [name, c])))(
+    '%s sees %s',
+    async (name, change) => {
+      const [make, message] = changes[change];
+      const stop = vi
+        .spyOn(daemon, 'stopDaemon')
+        .mockImplementation(async () => {
+          make();
+          return true;
+        });
+      try {
+        const { report } = await commands[name as 'remove' | 'prune']();
+        expect(stop).toHaveBeenCalledOnce();
+        expect(report.status).toBe('failed');
+        expect(report.error?.message).toContain('was left alone');
+        expect(report.error?.message).toContain(message);
+        expect(report.removed).toEqual([]);
+        expect(existsSync(join(path, 'src/index.ts'))).toBe(true);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    },
+  );
+
+  it.each(names)(
+    '%s sees a commit made during the last check',
+    async (name) => {
+      const { onlyHere } = disk;
+      let stopped = false;
+      vi.spyOn(daemon, 'stopDaemon').mockImplementation(async () => {
+        stopped = true;
+        return true;
+      });
+      vi.spyOn(disk, 'onlyHere').mockImplementation((folder, main) => {
+        // The one that compares with the main checkout comes last.
+        if (stopped && main !== undefined) commitEmpty(path);
+        return onlyHere(folder, main);
+      });
+      try {
+        const { report } = await commands[name]();
+        expect(report.error?.message).toContain('It changed after the plan');
+        expect(report.removed).toEqual([]);
+        expect(existsSync(path)).toBe(true);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    },
+  );
+
+  it.each(names)('%s waits for a slow one, and looks again', async (name) => {
+    // Like Nx's, it ends when its file is gone. This one is slow, and commits.
+    put(
+      'daemon/server/start.js',
+      `const { execFileSync } = require('node:child_process');
+const { existsSync, writeFileSync } = require('node:fs');
+const git = (...args) => execFileSync('git', args, { stdio: 'ignore' });
+setInterval(() => {
+  if (existsSync('.nx/workspace-data/d/server-process.json')) return;
+  git('commit', '-q', '--allow-empty', '-m', 'Late');
+  writeFileSync('.nx/new.db', 'work');
+  setTimeout(() => process.exit(), 300);
+}, 50);`,
+      base,
+    );
+    const slow = spawn(
+      process.execPath,
+      [join(base, 'daemon/server/start.js')],
+      { cwd: path, stdio: 'ignore' },
+    );
+    const ended = new Promise((done) => slow.once('exit', done));
+    try {
+      const file = '.nx/workspace-data/d/server-process.json';
+      put(file, JSON.stringify({ processId: slow.pid }), path);
+      const { report } = await commands[name]();
+      expect(report.plan[0].daemon).toBe(slow.pid);
+      expect(report.removed).toEqual([]);
+      expect(report.error?.message).toContain('It changed after the plan');
+      expect(readFileSync(join(path, '.nx/new.db'), 'utf8')).toBe('work');
+      expect(git(['log', '-1', '--format=%s'], path)).toBe('Late\n');
+      await ended;
+    } finally {
+      slow.kill();
+    }
+  });
+});
+
 describe('the Nx daemon', () => {
   const daemonFile = (folder: string) =>
     join(folder, '.nx/workspace-data/d/server-process.json');
@@ -1183,9 +1457,42 @@ describe('the Nx daemon', () => {
       // Its own one isn't stopped either, when the plan didn't name it.
       expect(await stopDaemon(root, null)).toBe(false);
       expect(existsSync(daemonFile(root))).toBe(true);
-      expect(await stopDaemon(root, other.pid as number)).toBe(true);
-      expect(existsSync(daemonFile(root))).toBe(false);
+      // It doesn't look at its file, so it has to be stopped. That only happens
+      // when this system says what the process is, which a sandbox can prevent.
+      const known =
+        process.platform === 'linux' ||
+        spawnSync('ps', ['-p', String(other.pid)]).status === 0;
+      expect(await stopDaemon(root, other.pid as number)).toBe(known);
+      expect(existsSync(daemonFile(root))).toBe(!known);
     } finally {
+      other.kill();
+    }
+  });
+
+  it("doesn't stop or forget one that it can't be sure about", async () => {
+    // Without ps and lsof, nothing says what the process is.
+    const { platform } = process;
+    const { PATH } = process.env;
+    const other = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], {
+      cwd: base,
+      stdio: 'ignore',
+    });
+    const record = JSON.stringify({ processId: other.pid });
+    const path = await add('a');
+    put('.nx/workspace-data/d/server-process.json', record, path);
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' });
+      process.env.PATH = join(base, 'nowhere');
+      const daemon = { pid: other.pid, running: true };
+      expect(readDaemon(path)).toEqual(daemon);
+      expect(await stopDaemon(path, other.pid as number)).toBe(false);
+      expect(other.exitCode ?? other.signalCode).toBeNull();
+      // The next command has to see it too.
+      expect(readFileSync(daemonFile(path), 'utf8')).toBe(record);
+      expect(readDaemon(path)).toEqual(daemon);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      process.env.PATH = PATH;
       other.kill();
     }
   });

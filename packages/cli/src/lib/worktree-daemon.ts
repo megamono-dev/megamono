@@ -1,6 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
+import {
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -128,14 +134,31 @@ export async function stopDaemon(
   if (daemon.pid !== planned) return false;
   // It looks at this file all the time, and ends by itself without it.
   const file = daemonFile(workspace);
-  if (file !== undefined) rmSync(file, { force: true });
+  if (file === undefined) return false;
+  let record: Buffer;
+  try {
+    record = readFileSync(file);
+    rmSync(file);
+  } catch {
+    // It can be gone because the daemon just ended.
+    return !isAlive(daemon.pid);
+  }
   if (await ended(daemon.pid, 3000)) return true;
   // Older versions don't look. By now, the number could be another program's.
   if (daemonOf(workspace, daemon.pid) === 'yes')
     process.kill(daemon.pid, 'SIGTERM');
-  return (
-    (await ended(daemon.pid, 5000)) || daemonOf(workspace, daemon.pid) === 'no'
-  );
+  if (
+    (await ended(daemon.pid, 5000)) ||
+    daemonOf(workspace, daemon.pid) === 'no'
+  )
+    return true;
+  try {
+    // Without it, the next command would think that no daemon runs here.
+    writeFileSync(file, record, { flag: 'wx' });
+  } catch {
+    // Another daemon has started, and this is its file now.
+  }
+  return false;
 }
 
 /** The folders where Nx puts each user's sockets, outside of every checkout. */
