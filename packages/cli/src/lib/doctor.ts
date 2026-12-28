@@ -141,7 +141,7 @@ export function doctorRoot(start: string): string | undefined {
 /** The plugin's file for a command: a path, or why there isn't one. */
 export function pluginEntry(
   root: string,
-  command: 'doctor' | 'explain',
+  command: 'doctor' | 'explain' | 'cache',
 ): { readonly path: string } | { readonly missing: 'plugin' | 'command' } {
   let manifest: string;
   try {
@@ -223,6 +223,33 @@ export async function doctorWithoutPlugin(
     complete: false,
     ...(project === undefined ? {} : { project }),
   });
+}
+
+/** What to run when the repository's plugin can't answer a command yet. */
+export function missingPluginMessage(
+  root: string,
+  missing: 'plugin' | 'command',
+  {
+    command,
+    manager,
+    installPlugin,
+  }: {
+    readonly command: string;
+    readonly manager: PackageManager;
+    readonly installPlugin: string;
+  },
+): string {
+  if (missing === 'command')
+    return `The installed @megamono/plugin doesn't have ${command} yet. To update it, run: ${installPlugin}.`;
+  let manifest: string | undefined;
+  try {
+    manifest = readFileSync(join(root, 'package.json'), 'utf8');
+  } catch {
+    // The same as a package.json that doesn't list the plugin.
+  }
+  return declaresPlugin(manifest)
+    ? `The repository's dependencies aren't installed, and ${command} needs them. To install them, run: ${manager} install`
+    : `${command[0].toUpperCase()}${command.slice(1)} needs @megamono/plugin, which package.json doesn't list. To add it, run: ${installPlugin}.`;
 }
 
 export function declaresPlugin(manifest: string | undefined): boolean {

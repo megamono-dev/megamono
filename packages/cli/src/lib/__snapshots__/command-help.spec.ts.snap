@@ -41,6 +41,10 @@ exports[`--help --json > prints the help of \`megamono \`, and nothing else 1`] 
       "summary": "Say what a project is, what it uses and what uses it",
     },
     {
+      "name": "megamono cache",
+      "summary": "See, check and clean up Nx's task cache",
+    },
+    {
       "name": "megamono verify",
       "summary": "Verify runtime, dependency, or container portability",
     },
@@ -1691,6 +1695,205 @@ exports[`--help --json > prints the help of \`megamono auth\`, and nothing else 
 }
 `;
 
+exports[`--help --json > prints the help of \`megamono cache prune\`, and nothing else 1`] = `
+{
+  "arguments": [],
+  "commands": [],
+  "examples": [
+    "megamono cache prune",
+    "megamono cache prune --stale-outputs --yes",
+  ],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "The plan is complete, or everything in it was deleted",
+    },
+    {
+      "code": 1,
+      "description": "Something in the plan couldn't be deleted",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because Nx or @megamono/plugin isn't installed",
+    },
+  ],
+  "name": "megamono cache prune",
+  "options": [
+    {
+      "choices": null,
+      "default": false,
+      "description": "Only results of Apple builds that hold the whole build folder. Megamono made those before 0.1.0",
+      "name": "--stale-outputs",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "Only caches in a checkout's own .nx folder, when that checkout uses the shared one now",
+      "name": "--fallbacks",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "Only folders in ~/.nx for repositories that are no longer on this machine",
+      "name": "--orphans",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "Delete what the plan lists",
+      "name": "--yes",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+    {
+      "choices": null,
+      "default": false,
+      "description": "Print only the plan, or the result, as JSON",
+      "name": "--json",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+  ],
+  "schemaVersion": 1,
+  "summary": "Show what can be deleted from the task cache; --yes deletes it",
+  "type": "megamono.help",
+  "usage": "megamono cache prune [--stale-outputs] [--fallbacks] [--orphans] [--yes] [--json]",
+}
+`;
+
+exports[`--help --json > prints the help of \`megamono cache status\`, and nothing else 1`] = `
+{
+  "arguments": [],
+  "commands": [],
+  "examples": [
+    "megamono cache status",
+  ],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "Every checkout of this repository shares it",
+    },
+    {
+      "code": 1,
+      "description": "They don't, and it says why",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because Nx or @megamono/plugin isn't installed",
+    },
+  ],
+  "name": "megamono cache status",
+  "options": [
+    {
+      "choices": null,
+      "default": false,
+      "description": "Print only the report, as JSON",
+      "name": "--json",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+  ],
+  "schemaVersion": 1,
+  "summary": "Show where the task cache is, and whether every checkout shares it",
+  "type": "megamono.help",
+  "usage": "megamono cache status [--json]",
+}
+`;
+
+exports[`--help --json > prints the help of \`megamono cache verify\`, and nothing else 1`] = `
+{
+  "arguments": [],
+  "commands": [],
+  "examples": [
+    "megamono cache verify",
+  ],
+  "exitCodes": [
+    {
+      "code": 0,
+      "description": "Every result has its files",
+    },
+    {
+      "code": 1,
+      "description": "Some don't, or Nx's database couldn't be read",
+    },
+    {
+      "code": 2,
+      "description": "An argument or option isn't valid",
+    },
+    {
+      "code": 3,
+      "description": "It couldn't start, for example because Nx or @megamono/plugin isn't installed",
+    },
+  ],
+  "name": "megamono cache verify",
+  "options": [
+    {
+      "choices": null,
+      "default": false,
+      "description": "Print only the report, as JSON",
+      "name": "--json",
+      "required": false,
+      "type": "boolean",
+      "value": null,
+    },
+  ],
+  "schemaVersion": 1,
+  "summary": "Check that every result in the task cache still has its files",
+  "type": "megamono.help",
+  "usage": "megamono cache verify [--json]",
+}
+`;
+
+exports[`--help --json > prints the help of \`megamono cache\`, and nothing else 1`] = `
+{
+  "arguments": [],
+  "commands": [
+    {
+      "name": "megamono cache status",
+      "summary": "Show where the task cache is, and whether every checkout shares it",
+    },
+    {
+      "name": "megamono cache verify",
+      "summary": "Check that every result in the task cache still has its files",
+    },
+    {
+      "name": "megamono cache prune",
+      "summary": "Show what can be deleted from the task cache; --yes deletes it",
+    },
+  ],
+  "examples": [],
+  "exitCodes": [],
+  "name": "megamono cache",
+  "options": [],
+  "schemaVersion": 1,
+  "summary": "See, check and clean up Nx's task cache",
+  "type": "megamono.help",
+  "usage": "megamono cache status [--json]
+megamono cache verify [--json]
+megamono cache prune [--stale-outputs] [--fallbacks] [--orphans] [--yes] [--json]",
+}
+`;
+
 exports[`--help --json > prints the help of \`megamono diagnostics packages\`, and nothing else 1`] = `
 {
   "arguments": [],
@@ -2763,6 +2966,8 @@ Commands:
   tidy                 Show how to fix what health finds; --yes applies safe fixes
   doctor               Check this machine for what the projects need
   explain [project]    Say what a project is, what it uses and what uses it
+  cache status|verify|prune
+                       See, check and clean up Nx's task cache
   verify runtime|artifacts|dependencies|container
                        Verify runtime, dependency, or container portability
   diagnostics packages Compare installed, Yalc, source-build and PATH CLI artifacts
@@ -3381,6 +3586,104 @@ continue to work without a hosted login.
 
 Each command has its own help, with its options and exit codes:
 megamono auth login --help"
+`;
+
+exports[`plain help > \`megamono cache prune\` prints this 1`] = `
+"Usage: megamono cache prune [--stale-outputs] [--fallbacks] [--orphans] [--yes] [--json]
+
+Show what can be deleted from the task cache; --yes deletes it.
+
+Without an option, the plan has all three kinds. Nothing changes without --yes.
+It leaves alone what something used in the past hour, and names every folder that
+it can't be sure about.
+
+Options:
+  --stale-outputs      Only results of Apple builds that hold the whole build
+                       folder. Megamono made those before 0.1.0
+  --fallbacks          Only caches in a checkout's own .nx folder, when that
+                       checkout uses the shared one now
+  --orphans            Only folders in ~/.nx for repositories that are no longer
+                       on this machine
+  --yes                Delete what the plan lists
+  --json               Print only the plan, or the result, as JSON
+
+Exit codes:
+  0  The plan is complete, or everything in it was deleted
+  1  Something in the plan couldn't be deleted
+  2  An argument or option isn't valid
+  3  It couldn't start, for example because Nx or @megamono/plugin isn't
+     installed
+
+Examples:
+  megamono cache prune
+  megamono cache prune --stale-outputs --yes"
+`;
+
+exports[`plain help > \`megamono cache status\` prints this 1`] = `
+"Usage: megamono cache status [--json]
+
+Show where the task cache is, and whether every checkout shares it.
+
+It also shows the size, the limit, and any result whose files are gone. For
+each thing that gives a checkout its own cache, it says what to change.
+
+It only reads.
+
+Options:
+  --json               Print only the report, as JSON
+
+Exit codes:
+  0  Every checkout of this repository shares it
+  1  They don't, and it says why
+  2  An argument or option isn't valid
+  3  It couldn't start, for example because Nx or @megamono/plugin isn't
+     installed
+
+Examples:
+  megamono cache status"
+`;
+
+exports[`plain help > \`megamono cache verify\` prints this 1`] = `
+"Usage: megamono cache verify [--json]
+
+Check that every result in the task cache still has its files.
+
+It compares Nx's database with the folders, in both directions. It only reads.
+
+Options:
+  --json               Print only the report, as JSON
+
+Exit codes:
+  0  Every result has its files
+  1  Some don't, or Nx's database couldn't be read
+  2  An argument or option isn't valid
+  3  It couldn't start, for example because Nx or @megamono/plugin isn't
+     installed
+
+Examples:
+  megamono cache verify"
+`;
+
+exports[`plain help > \`megamono cache\` prints this 1`] = `
+"Usage: megamono cache status [--json]
+       megamono cache verify [--json]
+       megamono cache prune [--stale-outputs] [--fallbacks] [--orphans] [--yes] [--json]
+
+See, check and clean up Nx's task cache.
+
+Commands:
+  status               Show where the task cache is, and whether every checkout
+                       shares it
+  verify               Check that every result in the task cache still has its
+                       files
+  prune                Show what can be deleted from the task cache; --yes
+                       deletes it
+
+Nx keeps one task cache for each repository, in ~/.nx. Every checkout and
+worktree uses it, so a task that passed in one is a hit in the others.
+
+Each command has its own help, with its options and exit codes:
+megamono cache prune --help"
 `;
 
 exports[`plain help > \`megamono diagnostics packages\` prints this 1`] = `

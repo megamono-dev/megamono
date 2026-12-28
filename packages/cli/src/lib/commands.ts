@@ -1,5 +1,6 @@
 import { DEFAULT_ARTIFACT_MANIFEST } from './artifact-alignment.js';
 import { DIAGNOSTICS_COMMANDS } from './artifact-diagnostics.js';
+import { CACHE_COMMANDS } from './cache.js';
 import type {
   ArgumentDefinition,
   CommandDefinition,
@@ -1101,6 +1102,7 @@ const definitions = {
   },
   doctor: DOCTOR_COMMAND,
   explain: EXPLAIN_COMMAND,
+  ...CACHE_COMMANDS,
   verify: {
     summary: 'Verify runtime, dependency, or container portability',
     usage: Object.values(VERIFY_USAGE).join('\n'),

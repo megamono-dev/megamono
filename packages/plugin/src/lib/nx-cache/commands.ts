@@ -1,0 +1,459 @@
+import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { lt } from 'semver';
+import {
+  diskUsage,
+  listWorktrees,
+  readGit,
+  realPath,
+} from '../git-worktrees.js';
+import { readCacheDatabase, type CacheDatabaseState } from './database';
+import {
+  cacheLocation,
+  installedNxVersion,
+  NxNotInstalledError,
+  nxHome,
+  readNxSettings,
+  type CacheLocation,
+} from './location';
+import { applyRemoval, planRemoval, type Removal } from './removal';
+import {
+  cacheReport,
+  type CacheCheck,
+  type CacheReport,
+  type CacheSize,
+  type KeptFolder,
+  type PlannedDeletion,
+  type PruneKind,
+} from './report';
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+/** From this version on, Nx looks for a result's files before it uses it. */
+const CHECKS_FILES_SINCE = '23.3.0';
+
+export function nxChecksFiles(nx: string): boolean {
+  return !lt(nx, CHECKS_FILES_SINCE);
+}
+
+/** How Nx names a result's folder. It used hexadecimal before. */
+const RESULT = /^(?:\d{1,20}|[0-9a-f]{16,64})$/i;
+
+/** Everything else that Nx puts in its cache folder. */
+const NX_OWN =
+  /^(?:terminalOutputs|batchOutputs|run\.json|lastRunHash|\.nx-write-probe-.*|(?:\d{1,20}|[0-9a-fA-F]{16,64})(?:\.commit|\.tar\.zst)|.+-v\d+\.(?:db(?:-wal|-shm|-journal|\.lock)?|lock(?:\.d)?))$/;
+
+function names(folder: string): string[] {
+  try {
+    return readdirSync(folder);
+  } catch {
+    return [];
+  }
+}
+
+function isFolder(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+function sizeOf(
+  { root, cache }: CacheLocation,
+  database: CacheDatabaseState,
+  env: NodeJS.ProcessEnv,
+): CacheSize {
+  const fromEnv = env.NX_MAX_CACHE_SIZE;
+  const setting = fromEnv ?? readNxSettings(root).merged.maxCacheSize;
+  const known =
+    database.state === 'read'
+      ? {
+          entries: database.database.entries.length,
+          bytes: database.database.entries.reduce(
+            (sum, { bytes }) => sum + bytes,
+            0,
+          ),
+        }
+      : database.state === 'missing'
+        ? { entries: 0, bytes: 0 }
+        : { entries: null, bytes: diskUsage(cache).bytes };
+  return {
+    ...known,
+    maxCacheSize:
+      setting === undefined || setting === null ? null : String(setting),
+    maxCacheSizeFrom:
+      setting === undefined || setting === null
+        ? null
+        : fromEnv === undefined
+          ? 'nx.json'
+          : 'NX_MAX_CACHE_SIZE',
+  };
+}
+
+/** Compare the database with the folders, in both directions. */
+function checkResults(
+  { cache }: CacheLocation,
+  database: CacheDatabaseState,
+): CacheCheck {
+  const nothing = { entries: 0, missing: [], unlisted: [] };
+  if (database.state === 'unread')
+    return {
+      checked: false,
+      reason: `${database.reason}.`,
+      ...(database.path ? { database: database.path } : {}),
+      ...nothing,
+    };
+  const folders = names(cache).filter(
+    (name) => RESULT.test(name) && isFolder(join(cache, name)),
+  );
+  const entries = database.state === 'read' ? database.database.entries : [];
+  const listed = new Set(entries.map(({ hash }) => hash));
+  const present = new Set(folders);
+  return {
+    checked: true,
+    ...(database.state === 'read' ? { database: database.database.path } : {}),
+    entries: entries.length,
+    missing: entries
+      .filter(({ hash }) => !present.has(hash))
+      .map(({ hash, project, target }) => ({
+        hash,
+        ...(project === undefined ? {} : { project }),
+        ...(target === undefined ? {} : { target }),
+      })),
+    unlisted: folders
+      .filter((name) => !listed.has(name))
+      .map((name) => ({
+        path: join(cache, name),
+        bytes: diskUsage(join(cache, name)).bytes,
+      })),
+  };
+}
+
+const withoutFindings = ({ findings: _, ...location }: CacheLocation) =>
+  location;
+
+export interface CacheOptions {
+  readonly root: string;
+  /** The environment before Megamono's own changes to it. */
+  readonly env?: NodeJS.ProcessEnv;
+  readonly nxFrom?: string;
+}
+
+function located<T extends CacheReport>(
+  command: CacheReport['command'],
+  { root, env, nxFrom }: CacheOptions,
+  run: (location: CacheLocation) => T,
+): T | CacheReport {
+  let location: CacheLocation;
+  try {
+    location = cacheLocation(root, {
+      ...(env ? { env } : {}),
+      ...(nxFrom ? { nxFrom } : {}),
+    });
+  } catch (error) {
+    if (!(error instanceof NxNotInstalledError)) throw error;
+    return cacheReport(command, 'failed', {
+      error: {
+        code: 'preflight',
+        message:
+          "Nx isn't installed in this checkout, so its cache can't be found. Install the dependencies first.",
+      },
+    });
+  }
+  return run(location);
+}
+
+/** Where the cache is, whether it's shared, how big it is, and if it's whole. */
+export function cacheStatus(options: CacheOptions): CacheReport {
+  return located('status', options, (location) => {
+    const database = readCacheDatabase(location.databases);
+    return cacheReport('status', location.shared ? 'ok' : 'problems', {
+      location: withoutFindings(location),
+      size: sizeOf(location, database, options.env ?? process.env),
+      findings: location.findings,
+      check: checkResults(location, database),
+    });
+  });
+}
+
+export function cacheVerify(options: CacheOptions): CacheReport {
+  return located('verify', options, (location) => {
+    const check = checkResults(location, readCacheDatabase(location.databases));
+    return cacheReport(
+      'verify',
+      check.checked && check.missing.length === 0 ? 'ok' : 'problems',
+      { location: withoutFindings(location), check },
+    );
+  });
+}
+
+/** Folders that only Xcode or Swift makes while it builds. */
+function hasBuildState(folder: string, depth = 5): boolean {
+  const inside = names(folder);
+  if (
+    inside.includes('Intermediates.noindex') ||
+    inside.includes('ModuleCache.noindex') ||
+    // SwiftPM writes this next to its checkouts and intermediates.
+    inside.includes('workspace-state.json')
+  )
+    return true;
+  return (
+    depth > 0 &&
+    inside.some(
+      (name) =>
+        // A finished product is a folder too, and can hold anything.
+        !/\.(?:app|appex|framework|xcframework|xcarchive|bundle)$/.test(name) &&
+        name !== 'node_modules' &&
+        isFolder(join(folder, name)) &&
+        hasBuildState(join(folder, name), depth - 1),
+    )
+  );
+}
+
+interface PrunePlan {
+  readonly plan: (PlannedDeletion & { readonly removal: Removal })[];
+  readonly kept: KeptFolder[];
+}
+
+/** Add a folder to the plan, or name it with the reason it stays. */
+function plan(
+  into: PrunePlan,
+  kind: PruneKind,
+  within: string,
+  path: string,
+  why: string,
+): void {
+  const removal = planRemoval(within, path);
+  if (typeof removal === 'string') into.kept.push({ kind, path, why: removal });
+  else
+    into.plan.push({ kind, path, bytes: diskUsage(path).bytes, why, removal });
+}
+
+const tooOld = (nx: string) =>
+  `Nx ${nx} would still report its tasks as passed. Upgrade to Nx 23.3 or later first`;
+
+function planStaleOutputs(
+  into: PrunePlan,
+  { cache, databases, nx }: CacheLocation,
+  now: number,
+): void {
+  const kind = 'stale-outputs';
+  const state = readCacheDatabase(databases);
+  if (state.state === 'unread')
+    into.kept.push({ kind, path: cache, why: state.reason });
+  if (state.state !== 'read') return;
+  for (const { hash, project, target, usedAt, pinned } of state.database
+    .entries) {
+    const path = join(cache, hash);
+    if (!RESULT.test(hash) || !isFolder(path) || !hasBuildState(path)) continue;
+    const task = project && target ? `${project}:${target}` : 'an Apple build';
+    if (!nxChecksFiles(nx)) into.kept.push({ kind, path, why: tooOld(nx) });
+    else if (pinned || usedAt === undefined || now - usedAt < HOUR)
+      into.kept.push({
+        kind,
+        path,
+        why: `${task} used it in the past hour. Try again later`,
+      });
+    else plan(into, kind, cache, path, task);
+  }
+}
+
+/** The newest change in a folder, or in one right below it. */
+function lastChange(folder: string): number {
+  return Math.max(
+    ...[folder, ...names(folder).map((name) => join(folder, name))].map(
+      (path) => lstatSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0,
+    ),
+  );
+}
+
+function planFallbacks(
+  into: PrunePlan,
+  { root, env, nxFrom }: CacheOptions,
+  now: number,
+): void {
+  const kind = 'fallbacks';
+  const prefix = readGit(root, ['rev-parse', '--show-prefix'])?.trim() ?? '';
+  const checkouts = listWorktrees(root)
+    ?.filter(({ bare, prunable }) => !bare && prunable === undefined)
+    .map(({ path }) => join(path, prefix)) ?? [root];
+  for (const checkout of checkouts) {
+    const path = join(checkout, '.nx', 'cache');
+    if (!isFolder(path) || names(path).length === 0) continue;
+    const keep = (why: string) => into.kept.push({ kind, path, why });
+    // One that isn't installed runs with the version its siblings have.
+    const from = installedNxVersion(checkout) ? checkout : (nxFrom ?? root);
+    const location = cacheLocation(checkout, {
+      nxFrom: from,
+      ...(env ? { env } : {}),
+    });
+    if (!location.shared) {
+      const reason = location.findings.find(({ blocks }) => blocks)?.id;
+      keep(`this checkout still uses it${reason ? ` (${reason})` : ''}`);
+    } else if (!nxChecksFiles(location.nx)) keep(tooOld(location.nx));
+    else if (
+      names(path).some((name) => !NX_OWN.test(name) && !RESULT.test(name))
+    )
+      keep("it has files that Nx didn't put there");
+    else if (readGit(checkout, ['ls-files', '--', '.nx/cache'])?.trim())
+      keep('Git tracks files in it');
+    else if (now - lastChange(path) < HOUR)
+      keep(
+        'something used it in the past hour, such as an agent in a sandbox. Try again later',
+      );
+    else plan(into, kind, checkout, path, 'Nx uses the shared cache now');
+  }
+}
+
+/** The checkouts that Nx noted for a folder in `~/.nx`. Nx 24.2 and later do. */
+function recordedCheckouts(folder: string): readonly string[] | undefined {
+  const records = join(folder, 'roots');
+  if (!isFolder(records)) return undefined;
+  const checkouts: string[] = [];
+  for (const name of names(records)) {
+    const path = join(records, name);
+    if (name.endsWith('.tmp')) continue;
+    // A record that can't be read could be about a checkout that's in use.
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return undefined;
+    const checkout = readFileSync(path, 'utf8');
+    if (!checkout) continue;
+    checkouts.push(checkout);
+  }
+  return checkouts;
+}
+
+function isGone(checkout: string): boolean {
+  try {
+    lstatSync(checkout);
+    return false;
+  } catch (error) {
+    // A folder that can't be read, or a disk that isn't there, isn't proof.
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+function orphanProblem(folder: string, now: number): string | undefined {
+  const checkouts = recordedCheckouts(folder);
+  if (!checkouts || checkouts.length === 0)
+    return "Nx didn't note which repository it's for. If you know that it's gone, delete the folder yourself";
+  if (!checkouts.every(isGone)) return 'a checkout still uses it';
+  // A disk that isn't connected looks the same as a folder that's gone.
+  if (checkouts.some((path) => /^\/(?:Volumes|mnt|media)\//.test(path)))
+    return 'its repository was on another disk, which may not be connected';
+  const used = Math.max(
+    ...['cache', 'databases'].map(
+      (name) =>
+        statSync(join(folder, name), { throwIfNoEntry: false })?.mtimeMs ?? 0,
+    ),
+  );
+  if (now - used < 7 * DAY)
+    return 'something used it in the past week, and an older Nx leaves no note';
+  return undefined;
+}
+
+function planOrphans(
+  into: PrunePlan,
+  location: CacheLocation,
+  now: number,
+): void {
+  const kind = 'orphans';
+  const home = nxHome();
+  for (const name of names(home).sort()) {
+    const folder = join(home, name);
+    if (!/^[0-9a-f]{16}$/.test(name) || !isFolder(folder)) continue;
+    if (realPath(join(folder, 'cache')) === realPath(location.cache)) continue;
+    const problem = orphanProblem(folder, now);
+    // Another repository's cache is as it should be, so it isn't news.
+    if (problem === 'a checkout still uses it') continue;
+    if (problem) into.kept.push({ kind, path: folder, why: problem });
+    else
+      plan(
+        into,
+        kind,
+        home,
+        folder,
+        `for ${recordedCheckouts(folder)?.join(', ')}`,
+      );
+  }
+}
+
+/** Nx holds this lock while a checkout notes that it uses a folder. */
+function lockShared(nxFrom: string): (() => void) | undefined {
+  try {
+    const { FileLock } = createRequire(join(nxFrom, 'package.json'))(
+      'nx/src/native',
+    ) as {
+      FileLock: new (path: string) => { lock(): void; unlock(): void };
+    };
+    const path = join(nxHome(), 'shared-data.lock');
+    if (!(lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? true))
+      return undefined;
+    const lock = new FileLock(path);
+    lock.lock();
+    return () => lock.unlock();
+  } catch {
+    return undefined;
+  }
+}
+
+export interface PruneOptions extends CacheOptions {
+  /** Leave out for all of them. */
+  readonly kinds?: readonly PruneKind[];
+  readonly yes?: boolean;
+  /** Runs with the plan, before anything is deleted. */
+  readonly beforeDeleting?: (plan: CacheReport) => void;
+  /** For tests. */
+  readonly now?: number;
+}
+
+export function cachePrune(options: PruneOptions): CacheReport {
+  return located('prune', options, (location) => {
+    const now = options.now ?? Date.now();
+    const kinds = new Set(
+      options.kinds?.length
+        ? options.kinds
+        : (['stale-outputs', 'fallbacks', 'orphans'] as const),
+    );
+    const found: PrunePlan = { plan: [], kept: [] };
+    if (kinds.has('stale-outputs')) planStaleOutputs(found, location, now);
+    if (kinds.has('fallbacks')) planFallbacks(found, options, now);
+    if (kinds.has('orphans')) planOrphans(found, location, now);
+    const shown = {
+      location: withoutFindings(location),
+      plan: found.plan.map(({ removal: _, ...entry }) => entry),
+      kept: found.kept,
+    };
+    const planned = cacheReport('prune', 'planned', shown);
+    if (!options.yes || found.plan.length === 0) return planned;
+    options.beforeDeleting?.(planned);
+
+    const deleted: string[] = [];
+    const failed: KeptFolder[] = [];
+    let unlock: (() => void) | undefined;
+    for (const { kind, path, removal } of found.plan) {
+      let why: string | undefined;
+      if (kind === 'orphans') {
+        unlock ??= lockShared(options.nxFrom ?? options.root);
+        why = unlock
+          ? orphanProblem(path, now)
+          : "Nx's lock on ~/.nx couldn't be taken";
+      }
+      why ??= applyRemoval(removal);
+      if (why === undefined) deleted.push(path);
+      else failed.push({ kind, path, why });
+    }
+    unlock?.();
+    return cacheReport('prune', failed.length > 0 ? 'failed' : 'applied', {
+      ...shown,
+      deleted,
+      kept: [...found.kept, ...failed],
+      ...(failed.length > 0
+        ? {
+            error: {
+              code: 'delete-failed' as const,
+              message: `${failed.length} of ${found.plan.length} folders couldn't be deleted. "Left alone" says why.`,
+            },
+          }
+        : {}),
+    });
+  });
+}

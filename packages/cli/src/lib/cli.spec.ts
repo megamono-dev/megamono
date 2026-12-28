@@ -578,6 +578,7 @@ describe('@megamono/cli', () => {
     ['tidy', 'Usage: megamono tidy'],
     ['doctor', 'Usage: megamono doctor'],
     ['explain', 'Usage: megamono explain'],
+    ['cache', 'Usage: megamono cache status'],
     ['verify', 'Usage: megamono verify runtime'],
   ])('renders command-specific help for %s', async (topic, usage) => {
     const root = await workspace('npm');
@@ -2206,6 +2207,73 @@ describe('@megamono/cli', () => {
     });
   });
 
+  describe('cache', () => {
+    async function withCache() {
+      const root = await workspace('pnpm');
+      const entry = join(root, 'node_modules/@megamono/plugin/dist/cache.js');
+      await mkdir(dirname(entry), { recursive: true });
+      await writeFile(entry, '');
+      return { root, entry: await realpath(entry) };
+    }
+
+    it.each([
+      [['status'], ['status', '--root']],
+      [
+        ['prune', '--yes', '--orphans', '--json'],
+        ['prune', '--root', '--json', '--orphans', '--yes'],
+      ],
+    ])('starts the local plugin without Nx for %j', async (args, passed) => {
+      const { root, entry } = await withCache();
+      const harness = io(root, () => ({ exitCode: 1 }));
+      expect(await runMegamonoCli(['cache', ...args], harness.value)).toEqual({
+        exitCode: 1,
+      });
+      expect(harness.invocations).toMatchObject([
+        {
+          command: process.execPath,
+          args: [
+            entry,
+            ...passed.map((part) =>
+              part === '--root' ? `--root=${root}` : part,
+            ),
+          ],
+          cwd: root,
+        },
+      ]);
+    });
+
+    it.each([
+      [[], 'Use megamono cache with status, verify or prune.'],
+      [['clear'], 'Use megamono cache with status, verify or prune.'],
+      [['status', '--fix'], "megamono cache status doesn't take --fix."],
+      [['prune', 'all'], "megamono cache prune doesn't take all."],
+    ])('exits 2 for %j, in JSON too', async (args, message) => {
+      const { root } = await withCache();
+      const harness = io(root);
+      expect(
+        await runMegamonoCli(['cache', ...args, '--json'], harness.value),
+      ).toEqual({ exitCode: 2 });
+      expect(harness.stderr.join('')).toContain(message);
+      expect(JSON.parse(harness.stdout.join(''))).toMatchObject({
+        type: 'megamono.cache',
+        status: 'failed',
+        error: { code: 'invalid-options', message },
+      });
+      expect(harness.invocations).toEqual([]);
+    });
+
+    it('says what to install when the plugin cannot answer', async () => {
+      const root = await workspace('pnpm');
+      const harness = io(root);
+      expect(await runMegamonoCli(['cache', 'status'], harness.value)).toEqual({
+        exitCode: 3,
+      });
+      expect(harness.stderr.join('')).toContain(
+        "The installed @megamono/plugin doesn't have cache status yet",
+      );
+    });
+  });
+
   describe('doctor', () => {
     async function withDoctor() {
       const root = await workspace('pnpm');
@@ -3537,9 +3605,9 @@ describe('the exit codes in the help', () => {
   async function exitCodeOf(run: Run): Promise<number> {
     const root = await folder(run.in);
     const [entry] =
-      /^(?:doctor|diagnostics|explain)/
+      /^(?:doctor|diagnostics|explain|cache)/
         .exec(run.args)
-        ?.map((command) => (command === 'explain' ? 'explain' : 'doctor')) ??
+        ?.map((command) => (command === 'diagnostics' ? 'doctor' : command)) ??
       [];
     if (entry && !['nowhere', 'no-plugin'].includes(run.in ?? '')) {
       await mkdir(join(root, 'node_modules/@megamono/plugin/dist'), {
@@ -3778,6 +3846,30 @@ describe('the exit codes in the help', () => {
       2: [{ args: 'doctor --nope' }],
       3: [{ args: 'doctor', in: 'nowhere' }],
     },
+    'cache status': {
+      0: [{ args: 'cache status' }],
+      1: [{ args: 'cache status', returns: 1 }],
+      2: [{ args: 'cache status --nope' }, { args: 'cache status --yes' }],
+      3: [
+        { args: 'cache status', in: 'nowhere' },
+        { args: 'cache status', in: 'no-plugin' },
+      ],
+    },
+    'cache verify': {
+      0: [{ args: 'cache verify' }],
+      1: [{ args: 'cache verify', returns: 1 }],
+      2: [{ args: 'cache verify --nope' }],
+      3: [{ args: 'cache verify', in: 'no-plugin' }],
+    },
+    'cache prune': {
+      0: [
+        { args: 'cache prune' },
+        { args: 'cache prune --orphans --fallbacks --yes' },
+      ],
+      1: [{ args: 'cache prune --yes', returns: 1 }],
+      2: [{ args: 'cache prune --nope' }, { args: 'cache prune --yes=1' }],
+      3: [{ args: 'cache prune', in: 'no-plugin' }],
+    },
     'verify runtime': {
       0: [{ args: 'verify runtime api' }],
       1: [{ args: 'verify runtime api', returns: 1 }],
@@ -3992,7 +4084,7 @@ describe('the exit codes in the help', () => {
     for (const { path, code, description } of documented) {
       if (code !== 1) continue;
       // These are Megamono's own programs, with no codes but these.
-      if (['doctor', 'explain'].includes(path)) continue;
+      if (/^(?:doctor|explain|cache )/.test(path)) continue;
       const [run] = RUNS[path as keyof typeof COMMANDS]?.[1] ?? [];
       if (run?.returns === undefined) continue;
       const passes = (await exitCodeOf({ ...run, returns: 7 })) === 7;

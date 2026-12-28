@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://megamono.com/schemas/cache-report.schema.json",
+  "title": "Megamono cache report",
+  "description": "What `megamono cache status`, `verify` and `prune` print with `--json`. Version 1 can gain optional fields, so ignore the ones you don't know. Anything else that changes gets a new schemaVersion. It never contains an env value.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "type",
+    "command",
+    "status",
+    "location",
+    "size",
+    "findings",
+    "check",
+    "plan",
+    "kept",
+    "deleted"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "type": { "const": "megamono.cache" },
+    "command": { "enum": ["status", "verify", "prune"] },
+    "status": {
+      "enum": ["ok", "problems", "planned", "applied", "failed"],
+      "description": "ok: the cache is shared, or every result has its files. problems: it isn't, or some don't. planned: what prune would delete, and nothing was. applied: prune deleted what's in deleted. failed: error says why."
+    },
+    "location": {
+      "description": "Null when Nx isn't installed.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": [
+            "root",
+            "nx",
+            "shared",
+            "cache",
+            "databases",
+            "workspaceData"
+          ],
+          "properties": {
+            "root": { "type": "string" },
+            "nx": { "type": "string", "description": "The installed version." },
+            "shared": {
+              "type": "boolean",
+              "description": "Whether every checkout of this repository uses this cache."
+            },
+            "cache": { "type": "string" },
+            "databases": { "type": "string" },
+            "workspaceData": {
+              "type": "string",
+              "description": "What belongs to this checkout only, such as its daemon's files."
+            }
+          }
+        }
+      ]
+    },
+    "size": {
+      "description": "Only for status.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["entries", "bytes", "maxCacheSize", "maxCacheSizeFrom"],
+          "properties": {
+            "entries": {
+              "type": ["integer", "null"],
+              "description": "Null when Nx's database can't be read."
+            },
+            "bytes": { "type": "integer" },
+            "maxCacheSize": {
+              "type": ["string", "null"],
+              "description": "Null means Nx's default, a tenth of the disk."
+            },
+            "maxCacheSizeFrom": {
+              "enum": ["nx.json", "NX_MAX_CACHE_SIZE", null]
+            }
+          }
+        }
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "message", "committed", "blocks", "fix"],
+        "properties": {
+          "id": {
+            "enum": [
+              "nx-cache-directory-set",
+              "nx-cache-env-set",
+              "nx-cache-fallback",
+              "nx-cache-no-identity",
+              "nx-cache-unknown",
+              "nx-version-too-old"
+            ]
+          },
+          "message": { "type": "string" },
+          "source": {
+            "type": "string",
+            "description": "The file that sets it, from the workspace root."
+          },
+          "committed": {
+            "type": "boolean",
+            "description": "Git tracks that file, so everyone with the repository has it."
+          },
+          "blocks": {
+            "type": "boolean",
+            "description": "Whether it keeps this checkout from using the shared cache."
+          },
+          "fix": {
+            "type": "object",
+            "required": ["commands"],
+            "properties": {
+              "commands": { "type": "array", "items": { "type": "string" } },
+              "note": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "check": {
+      "description": "For status and verify: Nx's database compared with its folders.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["checked", "entries", "missing", "unlisted"],
+          "properties": {
+            "checked": {
+              "type": "boolean",
+              "description": "False when the database can't be read, and reason says why."
+            },
+            "reason": { "type": "string" },
+            "database": { "type": "string" },
+            "entries": { "type": "integer" },
+            "missing": {
+              "type": "array",
+              "description": "Results that the database lists, without their files.",
+              "items": {
+                "type": "object",
+                "required": ["hash"],
+                "properties": {
+                  "hash": { "type": "string" },
+                  "project": { "type": "string" },
+                  "target": { "type": "string" }
+                }
+              }
+            },
+            "unlisted": {
+              "type": "array",
+              "description": "Folders with results that the database doesn't list.",
+              "items": {
+                "type": "object",
+                "required": ["path", "bytes"],
+                "properties": {
+                  "path": { "type": "string" },
+                  "bytes": { "type": "integer" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "plan": {
+      "type": "array",
+      "description": "For prune: every folder that --yes deletes, with all that's in it.",
+      "items": {
+        "type": "object",
+        "required": ["kind", "path", "bytes", "why"],
+        "properties": {
+          "kind": { "$ref": "#/$defs/kind" },
+          "path": { "type": "string" },
+          "bytes": { "type": "integer" },
+          "why": { "type": "string" }
+        }
+      }
+    },
+    "kept": {
+      "type": "array",
+      "description": "For prune: folders that match, but stay.",
+      "items": {
+        "type": "object",
+        "required": ["kind", "path", "why"],
+        "properties": {
+          "kind": { "$ref": "#/$defs/kind" },
+          "path": { "type": "string" },
+          "why": { "type": "string" }
+        }
+      }
+    },
+    "deleted": { "type": "array", "items": { "type": "string" } },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": ["invalid-options", "preflight", "delete-failed", "failed"],
+          "description": "invalid-options exits 2, and preflight 3. The others exit 1."
+        },
+        "message": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "kind": { "enum": ["stale-outputs", "fallbacks", "orphans"] }
+  }
+}

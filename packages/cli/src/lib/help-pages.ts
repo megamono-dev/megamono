@@ -1,4 +1,5 @@
 import { ARTIFACT_HELP, DIAGNOSTICS_HELP } from './artifact-diagnostics.js';
+import { CACHE_HELP_PAGES } from './cache.js';
 import {
   commandRow,
   commandsSection,
@@ -285,6 +286,7 @@ ${GENERATOR_HELP('app')}`,
   tidy: TIDY_HELP,
   doctor: DOCTOR_HELP,
   explain: EXPLAIN_HELP,
+  ...CACHE_HELP_PAGES,
   verify: VERIFY_HELP,
   'verify runtime': page(
     COMMANDS['verify runtime'],
