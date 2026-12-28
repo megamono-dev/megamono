@@ -32,7 +32,7 @@ Most of the fix is already in Nx. The rest is Megamono's.
 
 Researched against Nx 23.3 and 24.1 (December 2026):
 
-- **One task cache per repository, not per folder.** Since Nx 23.2, the local cache and the database that indexes it live in `~/.nx/<id>/cache` and `~/.nx/<id>/databases`. The id comes from the Nx Cloud id or the git remote, so the main checkout, every worktree and every clone of the repo share them. A task cached in one worktree is a hit in the others. Nx 22.7 first shared the cache across worktrees; 23.2 moved it to `~/.nx` so agent sandboxes could reach it too (nrwl/nx#36514).
+- **One task cache per repository, not per folder.** Since Nx 23.2, the local cache and the database that indexes it live in `~/.nx/<id>/cache` and `~/.nx/<id>/databases`. The id comes from the Nx Cloud id, the git remote or the first commit, so the main checkout, every worktree and every clone of the repo share them. A task cached in one worktree is a hit in the others. Nx 22.7 first shared the cache across worktrees; 23.2 moved it to `~/.nx` so agent sandboxes could reach it too (nrwl/nx#36514).
 - **Per-checkout data stays per checkout.** Daemon logs, the file map and source maps stay in each checkout's `.nx/workspace-data`. Each checkout runs its own daemon (about 200 MB each since 22.x).
 - **Eviction.** Entries older than a week are deleted. `maxCacheSize` in `nx.json` (or `NX_MAX_CACHE_SIZE`) caps the total, for example `"20GB"`.
 - **Opting out is silent.** Setting `cacheDirectory` in `nx.json`, or `NX_CACHE_DIRECTORY`, `NX_WORKSPACE_DATA_DIRECTORY` or `NX_PROJECT_GRAPH_CACHE_DIRECTORY` in the environment, gives that checkout its own cache. A relative `cacheDirectory` such as the old `.nx/cache` puts a separate cache in every worktree. Nobody is told.
@@ -41,11 +41,11 @@ Researched against Nx 23.3 and 24.1 (December 2026):
 
 ### Known problems with a shared cache
 
-| Problem                                                                                            | Effect                                                                                                                                                                                       | Status                                             |
-| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| A hit is decided from the database alone, without checking the files exist (nrwl/nx#37110, #36898) | After `nx reset --only-cache`, or eviction by another worktree, Nx reports a hit, restores nothing and passes. A dependent build then fails, or a test suite that never ran reports success. | Fix in nrwl/nx#37111; check which release ships it |
-| A sibling worktree replays a pass for a suite that never ran in this one (nrwl/nx#36675)           | Intermittent; the reporter suspects daemon state                                                                                                                                             | Not reproduced by maintainers                      |
-| `nx reset` in one worktree                                                                         | Empties the cache for all of them                                                                                                                                                            | By design                                          |
+| Problem                                                                                            | Effect                                                                                                                                                                                       | Status                             |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| A hit is decided from the database alone, without checking the files exist (nrwl/nx#37110, #36898) | After `nx reset --only-cache`, or eviction by another worktree, Nx reports a hit, restores nothing and passes. A dependent build then fails, or a test suite that never ran reports success. | Fixed in Nx 23.3.0 (nrwl/nx#37111) |
+| A sibling worktree replays a pass for a suite that never ran in this one (nrwl/nx#36675)           | Intermittent; the reporter suspects daemon state                                                                                                                                             | Not reproduced by maintainers      |
+| `nx reset` in one worktree                                                                         | Empties the cache for all of them                                                                                                                                                            | By design                          |
 
 ### What Megamono adds to the weight
 
@@ -93,13 +93,13 @@ Two new blocks in `megamono.json`, both optional:
 }
 ```
 
-| Setting               | Values                                     | Default               | What it does                                                                                                                                                                  |
-| --------------------- | ------------------------------------------ | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cache.maxSize`       | A size such as `20GB`                      | `20GB`                | Written to `maxCacheSize` in `nx.json` as a managed value                                                                                                                     |
-| `worktrees.directory` | A path; `{repo}` is the repo folder's name | `../{repo}.worktrees` | Where `megamono worktree add` puts new worktrees: one sibling folder holding them all                                                                                         |
-| `worktrees.copy`      | Paths of untracked files                   | `[]`                  | Copied from the main checkout into a new worktree. For local env files; with spec 0028, `setup` warns about contract names still missing                                      |
-| `worktrees.packages`  | `global-store` or `per-worktree`           | `per-worktree`        | `global-store` sets `virtualStoreType: global` in `pnpm-workspace.yaml`, so each worktree's `node_modules` is links into one shared tree. Experimental in pnpm, and pnpm only |
-| `worktrees.rust`      | `sccache` or `per-worktree`                | `per-worktree`        | `sccache` sets `RUSTC_WRAPPER=sccache` on Megamono's Cargo targets when `sccache` is installed                                                                                |
+| Setting               | Values                                     | Default               | What it does                                                                                                                                                                                                     |
+| --------------------- | ------------------------------------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cache.maxSize`       | A size such as `20GB`                      | `20GB`                | Written to `maxCacheSize` in `nx.json` as a managed value, when `megamono.json` has a `cache` block                                                                                                              |
+| `worktrees.directory` | A path; `{repo}` is the repo folder's name | `../{repo}.worktrees` | Where `megamono worktree add` puts new worktrees: one sibling folder holding them all                                                                                                                            |
+| `worktrees.copy`      | Paths of untracked files                   | `[]`                  | Copied from the main checkout into a new worktree. For local env files; with spec 0028, `setup` warns about contract names still missing                                                                         |
+| `worktrees.packages`  | `global-store` or `per-worktree`           | `per-worktree`        | `global-store` sets `virtualStoreType: global` in `pnpm-workspace.yaml`, so each worktree's `node_modules` is links into one shared tree. Tidy writes it. Experimental in pnpm, and only for pnpm 11.23 or later |
+| `worktrees.rust`      | `sccache` or `per-worktree`                | `per-worktree`        | `sccache` sets `RUSTC_WRAPPER=sccache` on Megamono's Cargo targets when `sccache` is installed                                                                                                                   |
 
 Megamono never writes `cacheDirectory` to `nx.json`.
 
@@ -139,12 +139,12 @@ These are the changes to the two plugins, whatever the settings.
 | `megamono worktree setup [<path>]`                                 | Prepares an existing worktree, however it was made (an agent tool, `git worktree add`, an IDE). Copies `worktrees.copy` files, installs, runs `megamono cache status` and reports. Safe to run again. |
 | `megamono worktree list [--json]`                                  | Every worktree: branch, merged or not, last commit, uncommitted changes, whether its daemon is running, and disk use by kind (installs, Nx workspace data, Cargo, Apple, other build output)          |
 | `megamono worktree remove <branch-or-path> [--yes]`                | Stops the worktree's daemon, removes it with `git worktree remove`, and removes what it left outside the checkout. Shows a plan first.                                                                |
-| `megamono worktree prune [--merged] [--older-than <days>] [--yes]` | `remove` for every worktree that matches, in one plan                                                                                                                                                 |
+| `megamono worktree prune [--merged] [--older-than <days>] [--yes]` | `remove` for every worktree that matches, in one plan. Needs `--merged`, `--older-than` or both. With both, a worktree has to match both                                                              |
 
 `setup` does these, in order:
 
 1. Copies each `worktrees.copy` file that exists in the main checkout and not in the worktree. It never overwrites one.
-2. Runs the package manager's frozen install. With `global-store`, this is mostly links.
+2. Runs the package manager's frozen install. With `global-store`, this is mostly links. When a `node_modules` folder is a link that leads out of the checkout, it doesn't install and says so, because the install could empty the other one.
 3. Checks the Nx cache location (below), and fails with the reason if this worktree wouldn't share it.
 4. Prints the worktree's path, branch, base, and the commands to start.
 
@@ -153,16 +153,20 @@ These are the changes to the two plugins, whatever the settings.
 **Safety:**
 
 - `remove` and `prune` refuse a worktree with uncommitted changes or unpushed commits, and never touch the main checkout.
+- **They also keep** a worktree with a lock, an unfinished Git operation such as a merge or a rebase, submodules, another repository inside it (one that Swift, Composer or a package manager downloaded, and nobody worked in, doesn't count), or a folder that can't be read or is read-only.
+- **Merged** means that the base branch has the same content. So a squash or rebase merge counts, and its commits don't count as unpushed. A new worktree without commits isn't merged.
+- **Local settings:** they keep a worktree when an ignored file whose name starts with `.env` or `.dev.vars`, or a file in `worktrees.copy`, differs from the main checkout's or isn't there. A copy nobody edited doesn't count, unless the main checkout's file is gone. They name files, never contents, and `prune` goes on with the rest.
+- **Commits left behind:** they keep a worktree when its own history, its `refs/worktree/*` or the history of a branch that goes with it have commits that no branch, tag, remote or stash has. They name the hashes. The plan only names commits that an amend or a rebase replaced, that nobody made there, that a remaining branch's history still has, or whose changes are in the base branch. When it isn't clear, the worktree stays.
 - They never delete a branch. `--delete-branch` deletes it only when it's merged.
 - With `--json`, the plan is printed for agents and other tools to read before they pass `--yes`.
 
 ### `megamono cache`
 
-| Command                                                                    | What it does                                                                                                                                                             |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `megamono cache status [--json]`                                           | Where this checkout's task cache and workspace data are; whether they're the shared location; the size, entry count and `maxCacheSize`; and every reason it isn't shared |
-| `megamono cache verify`                                                    | Checks that every entry the database lists has its files. Reports orphans both ways. Read-only.                                                                          |
-| `megamono cache prune [--stale-outputs] [--fallbacks] [--orphans] [--yes]` | Removes old Apple entries made before the outputs change, per-checkout fallback caches, and `~/.nx` folders for repos no longer on this machine. Shows a plan first.     |
+| Command                                                                    | What it does                                                                                                                                                                                                                                                                                                             |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `megamono cache status [--json]`                                           | Where this checkout's task cache and workspace data are; whether they're the shared location; the size, entry count and `maxCacheSize`; and every reason it isn't shared. It also counts results without files, as `cache verify` does                                                                                   |
+| `megamono cache verify`                                                    | Checks that every entry the database lists has its files. Reports orphans both ways. Read-only. Exits 1 only when an Nx before 23.3 lists a result without files, because later versions run the task again, or when a database can't be read.                                                                           |
+| `megamono cache prune [--stale-outputs] [--fallbacks] [--orphans] [--yes]` | Removes old Apple entries made before the outputs change, per-checkout fallback caches, and `~/.nx` folders for repos no longer on this machine. That's only proven by the list of checkouts that Nx 24.2 keeps, so other folders are left and named. It keeps results that an Nx before 23.3 lists. Shows a plan first. |
 
 Reasons `status` gives for a cache not being shared:
 
@@ -171,7 +175,7 @@ Reasons `status` gives for a cache not being shared:
 | `nx-cache-directory-set` | `cacheDirectory` in `nx.json`                                                                                                                             | Remove it. If it's `.nx/cache`, the old default, tidy removes it with a plan. Any other value is a decision. |
 | `nx-cache-env-set`       | `NX_CACHE_DIRECTORY`, `NX_WORKSPACE_DATA_DIRECTORY` or `NX_PROJECT_GRAPH_CACHE_DIRECTORY` in the shell, a committed `.env`, `.envrc`, or a target's `env` | Says which file or target sets it                                                                            |
 | `nx-cache-fallback`      | `~/.nx` isn't writable here, so Nx used the checkout's `.nx/cache`: usually an agent sandbox                                                              | Names the agent tool when it can tell, and the write path to allow (`~/.nx`)                                 |
-| `nx-cache-no-identity`   | No Nx Cloud id and no git remote, so Nx can't derive an id                                                                                                | Add a remote                                                                                                 |
+| `nx-cache-no-identity`   | No Nx Cloud id, and a repository without commits or a shallow clone without a remote. Nx can derive an id from a remote or the first commit               | Add a remote                                                                                                 |
 | `nx-version-too-old`     | Nx older than 23.2                                                                                                                                        | Upgrade Nx                                                                                                   |
 
 ## Affected in worktrees
@@ -182,21 +186,19 @@ Reasons `status` gives for a cache not being shared:
 
 ## Correctness
 
-- **Minimum Nx:** once a release contains the fix for nrwl/nx#37110, spec 0030's runtime policy treats older Nx as `warn`, and doctor says why.
-- **Until then:**
-  - `megamono worktree setup` and `megamono cache status` run `cache verify` and report orphans.
-  - Megamono's own scripts never run `nx reset --only-cache`.
+- **Minimum Nx:** 23.3.0, the first release with the fix for nrwl/nx#37110. Spec 0030's runtime policy treats older Nx as `warn`, and doctor says why.
 - **`nx reset`:** the agent guidance (spec 0020) says `nx reset` clears the cache for every worktree, and to use `--skip-nx-cache` to rerun a single task instead.
 
 ## Health, doctor and tidy
 
-- **Doctor (spec 0031):** adds a "Worktrees and cache" section. It reports the cache location and size, the findings above, `sccache` when `worktrees.rust` is `sccache`, and the pnpm version when `worktrees.packages` is `global-store`.
+- **Doctor (spec 0031):** adds a "Worktrees and cache" section. It reports the cache location and size, the findings above, `sccache` when `worktrees.rust` is `sccache`, and the pnpm version when `worktrees.packages` is `global-store`. It reads the permissions of `~/.nx` and never tries to write there, so it can miss a sandbox that only refuses the write itself.
 - **Health:**
   - `nx-cache-directory-set` and `nx-cache-env-set` are findings in the weekly health issue, because they're committed.
   - `nx-cache-fallback` is local only, and never goes in the issue.
 - **Tidy (spec 0023):**
   - registers `remove-legacy-cache-directory`, which removes `"cacheDirectory": ".nx/cache"` only;
-  - registers `set-max-cache-size`, which writes `maxCacheSize` from `megamono.json`;
+  - registers `set-max-cache-size`, which writes `maxCacheSize` from the `cache` block in `megamono.json`;
+  - registers `set-global-store`, which writes `virtualStoreType: global` when `worktrees.packages` is `global-store`;
   - lists stale worktrees as a decision, never a fix.
 - **Explain (spec 0032):** the workspace overview adds a line with the cache location and whether it's shared.
 
@@ -239,7 +241,7 @@ Reasons `status` gives for a cache not being shared:
 6. **sccache:** with `worktrees.rust: "sccache"` and sccache installed, a clean build in a second worktree shows sccache hits. Without sccache it builds normally, with one warning.
 7. **`worktree add`** creates the worktree under `worktrees.directory`, copies the listed files without overwriting, installs, and prints `status`. Running `setup` again changes nothing.
 8. **`remove` and `prune`:**
-   - They refuse dirty or unpushed worktrees.
+   - They refuse dirty or unpushed worktrees, and ones with changed local settings or commits that nothing else has.
    - They stop the worktree's daemon.
    - Their `--json` plan lists every path they would delete before `--yes`.
 9. **`cache verify`** reports a database row whose folder is missing (made by deleting one cache folder in the fixture), and changes nothing.
