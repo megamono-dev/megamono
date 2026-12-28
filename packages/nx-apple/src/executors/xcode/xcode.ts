@@ -180,7 +180,10 @@ const optionsOf = ({ options, configurations = {} }: TargetConfiguration) => [
  */
 export function buildFolders(
   options: AppleXcodeOptions,
-  context: Pick<ExecutorContext, 'projectGraph' | 'projectName' | 'target'>,
+  context: Pick<
+    ExecutorContext,
+    'projectGraph' | 'projectName' | 'target' | 'targetName'
+  >,
 ): { derivedDataPath: string; published?: PublishedProducts } {
   const { action, derivedDataPath, productsPath } = options;
   if (productsPath !== undefined)
@@ -208,15 +211,18 @@ export function buildFolders(
   });
   const isShared =
     own.length > 0 ||
-    Object.entries(nodes).some(([name, { data }]) =>
-      Object.values(data.targets ?? {}).some((target) =>
-        optionsOf(target).some(
-          (filledIn) =>
-            outputsInside(derivedDataPath, target, filledIn, {
-              name,
-              root: data.root,
-            }).length > 0,
-        ),
+    Object.entries(nodes).some(([node, { data }]) =>
+      Object.entries(data.targets ?? {}).some(
+        ([key, target]) =>
+          // Another configuration of this target can build inside this folder.
+          !(node === name && key === context.targetName) &&
+          optionsOf(target).some(
+            (filledIn) =>
+              outputsInside(derivedDataPath, target, filledIn, {
+                name: node,
+                root: data.root,
+              }).length > 0,
+          ),
       ),
     );
   if (!isShared) return { derivedDataPath };

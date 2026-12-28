@@ -198,6 +198,7 @@ describe('the folder Xcode builds in', () => {
     ({
       projectName: 'app',
       target: target ? targets[target] : undefined,
+      targetName: target,
       projectGraph: {
         nodes: {
           app: { name: 'app', type: 'app', data: { root: 'apps/a', targets } },
@@ -286,6 +287,22 @@ describe('the folder Xcode builds in', () => {
     expect(
       buildFolders({ ...beta, action: 'test' }, inProject(targets, 'test')),
     ).toEqual({ derivedDataPath: configurations ? 'beta/.build' : 'beta' });
+  });
+
+  it('is the one you named when a configuration of the same target builds inside it', () => {
+    const mine = {
+      outputs: ['{options.derivedDataPath}'],
+      options: { derivedDataPath: 'dd' },
+      configurations: { release: { derivedDataPath: 'dd/release' } },
+    };
+    const targets = { mine, other: mine };
+    expect(buildFolders(options, inProject({ mine }, 'mine'))).toEqual({
+      derivedDataPath: 'dd',
+    });
+    // What Nx puts back there for another target could be in the way.
+    expect(buildFolders(options, inProject(targets, 'mine'))).toMatchObject({
+      derivedDataPath: 'dd/.build',
+    });
   });
 });
 
