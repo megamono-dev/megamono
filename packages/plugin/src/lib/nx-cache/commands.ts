@@ -1,6 +1,12 @@
-import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 import { lt } from 'semver';
 import {
   diskUsage,
@@ -8,13 +14,15 @@ import {
   readGit,
   realPath,
 } from '../git-worktrees.js';
-import { readCacheDatabase, type CacheDatabaseState } from './database';
+import { readCacheDatabases, type CacheDatabaseState } from './database';
 import {
   cacheLocation,
   installedNxVersion,
   NxNotInstalledError,
   nxHome,
   readNxSettings,
+  requireFromNx,
+  sharedFolderName,
   type CacheLocation,
 } from './location';
 import { applyRemoval, planRemoval, type Removal } from '../safe-removal.js';
@@ -67,11 +75,8 @@ function sizeOf(
   const known =
     database.state === 'read'
       ? {
-          entries: database.database.entries.length,
-          bytes: database.database.entries.reduce(
-            (sum, { bytes }) => sum + bytes,
-            0,
-          ),
+          entries: database.entries.length,
+          bytes: database.entries.reduce((sum, { bytes }) => sum + bytes, 0),
         }
       : database.state === 'missing'
         ? { entries: 0, bytes: 0 }
@@ -89,7 +94,7 @@ function sizeOf(
   };
 }
 
-/** Compare the database with the folders, in both directions. */
+/** Compare the databases with the folders, in both directions. */
 function checkResults(
   { cache }: CacheLocation,
   database: CacheDatabaseState,
@@ -99,23 +104,24 @@ function checkResults(
     return {
       checked: false,
       reason: `${database.reason}.`,
-      ...(database.path ? { database: database.path } : {}),
+      databases: database.path ? [database.path] : [],
       ...nothing,
     };
   const folders = names(cache).filter(
     (name) => RESULT.test(name) && isFolder(join(cache, name)),
   );
-  const entries = database.state === 'read' ? database.database.entries : [];
+  const entries = database.state === 'read' ? database.entries : [];
   const listed = new Set(entries.map(({ hash }) => hash));
   const present = new Set(folders);
   return {
     checked: true,
-    ...(database.state === 'read' ? { database: database.database.path } : {}),
+    databases: database.state === 'read' ? database.paths : [],
     entries: entries.length,
     missing: entries
       .filter(({ hash }) => !present.has(hash))
-      .map(({ hash, project, target }) => ({
+      .map(({ hash, project, target, trusted }) => ({
         hash,
+        runsAgain: !trusted,
         ...(project === undefined ? {} : { project }),
         ...(target === undefined ? {} : { target }),
       })),
@@ -165,7 +171,7 @@ function located<T extends CacheReport>(
 /** Where the cache is, whether it's shared, how big it is, and if it's whole. */
 export function cacheStatus(options: CacheOptions): CacheReport {
   return located('status', options, (location) => {
-    const database = readCacheDatabase(location.databases);
+    const database = readCacheDatabases(location.databases);
     return cacheReport('status', location.shared ? 'ok' : 'problems', {
       location: withoutFindings(location),
       size: sizeOf(location, database, options.env ?? process.env),
@@ -177,10 +183,15 @@ export function cacheStatus(options: CacheOptions): CacheReport {
 
 export function cacheVerify(options: CacheOptions): CacheReport {
   return located('verify', options, (location) => {
-    const check = checkResults(location, readCacheDatabase(location.databases));
+    const check = checkResults(
+      location,
+      readCacheDatabases(location.databases),
+    );
     return cacheReport(
       'verify',
-      check.checked && check.missing.length === 0 ? 'ok' : 'problems',
+      check.checked && check.missing.every(({ runsAgain }) => runsAgain)
+        ? 'ok'
+        : 'problems',
       { location: withoutFindings(location), check },
     );
   });
@@ -237,22 +248,29 @@ function planStaleOutputs(
   now: number,
 ): void {
   const kind = 'stale-outputs';
-  const state = readCacheDatabase(databases);
+  const state = readCacheDatabases(databases);
   if (state.state === 'unread')
     into.kept.push({ kind, path: cache, why: state.reason });
   if (state.state !== 'read') return;
-  for (const { hash, project, target, usedAt, pinned } of state.database
-    .entries) {
+  for (const {
+    hash,
+    project,
+    target,
+    usedAt,
+    pinned,
+    trusted,
+  } of state.entries) {
     const path = join(cache, hash);
     if (!RESULT.test(hash) || !isFolder(path) || !hasBuildState(path)) continue;
     const task = project && target ? `${project}:${target}` : 'an Apple build';
-    if (!nxChecksFiles(nx)) into.kept.push({ kind, path, why: tooOld(nx) });
+    const keep = (why: string) => into.kept.push({ kind, path, why });
+    if (!nxChecksFiles(nx)) keep(tooOld(nx));
+    else if (trusted)
+      keep(
+        `an Nx before 23.3 lists it too, and would still report ${task} as passed`,
+      );
     else if (pinned || usedAt === undefined || now - usedAt < HOUR)
-      into.kept.push({
-        kind,
-        path,
-        why: `${task} used it in the past hour. Try again later`,
-      });
+      keep(`${task} used it in the past hour. Try again later`);
     else plan(into, kind, cache, path, task);
   }
 }
@@ -289,7 +307,21 @@ function planFallbacks(
     if (!location.shared) {
       const reason = location.findings.find(({ blocks }) => blocks)?.id;
       keep(`this checkout still uses it${reason ? ` (${reason})` : ''}`);
-    } else if (!nxChecksFiles(location.nx)) keep(tooOld(location.nx));
+      continue;
+    }
+    // Its databases stay, and an older Nx on another branch can read them.
+    const listed = readCacheDatabases(location.workspaceData);
+    if (!nxChecksFiles(location.nx)) keep(tooOld(location.nx));
+    else if (listed.state === 'unread') keep(listed.reason);
+    else if (
+      listed.state === 'read' &&
+      listed.entries.some(
+        ({ hash, trusted }) => trusted && isFolder(join(path, hash)),
+      )
+    )
+      keep(
+        'an Nx before 23.3 used it here, and would still report its tasks as passed',
+      );
     else if (
       names(path).some((name) => !NX_OWN.test(name) && !RESULT.test(name))
     )
@@ -321,13 +353,41 @@ function recordedCheckouts(folder: string): readonly string[] | undefined {
   return checkouts;
 }
 
-function isGone(checkout: string): boolean {
-  try {
-    lstatSync(checkout);
-    return false;
-  } catch (error) {
-    // A folder that can't be read, or a disk that isn't there, isn't proof.
-    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+/** Where systems put other disks. */
+const DISKS =
+  /^\/(?:Volumes|mnt|media|run\/media|run\/user|net|autofs)(?:\/|$)/;
+
+/**
+ * Whether a checkout is still there. A disk that isn't connected looks much
+ * like a folder that's gone, so `gone` needs a parent that's there and in use.
+ */
+function checkoutState(checkout: string): 'there' | 'gone' | 'unclear' {
+  if (!isAbsolute(checkout)) return 'unclear';
+  if (DISKS.test(checkout) && !existsSync(checkout)) return 'unclear';
+  for (let folder = checkout; ; folder = dirname(folder)) {
+    try {
+      lstatSync(folder);
+    } catch (error) {
+      if (
+        (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
+        dirname(folder) === folder
+      )
+        return 'unclear';
+      continue;
+    }
+    if (folder === checkout) return 'there';
+    try {
+      const real = realpathSync(folder);
+      // An empty folder can be where a disk goes.
+      return DISKS.test(real) ||
+        dirname(real) === real ||
+        readdirSync(real).length === 0
+        ? 'unclear'
+        : 'gone';
+    } catch {
+      // A link to something that isn't there.
+      return 'unclear';
+    }
   }
 }
 
@@ -335,10 +395,10 @@ function orphanProblem(folder: string, now: number): string | undefined {
   const checkouts = recordedCheckouts(folder);
   if (!checkouts || checkouts.length === 0)
     return "Nx didn't note which repository it's for. If you know that it's gone, delete the folder yourself";
-  if (!checkouts.every(isGone)) return 'a checkout still uses it';
-  // A disk that isn't connected looks the same as a folder that's gone.
-  if (checkouts.some((path) => /^\/(?:Volumes|mnt|media)\//.test(path)))
-    return 'its repository was on another disk, which may not be connected';
+  const states = checkouts.map(checkoutState);
+  if (states.includes('there')) return 'a checkout still uses it';
+  if (states.includes('unclear'))
+    return 'its repository could be on a disk that is not connected';
   const used = Math.max(
     ...['cache', 'databases'].map(
       (name) =>
@@ -353,13 +413,17 @@ function orphanProblem(folder: string, now: number): string | undefined {
 function planOrphans(
   into: PrunePlan,
   location: CacheLocation,
+  { root, nxFrom }: CacheOptions,
   now: number,
 ): void {
   const kind = 'orphans';
   const home = nxHome();
+  // This repository's own, also while this checkout uses another cache.
+  const own = sharedFolderName(root, nxFrom);
   for (const name of names(home).sort()) {
     const folder = join(home, name);
     if (!/^[0-9a-f]{16}$/.test(name) || !isFolder(folder)) continue;
+    if (name === own) continue;
     if (realPath(join(folder, 'cache')) === realPath(location.cache)) continue;
     const problem = orphanProblem(folder, now);
     // Another repository's cache is as it should be, so it isn't news.
@@ -379,9 +443,7 @@ function planOrphans(
 /** Nx holds this lock while a checkout notes that it uses a folder. */
 function lockShared(nxFrom: string): (() => void) | undefined {
   try {
-    const { FileLock } = createRequire(join(nxFrom, 'package.json'))(
-      'nx/src/native',
-    ) as {
+    const { FileLock } = requireFromNx(nxFrom, 'nx/src/native') as {
       FileLock: new (path: string) => { lock(): void; unlock(): void };
     };
     const path = join(nxHome(), 'shared-data.lock');
@@ -413,10 +475,14 @@ export function cachePrune(options: PruneOptions): CacheReport {
         ? options.kinds
         : (['stale-outputs', 'fallbacks', 'orphans'] as const),
     );
-    const found: PrunePlan = { plan: [], kept: [] };
-    if (kinds.has('stale-outputs')) planStaleOutputs(found, location, now);
-    if (kinds.has('fallbacks')) planFallbacks(found, options, now);
-    if (kinds.has('orphans')) planOrphans(found, location, now);
+    const collect = (time: number): PrunePlan => {
+      const found: PrunePlan = { plan: [], kept: [] };
+      if (kinds.has('stale-outputs')) planStaleOutputs(found, location, time);
+      if (kinds.has('fallbacks')) planFallbacks(found, options, time);
+      if (kinds.has('orphans')) planOrphans(found, location, options, time);
+      return found;
+    };
+    const found = collect(now);
     const shown = {
       location: withoutFindings(location),
       plan: found.plan.map(({ removal: _, ...entry }) => entry),
@@ -429,9 +495,14 @@ export function cachePrune(options: PruneOptions): CacheReport {
     const deleted: string[] = [];
     const failed: KeptFolder[] = [];
     let unlock: (() => void) | undefined;
+    // A run can have used one of them since the plan was made.
+    const still = collect(options.now ?? Date.now());
     for (const { kind, path, removal } of found.plan) {
-      let why: string | undefined;
-      if (kind === 'orphans') {
+      let why = still.plan.some((entry) => entry.path === path)
+        ? undefined
+        : (still.kept.find((entry) => entry.path === path)?.why ??
+          'it changed after the plan was made');
+      if (why === undefined && kind === 'orphans') {
         unlock ??= lockShared(options.nxFrom ?? options.root);
         why = unlock
           ? orphanProblem(path, now)

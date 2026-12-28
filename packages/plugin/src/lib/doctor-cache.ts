@@ -9,7 +9,7 @@ import type {
 } from './doctor-types.js';
 import { versionIn } from './doctor-types.js';
 import { formatBytes, listWorktrees, readGit } from './git-worktrees.js';
-import { cacheStatus, nxChecksFiles } from './nx-cache/commands';
+import { cacheStatus } from './nx-cache/commands';
 import {
   installedNxVersion,
   readNxSettings,
@@ -87,7 +87,8 @@ function locationFindings({
       fix: finding.fix,
     };
   };
-  const missing = check?.missing.length ?? 0;
+  const missing =
+    check?.missing.filter(({ runsAgain }) => !runsAgain).length ?? 0;
   return [
     ...(location.shared
       ? [
@@ -100,14 +101,14 @@ function locationFindings({
         ]
       : []),
     ...findings.map(result),
-    // A newer Nx sees this by itself, and runs the task again.
-    ...(missing > 0 && !nxChecksFiles(location.nx)
+    // From 23.3 on, Nx sees this by itself, and runs the task again.
+    ...(missing > 0
       ? [
           {
             ...base,
             id: 'nx-cache-files',
             status: 'warning' as const,
-            message: `${missing} ${missing === 1 ? 'result' : 'results'} in Nx's cache ${missing === 1 ? 'has' : 'have'} no files any more, and Nx ${location.nx} can report ${missing === 1 ? 'that task' : 'those tasks'} as passed without running ${missing === 1 ? 'it' : 'them'}`,
+            message: `${missing} ${missing === 1 ? 'result' : 'results'} in Nx's cache ${missing === 1 ? 'has' : 'have'} no files any more, and an Nx before 23.3 can report ${missing === 1 ? 'that task' : 'those tasks'} as passed without running ${missing === 1 ? 'it' : 'them'}`,
             fix: {
               commands: ['megamono cache verify'],
               note: 'It lists them. Use --skip-nx-cache to run one again.',

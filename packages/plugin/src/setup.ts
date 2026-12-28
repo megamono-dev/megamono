@@ -73,8 +73,7 @@ async function main(): Promise<void> {
   process.env.NX_WORKSPACE_DATA_DIRECTORY = unused;
   const { values } = parseArgs({ options: { root: { type: 'string' } } });
   const root = values.root ?? process.cwd();
-  const { cacheStatus, nxChecksFiles } =
-    await import('./lib/nx-cache/commands.js');
+  const { cacheStatus } = await import('./lib/nx-cache/commands.js');
   let cache;
   try {
     cache = cacheStatus({ root, env });
@@ -87,9 +86,7 @@ async function main(): Promise<void> {
   console.log(
     JSON.stringify({
       cache,
-      cacheText: renderCacheReport(cache, {
-        safe: cache.location === null || nxChecksFiles(cache.location.nx),
-      }),
+      cacheText: renderCacheReport(cache),
       env: missingNames(root),
     }),
   );

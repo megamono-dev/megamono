@@ -14,12 +14,17 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import Module, { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { gitEnvironment } from '../git-worktrees.js';
 import { cachePrune, cacheStatus, cacheVerify } from './commands';
-import { cacheLocation, committedCacheFindings } from './location';
+import {
+  cacheLocation,
+  committedCacheFindings,
+  installedNxVersion,
+} from './location';
 import { applyRemoval, planRemoval, type Removal } from '../safe-removal.js';
 import { cacheExitCode, renderCacheReport, type CacheReport } from './report';
 
@@ -309,6 +314,36 @@ describe('where the cache is', () => {
   });
 });
 
+describe('an Nx from NODE_PATH', () => {
+  const search = process.env.NODE_PATH;
+  const { _initPaths: readSearch } = Module as unknown as {
+    _initPaths(): void;
+  };
+  afterEach(() => {
+    if (search === undefined) delete process.env.NODE_PATH;
+    else process.env.NODE_PATH = search;
+    readSearch();
+  });
+
+  it("isn't this checkout's", () => {
+    // pnpm sets this for whatever it starts, such as a test in CI.
+    process.env.NODE_PATH = dirname(
+      realpathSync(join(workspace, 'node_modules/nx')),
+    );
+    readSearch();
+    const require = createRequire(join(root, 'package.json'));
+    expect(require.resolve('nx/package.json')).toContain('nx');
+    expect(installedNxVersion(root)).toBeUndefined();
+    expect(() => cacheLocation(root, { env })).toThrow("isn't installed");
+    // This one is, without the file that Megamono needs from it.
+    put('node_modules/nx/package.json', { name: 'nx', version: '99.0.0' });
+    expect(installedNxVersion(root)).toBe('99.0.0');
+    expect(cacheLocation(root, { env })).toMatchObject({
+      findings: [{ id: 'nx-cache-unknown' }],
+    });
+  });
+});
+
 describe('status and verify', () => {
   it('compares the database with the folders, and changes nothing', () => {
     const { cache, databases } = locate();
@@ -325,15 +360,19 @@ describe('status and verify', () => {
     const before = snapshot(home);
     const verify = cacheVerify(options());
     expect(verify).toMatchObject({
-      status: 'problems',
+      status: 'ok',
       check: {
         checked: true,
         entries: 2,
-        missing: [{ hash: '22', project: 'api', target: 'test' }],
+        databases: [join(databases, 'machine-v8.db')],
+        missing: [
+          { hash: '22', project: 'api', target: 'test', runsAgain: true },
+        ],
         unlisted: [{ path: join(cache, '44') }],
       },
     });
-    expect(cacheExitCode(verify)).toBe(1);
+    // Every Nx that lists it runs the task again, so nothing is wrong.
+    expect(cacheExitCode(verify)).toBe(0);
     expectValid(verify);
     const status = cacheStatus(options());
     expect(status).toMatchObject({
@@ -344,12 +383,55 @@ describe('status and verify', () => {
     expectValid(status);
     expect(snapshot(home)).toEqual(before);
 
-    expect(renderCacheReport(verify, { safe: true })).toContain(
-      'notices, and runs those tasks again',
+    expect(renderCacheReport(verify)).toContain(
+      'notices, and runs that task again',
     );
-    expect(renderCacheReport(verify, { safe: false })).toContain(
-      'can report those tasks as passed without running them',
+  });
+
+  it('looks at the database of every Nx that shares the results', () => {
+    const { cache, databases } = locate();
+    database(databases, [{ hash: '11' }, { hash: '22' }], 'machine-v3.db');
+    database(databases, [{ hash: '11' }, { hash: '33' }], 'machine-v4.db');
+    put('11/terminal', 'x', cache);
+    const verify = cacheVerify(options());
+    expect(verify).toMatchObject({
+      status: 'problems',
+      check: {
+        entries: 3,
+        unlisted: [],
+        missing: [
+          { hash: '22', runsAgain: false },
+          { hash: '33', runsAgain: true },
+        ],
+      },
+    });
+    expect(verify.check?.databases).toHaveLength(2);
+    expect(cacheExitCode(verify)).toBe(1);
+    expectValid(verify);
+    expect(renderCacheReport(verify)).toContain(
+      'can report that task as passed without running it',
     );
+    // Only the older one lists this, and that's a use too.
+    put('22/terminal', 'x', cache);
+    expect(cacheVerify(options()).check?.unlisted).toEqual([]);
+    // One that can't be read could list anything.
+    put('44/terminal', 'x', cache);
+    writeFileSync(join(databases, 'other-v4.db'), 'not a database');
+    const unread = cacheVerify(options());
+    expect(unread.check).toMatchObject({ checked: false, unlisted: [] });
+    expect(renderCacheReport(unread)).not.toContain('nothing uses');
+  });
+
+  it('reads a new database without results as empty', () => {
+    const { databases } = locate();
+    mkdirSync(databases, { recursive: true });
+    const db = new DatabaseSync(join(databases, 'machine-v8.db'));
+    db.exec('CREATE TABLE metadata (key TEXT, value TEXT)');
+    db.close();
+    expect(cacheVerify(options())).toMatchObject({
+      status: 'ok',
+      check: { checked: true, entries: 0 },
+    });
   });
 
   it('says where the limit comes from', () => {
@@ -443,6 +525,54 @@ describe('prune', () => {
     expect(readdirSync(cache)).toEqual(['3', '4', '5', '6', '7']);
   });
 
+  it('keeps a result that another Nx lists and would trust', () => {
+    const { cache, databases } = locate();
+    const task = ['app', 'build'] as const;
+    database(
+      databases,
+      ['1', '2', '3', '4'].map((hash) => ({ hash, task })),
+    );
+    database(databases, [{ hash: '2', task }], 'machine-v3.db');
+    database(
+      databases,
+      [
+        { hash: '3', task, hoursAgo: 0 },
+        { hash: '4', task, pinned: true },
+      ],
+      'machine-v4.db',
+    );
+    for (const hash of ['1', '2', '3', '4']) appleBuild(cache, hash);
+    const prune = () =>
+      cachePrune({ ...options(), kinds: ['stale-outputs'], yes: true });
+    const report = prune();
+    expect(report.deleted).toEqual([join(cache, '1')]);
+    expect(report.kept.map(({ why }) => why)).toEqual([
+      expect.stringContaining('an Nx before 23.3 lists it too'),
+      expect.stringContaining('in the past hour'),
+      expect.stringContaining('in the past hour'),
+    ]);
+    // What it deleted is no problem afterwards.
+    expect(cacheExitCode(cacheVerify(options()))).toBe(0);
+
+    writeFileSync(join(databases, 'other-v4.db'), 'not a database');
+    appleBuild(cache, '1');
+    expect(prune()).toMatchObject({
+      deleted: [],
+      kept: [{ path: cache, why: expect.stringContaining('other-v4.db') }],
+    });
+    rmSync(join(databases, 'other-v4.db'));
+    // A run that starts after the plan needs it.
+    const late = cachePrune({
+      ...options(),
+      kinds: ['stale-outputs'],
+      yes: true,
+      beforeDeleting: () =>
+        database(databases, [{ hash: '1', task }], 'late-v3.db'),
+    });
+    expect(late.deleted).toEqual([]);
+    expect(readdirSync(cache)).toEqual(['1', '2', '3', '4']);
+  });
+
   it('keeps every result of an Nx that would report it as passed', () => {
     const nx = join(base, 'old');
     put('node_modules/nx/package.json', { version: '23.2.0' }, nx);
@@ -496,6 +626,54 @@ describe('prune', () => {
     });
     expect(existsSync(join(base, 'linked/real/cache/11/terminal'))).toBe(true);
     expect(existsSync(join(root, '.nx'))).toBe(true);
+  });
+
+  it("keeps a checkout's own cache that an older Nx would trust", () => {
+    put('.nx/cache/11/terminal', 'x');
+    const run = () =>
+      cachePrune({
+        ...options(),
+        kinds: ['fallbacks'],
+        now: now + 3 * HOUR,
+        yes: true,
+      });
+    database(join(root, '.nx/workspace-data'), [{ hash: '11' }], 'm-v2.db');
+    expect(run()).toMatchObject({
+      deleted: [],
+      kept: [{ why: expect.stringContaining('an Nx before 23.3') }],
+    });
+    rmSync(join(root, '.nx/workspace-data/m-v2.db'));
+    expect(run().deleted).toEqual([join(root, '.nx/cache')]);
+  });
+
+  it('never suggests what this repository uses, or a disk that is away', () => {
+    const nx = join(home, '.nx');
+    const folder = (name: string, checkout: string) => {
+      put(`${name}/roots/record`, checkout, nx);
+      mkdirSync(join(nx, name, 'cache'));
+      const time = new Date(now - 30 * 24 * HOUR);
+      utimesSync(join(nx, name, 'cache'), time, time);
+    };
+    const own = basename(dirname(locate().cache));
+    folder(own, join(base, 'gone'));
+    symlinkSync('/nowhere/disk', join(base, 'disk'));
+    mkdirSync(join(base, 'mount'));
+    folder('a'.repeat(16), '/run/media/me/disk/repo');
+    folder('b'.repeat(16), join(base, 'disk/repo'));
+    folder('c'.repeat(16), join(base, 'mount/repo'));
+    folder('d'.repeat(16), '/no-such-top-folder/repo');
+    folder('e'.repeat(16), join(base, 'gone/repo'));
+    const report = cachePrune({
+      ...options(),
+      env: { ...env, NX_CACHE_DIRECTORY: join(base, 'elsewhere') },
+      kinds: ['orphans'],
+      yes: true,
+    });
+    expect(report.deleted).toEqual([join(nx, 'e'.repeat(16))]);
+    expect(report.kept.map(({ path }) => basename(path)[0])).toEqual([
+      ...['a', 'b', 'c', 'd'],
+    ]);
+    expect(existsSync(join(nx, own))).toBe(true);
   });
 
   it('only calls a folder an orphan when Nx noted whose it was', () => {

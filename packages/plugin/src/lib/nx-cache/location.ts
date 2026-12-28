@@ -8,10 +8,14 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, posix } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import { lt, valid } from 'semver';
-import { readGit, realPath } from '../git-worktrees.js';
+import { isInside, readGit, realPath } from '../git-worktrees.js';
 import { withoutHome } from '../run-tool.js';
+
+const NOT_INSTALLED = "Nx isn't installed in this checkout.";
+
+export class NxNotInstalledError extends Error {}
 
 /** The first Nx that keeps one cache for each repository, in `~/.nx`. */
 const SHARED_SINCE = '23.2.0';
@@ -136,16 +140,50 @@ function configuredDirectory(settings: NxSettings): string | undefined {
   return typeof value === 'string' && value ? value : undefined;
 }
 
+/**
+ * The folder of the Nx that a checkout has. Node's own search also looks in
+ * NODE_PATH, which pnpm sets for everything it starts. An Nx from there isn't
+ * this checkout's.
+ */
+function installedNx(root: string): string | undefined {
+  // Yarn's Plug'n'Play has no node_modules, and answers through Node.
+  if (process.versions.pnp)
+    try {
+      return dirname(
+        createRequire(join(root, 'package.json')).resolve('nx/package.json'),
+      );
+    } catch {
+      return undefined;
+    }
+  for (let folder = resolve(root); ; folder = dirname(folder)) {
+    const nx = join(folder, 'node_modules', 'nx');
+    if (existsSync(join(nx, 'package.json'))) return realPath(nx);
+    if (dirname(folder) === folder) return undefined;
+  }
+}
+
 export function installedNxVersion(root: string): string | undefined {
+  const nx = installedNx(root);
+  if (nx === undefined) return undefined;
   try {
-    const manifest = createRequire(join(root, 'package.json')).resolve(
-      'nx/package.json',
+    const { version } = JSON.parse(
+      readFileSync(join(nx, 'package.json'), 'utf8'),
     );
-    const { version } = JSON.parse(readFileSync(manifest, 'utf8'));
     return valid(version) ?? undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Load one of Nx's own files, from the Nx that a checkout has and no other. */
+export function requireFromNx(root: string, name: string): unknown {
+  const nx = installedNx(root);
+  if (nx === undefined) throw new NxNotInstalledError(NOT_INSTALLED);
+  const load = createRequire(join(nx, 'package.json'));
+  const file = load.resolve(name);
+  if (!process.versions.pnp && !isInside(nx, file))
+    throw new Error(`This Nx has no ${name}.`);
+  return load(file);
 }
 
 /** Which of these files Git tracks. */
@@ -381,9 +419,10 @@ const TEMPORARY_HOME = 'Your home folder is in /tmp, which Nx refuses';
 /** Newer versions of Nx refuse all of `/tmp`, and say so with this function. */
 function homeIsTemporary(home: string, nxFrom: string): boolean {
   try {
-    const { homeDirIsDistinctFromSharedTmp } = createRequire(
-      join(nxFrom, 'package.json'),
-    )('nx/src/utils/nx-tmp-dir') as {
+    const { homeDirIsDistinctFromSharedTmp } = requireFromNx(
+      nxFrom,
+      'nx/src/utils/nx-tmp-dir',
+    ) as {
       homeDirIsDistinctFromSharedTmp?: () => boolean;
     };
     if (homeDirIsDistinctFromSharedTmp)
@@ -482,7 +521,8 @@ type WorkspaceId = (root: string, settings: NxSettings) => string | null;
 /** Nx's own rule for which checkouts belong together. */
 function nxWorkspaceId(from: string): WorkspaceId | undefined {
   try {
-    const { generateWorkspaceId } = createRequire(join(from, 'package.json'))(
+    const { generateWorkspaceId } = requireFromNx(
+      from,
       'nx/src/utils/workspace-id',
     ) as { generateWorkspaceId?: WorkspaceId };
     return typeof generateWorkspaceId === 'function'
@@ -493,11 +533,24 @@ function nxWorkspaceId(from: string): WorkspaceId | undefined {
   }
 }
 
-export class NxNotInstalledError extends Error {}
-
 /** `~/.nx` itself, which holds one folder for each repository. */
 export function nxHome(): string {
   return join(homedir(), '.nx');
+}
+
+const folderFor = (id: string) =>
+  createHash('sha256').update(id).digest('hex').slice(0, 16);
+
+/**
+ * The name of this repository's folder in `~/.nx`, whether this checkout uses
+ * it or not. Undefined when Nx can't tell.
+ */
+export function sharedFolderName(
+  root: string,
+  nxFrom = root,
+): string | undefined {
+  const id = nxWorkspaceId(nxFrom)?.(root, readNxSettings(root).merged);
+  return id ? folderFor(id) : undefined;
 }
 
 /**
@@ -511,8 +564,7 @@ export function cacheLocation(
   { env = process.env, nxFrom = root }: LocationOptions = {},
 ): CacheLocation {
   const nx = installedNxVersion(nxFrom);
-  if (nx === undefined)
-    throw new NxNotInstalledError("Nx isn't installed in this checkout.");
+  if (nx === undefined) throw new NxNotInstalledError(NOT_INSTALLED);
   const settings = readNxSettings(root);
   const variables = environmentSources(root, env);
   const tracked = trackedFiles(root, [...ENV_FILES, '.envrc']);
@@ -604,7 +656,7 @@ export function cacheLocation(
         },
       ],
     };
-  const folder = createHash('sha256').update(id).digest('hex').slice(0, 16);
+  const folder = folderFor(id);
   const problem = homeProblem(nxHome(), folder, nxFrom);
   if (problem)
     return { ...own, findings: [...findings, fallbackFinding(problem, env)] };

@@ -4,24 +4,27 @@ import type { CacheFinding, CacheLocation } from './location';
 
 export type PruneKind = 'stale-outputs' | 'fallbacks' | 'orphans';
 
-/** A result whose files are gone, though the database still lists it. */
+/** A result whose files are gone, though a database still lists it. */
 export interface MissingEntry {
   readonly hash: string;
+  /** Every Nx that lists it sees that, and runs the task again. */
+  readonly runsAgain: boolean;
   readonly project?: string;
   readonly target?: string;
 }
 
-/** A folder with a result that the database doesn't list. */
+/** A folder with a result that no database lists. */
 export interface UnlistedFolder {
   readonly path: string;
   readonly bytes: number;
 }
 
 export interface CacheCheck {
-  /** False when the database couldn't be read, and `reason` says why. */
+  /** False when one of the databases couldn't be read, and `reason` says why. */
   readonly checked: boolean;
   readonly reason?: string;
-  readonly database?: string;
+  /** Two versions of Nx can each have one, for the same results. */
+  readonly databases: readonly string[];
   readonly entries: number;
   readonly missing: readonly MissingEntry[];
   readonly unlisted: readonly UnlistedFolder[];
@@ -55,8 +58,8 @@ export interface CacheReport {
   readonly type: 'megamono.cache';
   readonly command: 'status' | 'verify' | 'prune';
   /**
-   * - `ok`: the cache is shared, or every result has its files.
-   * - `problems`: it isn't, or some don't.
+   * - `ok`: the cache is shared, or no task can pass without its files.
+   * - `problems`: it isn't, or one can.
    * - `planned`: what prune would delete. Nothing was.
    * - `applied`: prune deleted what's in `deleted`.
    * - `failed`: `error` says why.
@@ -133,17 +136,14 @@ function findingLines({ message, fix }: CacheFinding): string[] {
   ];
 }
 
-function checkLines(
-  check: CacheCheck,
-  { nx, safe }: { readonly nx: string; readonly safe: boolean },
-  detailed: boolean,
-): string[] {
+function checkLines(check: CacheCheck, detailed: boolean): string[] {
   if (!check.checked)
     return [`  The results weren't checked. ${check.reason ?? ''}`.trimEnd()];
   if (check.missing.length === 0 && check.unlisted.length === 0)
     return detailed
       ? [`  Every result has its files (${plural(check.entries, 'result')}).`]
       : [];
+  const passing = check.missing.filter(({ runsAgain }) => !runsAgain).length;
   return [
     ...(check.missing.length > 0
       ? [
@@ -156,14 +156,18 @@ function checkLines(
                 ),
               )
             : []),
-          safe
-            ? `    Nx ${nx} notices, and runs those tasks again.`
-            : `    Nx ${nx} can report those tasks as passed without running them. Upgrade to Nx 23.3 or later. Until then, use --skip-nx-cache to run one again.`,
+          ...(passing > 0
+            ? [
+                `    An Nx before 23.3 lists ${passing === check.missing.length ? (passing === 1 ? 'it' : 'them') : `${passing} of them`}, and can report ${passing === 1 ? 'that task' : 'those tasks'} as passed without running ${passing === 1 ? 'it' : 'them'}. Use Nx 23.3 or later on every branch. Until then, use --skip-nx-cache to run one again.`,
+              ]
+            : [
+                `    Nx notices, and runs ${check.missing.length === 1 ? 'that task' : 'those tasks'} again.`,
+              ]),
         ]
       : []),
     ...(check.unlisted.length > 0
       ? [
-          `  ${plural(check.unlisted.length, "folder isn't", "folders aren't")} in Nx's database, so nothing uses ${check.unlisted.length === 1 ? 'it' : 'them'} (${formatBytes(check.unlisted.reduce((sum, { bytes }) => sum + bytes, 0))}).`,
+          `  ${plural(check.unlisted.length, "folder isn't", "folders aren't")} in any of Nx's databases, so nothing uses ${check.unlisted.length === 1 ? 'it' : 'them'} (${formatBytes(check.unlisted.reduce((sum, { bytes }) => sum + bytes, 0))}).`,
           ...(detailed
             ? some(check.unlisted.map(({ path }) => `    ${withoutHome(path)}`))
             : []),
@@ -221,14 +225,11 @@ function pruneLines(report: CacheReport, applying: boolean): string[] {
 export function renderCacheReport(
   report: CacheReport,
   {
-    safe,
     applying = false,
   }: {
-    /** Whether this Nx looks for a result's files before it uses it. */
-    readonly safe: boolean;
     /** The plan is about to be carried out. */
     readonly applying?: boolean;
-  },
+  } = {},
 ): string {
   const { command, location, size, findings, check, error } = report;
   const lines = [`megamono cache ${command}`, ''];
@@ -243,11 +244,7 @@ export function renderCacheReport(
   if (findings.length > 0)
     lines.push('', ...findings.flatMap((finding) => findingLines(finding)));
   if (check && location) {
-    const found = checkLines(
-      check,
-      { nx: location.nx, safe },
-      command === 'verify',
-    );
+    const found = checkLines(check, command === 'verify');
     if (found.length > 0) lines.push('', ...found);
   }
   if (

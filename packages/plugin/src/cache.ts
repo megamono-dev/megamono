@@ -35,13 +35,10 @@ async function main(): Promise<void> {
     },
   });
   const command = COMMANDS.find((name) => name === positionals[0]) ?? 'status';
-  const { cachePrune, cacheStatus, cacheVerify, nxChecksFiles } =
+  const { cachePrune, cacheStatus, cacheVerify } =
     await import('./lib/nx-cache/commands.js');
   const text = (report: CacheReport, applying = false) =>
-    renderCacheReport(report, {
-      safe: report.location === null || nxChecksFiles(report.location.nx),
-      applying,
-    });
+    renderCacheReport(report, { applying });
   const options = { root: values.root ?? process.cwd(), env };
   const kinds = (
     ['stale-outputs', 'fallbacks', 'orphans'] satisfies PruneKind[]

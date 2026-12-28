@@ -126,23 +126,37 @@
         { "type": "null" },
         {
           "type": "object",
-          "required": ["checked", "entries", "missing", "unlisted"],
+          "required": [
+            "checked",
+            "databases",
+            "entries",
+            "missing",
+            "unlisted"
+          ],
           "properties": {
             "checked": {
               "type": "boolean",
-              "description": "False when the database can't be read, and reason says why."
+              "description": "False when one of the databases can't be read, and reason says why."
             },
             "reason": { "type": "string" },
-            "database": { "type": "string" },
+            "databases": {
+              "type": "array",
+              "description": "Every database for this cache. Two versions of Nx can each have one.",
+              "items": { "type": "string" }
+            },
             "entries": { "type": "integer" },
             "missing": {
               "type": "array",
-              "description": "Results that the database lists, without their files.",
+              "description": "Results that a database lists, without their files.",
               "items": {
                 "type": "object",
-                "required": ["hash"],
+                "required": ["hash", "runsAgain"],
                 "properties": {
                   "hash": { "type": "string" },
+                  "runsAgain": {
+                    "type": "boolean",
+                    "description": "Every Nx that lists it sees that the files are gone, and runs the task again. False means that one can report the task as passed."
+                  },
                   "project": { "type": "string" },
                   "target": { "type": "string" }
                 }
@@ -150,7 +164,7 @@
             },
             "unlisted": {
               "type": "array",
-              "description": "Folders with results that the database doesn't list.",
+              "description": "Folders with results that no database lists.",
               "items": {
                 "type": "object",
                 "required": ["path", "bytes"],
