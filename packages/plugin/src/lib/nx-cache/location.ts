@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   accessSync,
@@ -11,7 +10,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix } from 'node:path';
 import { lt, valid } from 'semver';
-import { gitEnvironment, readGit, realPath } from '../git-worktrees.js';
+import { readGit, realPath } from '../git-worktrees.js';
 import { withoutHome } from '../run-tool.js';
 
 /** The first Nx that keeps one cache for each repository, in `~/.nx`. */
@@ -253,34 +252,21 @@ function targetsWithVariable(
  * runs an Nx command of its own.
  */
 function committedSources(root: string): CacheFinding[] {
-  let listed: string;
-  try {
-    listed = execFileSync(
-      'git',
-      [
-        'grep',
-        '-l',
-        '-z',
-        '-E',
-        LOCATION_VARIABLES.join('|'),
-        '--',
-        ':(glob)**/nx.json',
-        ':(glob)**/project.json',
-        ':(glob)**/package.json',
-        ':(glob)**/.env*',
-        ':(glob)**/.*.env',
-      ],
-      {
-        cwd: root,
-        encoding: 'utf8',
-        env: gitEnvironment(),
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    );
-  } catch {
-    // Exit code 1 is no match.
-    return [];
-  }
+  // It fails when nothing matches.
+  const listed = readGit(root, [
+    'grep',
+    '-l',
+    '-z',
+    '-E',
+    LOCATION_VARIABLES.join('|'),
+    '--',
+    ':(glob)**/nx.json',
+    ':(glob)**/project.json',
+    ':(glob)**/package.json',
+    ':(glob)**/.env*',
+    ':(glob)**/.*.env',
+  ]);
+  if (listed === undefined) return [];
   return listed
     .split('\0')
     .filter(Boolean)
