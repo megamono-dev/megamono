@@ -46,6 +46,19 @@ describe('the note about Apple and Rust caches', () => {
     expect(line).toMatch(/more than one Xcode project, .* own in `out`/);
   });
 
+  it('names the folder of every entry for the plugin', async () => {
+    const [line, ...more] = await said([
+      { plugin: '@megamono/nx-apple', options: { derivedDataPath: 'out' } },
+      { plugin: '@megamono/nx-apple', options: { derivedDataPath: 'qa/dd' } },
+      '@megamono/nx-apple',
+    ]);
+    expect(more).toEqual([]);
+    expect(line).toContain(
+      'delete `out/Build`, `qa/dd/Build`, and `.nx/apple`',
+    );
+    expect(line).toContain('own in `out` or `qa/dd`');
+  });
+
   it('says nothing to a repository without them', async () => {
     expect(await said()).toEqual([]);
     expect(await said(['@nx/js', { plugin: '@nx/vite/plugin' }])).toEqual([]);
