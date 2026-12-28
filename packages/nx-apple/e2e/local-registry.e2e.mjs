@@ -1,6 +1,7 @@
 import { packageVersion } from '../../../tools/package-version.mjs';
 import { spawn } from 'node:child_process';
 import {
+  access,
   mkdir,
   mkdtemp,
   readFile,
@@ -96,6 +97,32 @@ async function waitForRegistry(registry, child, log) {
   throw new Error(`Timed out waiting for Verdaccio at ${registry}.\n${log()}`);
 }
 
+/** A command-line tool that uses a dynamic library from a Swift package. */
+const TOOL_PROJECT = `// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  objectVersion = 77;
+  objects = {
+    A01 = {isa = PBXProject; buildConfigurationList = A02; compatibilityVersion = "Xcode 16.0"; mainGroup = A04; packageReferences = (A08); productRefGroup = A05; targets = (A09); };
+    A02 = {isa = XCConfigurationList; buildConfigurations = (A03); defaultConfigurationName = Debug; };
+    A03 = {isa = XCBuildConfiguration; buildSettings = {ONLY_ACTIVE_ARCH = YES; SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0; CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "-"; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Debug; };
+    A04 = {isa = PBXGroup; children = (A06, A05); sourceTree = "<group>"; };
+    A05 = {isa = PBXGroup; children = (A07); name = Products; sourceTree = "<group>"; };
+    A06 = {isa = PBXFileSystemSynchronizedRootGroup; path = Sources; sourceTree = "<group>"; };
+    A07 = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = ProbeTool; sourceTree = BUILT_PRODUCTS_DIR; };
+/* Begin XCLocalSwiftPackageReference section */
+    A08 = {isa = XCLocalSwiftPackageReference; relativePath = ../../packages/dynamic; };
+/* End XCLocalSwiftPackageReference section */
+    A09 = {isa = PBXNativeTarget; buildConfigurationList = A02; buildPhases = (A10, A11); fileSystemSynchronizedGroups = (A06); name = ProbeTool; packageProductDependencies = (A12); productName = ProbeTool; productReference = A07; productType = "com.apple.product-type.tool"; };
+    A10 = {isa = PBXSourcesBuildPhase; files = (); };
+    A11 = {isa = PBXFrameworksBuildPhase; files = (A13); };
+    A12 = {isa = XCSwiftPackageProductDependency; productName = ProbeDynamic; };
+    A13 = {isa = PBXBuildFile; productRef = A12; };
+  };
+  rootObject = A01;
+}
+`;
+
 async function writeFixture(root) {
   const files = {
     'package.json': `${JSON.stringify(
@@ -174,6 +201,28 @@ print(appAnswer())
 final class ProbeAppTests: XCTestCase {
   func testAppAnswer() { XCTAssertEqual(appAnswer(), 42) }
 }
+`,
+    'packages/dynamic/Package.swift': `// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+  name: "ProbeDynamic",
+  products: [
+    .library(name: "ProbeDynamic", type: .dynamic, targets: ["ProbeDynamic"])
+  ],
+  targets: [.target(name: "ProbeDynamic")]
+)
+`,
+    'packages/dynamic/Sources/ProbeDynamic/ProbeDynamic.swift':
+      'public func mark() -> String { "" }\n',
+    'apps/tool/Sources/main.swift': 'import ProbeDynamic\nprint(mark())\n',
+    'apps/tool/ProbeTool.xcodeproj/project.pbxproj': TOOL_PROJECT,
+    'apps/tool/ProbeTool.xcodeproj/xcshareddata/xcschemes/ProbeTool.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>
+<Scheme version = "1.7">
+  <BuildAction buildImplicitDependencies = "YES"><BuildActionEntries><BuildActionEntry buildForRunning = "YES">
+    <BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "A09" BuildableName = "ProbeTool" BlueprintName = "ProbeTool" ReferencedContainer = "container:ProbeTool.xcodeproj"/>
+  </BuildActionEntry></BuildActionEntries></BuildAction>
+</Scheme>
 `,
   };
   for (const [path, content] of Object.entries(files)) {
@@ -486,6 +535,64 @@ try {
     }
   }
 
+  // SwiftPM takes its configuration in several forms, and the older debug
+  // product is still in the folder.
+  await writeFile(
+    resolve(fixtureRoot, 'apps/cli/Sources/ProbeApp/main.swift'),
+    'print("PROBE-V3-that-is-not-inlined")\n',
+    'utf8',
+  );
+  await run(
+    'npm',
+    [
+      ...['exec', 'nx', '--', 'run', 'ProbeApp:build'],
+      ...['--output-style=static', '--', '--configuration=release'],
+    ],
+    { cwd: fixtureRoot, env: nxEnvironment },
+  );
+  const released = await marksIn(
+    resolve(fixtureRoot, '.nx/apple/ProbeApp'),
+    /\/(?:debug|release)\/ProbeApp$/i,
+  );
+  assert(
+    released.join() === 'PROBE-V3-that-is-not-inlined',
+    `--configuration=release stored ${released.join(', ') || 'nothing'}.`,
+  );
+
+  // Xcode makes the tool load its library from the build folder. So a tool from
+  // the cache would run with the library of a later build, and isn't stored.
+  const tool = resolve(
+    fixtureRoot,
+    '.nx/apple/ProbeTool/Build/Products/Debug/ProbeTool',
+  );
+  for (const version of ['v1', 'v2', 'v1']) {
+    await writeFile(
+      resolve(
+        fixtureRoot,
+        'packages/dynamic/Sources/ProbeDynamic/ProbeDynamic.swift',
+      ),
+      `public func mark() -> String { "library ${version}" }\n`,
+      'utf8',
+    );
+    const { stdout } = await run(
+      'npm',
+      [
+        ...['exec', 'nx', '--', 'run', 'ProbeTool:build'],
+        '--output-style=static',
+      ],
+      { cwd: fixtureRoot, env: nxEnvironment },
+    );
+    const isStored = await access(tool).then(
+      () => true,
+      () => false,
+    );
+    const said = isStored ? (await run(tool, [])).stdout.trim() : undefined;
+    assert(
+      isStored ? said === `library ${version}` : /Nx stored none/.test(stdout),
+      `ProbeTool with library ${version}: ${said ?? 'not stored, and no warning'}.\n${stdout}`,
+    );
+  }
+
   await run('npm', ['exec', 'nx', '--', 'graph', '--file=graph.json'], {
     cwd: fixtureRoot,
     env: nxEnvironment,
@@ -530,7 +637,7 @@ try {
   );
   succeeded = true;
   process.stdout.write(
-    'nx-apple local-registry e2e passed: packed generator build/test/archive, Swift targets, products after going back a version, static edge, and affected propagation verified.\n',
+    'nx-apple local-registry e2e passed: packed generator build/test/archive, Swift targets, products after going back a version, a release build, a tool with a dynamic library, static edge, and affected propagation verified.\n',
   );
 } finally {
   verdaccio.kill('SIGTERM');
