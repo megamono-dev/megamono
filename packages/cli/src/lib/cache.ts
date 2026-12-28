@@ -51,10 +51,15 @@ export const CACHE_COMMANDS = {
     options: [JSON_OPTION],
     examples: ['megamono cache verify'],
     exitCodes: [
-      { code: 0, description: 'Every result has its files' },
+      {
+        code: 0,
+        description:
+          'Every result has its files, or Nx runs its task again without them',
+      },
       {
         code: 1,
-        description: "Some don't, or Nx's database couldn't be read",
+        description:
+          "An Nx before 23.3 can report a task as passed without its files, or one of Nx's databases couldn't be read",
       },
       EXIT_INVALID,
       EXIT_PREFLIGHT,
@@ -132,7 +137,8 @@ It only reads.
 ${helpSections(CACHE_COMMANDS['cache status'])}`,
   'cache verify': `${intro(CACHE_COMMANDS['cache verify'])}
 
-It compares Nx's database with the folders, in both directions. It only reads.
+It compares Nx's databases with the folders, in both directions. Two versions of
+Nx can each have a database for the same folders. It only reads.
 
 ${helpSections(CACHE_COMMANDS['cache verify'])}`,
   'cache prune': `${intro(CACHE_COMMANDS['cache prune'])}

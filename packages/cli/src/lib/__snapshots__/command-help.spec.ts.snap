@@ -1834,11 +1834,11 @@ exports[`--help --json > prints the help of \`megamono cache verify\`, and nothi
   "exitCodes": [
     {
       "code": 0,
-      "description": "Every result has its files",
+      "description": "Every result has its files, or Nx runs its task again without them",
     },
     {
       "code": 1,
-      "description": "Some don't, or Nx's database couldn't be read",
+      "description": "An Nx before 23.3 can report a task as passed without its files, or one of Nx's databases couldn't be read",
     },
     {
       "code": 2,
@@ -2990,7 +2990,7 @@ exports[`--help --json > prints the help of \`megamono worktree add\`, and nothi
     {
       "choices": null,
       "default": null,
-      "description": "Where a new branch starts. Without it, that's the default branch on the remote",
+      "description": "Where a new branch starts, as Git reads it in this checkout. Without it, that's the default branch on the remote",
       "name": "--from",
       "required": false,
       "type": "string",
@@ -3093,7 +3093,7 @@ exports[`--help --json > prints the help of \`megamono worktree prune\`, and not
     {
       "choices": null,
       "default": false,
-      "description": "Worktrees whose branch is merged",
+      "description": "Worktrees whose every change is in the base branch",
       "name": "--merged",
       "required": false,
       "type": "boolean",
@@ -4017,14 +4017,16 @@ exports[`plain help > \`megamono cache verify\` prints this 1`] = `
 
 Check that every result in the task cache still has its files.
 
-It compares Nx's database with the folders, in both directions. It only reads.
+It compares Nx's databases with the folders, in both directions. Two versions of
+Nx can each have a database for the same folders. It only reads.
 
 Options:
   --json               Print only the report, as JSON
 
 Exit codes:
-  0  Every result has its files
-  1  Some don't, or Nx's database couldn't be read
+  0  Every result has its files, or Nx runs its task again without them
+  1  An Nx before 23.3 can report a task as passed without its files, or one of
+     Nx's databases couldn't be read
   2  An argument or option isn't valid
   3  It couldn't start, for example because Nx or @megamono/plugin isn't
      installed
@@ -4530,8 +4532,9 @@ Arguments:
                        with this name
 
 Options:
-  --from=<ref>         Where a new branch starts. Without it, that's the default
-                       branch on the remote
+  --from=<ref>         Where a new branch starts, as Git reads it in this
+                       checkout. Without it, that's the default branch on the
+                       remote
   --path=<folder>      Where to put it. Without it, worktrees.directory in
                        megamono.json decides
   --json               Print only the report, as JSON
@@ -4576,11 +4579,14 @@ Give --merged, --older-than or both. With both, a worktree has to match both.
 Nothing changes without --yes.
 
 It leaves a worktree alone when it has uncommitted changes, commits that aren't
-on a remote, a lock, or an unfinished merge or rebase. It never removes the main
-checkout or the worktree you're in.
+on a remote, a lock, or an unfinished merge or rebase. The same goes for one with
+another Git repository in it. It never removes the main checkout or the worktree
+you're in.
+
+The plan names every ignored file and folder that nothing is known to make again.
 
 Options:
-  --merged             Worktrees whose branch is merged
+  --merged             Worktrees whose every change is in the base branch
   --older-than=<number>
                        Worktrees that nobody has committed or switched branches
                        in for this many days
@@ -4608,8 +4614,11 @@ It stops the worktree's Nx daemon, and deletes the worktree and what the daemon
 left outside of it. Nothing changes without --yes.
 
 It leaves a worktree alone when it has uncommitted changes, commits that aren't
-on a remote, a lock, or an unfinished merge or rebase. It never removes the main
-checkout or the worktree you're in.
+on a remote, a lock, or an unfinished merge or rebase. The same goes for one with
+another Git repository in it. It never removes the main checkout or the worktree
+you're in.
+
+The plan names every ignored file and folder that nothing is known to make again.
 
 Arguments:
   <branch-or-path>     The branch it has checked out, or its folder

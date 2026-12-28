@@ -277,10 +277,11 @@ try {
   execute('mv', [join(cache, hash), kept]);
   const homeBefore = snapshot(home);
   const broken = json(['cache', 'verify']);
-  assert.equal(broken.exit, 1);
+  // This Nx sees it, and runs the task again.
+  assert.equal(broken.exit, 0);
   assert.deepEqual(
-    broken.check.missing.map((entry) => entry.hash),
-    [hash],
+    broken.check.missing.map(({ hash, runsAgain }) => [hash, runsAgain]),
+    [[hash, true]],
   );
   assert.deepEqual(snapshot(home), homeBefore);
   execute('mv', [kept, join(cache, hash)]);
@@ -412,7 +413,7 @@ try {
 
   step('files that are only in a worktree are named');
   const last = json(['worktree', 'remove', 'two']);
-  assert.deepEqual(last.plan[0].onlyHere, ['.env.local']);
+  assert.deepEqual(last.plan[0].onlyHere, ['.env.local', 'dist/']);
   assert.equal(json(['worktree', 'remove', 'two', '--yes']).status, 'applied');
   assert.ok(!existsSync(two));
   assert.ok(!isAlive(other.processId));

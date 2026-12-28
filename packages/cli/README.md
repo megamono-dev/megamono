@@ -273,14 +273,22 @@ megamono worktree prune --merged --older-than=30
   branch starts at the remote's default branch, or at `--from`.
 - **`setup`** only does the preparing, for a worktree that an agent tool made. It
   copies the files in `worktrees.copy` from the main checkout, installs packages and
-  checks that the worktree shares Nx's cache. You can run it again.
+  checks that the worktree shares Nx's cache. You can run it again. It installs
+  nothing when `node_modules` is a link to another checkout, because that would
+  change the other one too.
 - **`remove` and `prune`** print a plan and change nothing until you pass `--yes`.
   They keep a worktree, and say why, when it has uncommitted changes, commits that
-  aren't pushed or merged, a lock, or a merge or rebase in progress. They never
-  remove the main checkout or the one you're in. The plan names each file that Git
-  ignores and that's only there, such as an edited `.env.local`.
-- **`--delete-branch`** deletes the branch too, but only when it's merged. The
-  result has its last commit, so you can bring it back.
+  aren't pushed or merged, a lock, or a merge or rebase in progress. They also keep
+  one with another Git repository in it, or with a folder that can't be read or
+  emptied. They never remove the main checkout or the one you're in.
+- **The plan** has the commit of each worktree, so you can bring it back. It also
+  names every file and folder that Git ignores, such as an edited `.env.local`,
+  `dist` or `.wrangler`. It leaves out what a tool makes again, such as
+  `node_modules`, and files that are the same in the main checkout.
+- **`--merged`** means that the base branch has every change, exactly. That can be
+  through a merge, a rebase or a squash. When it isn't clear, the worktree doesn't
+  count as merged.
+- **`--delete-branch`** deletes the branch too, but only when it's merged.
 
 `megamono cache` is about the task cache that all those checkouts share:
 
@@ -292,12 +300,13 @@ megamono cache prune
 
 - **`status`** says where the cache is, how big it is, and what stops this checkout
   from sharing it. It exits 1 when something does.
-- **`verify`** looks for results that Nx's database lists but that have no files any
-  more. Nx before 23.3 can report such a task as passed without running it.
+- **`verify`** looks for results that one of Nx's databases lists but that have no
+  files any more. Nx before 23.3 can report such a task as passed without running
+  it, and then `verify` exits 1. Later versions run the task again.
 - **`prune`** plans what can go: old Apple builds with `--stale-outputs`, caches that
   a checkout made for itself with `--fallbacks`, and caches of repositories that are
-  gone with `--orphans`. Without any of them, it looks for all three. It deletes
-  nothing until you pass `--yes`.
+  gone with `--orphans`. Without any of them, it looks for all three. It keeps what
+  an Nx before 23.3 still lists, and it deletes nothing until you pass `--yes`.
 
 Both commands print a report with `--json`, in the shape of
 `@megamono/cli/schemas/worktree-report.schema.json` and

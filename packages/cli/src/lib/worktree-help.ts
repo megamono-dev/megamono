@@ -62,7 +62,7 @@ export const WORKTREE_COMMANDS = {
         type: 'string',
         value: '<ref>',
         description:
-          "Where a new branch starts. Without it, that's the default branch on the remote",
+          "Where a new branch starts, as Git reads it in this checkout. Without it, that's the default branch on the remote",
       },
       {
         name: '--path',
@@ -169,7 +169,7 @@ export const WORKTREE_COMMANDS = {
       {
         name: '--merged',
         type: 'boolean',
-        description: 'Worktrees whose branch is merged',
+        description: 'Worktrees whose every change is in the base branch',
       },
       {
         name: '--older-than',
@@ -205,8 +205,11 @@ const intro = ({ usage, summary }: CommandDefinition) =>
   `Usage: ${usage.replaceAll('\n', '\n       ')}\n\n${summary}.`;
 
 const REFUSES = `It leaves a worktree alone when it has uncommitted changes, commits that aren't
-on a remote, a lock, or an unfinished merge or rebase. It never removes the main
-checkout or the worktree you're in.`;
+on a remote, a lock, or an unfinished merge or rebase. The same goes for one with
+another Git repository in it. It never removes the main checkout or the worktree
+you're in.
+
+The plan names every ignored file and folder that nothing is known to make again.`;
 
 /** The pages `megamono worktree --help` and its commands print. */
 export const WORKTREE_HELP_PAGES = {
