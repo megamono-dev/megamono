@@ -19,23 +19,16 @@ export const RUNTIME_POLICY: RuntimePolicy = (
   ) as { runtimePolicy: RuntimePolicy }
 ).runtimePolicy;
 
-/**
- * The installed Nx. Doctor and tidy say this, and `megamono:check` doesn't: its
- * readers can't fix it in the change they're working on.
- */
-export function installedNxFindings(workspaceRoot: string): RuntimeFinding[] {
-  const nx = installedNxVersion(workspaceRoot);
-  return nx ? runtimePolicyIssue({ nx }, RUNTIME_POLICY) : [];
-}
-
-/** The running Node, and every Node version that's declared. */
+/** The running Node, the installed Nx and every Node version that's declared. */
 export function workspaceRuntimeFindings(
   workspaceRoot: string,
   options: { readonly ci?: boolean } = {},
 ): RuntimeFinding[] {
+  const nx = installedNxVersion(workspaceRoot);
   return runtimePolicyIssue(
     {
       node: process.version,
+      ...(nx ? { nx } : {}),
       declarations: readNodeDeclarations((path) => {
         try {
           return readFileSync(join(workspaceRoot, path), 'utf8');
