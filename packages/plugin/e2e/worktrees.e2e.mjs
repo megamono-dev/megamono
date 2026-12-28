@@ -184,6 +184,7 @@ try {
   put('nx.json', { defaultBase: 'main' });
   put('megamono.json', {
     version: 1,
+    conventions: {},
     worktrees: { copy: ['.env.local', 'apps/api/.env.local', 'missing.txt'] },
   });
   put('apps/api/project.json', {
@@ -431,6 +432,86 @@ try {
     prunePlan.plan.map(({ path }) => path),
   );
   assert.ok(existsSync(join(cache, hash)));
+
+  step(
+    'doctor, health and tidy find the old cache folder, and tidy removes it',
+  );
+  put('.megamono/project.json', {
+    name: 'megamono',
+    targets: Object.fromEntries(
+      ['check', 'health'].map((name) => [
+        name,
+        { executor: `@megamono/plugin:${name}`, cache: false },
+      ]),
+    ),
+  });
+  appendFileSync(join(root, '.gitignore'), '.megamono/health.*\n');
+  commit('Add check and health');
+  const healthStates = (extra) => {
+    const report = join(root, '.megamono/health.json');
+    rmSync(report, { force: true });
+    // Its exit code is about everything else in this small repository.
+    const { output } = megamono(
+      ['health', '--output-style=static'],
+      root,
+      extra,
+    );
+    assert.ok(existsSync(report), output);
+    return JSON.parse(readFileSync(report, 'utf8'))
+      .findings.map(({ state }) => state)
+      .filter((state) => state.startsWith('nx-cache'));
+  };
+  const nxJson = readFileSync(join(root, 'nx.json'), 'utf8');
+  // This one machine can't share the cache, and that's not the repository's.
+  chmodSync(readOnly, 0o500);
+  assert.deepEqual(healthStates({ HOME: readOnly }), []);
+  put('nx.json', { defaultBase: 'main', cacheDirectory: '.nx/cache' });
+  commit('Set a cache folder');
+  assert.deepEqual(healthStates(), ['nx-cache-directory-set']);
+  const { results } = json(['doctor']);
+  assert.ok(
+    results.some(
+      ({ category, id, status }) =>
+        category === 'cache' &&
+        id === 'nx-cache-directory-set:nx.json' &&
+        status === 'warning',
+    ),
+    JSON.stringify(results),
+  );
+  const tidied = json(['tidy', '--only=cache']);
+  assert.deepEqual(
+    tidied.items.map(({ fix, safe }) => [fix, safe]),
+    [['remove-legacy-cache-directory', true]],
+  );
+  const fixed = megamono(['tidy', '--only=cache', '--yes']);
+  assert.equal(fixed.status, 0, fixed.output);
+  assert.equal(readFileSync(join(root, 'nx.json'), 'utf8'), nxJson);
+  assert.equal(json(['cache', 'status']).location.shared, true);
+
+  step('the rules for agents name commands and options that exist');
+  const { RULE_PARTS } = createRequire(join(root, 'package.json'))(
+    './node_modules/@megamono/plugin/dist/lib/agents/rules.js',
+  );
+  const rules = RULE_PARTS.flatMap(({ lines }) => lines)
+    .filter(({ id }) =>
+      ['worktree-start', 'no-nx-reset', 'cache-fallback'].includes(id),
+    )
+    .map(({ text }) => text({}));
+  assert.equal(rules.length, 3);
+  const named = [
+    ...rules.join('\n').matchAll(/`megamono ([a-z ]+?)(?: <(\w+)>)?`/g),
+  ];
+  assert.deepEqual(
+    named.map(([, name]) => name),
+    ['worktree add', 'worktree setup', 'cache status'],
+  );
+  for (const [, name, argument] of named) {
+    const help = json([...name.split(' '), '--help']);
+    assert.equal(help.exit, 0, name);
+    assert.equal(help.name, `megamono ${name}`);
+    if (argument)
+      assert.ok(help.arguments.some((entry) => entry.name === argument));
+  }
 
   console.log('Worktrees and cache: all checks passed.');
 } finally {
