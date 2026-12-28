@@ -301,8 +301,44 @@ const defaultPackageSourceProfiles = {
   release: { localReferences: 'reject' as const, approved: [] },
 };
 
+/** A size that Nx takes for `maxCacheSize`. It takes 0 too, which is no limit. */
+export const CACHE_SIZE = /^[1-9]\d*(?:\.\d+)?\s?(?:[KMG]?B)?$/;
+
+/** What `cache.maxSize` and `worktrees` mean when a repository leaves them out. */
+export const DEFAULT_CACHE_SIZE = '20GB';
+export const DEFAULT_WORKTREE_DIRECTORY = '../{repo}.worktrees';
+
+const cacheSchema = z
+  .object({
+    /** The largest Nx's task cache may get. Nx reads it from nx.json. */
+    maxSize: z
+      .string()
+      .regex(CACHE_SIZE, { message: 'Use a size such as 20GB or 500MB.' })
+      .optional(),
+  })
+  .strict();
+
 const worktreesSchema = z
   .object({
+    /** Where `megamono worktree add` puts new worktrees. */
+    directory: z
+      .string()
+      .min(1)
+      .refine((value) => !/[{}]/.test(value.replaceAll('{repo}', '')), {
+        message: 'The only name it can hold in braces is {repo}.',
+      })
+      .optional(),
+    /** Files that Git doesn't track, for `megamono worktree setup` to copy. */
+    copy: z
+      .array(
+        z.string().refine(isSafeWorkspaceRelativePath, {
+          message:
+            'Use a path inside the workspace, such as apps/api/.env.local.',
+        }),
+      )
+      .optional(),
+    /** `global-store` is pnpm's global virtual store. */
+    packages: z.enum(['global-store', 'per-worktree']).optional(),
     /**
      * `sccache` shares compiled crates between Git worktrees. Left out, it
      * means per-worktree.
@@ -485,7 +521,8 @@ export const megamonoConfigSchema = z
       })
       .strict()
       .default({ runner: 'none', requirements: {} }),
-    // Defaulting it here would write it into every repository.
+    // Defaulting either here would write it into every repository.
+    cache: cacheSchema.optional(),
     worktrees: worktreesSchema.optional(),
     packageSources: z
       .object({

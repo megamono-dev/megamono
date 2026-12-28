@@ -778,11 +778,42 @@
         }
       }
     },
+    "cache": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Settings for Nx's local task cache.",
+      "properties": {
+        "maxSize": {
+          "type": "string",
+          "pattern": "^[1-9]\\d*(?:\\.\\d+)?\\s?(?:[KMG]?B)?$",
+          "description": "The largest the task cache may get, such as \"20GB\". megamono tidy writes it to maxCacheSize in nx.json. Left out of this block, it means 20GB."
+        }
+      }
+    },
     "worktrees": {
       "type": "object",
       "additionalProperties": false,
       "description": "How the Git worktrees of this repository share work.",
       "properties": {
+        "directory": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?:[^{}]|\\{repo\\})+$",
+          "description": "Where megamono worktree add puts new worktrees, from the main checkout. {repo} is the name of the repository's folder. Left out, it means \"../{repo}.worktrees\"."
+        },
+        "copy": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$"
+          },
+          "description": "Files that Git doesn't track, such as .env.local. megamono worktree setup copies them from the main checkout, and never overwrites one."
+        },
+        "packages": {
+          "enum": ["global-store", "per-worktree"],
+          "description": "\"global-store\" keeps one copy of installed packages for all worktrees, with pnpm's global virtual store. It's experimental, and pnpm only. \"per-worktree\" installs them in each one. Left out, it means per-worktree."
+        },
         "rust": {
           "enum": ["sccache", "per-worktree"],
           "description": "\"sccache\" shares compiled crates between worktrees through sccache, when it's installed. \"per-worktree\" compiles them in each one. Left out, it means per-worktree."
