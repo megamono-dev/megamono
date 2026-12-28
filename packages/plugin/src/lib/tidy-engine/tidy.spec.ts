@@ -55,6 +55,7 @@ import { parseGroups, planTidy, tidyGroups } from './plan';
 import { renderTidyPlan } from './render';
 import { TIDY_OUTPUT_FILE } from './recheck';
 import { runTidy, TidyStopped } from './run';
+import { workspaceRuntimeFindings } from '../workspace-runtime';
 import { surveyFindings, surveyWorkspace } from './survey';
 import type {
   TidyDecisionItem,
@@ -2428,6 +2429,26 @@ describe('health and tidy', () => {
     expect(
       findings.map(({ code }) => code).filter((code) => /^agents-/.test(code)),
     ).toEqual(['agents-instructions-outdated', 'agents-map-stale']);
+  });
+
+  it('asks to upgrade an old Nx, which check leaves out', async () => {
+    const old = '{ "name": "nx", "version": "23.2.1" }';
+    const fixture = workspace({
+      files: { 'node_modules/nx/package.json': old },
+    });
+    const { root, graph } = fixture;
+    const survey = await surveyWorkspace({ root, graph, now: new Date(NOW) });
+    const isOld = ({ code }: { readonly code: string }) =>
+      code === 'nx-outdated';
+    expect(survey.diagnostics.filter(isOld)).toEqual([]);
+    expect(workspaceRuntimeFindings(root).filter(isOld)).toEqual([]);
+    expect(surveyFindings(survey).filter(isOld)).toMatchObject([
+      { source: 'survey', severity: 'warning' },
+    ]);
+    const { report } = await planned(fixture);
+    expect(report.items.filter(isOld)).toMatchObject([
+      { safe: false, command: expect.stringContaining('migrate 23.3.1') },
+    ]);
   });
 
   it('has a short text plan when there is nothing to do', async () => {

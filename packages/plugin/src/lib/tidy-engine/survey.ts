@@ -14,6 +14,7 @@ import {
   type RepositoryHealthReport,
 } from '../health';
 import { packageManagerAdapter } from '../package-manager';
+import { installedNxFindings } from '../workspace-runtime';
 import type { TidyFinding, TidyProfile, TidySurvey } from './types';
 
 /** Documents these are about are missing from the corpus the checks return. */
@@ -229,6 +230,14 @@ export function surveyFindings(survey: TidySurvey): readonly TidyFinding[] {
     ...checked,
     ...layout,
     ...featureFindings(survey),
+    ...installedNxFindings(survey.root).map(
+      ({ code, message }): TidyFinding => ({
+        source: 'survey',
+        code,
+        severity: 'warning',
+        message,
+      }),
+    ),
     // The check always reports a stale AGENTS.md too, with the same codes.
     ...health.filter(
       ({ code, path, evidence }) =>
