@@ -2610,13 +2610,15 @@ exports[`--help --json > prints the help of \`megamono tidy\`, and nothing else 
     {
       "choices": [
         "agents",
+        "cache",
         "docs",
         "managed",
         "reports",
         "tags",
+        "worktrees",
       ],
       "default": null,
-      "description": "Limit it to agents, docs, managed, reports, or tags",
+      "description": "Limit it to agents, cache, docs, managed, reports, tags, or worktrees",
       "name": "--only",
       "required": false,
       "type": "array",
@@ -4347,7 +4349,8 @@ nothing without --yes.
 
 Options:
   --yes                Apply the safe fixes, then run the checks again
-  --only=<groups>      Limit it to agents, docs, managed, reports, or tags
+  --only=<groups>      Limit it to agents, cache, docs, managed, reports, tags,
+                       or worktrees
   --allow-dirty        Apply the fixes even with uncommitted changes. They end
                        up in the same diff as your own work, so undoing them
                        takes more care. Files with changes of their own are left

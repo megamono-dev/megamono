@@ -267,7 +267,7 @@ describe('shared packages and crates', () => {
       { message: expect.stringContaining('Each of your 3 checkouts') },
     ]);
     expect(await only('sccache-suggested')).toEqual([]);
-    for (const rust of ['sccache', 'none'] as const)
+    for (const rust of ['sccache', 'per-worktree'] as const)
       expect(
         await only('sccache-suggested', {
           tags,

@@ -1055,9 +1055,18 @@ const definitions = {
       {
         name: '--only',
         type: 'array',
-        choices: ['agents', 'docs', 'managed', 'reports', 'tags'],
+        choices: [
+          'agents',
+          'cache',
+          'docs',
+          'managed',
+          'reports',
+          'tags',
+          'worktrees',
+        ],
         value: '<groups>',
-        description: 'Limit it to agents, cache, docs, managed, reports, tags, or worktrees',
+        description:
+          'Limit it to agents, cache, docs, managed, reports, tags, or worktrees',
       },
       {
         name: '--allow-dirty',
