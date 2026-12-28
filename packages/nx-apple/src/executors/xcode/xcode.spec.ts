@@ -353,6 +353,31 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
     ]);
   });
 
+  it('leaves none that would use a library in the build folder', async () => {
+    const products = join(root, 'dd/.build/Build/Products/Debug');
+    await mkdir(join(products, 'PackageFrameworks/Dyn.framework'), {
+      recursive: true,
+    });
+    const script = async (name: string, lines: string[]) =>
+      writeFile(join(root, name), ['#!/bin/sh', ...lines, ''].join('\n'), {
+        mode: 0o755,
+      });
+    await script('otool', [
+      'echo "         path $PWD/PackageFrameworks (offset 12)"',
+      'echo "         name @rpath/Dyn.framework/Versions/A/Dyn (offset 24)"',
+    ]);
+    await script('xcodebuild', [
+      'mkdir -p "$DATA"',
+      `printf '\\317\\372\\355\\376' > "$PRODUCT"`,
+      'echo "[\\"$PWD/$PRODUCT\\"]" > "$DATA/manifest.json"',
+    ]);
+    expect(await build()).toEqual([
+      true,
+      'nothing',
+      expect.stringContaining('because it uses Dyn.framework in dd/.build'),
+    ]);
+  });
+
   it("fails when Nx would put anything into Xcode's folder", async () => {
     vi.spyOn(logger, 'error').mockImplementation(() => undefined);
     const outputs = ['{options.derivedDataPath}/Build/Products'];

@@ -80,6 +80,7 @@ describe('the run executor', () => {
     [{ command, __unparsed__: ['--arch', 'x86_64'] }, '--arch'],
     // These build release too.
     [{ command, __unparsed__: ['-vc', 'release'] }, '-vc'],
+    [{ command, __unparsed__: ['-c', 'Release'] }, '-c Release'],
     [{ command, args: '-c "release"' }, '-c "release"'],
     [{ command, args: '-c $CONFIGURATION' }, '-c $CONFIGURATION'],
     [{ command, configuration: 'release', triple: 'x' }, '--triple=x'],

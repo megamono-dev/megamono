@@ -138,12 +138,16 @@ describe('publishing what a tool built', () => {
     const { pid } = spawnSync(process.execPath, ['--version']);
     await put(`dd/.products-${pid}-a/new/P/One.app/half`);
     await put(`dd/.products-${process.pid}-a/new/P/One.app/half`);
+    // Always runs, and isn't yours to signal.
+    await put('dd/.products-1-a/new/P/One.app/half');
     await put('dd/.products-mine/yours');
     await put('dd/.build/P/One.app/exe', 'new');
     await publish('P/*.app');
     expect(await files(join(root, 'dd'))).toEqual([
       '.build/P/One.app/exe',
-      `.products-${process.pid}-a/new/P/One.app/half`,
+      ...['1', String(process.pid)]
+        .sort()
+        .map((pid) => `.products-${pid}-a/new/P/One.app/half`),
       '.products-mine/yours',
       'P/One.app/exe',
     ]);
