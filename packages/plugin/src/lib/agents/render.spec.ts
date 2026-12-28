@@ -167,6 +167,12 @@ describe('the rules section', () => {
     );
   });
 
+  it('starts work in a worktree, and protects the cache they share', () => {
+    expect(lineText('worktree-start')).toContain('`megamono worktree setup`');
+    expect(lineText('no-nx-reset')).toContain('`--skip-nx-cache`');
+    expect(lineText('cache-fallback')).toContain('`nx-cache-fallback`');
+  });
+
   it('sends environment failures to doctor first', () => {
     expect(lineText('doctor')).toBe(
       'If a task fails because a tool, service or env name is missing, run `megamono doctor` first.',

@@ -42,6 +42,11 @@ export const RULE_PARTS: readonly RulePart[] = [
     title: 'Before you change anything',
     lines: [
       {
+        id: 'worktree-start',
+        text: () =>
+          'Start with `megamono worktree add <branch>`, or `megamono worktree setup` in a worktree.',
+      },
+      {
         id: 'read-docs',
         when: hasDocs,
         text: ({ docsRoot }) =>
@@ -162,6 +167,16 @@ export const RULE_PARTS: readonly RulePart[] = [
         id: 'tidy',
         text: () =>
           'After structural work, run `megamono tidy`. Add `--yes` only if its plan is what you expect.',
+      },
+      {
+        id: 'no-nx-reset',
+        text: () =>
+          "Don't run `nx reset` unasked: it clears every worktree's cache. Use `--skip-nx-cache`.",
+      },
+      {
+        id: 'cache-fallback',
+        text: () =>
+          'If `megamono cache status` reports `nx-cache-fallback`, say so.',
       },
     ],
   },
