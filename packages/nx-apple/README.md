@@ -162,8 +162,10 @@ library. Add what it prints to the project's `project.json`:
 It also stops if `targetDefaults` in `nx.json` sets both `cache: true` and `inputs`
 for the target. The same setting fixes that.
 
-To keep the cache, link the library in only one place, such as the framework, and
-use it through that.
+To cache the app again, link the library only in the framework, and use it through
+that. A library that its package declares with `type: .dynamic` turns caching off too,
+and linking it in one place doesn't change that. If that package comes from a URL, the
+plugin can't see it, so the build stops instead.
 
 ### Builds that put their products somewhere else
 

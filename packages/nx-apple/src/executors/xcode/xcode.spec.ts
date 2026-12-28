@@ -533,6 +533,52 @@ describe.runIf(process.platform === 'darwin')('the xcode executor', () => {
       },
     );
 
+    it.each<[string, string, string, TargetConfiguration, boolean]>([
+      // Nx has outputs of its own for a target with one of these names.
+      ['build', 'app', 'app/build', {}, false],
+      ['build', 'app', 'app/dist', {}, false],
+      ['build', 'app', 'app/public', {}, false],
+      ['build', 'app', 'dist/app', {}, false],
+      ['prepare', 'app', 'app/build', {}, false],
+      ['build', '.', 'build', {}, false],
+      ['build', 'app', 'app/out', {}, true],
+      ['build-mac', 'app', 'app/build', {}, true],
+      ['build', 'app', 'app/build', { outputs: [] }, true],
+      ['build', 'app', 'app/build', { cache: false }, true],
+    ])(
+      'when %s in %s has no outputs and builds in %s, with %j: %s',
+      async (targetName, folder, derivedDataPath, more, passes) => {
+        const error = vi
+          .spyOn(logger, 'error')
+          .mockImplementation(() => undefined);
+        const debug = `${derivedDataPath}/Build/Products/Debug`;
+        await mkdir(join(root, debug, 'PackageFrameworks/Dyn.framework'), {
+          recursive: true,
+        });
+        vi.stubEnv('PRODUCT', `${debug}/tool`);
+        vi.stubEnv(
+          'DATA',
+          `${derivedDataPath}/Build/Intermediates.noindex/XCBuildData/a.xcbuilddata`,
+        );
+        const [success] = await build(
+          { derivedDataPath, productsPath: undefined, products: undefined },
+          { cache: true, ...more },
+          {
+            targetName,
+            projectName: 'mac',
+            projectGraph: { nodes: { mac: { data: { root: folder } } } },
+          },
+        );
+        expect([success, error.mock.calls.length]).toEqual(
+          passes ? [true, 0] : [false, 1],
+        );
+        if (!passes)
+          expect(error.mock.lastCall?.[0]).toContain(
+            'It uses Dyn.framework in',
+          );
+      },
+    );
+
     it('says what to add, and where', async () => {
       const error = vi
         .spyOn(logger, 'error')

@@ -93,13 +93,22 @@ const storesNothing = (folder: string, context: ExecutorContext) =>
 const beforePattern = (path: string) =>
   path === '.' ? '' : `${path}/`.split(/[*?[\]{}()\\]|[@+!]\(/)[0];
 
+/** What Nx 18 to 24 store for a target with one of these names, and no `outputs`. */
+const withoutOutputs = ({ targetName = '' }: ExecutorContext, root = '') =>
+  ['build', 'prepare'].includes(targetName)
+    ? [`dist/${root}`, `${root}/dist`, `${root}/build`, `${root}/public`]
+    : [];
+
 /**
  * Whether Nx could store any of a folder. An output that starts with `!` is no
  * proof that it doesn't: Nx copies a folder that it lists as a whole. With only
  * those, it stores everything else in the workspace.
  */
 function couldStore(folder: string, context: ExecutorContext): boolean {
-  const paths = outputPaths(context.target, projectOf(context));
+  const project = projectOf(context);
+  const paths = context.target?.outputs
+    ? outputPaths(context.target, project)
+    : withoutOutputs(context, project.root).map(posix.normalize);
   const stored = paths.filter((path) => !path.startsWith('!'));
   if (stored.length === 0) return paths.length > 0;
   const inside = posix.join(folder, '/');
