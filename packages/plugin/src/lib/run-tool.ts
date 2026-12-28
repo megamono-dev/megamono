@@ -9,15 +9,20 @@ import { homedir } from 'node:os';
 import { delimiter, extname, isAbsolute, join, sep } from 'node:path';
 import type { ToolOutput } from './doctor-types.js';
 
-/** `core.fsmonitor` names a program, or starts one that writes to `.git`. */
-function withoutGitMonitor(
+/**
+ * Git settings that start another program: `core.fsmonitor` names one, or starts
+ * one that writes to `.git`, and `log.showSignature` starts `gpg.program`.
+ */
+function withoutGitPrograms(
   env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {
   const count = Number(env.GIT_CONFIG_COUNT) || 0;
   return {
-    GIT_CONFIG_COUNT: String(count + 1),
+    GIT_CONFIG_COUNT: String(count + 2),
     [`GIT_CONFIG_KEY_${count}`]: 'core.fsmonitor',
     [`GIT_CONFIG_VALUE_${count}`]: 'false',
+    [`GIT_CONFIG_KEY_${count + 1}`]: 'log.showSignature',
+    [`GIT_CONFIG_VALUE_${count + 1}`]: 'false',
   };
 }
 
@@ -65,7 +70,7 @@ export const OFFLINE_ENVIRONMENT: Readonly<Record<string, string>> = {
   NODE_DISABLE_COMPILE_CACHE: '1',
   DISABLE_V8_COMPILE_CACHE: '1',
   ...NO_PROJECT_CODE,
-  ...withoutGitMonitor(process.env),
+  ...withoutGitPrograms(process.env),
 };
 
 export interface RunToolOptions {

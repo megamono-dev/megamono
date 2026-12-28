@@ -34,6 +34,15 @@ export function gitEnvironment(
   return { ...own, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' };
 }
 
+/**
+ * Settings that would make Git start another program while it reads: one that
+ * watches files, and one that checks signatures.
+ */
+export const NO_OTHER_PROGRAMS = [
+  ...['-c', 'core.fsmonitor=false'],
+  ...['-c', 'log.showSignature=false'],
+] as const;
+
 /** What a Git command prints, or undefined when it fails. For reading only. */
 export function readGit(
   folder: string,
@@ -43,7 +52,7 @@ export function readGit(
   if (args.some((arg) => arg.includes('\0'))) return undefined;
   const { status, stdout } = spawnSync(
     'git',
-    ['-c', 'core.fsmonitor=false', '-C', folder, ...args],
+    [...NO_OTHER_PROGRAMS, '-C', folder, ...args],
     {
       encoding: 'utf8',
       env: gitEnvironment(),

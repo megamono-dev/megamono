@@ -37,6 +37,12 @@ import {
   type WorktreeResult,
 } from './worktree.js';
 import { daemonLeftovers, readDaemon, stopDaemon } from './worktree-daemon.js';
+import * as disk from './worktree-disk.js';
+import {
+  applyRemovals,
+  planRemovals,
+  type RemovalContext,
+} from './worktree-removal.js';
 import { renderWorktreeReport, worktreeExitCode } from './worktree-report.js';
 import type { SetupIo } from './worktree-setup.js';
 import { baseBranch, mergedState, staleWorktrees } from './worktree-state.js';
@@ -93,6 +99,8 @@ function put(path: string, content: string, folder = root) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, content);
 }
+const commitEmpty = (cwd: string) =>
+  git(['commit', '-q', '--allow-empty', '-m', 'Empty'], cwd);
 function commit(message: string, cwd = root) {
   git(['add', '-A'], cwd);
   git(['commit', '-q', '-m', message], cwd);
@@ -423,6 +431,99 @@ describe('merged', () => {
     expect(state(squash)).toBe('no');
   });
 
+  it('counts what a merge commit changed by hand', async () => {
+    const path = await add('a');
+    change(path, 'feature');
+    const feature = git(['rev-parse', 'HEAD'], path).trim();
+    change(root, 'other');
+    git(['push', '-q']);
+    git(['merge', '-q', '--no-commit', '--no-ff', 'origin/main'], path);
+    put('src/index.ts', 'by hand\n', path);
+    commit('Merge main', path);
+    git(['cherry-pick', feature]);
+    git(['push', '-q']);
+    expect(state(path)).toBe('no');
+    const result = checked(
+      await pruneWorktrees(root, { ...go, deleteBranch: true, merged: true }),
+    );
+    expect(result.report.plan).toEqual([]);
+    expect(existsSync(path)).toBe(true);
+    // The whole of it is on main now, so it's finished.
+    git(['merge', '-q', '--squash', 'a']);
+    git(['commit', '-q', '-m', 'A (#1)']);
+    expect(state(path)).toBe('yes');
+  });
+
+  it('counts spaces, and where a line is', async () => {
+    const start = 'function run() {\n  if (x) {\n    a();\n  }\n}\n';
+    put('src/index.ts', start);
+    commit('Run');
+    git(['push', '-q']);
+    const inside = await add('inside');
+    const tabs = await add('tabs');
+    put('src/index.ts', start.replace('a();\n', 'a();\n    b();\n'), inside);
+    commit('B', inside);
+    put('src/index.ts', start.replace('    a();', '\ta();'), tabs);
+    commit('Tabs', tabs);
+    put('src/index.ts', start.replace('  }\n', '  }\n  b();\n'));
+    commit('B');
+    put('src/index.ts', start.replace('    a();', '  a();'));
+    commit('Spaces');
+    git(['push', '-q']);
+    expect([inside, tabs].map(state)).toEqual(['no', 'no']);
+  });
+
+  it('needs every commit, and every kind of change', async () => {
+    const path = await add('a');
+    change(path, 'one');
+    const first = git(['rev-parse', 'HEAD'], path).trim();
+    change(path, 'two');
+    git(['cherry-pick', first]);
+    expect(state(path)).toBe('no');
+    git(['cherry-pick', 'a']);
+    expect(state(path)).toBe('yes');
+
+    const mode = await add('mode');
+    change(mode, 'three');
+    chmodSync(join(mode, 'src/index.ts'), 0o755);
+    commit('Run it', mode);
+    git(['cherry-pick', 'mode~1']);
+    expect(state(mode)).toBe('no');
+    git(['cherry-pick', 'mode']);
+    expect(state(mode)).toBe('yes');
+
+    git(['push', '-q']);
+    const less = await add('less');
+    change(less, 'four');
+    rmSync(join(less, 'src/index.ts'));
+    commit('Less', less);
+    git(['cherry-pick', 'less~1']);
+    expect(state(less)).toBe('no');
+    git(['cherry-pick', 'less']);
+    expect(state(less)).toBe('yes');
+  });
+
+  it('knows a squash into a file that main changed too', async () => {
+    const lines = Array.from({ length: 30 }, (_, line) => `line ${line}`);
+    const text = (changes: Record<number, string>) =>
+      `${lines.map((line, index) => changes[index] ?? line).join('\n')}\n`;
+    put('src/index.ts', text({}));
+    commit('Lines');
+    git(['push', '-q']);
+    const path = await add('a');
+    put('src/index.ts', text({ 2: 'branch' }), path);
+    commit('Branch', path);
+    put('src/index.ts', text({ 25: 'main' }));
+    commit('Main');
+    expect(state(path)).toBe('no');
+    git(['merge', '-q', '--squash', 'a']);
+    git(['commit', '-q', '-m', 'A (#1)']);
+    // What comes later on main doesn't take it back.
+    put('src/index.ts', 'something else\n');
+    commit('Later');
+    expect(state(path)).toBe('yes');
+  });
+
   it('is never finished for the base branch itself', async () => {
     git(['switch', '-q', '-c', 'elsewhere']);
     git(['worktree', 'add', '-q', join(base, 'main'), 'main']);
@@ -513,6 +614,110 @@ describe('worktree remove', () => {
     expect(reasons(await remove('a', go))).toEqual(['contains-repository']);
   });
 
+  it('finds a repository in every kind of folder', async () => {
+    const path = await add('a');
+    const nested = async (folder: string) => {
+      const repository = join(path, 'node_modules', folder);
+      git(['clone', '-q', join(base, 'remote.git'), repository]);
+      put('work.txt', 'mine', repository);
+      commit('Work', repository);
+      const { report } = await remove('a', go);
+      expect(report.refused[0].reasons[0]).toMatchObject({
+        code: 'contains-repository',
+        message: expect.stringContaining(`node_modules/${folder}`),
+      });
+      rmSync(repository, { recursive: true });
+    };
+    await nested('repositories');
+    await nested('checkouts/one');
+    await nested('.hidden/deep/two');
+    // A worktree of another repository has a file there.
+    put('.git', 'gitdir: /nowhere', join(path, 'node_modules/linked'));
+    expect(reasons(await remove('a', go))).toEqual(['contains-repository']);
+    rmSync(join(path, 'node_modules/linked'), { recursive: true });
+    git(['init', '-q', '--bare', join(path, 'node_modules/backup')]);
+    expect(reasons(await remove('a', go))).toEqual(['contains-repository']);
+    rmSync(join(path, 'node_modules/backup'), { recursive: true });
+    expect(reasons(await remove('a'))).toEqual([]);
+  });
+
+  it('only passes a downloaded repository that nobody worked in', async () => {
+    const path = await add('a');
+    const checkouts = '.nx/apple/app/checkouts/dependency';
+    const repository = join(path, checkouts);
+    git(['clone', '-q', join(base, 'remote.git'), repository]);
+    expect(reasons(await remove('a'))).toEqual(['contains-repository']);
+    // Swift writes this next to what it downloads.
+    put('.nx/apple/app/workspace-state.json', '{}', path);
+    expect(reasons(await remove('a'))).toEqual([]);
+    put('src/index.ts', 'patched\n', repository);
+    expect(reasons(await remove('a'))).toEqual(['contains-repository']);
+    git(['stash', '-q'], repository);
+    expect(reasons(await remove('a'))).toEqual(['contains-repository']);
+    git(['stash', 'drop', '-q'], repository);
+    expect(reasons(await remove('a'))).toEqual([]);
+    commitEmpty(repository);
+    git(['reset', '-q', '--hard', 'origin/main'], repository);
+    // Only its reflog knows about that commit now.
+    expect(reasons(await remove('a'))).toEqual(['contains-repository']);
+  });
+
+  it('refuses folders that a delete would stop at', async () => {
+    if (process.getuid?.() === 0) return;
+    const path = await add('a');
+    put('node_modules/mod/file.txt', '', path);
+    const folder = join(path, 'node_modules/mod');
+    try {
+      chmodSync(folder, 0o500);
+      const result = await remove('a', go);
+      expect(reasons(result)).toEqual(['read-only-folder']);
+      expect(renderWorktreeReport(result.report)).toContain('chmod -R u+w');
+      chmodSync(folder, 0);
+      expect(reasons(await remove('a', go))).toEqual(['unreadable']);
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    expect(existsSync(join(folder, 'file.txt'))).toBe(true);
+  });
+
+  it('says what is gone when Git stops halfway', async () => {
+    if (process.getuid?.() === 0) return;
+    const path = await add('a');
+    put('node_modules/mod/file.txt', '', path);
+    const repository = listWorktrees(root) ?? [];
+    const context: RemovalContext = {
+      worktrees: repository,
+      base: baseBranch(root),
+      prefix: '',
+      cwd: root,
+      directory: worktrees,
+      deleteBranch: false,
+    };
+    const plans = planRemovals(
+      [{ worktree: repository[1], merged: 'no-commits' }],
+      context,
+    );
+    const folder = join(path, 'node_modules/mod');
+    // It becomes read-only between the last check and Git's delete.
+    const access = vi.spyOn(disk, 'folderProblems').mockReturnValue({
+      repositories: [],
+      unreadable: [],
+      readOnly: [],
+    });
+    try {
+      chmodSync(folder, 0o500);
+      const { removed, problems } = await applyRemovals(plans, context);
+      expect(removed).toEqual([join(root, '.git/worktrees/a')]);
+      expect(problems[0]).toContain('only partly removed');
+      expect(problems[0]).toContain('node_modules');
+      expect(problems[0]).toContain(repository[1].head);
+      for (const name of readdirSync(path)) expect(problems[0]).toContain(name);
+    } finally {
+      access.mockRestore();
+      chmodSync(folder, 0o700);
+    }
+  });
+
   it('says what to do about a folder that is gone', async () => {
     rmSync(await add('a'), { recursive: true });
     const result = await remove('a', go);
@@ -552,6 +757,80 @@ describe('worktree remove', () => {
     expect((await remove('a')).report.plan[0].onlyHere).toEqual(['.env.local']);
   });
 
+  it('names every ignored path, except what tools make again', async () => {
+    put(
+      '.gitignore',
+      [
+        ...['node_modules', '.nx', '.env*.local', '.wrangler', '.vercel'],
+        ...['tmp', 'dist', 'target', 'vendor', '.venv', '*.log', '.next'],
+        '.cache',
+      ].join('\n'),
+    );
+    put('crates/a/Cargo.toml', '');
+    commit('Ignore');
+    git(['push', '-q']);
+    const path = await add('a');
+    const mine = [
+      '.wrangler/state/v3/d1/db.sqlite',
+      '.vercel/.env.development.local',
+      'tmp/notes.md',
+      'dist/index.js',
+      'server.log',
+      '.cache/x',
+      '.nx/notes.md',
+      // Without the file that says which tool made it, it could be anything.
+      'target/plan.md',
+      'vendor/ours.php',
+    ];
+    const rebuilt = [
+      'node_modules/a/index.js',
+      '.nx/cache/1/terminal',
+      '.nx/workspace-data/x.db',
+      '.next/build',
+      'crates/a/target/debug/a',
+      'crates/a/target/.rustc_info.json',
+      '.venv/pyvenv.cfg',
+    ];
+    for (const file of [...mine, ...rebuilt]) put(file, 'x', path);
+    const { report } = await remove('a');
+    const named = [
+      '.cache/',
+      '.nx/notes.md',
+      '.vercel/',
+      '.wrangler/',
+      'dist/',
+      'server.log',
+      'target/',
+      'tmp/',
+      'vendor/',
+    ];
+    expect([...report.plan[0].onlyHere].sort()).toEqual(named);
+    const text = renderWorktreeReport(report);
+    for (const name of named) expect(text).toContain(name);
+    // A new one after the plan is something nobody has seen.
+    const late = await remove('a', {
+      ...go,
+      beforeRemoving: () => put('late.log', 'x', path),
+    } as typeof go);
+    expect(late.report.error?.message).toContain('late.log is new');
+    expect(existsSync(join(path, 'late.log'))).toBe(true);
+  });
+
+  it('gives the commit of what it removes, also without a branch', async () => {
+    const path = await add('a');
+    put('a.txt', 'a\n', path);
+    commit('A', path);
+    git(['switch', '-q', '--detach'], path);
+    git(['cherry-pick', 'a']);
+    const hash = git(['rev-parse', 'HEAD'], path).trim();
+    const { report } = await remove(path, go);
+    expect(report.status).toBe('applied');
+    expect(report.plan[0]).toMatchObject({ branch: null, commit: hash });
+    expect(renderWorktreeReport({ ...report, status: 'planned' })).toContain(
+      `commit  ${hash}`,
+    );
+  });
+
   it('deletes a merged branch when asked, and says where it was', async () => {
     const path = await add('a');
     put('a.txt', '', path);
@@ -578,6 +857,44 @@ describe('worktree remove', () => {
     expect(report.error?.message).toContain('late.txt');
     expect(report.removed).toEqual([]);
     expect(existsSync(join(path, 'late.txt'))).toBe(true);
+  });
+
+  it('leaves alone a commit made after the plan, also a pushed one', async () => {
+    const path = await add('a');
+    const { report } = await remove('a', {
+      ...go,
+      beforeRemoving: () => {
+        put('late.txt', 'late', path);
+        commit('Late', path);
+        git(['push', '-q', 'origin', 'a'], path);
+      },
+    } as typeof go);
+    expect(report.error?.message).toContain('It changed after the plan');
+    expect(report.removed).toEqual([]);
+    expect(existsSync(join(path, 'late.txt'))).toBe(true);
+  });
+
+  it('keeps a branch that is not at the commit in the plan', async () => {
+    await add('a');
+    const all = listWorktrees(root) ?? [];
+    const context: RemovalContext = {
+      worktrees: all,
+      base: baseBranch(root),
+      prefix: '',
+      cwd: root,
+      directory: worktrees,
+      deleteBranch: false,
+    };
+    const [removal] = planRemovals(
+      [{ worktree: all[1], merged: 'yes' }],
+      context,
+    );
+    const { problems } = await applyRemovals(
+      [{ ...removal, deleteBranch: { name: 'a', commit: '0'.repeat(40) } }],
+      context,
+    );
+    expect(problems).toEqual(["The branch a wasn't deleted. It has changed."]);
+    expect(git(['branch', '--list', 'a'])).toContain('a');
   });
 
   it('asks which one, when a name is a branch and a folder', async () => {
@@ -667,9 +984,40 @@ describe('the Nx daemon', () => {
         JSON.stringify({ processId: other.pid }),
       );
       expect(readDaemon(root)).toEqual({ pid: other.pid, running: false });
-      expect(await stopDaemon(root)).toBe(true);
+      expect(await stopDaemon(root, null)).toBe(true);
       expect(other.exitCode).toBeNull();
       expect(() => process.kill(other.pid as number, 0)).not.toThrow();
+    } finally {
+      other.kill();
+    }
+  });
+
+  it("leaves another checkout's daemon alone, behind a link", async () => {
+    const path = await add('a');
+    const script = join(base, 'daemon/server/start.js');
+    put('daemon/server/start.js', 'setTimeout(()=>{},60000)', base);
+    const other = spawn(process.execPath, [script], {
+      cwd: root,
+      stdio: 'ignore',
+    });
+    try {
+      put(
+        '.nx/workspace-data/d/server-process.json',
+        JSON.stringify({ processId: other.pid }),
+      );
+      expect(readDaemon(root)).toEqual({ pid: other.pid, running: true });
+      symlinkSync(join(root, '.nx'), join(path, '.nx'));
+      expect(readDaemon(path)).toBeUndefined();
+      const { report } = await remove('a', go);
+      expect(report.plan[0].daemon).toBeNull();
+      expect(report.status).toBe('applied');
+      expect(existsSync(daemonFile(root))).toBe(true);
+      expect(other.exitCode).toBeNull();
+      // Its own one isn't stopped either, when the plan didn't name it.
+      expect(await stopDaemon(root, null)).toBe(false);
+      expect(existsSync(daemonFile(root))).toBe(true);
+      expect(await stopDaemon(root, other.pid as number)).toBe(true);
+      expect(existsSync(daemonFile(root))).toBe(false);
     } finally {
       other.kill();
     }
@@ -716,6 +1064,108 @@ it('installs what the lockfile says with every package manager', () => {
   expect(args('yarn')).toBe('install --immutable');
   put('package.json', '{ "packageManager": "yarn@1.22.22" }');
   expect(args('yarn')).toBe('install --frozen-lockfile');
+});
+
+it.each(['npm', 'pnpm', 'yarn', 'bun'] as const)(
+  'never installs through a link to another checkout with %s',
+  async (manager) => {
+    const setup = async () =>
+      checked(
+        await setupWorktree(path, undefined, {
+          ...io,
+          packageManager: async () => manager,
+        }),
+      ).report;
+    put('packages/a/package.json', '{}');
+    put('node_modules/x/index.js', 'mine');
+    put('packages/a/node_modules/y/index.js', 'mine');
+    commit('Package');
+    git(['push', '-q']);
+    const path = await add('a');
+    ran = [];
+    symlinkSync(join(root, 'node_modules'), join(path, 'node_modules'));
+    const report = await setup();
+    expect(worktreeExitCode(report)).toBe(1);
+    expect(report.error?.message).toContain('there: node_modules.');
+    rmSync(join(path, 'node_modules'));
+    symlinkSync(
+      join(root, 'packages/a/node_modules'),
+      join(path, 'packages/a/node_modules'),
+    );
+    expect((await setup()).error?.message).toContain(
+      'there: packages/a/node_modules.',
+    );
+    rmSync(join(path, 'packages/a/node_modules'));
+    mkdirSync(join(path, 'node_modules'));
+    symlinkSync(join(root, 'node_modules'), join(path, 'node_modules/@acme'));
+    expect((await setup()).error?.message).toContain('node_modules/@acme');
+    expect(ran).toEqual([]);
+    rmSync(join(path, 'node_modules/@acme'));
+    // Links to packages are how some package managers install.
+    symlinkSync(join(root, 'node_modules/x'), join(path, 'node_modules/x'));
+    await setup();
+    expect(ran).toHaveLength(1);
+  },
+);
+
+it("copies nothing from Git's own files, and says so", async () => {
+  put('nx.json', '{ "defaultBase": "main" }');
+  put(
+    'megamono.json',
+    '{ "worktrees": { "copy": [".git/config", "src/index.ts/x"] } }',
+  );
+  commit('Copy');
+  git(['push', '-q']);
+  const { report } = checked(await addWorktree(root, 'a', {}, io));
+  expect(report.setup?.notCopied).toEqual([
+    { path: '.git/config', why: "it's one of Git's own files" },
+    { path: 'src/index.ts/x', why: 'copying it failed (ENOTDIR)' },
+  ]);
+});
+
+it("starts at the HEAD of the checkout you're in", async () => {
+  const path = await add('a');
+  put('a.txt', 'a', path);
+  commit('A', path);
+  const head = git(['rev-parse', 'HEAD'], path);
+  const { report } = checked(
+    await addWorktree(join(path, 'src'), 'b', { from: 'HEAD' }, io),
+  );
+  expect(git(['rev-parse', 'HEAD'], report.setup?.path)).toBe(head);
+  expect(git(['rev-parse', 'HEAD'])).not.toBe(head);
+});
+
+it('starts no program from the Git settings while it reads', async () => {
+  const path = await add('a');
+  put(
+    'gpg',
+    `#!/bin/sh\necho started >> '${join(base, 'started')}'\nexit 1\n`,
+    base,
+  );
+  chmodSync(join(base, 'gpg'), 0o755);
+  // Git only starts it for a commit that has a signature.
+  const signed = git(['cat-file', 'commit', 'HEAD'], path).replace(
+    '\n\n',
+    '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n',
+  );
+  put('signed', signed, base);
+  const hash = git([
+    ...['hash-object', '-t', 'commit', '-w', join(base, 'signed')],
+  ]).trim();
+  git(['reset', '-q', '--hard', hash], path);
+  for (const [name, value] of [
+    ['gpg.program', join(base, 'gpg')],
+    ['log.showSignature', 'true'],
+    ['core.fsmonitor', join(base, 'gpg')],
+  ])
+    git(['config', name, value]);
+  git(['log', '-1'], path);
+  expect(existsSync(join(base, 'started'))).toBe(true);
+  rmSync(join(base, 'started'));
+  checked(listAll(root));
+  staleWorktrees(root, listWorktrees(root) ?? []);
+  await remove('a');
+  expect(existsSync(join(base, 'started'))).toBe(false);
 });
 
 it('skips npm ci when everything is installed', async () => {

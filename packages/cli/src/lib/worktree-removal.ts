@@ -11,7 +11,7 @@ import {
 } from './git-worktrees.js';
 import { applyRemoval, planRemoval } from './safe-removal.js';
 import { daemonLeftovers, readDaemon, stopDaemon } from './worktree-daemon.js';
-import { nestedRepositories, onlyHere } from './worktree-disk.js';
+import { folderProblems, onlyHere } from './worktree-disk.js';
 import { changeGit } from './worktree-git.js';
 import type {
   PlannedPath,
@@ -104,10 +104,12 @@ export function removalReasons(
     reasons.push({ code: 'behind-a-link', message: `Its folder: ${link}.` });
   const git = worktreeGitDirectory(path);
   const changed = uncommittedFiles(path);
+  const ignored = onlyHere(path, undefined);
   // The folder has to be this worktree, and not one that something put there.
   if (
     git === undefined ||
     changed === undefined ||
+    ignored === undefined ||
     !listWorktrees(path)?.some(
       (other) => realPath(other.path) === realPath(path),
     ) ||
@@ -153,11 +155,22 @@ export function removalReasons(
       message:
         "It has submodules, and Git doesn't remove such a worktree safely. Check them, then use git worktree remove yourself.",
     });
+  const { repositories, unreadable, readOnly } = folderProblems(path);
+  if (unreadable.length > 0)
+    reasons.push({
+      code: 'unreadable',
+      message: `These folders can't be read, so nothing says whether they hold work: ${files(unreadable)}.`,
+    });
+  if (readOnly.length > 0)
+    reasons.push({
+      code: 'read-only-folder',
+      message: `These folders are read-only, so deleting would stop halfway: ${files(readOnly)}. If they can go, make them writable with chmod -R u+w.`,
+    });
   const inside = [
     ...context.worktrees
       .filter((other) => other.path !== path && isInside(path, other.path))
       .map((other) => other.path),
-    ...nestedRepositories(path),
+    ...repositories,
   ];
   if (inside.length > 0)
     reasons.push({
@@ -213,6 +226,7 @@ export function planRemovals(
     return {
       path,
       branch: branch ?? null,
+      commit: head ?? null,
       merged,
       paths: [
         { path, kind: 'worktree', bytes: diskUsage(path).bytes },
@@ -230,7 +244,7 @@ export function planRemovals(
         deleteBranch && branch && head && merged === 'yes'
           ? { name: branch, commit: head }
           : null,
-      onlyHere: onlyHere(path, main.bare ? undefined : main.path),
+      onlyHere: onlyHere(path, main.bare ? undefined : main.path) ?? [],
     };
   });
   // Several worktrees can leave one folder empty together, so the last has it.
@@ -273,22 +287,41 @@ export async function applyRemovals(
       );
       continue;
     }
+    // Something new could be only here, and nobody has seen it in the plan.
+    const added = onlyHere(path, main.bare ? undefined : main.path)?.filter(
+      (file) => !removal.onlyHere.includes(file),
+    );
+    if (added?.length !== 0) {
+      problems.push(
+        `${name} was left alone. It changed after the plan was made${added ? `: ${files(added)} is new` : ''}.`,
+      );
+      continue;
+    }
     const root = join(path, context.prefix);
     const planned = new Set(removal.paths.map((entry) => entry.path));
     // Their names come from the daemon's file, which is gone once it stops.
     const sockets = daemonLeftovers(root).filter((leftover) =>
       planned.has(leftover.path),
     );
-    if (!(await stopDaemon(root))) {
+    if (!(await stopDaemon(root, removal.daemon))) {
       problems.push(
-        `${name} was left alone, because its Nx daemon didn't stop.`,
+        `${name} was left alone, because an Nx daemon is still running in it.`,
       );
       continue;
     }
     // Without --force, so Git makes its own checks too.
     const { ok, message } = changeGit(main.path, ['worktree', 'remove', path]);
     if (!ok) {
-      problems.push(`${name} wasn't removed. ${message}`);
+      const git = removal.paths.find(({ kind }) => kind === 'git')?.path;
+      // Git deletes its own files last, and also when the folder didn't work.
+      if (git === undefined || existsSync(git))
+        problems.push(`${name} wasn't removed. ${message}`);
+      else {
+        removed.push(git);
+        problems.push(
+          `${name} is only partly removed. Git has forgotten the worktree, and deleted files until it had to stop. ${existsSync(path) ? `Still in ${path}: ${files(readdirSync(path))}. ` : ''}${removal.commit ? `Its commit was ${removal.commit}. ` : ''}${message}`,
+        );
+      }
       continue;
     }
     for (const { path: gone, kind } of removal.paths)

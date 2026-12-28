@@ -307,6 +307,7 @@
           "path",
           "branch",
           "merged",
+          "commit",
           "paths",
           "daemon",
           "deleteBranch",
@@ -345,6 +346,10 @@
             "type": ["integer", "null"],
             "description": "The process id of the Nx daemon that's stopped first."
           },
+          "commit": {
+            "type": ["string", "null"],
+            "description": "The commit that's checked out, to bring the work back from."
+          },
           "deleteBranch": {
             "description": "The branch that's deleted, with the commit to bring it back from.",
             "oneOf": [
@@ -370,7 +375,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Files that Git ignores and that are only in this worktree, such as .env.local."
+            "description": "Every ignored file and folder that's deleted, except what a tool is known to make again and files that the main checkout has too. A folder ends in a slash."
           }
         }
       },
@@ -407,6 +412,7 @@
                     "submodules",
                     "branch-not-merged",
                     "behind-a-link",
+                    "read-only-folder",
                     "unreadable"
                   ]
                 },

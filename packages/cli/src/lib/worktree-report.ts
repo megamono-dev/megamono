@@ -43,6 +43,7 @@ export type RefusalCode =
   | 'submodules'
   | 'branch-not-merged'
   | 'behind-a-link'
+  | 'read-only-folder'
   | 'unreadable';
 
 export interface Refusal {
@@ -63,6 +64,8 @@ export interface PlannedPath {
 export interface WorktreeRemoval {
   readonly path: string;
   readonly branch: string | null;
+  /** The commit that's checked out, to bring the work back from. */
+  readonly commit: string | null;
   readonly merged: MergedState;
   /** Everything that's deleted. A folder goes with all that's in it. */
   readonly paths: readonly PlannedPath[];
@@ -73,7 +76,10 @@ export interface WorktreeRemoval {
     readonly name: string;
     readonly commit: string;
   } | null;
-  /** Files that Git ignores and that are only here, such as .env.local. */
+  /**
+   * Every ignored file and folder that's deleted, except what a tool is known
+   * to make again and files that the main checkout has too.
+   */
   readonly onlyHere: readonly string[];
 }
 
@@ -231,7 +237,8 @@ const PATH_NOTES: Readonly<Record<PlannedPath['kind'], string>> = {
 };
 
 function removalLines(removal: WorktreeRemoval): string[] {
-  const { branch, merged, paths, daemon, deleteBranch, onlyHere } = removal;
+  const { branch, commit, merged, paths, daemon, deleteBranch, onlyHere } =
+    removal;
   return [
     `  ${branch ?? '(no branch)'}  ${MERGED[merged]}`,
     ...(daemon === null ? [] : [`    stop    its Nx daemon (${daemon})`]),
@@ -240,13 +247,18 @@ function removalLines(removal: WorktreeRemoval): string[] {
         `    delete  ${withoutHome(path)}${kind === 'empty-folder' ? '' : `  ${formatBytes(bytes)}`}${PATH_NOTES[kind]}`,
     ),
     deleteBranch
-      ? `    delete  the branch ${deleteBranch.name}, which is at ${deleteBranch.commit}`
+      ? `    delete  the branch ${deleteBranch.name}`
       : branch
         ? `    keep    the branch ${branch}`
         : '    keep    no branch, because none is checked out',
+    ...(commit === null
+      ? []
+      : [
+          `    commit  ${commit}${deleteBranch || !branch ? '. To get it back, run: git branch <name> <commit>' : ''}`,
+        ]),
     ...(onlyHere.length > 0
       ? [
-          `    These files are only here, and Git ignores them: ${onlyHere.slice(0, 10).join(', ')}${onlyHere.length > 10 ? ` and ${onlyHere.length - 10} more` : ''}`,
+          `    Git ignores these, so they could be only here: ${onlyHere.join(', ')}`,
         ]
       : []),
     '',

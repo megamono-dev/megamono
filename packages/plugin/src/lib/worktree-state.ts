@@ -5,7 +5,15 @@
  * `node tools/sync-shared-files.mjs`.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gitEnvironment, readGit, type GitWorktree } from './git-worktrees.js';
 
@@ -63,76 +71,274 @@ export function baseBranch(root: string): BaseBranch | undefined {
 }
 
 /**
- * - `yes`: every change is in the base branch, by a merge, a rebase or a squash.
- * - `no`: it has commits that aren't.
+ * - `yes`: every change is proven to be in the base branch, by a merge, a rebase
+ *   or a squash.
+ * - `no`: it isn't, or that isn't clear.
  * - `no-commits`: nothing has been committed here yet, so it isn't finished work.
  * - `unknown`: there's no base branch to compare with.
  */
 export type MergedState = 'yes' | 'no' | 'no-commits' | 'unknown';
 
+/** Past these, comparing takes too long, and nothing counts as proven. */
 const COMPARED_COMMITS = 1000;
+const COMPARED_FILES = 2000;
+const COMPARED_STATES = 200_000;
+const COMPARED_BYTES = 128 * 1024 * 1024;
+const TRIED_MERGES = 200;
 
-/** Git's fingerprint of a change, which stays the same in another commit. */
-function patchIds(folder: string, patch: string): string[] {
-  const { status, stdout } = spawnSync(
-    'git',
-    ['-C', folder, 'patch-id', '--stable'],
-    {
-      encoding: 'utf8',
-      env: gitEnvironment(),
-      input: patch,
-      maxBuffer: 64 * 1024 * 1024,
-    },
-  );
-  return status === 0
-    ? stdout
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => line.split(' ')[0])
-    : [];
+/** What a Git command prints, as bytes. */
+function gitBytes(
+  args: readonly string[],
+  options: { readonly cwd: string; readonly input?: string },
+): Buffer | undefined {
+  const { status, stdout } = spawnSync('git', [...args], {
+    ...options,
+    env: gitEnvironment(),
+    maxBuffer: 2 * COMPARED_BYTES,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  return status === 0 ? stdout : undefined;
 }
 
-/** Whether one commit on the base makes the same change as the whole branch. */
-function wasSquashed(folder: string, head: string, base: string): boolean {
-  const start = readGit(folder, ['merge-base', base, head])?.trim();
-  if (!start) return false;
-  const diff = ['--no-ext-diff', '--no-textconv', '--no-color', '--full-index'];
-  const files = readGit(folder, [
-    'diff',
-    '--name-only',
-    '--no-renames',
-    '-z',
-    start,
-    head,
-  ])
-    ?.split('\0')
+interface StoredFile {
+  readonly mode: string;
+  readonly blob: string;
+}
+
+interface ChangedFile {
+  readonly path: string;
+  /** Left out for a new file. */
+  readonly before?: StoredFile;
+  /** Left out for a deleted one. */
+  readonly after?: StoredFile;
+}
+
+const REGULAR = /^100(?:644|755)$/;
+
+/** Every file that differs between two commits, or undefined when unclear. */
+function changedFiles(
+  folder: string,
+  from: string,
+  to: string,
+): ChangedFile[] | undefined {
+  const fields = readGit(folder, [
+    ...['diff-tree', '-r', '--raw', '--no-renames', '--no-abbrev', '-z'],
+    ...['--ignore-submodules=none', from, to],
+  ])?.split('\0');
+  if (!fields) return undefined;
+  const files: ChangedFile[] = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const [mode, newMode, blob, newBlob] = fields[index].slice(1).split(' ');
+    const path = fields[index + 1];
+    // Another repository's commit says nothing about where that commit is. And
+    // names go to Git one on a line.
+    if (mode === '160000' || newMode === '160000' || path.includes('\n'))
+      return undefined;
+    files.push({
+      path,
+      ...(/^0+$/.test(mode) ? {} : { before: { mode, blob } }),
+      ...(/^0+$/.test(newMode)
+        ? {}
+        : { after: { mode: newMode, blob: newBlob } }),
+    });
+  }
+  return files;
+}
+
+/** The contents of these blobs, or undefined when it's too much or unclear. */
+function readBlobs(
+  folder: string,
+  blobs: readonly string[],
+): Map<string, Buffer> | undefined {
+  const found = new Map<string, Buffer>();
+  if (blobs.length === 0) return found;
+  const output = gitBytes(['cat-file', '--batch'], {
+    cwd: folder,
+    input: `${blobs.join('\n')}\n`,
+  });
+  if (!output) return undefined;
+  let at = 0;
+  for (const blob of blobs) {
+    const end = output.indexOf('\n', at);
+    const [name, type, size] = output.toString('utf8', at, end).split(' ');
+    if (end < 0 || name !== blob || type !== 'blob') return undefined;
+    found.set(blob, output.subarray(end + 1, end + 1 + Number(size)));
+    at = end + 1 + Number(size) + 1;
+  }
+  return found;
+}
+
+const linesOf = (content: Buffer) => content.toString('latin1').split('\n');
+
+/**
+ * Whether a commit on the base has everything the branch changed, all at once.
+ *
+ * A squash or a rebase makes new commits, so their hashes say nothing, and
+ * neither do Git's fingerprints of a change: they skip merge commits, and they
+ * ignore spaces and the place in the file. This compares the files instead. A
+ * file has the change when it's the same as on the branch. It also has it when
+ * merging the branch's version into it changes nothing, byte for byte.
+ */
+function hasTheSameContent(folder: string, head: string, ref: string): boolean {
+  const starts = readGit(folder, ['merge-base', '--all', ref, head])
+    ?.split('\n')
     .filter(Boolean);
-  if (!files?.length || files.length > 2000) return false;
-  const [whole] = patchIds(
-    folder,
-    readGit(folder, [
-      'diff-tree',
-      '-p',
-      '--no-renames',
-      ...diff,
-      start,
-      head,
-    ]) ?? '',
-  );
-  if (!whole) return false;
+  // With more than one, what the branch itself changed isn't clear.
+  if (starts?.length !== 1) return false;
+  const [start] = starts;
+  const files = changedFiles(folder, start, head);
+  if (!files?.length || files.length > COMPARED_FILES) return false;
   const commits = readGit(folder, [
-    'log',
-    '-p',
-    '--no-renames',
-    '--no-merges',
-    ...diff,
-    `--max-count=${COMPARED_COMMITS}`,
-    `${start}..${base}`,
+    'rev-list',
+    `--max-count=${Math.min(COMPARED_COMMITS, Math.floor(COMPARED_STATES / files.length))}`,
+    `${start}..${ref}`,
     '--',
-    ...files.map((file) => `:(top,literal)${file}`),
-  ]);
-  return patchIds(folder, commits ?? '').includes(whole);
+    ...files.map(({ path }) => `:(top,literal)${path}`),
+  ])
+    ?.split('\n')
+    .filter(Boolean);
+  if (!commits?.length) return false;
+
+  // Which contents every file had in each of those commits.
+  const states = gitBytes(['cat-file', '--batch-check'], {
+    cwd: folder,
+    input: commits
+      .flatMap((commit) => files.map(({ path }) => `${commit}:${path}\n`))
+      .join(''),
+  })
+    ?.toString('utf8')
+    .split('\n');
+  if (states?.length !== commits.length * files.length + 1) return false;
+  const sizes = new Map<string, number>();
+  const blobAt = (commit: number, file: number): string | undefined => {
+    const [, blob, size] =
+      /^([0-9a-f]{40,64}) blob (\d+)$/.exec(
+        states[commit * files.length + file],
+      ) ?? [];
+    if (blob) sizes.set(blob, Number(size));
+    return blob;
+  };
+  const isMissing = (commit: number, file: number) =>
+    states[commit * files.length + file].endsWith(' missing');
+
+  // Merging takes a while, so first see which commits could have it at all.
+  const possible = commits
+    .map((commit, index) => ({
+      commit,
+      blobs: files.map((_, file) => blobAt(index, file)),
+      index,
+    }))
+    .filter(({ blobs, index }) =>
+      files.every(({ before, after }, file) =>
+        after === undefined
+          ? isMissing(index, file)
+          : blobs[file] === after.blob ||
+            // Without two versions of a text there's nothing to merge.
+            (blobs[file] !== undefined &&
+              before !== undefined &&
+              REGULAR.test(before.mode) &&
+              REGULAR.test(after.mode)),
+      ),
+    );
+  const wanted = new Set<string>();
+  for (const { blobs } of possible)
+    files.forEach(({ before, after }, file) => {
+      const blob = blobs[file];
+      if (blob && before && after && blob !== after.blob)
+        for (const each of [blob, before.blob, after.blob]) wanted.add(each);
+    });
+  if (
+    [...wanted].reduce((sum, blob) => sum + (sizes.get(blob) ?? 0), 0) >
+    COMPARED_BYTES
+  )
+    return false;
+  const contents = readBlobs(folder, [...wanted]);
+  if (!contents) return false;
+
+  let merges = 0;
+  let scratch: string | undefined;
+  const known = new Map<string, boolean>();
+  const hasChange = (
+    ours: string,
+    before: string,
+    after: string,
+    file: number,
+  ): boolean => {
+    const key = `${file} ${ours}`;
+    const earlier = known.get(key);
+    if (earlier !== undefined) return earlier;
+    const answer = (): boolean => {
+      const texts = [ours, before, after].map((blob) => contents.get(blob));
+      const [current, old, changed] = texts;
+      if (!current || !old || !changed) return false;
+      if (texts.some((text) => text?.includes(0))) return false;
+      const there = new Set(linesOf(current));
+      const earlierLines = new Set(linesOf(old));
+      if (
+        !linesOf(changed).every(
+          (line) => earlierLines.has(line) || there.has(line),
+        ) ||
+        ++merges > TRIED_MERGES
+      )
+        return false;
+      scratch ??= mkdtempSync(join(tmpdir(), 'megamono-merged-'));
+      writeFileSync(join(scratch, 'ours'), current);
+      writeFileSync(join(scratch, 'before'), old);
+      writeFileSync(join(scratch, 'after'), changed);
+      return (
+        gitBytes(['merge-file', '-p', 'ours', 'before', 'after'], {
+          cwd: scratch,
+        })?.equals(current) ?? false
+      );
+    };
+    const found = answer();
+    known.set(key, found);
+    return found;
+  };
+  const hasModes = (commit: string): boolean => {
+    const kept = files.filter(
+      ({ before, after }) => after && before?.mode !== after.mode,
+    );
+    if (kept.length === 0) return true;
+    const modes = new Map(
+      readGit(folder, [
+        ...['--literal-pathspecs', 'ls-tree', '-z', '--full-tree', commit],
+        ...['--', ...kept.map(({ path }) => path)],
+      ])
+        ?.split('\0')
+        .filter(Boolean)
+        .map((line) => [
+          line.slice(line.indexOf('\t') + 1),
+          line.slice(0, line.indexOf(' ')),
+        ]),
+    );
+    return kept.every(({ path, after }) => modes.get(path) === after?.mode);
+  };
+  try {
+    return possible.some(
+      ({ commit, blobs }) =>
+        files.every(({ before, after }, file) => {
+          const blob = blobs[file];
+          return (
+            after === undefined ||
+            blob === after.blob ||
+            (blob !== undefined &&
+              before !== undefined &&
+              hasChange(blob, before.blob, after.blob, file))
+          );
+        }) && hasModes(commit),
+    );
+  } catch {
+    // Without a folder for the merge, nothing is proven.
+    return false;
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
 }
+
+/** In a reflog, what makes a commit. A pull or a switch doesn't. */
+export const MADE_A_COMMIT =
+  /^(?:commit|cherry-pick|revert|am|rebase \((?:pick|reword|edit|squash|fixup)\)).*$/m;
 
 function madeCommits(folder: string, head: string, base: string): boolean {
   // What was done here, and on the branch in another checkout. A pull isn't a
@@ -140,7 +346,7 @@ function madeCommits(folder: string, head: string, base: string): boolean {
   const branch = readGit(folder, ['symbolic-ref', '--quiet', 'HEAD'])?.trim();
   for (const ref of ['HEAD', ...(branch ? [branch] : [])])
     if (
-      /^(?:commit|cherry-pick|revert|am|rebase \((?:pick|reword|edit|squash|fixup)\)).*$/m.test(
+      MADE_A_COMMIT.test(
         readGit(folder, ['reflog', 'show', '--format=%gs', ref]) ?? '',
       )
     )
@@ -170,15 +376,9 @@ export function mergedState(
       readGit(folder, ['merge-base', '--is-ancestor', head, ref]) !== undefined
     )
       return madeCommits(folder, head, ref) ? 'yes' : 'no-commits';
-  for (const ref of refs) {
-    const commits = (readGit(folder, ['cherry', ref, head]) ?? '')
-      .split('\n')
-      .filter(Boolean);
-    if (commits.length > 0 && commits.every((line) => line.startsWith('-')))
-      return 'yes';
-    if (wasSquashed(folder, head, ref)) return 'yes';
-  }
-  return 'no';
+  return refs.some((ref) => hasTheSameContent(folder, head, ref))
+    ? 'yes'
+    : 'no';
 }
 
 /** Commits that are on no remote and not on the base branch. */

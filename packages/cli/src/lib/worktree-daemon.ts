@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readlinkSync, rmSync } from 'node:fs';
+import { readFileSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { realPath } from './git-worktrees.js';
+import { isInside, realPath } from './git-worktrees.js';
 import { planRemoval, type Removal } from './safe-removal.js';
 
 /** The Nx daemon that a checkout started. */
@@ -14,9 +14,21 @@ export interface Daemon {
   readonly running: boolean;
 }
 
-/** Where a daemon writes who it is. It ends when this isn't about it any more. */
-const daemonFile = (workspace: string) =>
-  join(workspace, '.nx', 'workspace-data', 'd', 'server-process.json');
+/**
+ * Where a daemon writes who it is. It ends when this isn't about it any more.
+ * Undefined when a link leads out of the workspace, because then it's about
+ * another checkout's daemon.
+ */
+function daemonFile(workspace: string): string | undefined {
+  const file = join(
+    ...[workspace, '.nx', 'workspace-data', 'd', 'server-process.json'],
+  );
+  try {
+    return isInside(workspace, realpathSync(file)) ? file : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function isAlive(pid: number): boolean {
   try {
@@ -82,9 +94,11 @@ function daemonOf(workspace: string, pid: number): 'yes' | 'no' | 'likely' {
 }
 
 export function readDaemon(workspace: string): Daemon | undefined {
+  const file = daemonFile(workspace);
+  if (file === undefined) return undefined;
   let pid: unknown;
   try {
-    pid = JSON.parse(readFileSync(daemonFile(workspace), 'utf8')).processId;
+    pid = JSON.parse(readFileSync(file, 'utf8')).processId;
   } catch {
     return undefined;
   }
@@ -101,12 +115,20 @@ async function ended(pid: number, within: number): Promise<boolean> {
   return !isAlive(pid);
 }
 
-/** Stop a workspace's own daemon. Gives false when it's still there. */
-export async function stopDaemon(workspace: string): Promise<boolean> {
+/**
+ * Stop a workspace's own daemon, if it's the one in the plan. Gives false when
+ * one is still there.
+ */
+export async function stopDaemon(
+  workspace: string,
+  planned: number | null,
+): Promise<boolean> {
   const daemon = readDaemon(workspace);
-  // It looks at this file all the time, and ends by itself without it.
-  rmSync(daemonFile(workspace), { force: true });
   if (!daemon?.running) return true;
+  if (daemon.pid !== planned) return false;
+  // It looks at this file all the time, and ends by itself without it.
+  const file = daemonFile(workspace);
+  if (file !== undefined) rmSync(file, { force: true });
   if (await ended(daemon.pid, 3000)) return true;
   // Older versions don't look. By now, the number could be another program's.
   if (daemonOf(workspace, daemon.pid) === 'yes')

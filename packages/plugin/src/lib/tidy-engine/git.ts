@@ -1,15 +1,20 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { NO_OTHER_PROGRAMS } from '../git-worktrees.js';
 
 export { gitOperation } from '../worktree-state.js';
 
 function git(root: string, args: readonly string[]): string | undefined {
-  const { status, stdout } = spawnSync('git', ['-C', root, ...args], {
-    encoding: 'utf8',
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const { status, stdout } = spawnSync(
+    'git',
+    [...NO_OTHER_PROGRAMS, '-C', root, ...args],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
   return status === 0 ? stdout : undefined;
 }
 

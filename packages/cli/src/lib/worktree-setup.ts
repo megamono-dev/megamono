@@ -4,9 +4,11 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  realpathSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { pluginEntry } from './doctor.js';
 import { isInside, readGit, type GitWorktree } from './git-worktrees.js';
 import {
@@ -66,6 +68,8 @@ export function copyFiles(
 ): Copied {
   const result: Copied = { copied: [], notCopied: [], warnings: [] };
   const why = (path: string): string | undefined => {
+    if (path.split(/[\\/]/).some((name) => /^\.git$/i.test(name)))
+      return "it's one of Git's own files";
     const source = lstatSync(join(from, path), { throwIfNoEntry: false });
     if (!source) return "it isn't in the main checkout";
     if (source.isSymbolicLink()) return "it's a link";
@@ -81,14 +85,16 @@ export function copyFiles(
     return undefined;
   };
   for (const path of paths) {
-    let reason = why(path);
-    if (reason === undefined)
-      try {
+    let reason: string | undefined;
+    try {
+      reason = why(path);
+      if (reason === undefined) {
         mkdirSync(dirname(join(to, path)), { recursive: true });
         copyFileSync(join(from, path), join(to, path), constants.COPYFILE_EXCL);
-      } catch (error) {
-        reason = `copying it failed (${(error as NodeJS.ErrnoException).code ?? 'unknown'})`;
       }
+    } catch (error) {
+      reason = `copying it failed (${(error as NodeJS.ErrnoException).code ?? 'unknown'})`;
+    }
     if (reason !== undefined) {
       result.notCopied.push({ path, why: reason });
       continue;
@@ -153,6 +159,72 @@ function npmIsUpToDate(root: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Links through which an install would change files outside this checkout.
+ * `npm ci` empties node_modules first, also when it's a link to another one's.
+ */
+function installLinks(checkout: string, root: string): string[] {
+  const listed = (readGit(root, ['ls-files', '-s', '-z']) ?? '')
+    .split('\0')
+    .filter(Boolean)
+    .map((line) => ({
+      isLink: line.startsWith('120000 '),
+      path: line.slice(line.indexOf('\t') + 1),
+    }));
+  const added = (
+    readGit(root, ['ls-files', '--others', '--exclude-standard', '-z']) ?? ''
+  )
+    .split('\0')
+    .filter(Boolean);
+  const packages = new Set([
+    '',
+    ...[...listed.map(({ path }) => path), ...added]
+      .filter((path) => basename(path) === 'package.json')
+      .map((path) => (dirname(path) === '.' ? '' : dirname(path))),
+    // A package can be a link itself.
+    ...listed
+      .filter(
+        ({ path, isLink }) =>
+          isLink && existsSync(join(root, path, 'package.json')),
+      )
+      .map(({ path }) => path),
+  ]);
+  const scopes = (folder: string) => {
+    try {
+      return readdirSync(join(root, folder)).filter((name) =>
+        name.startsWith('@'),
+      );
+    } catch {
+      return [];
+    }
+  };
+  const places = [
+    ...['.yarn', '.yarn/cache', '.yarn/unplugged', '.pnpm-store'],
+    ...[...packages].flatMap((folder) => {
+      const modules = join(folder, 'node_modules');
+      return [
+        ...(folder ? [folder] : []),
+        modules,
+        ...['.pnpm', ...scopes(modules)].map((name) => join(modules, name)),
+      ];
+    }),
+  ];
+  const leadsOut = (path: string) => {
+    if (!lstatSync(join(root, path), { throwIfNoEntry: false })) return false;
+    try {
+      return !isInside(checkout, realpathSync(join(root, path)));
+    } catch {
+      // A link to nothing, so nothing says where an install would write.
+      return true;
+    }
+  };
+  const found = places.filter(leadsOut);
+  // What's behind a link leads out too, and the link itself is enough.
+  return found.filter(
+    (path) => !found.some((other) => path.startsWith(`${other}/`)),
+  );
 }
 
 /** The part of the plugin's cache report that decides about a worktree. */
@@ -255,8 +327,11 @@ export async function setUp(
   if (manager) {
     const args = packageManagerAdapter(manager).frozenInstallArgs(root);
     const command = [manager, ...args].join(' ');
+    const links = installLinks(worktree.path, root);
     if (manager === 'npm' && npmIsUpToDate(root))
       install = { command, status: 'up-to-date' };
+    else if (links.length > 0)
+      failed = `Nothing was installed, because ${command} would change files outside this checkout. ${links.length === 1 ? 'This is a link that leads' : 'These are links that lead'} there: ${links.join(', ')}. Delete ${links.length === 1 ? 'the link' : 'the links'}, then run megamono worktree setup again.`;
     else {
       io.say(`Running ${command} in ${root}`);
       const exitCode = await io.run(manager, args, root).then(

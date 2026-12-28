@@ -171,8 +171,8 @@ export async function addWorktree(
   if (earlier?.remote) io.say(`Fetching ${earlier.remote}`);
   const warnings = fetchBase(git, earlier);
   const base = baseBranch(join((repository.current ?? main).path, prefix));
-  const commitOf = (ref: string) =>
-    readGit(git, [
+  const commitOf = (ref: string, folder = git) =>
+    readGit(folder, [
       'rev-parse',
       '--verify',
       '--quiet',
@@ -203,7 +203,8 @@ export async function addWorktree(
       throw new WorktreeError(
         "There's no default branch to start from. Say where the branch starts with --from=<ref>.",
       );
-    const commit = commitOf(start);
+    // HEAD is another commit in each checkout, and people mean the one they're in.
+    const commit = commitOf(start, from === undefined ? git : cwd);
     if (!commit)
       throw new WorktreeError(
         `Git doesn't know ${start}, so nothing was made.`,
