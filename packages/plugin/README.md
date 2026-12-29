@@ -35,16 +35,16 @@ npm exec -- nx run megamono:check
 
 You choose the parts, with a profile such as `pilot` or by name with `--only`. All of it is plain files that you can read and edit.
 
-| Part        | What you get                                                                                                                   |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `lint`      | Import rules, so that a library can't use code it shouldn't                                                                    |
-| `health`    | A report on mismatched versions, old plans and libraries nothing uses, and a scheduled workflow that opens an issue about them |
-| `inference` | The [platform plugins](https://megamono.com/docs/platforms) that find your Swift, Rust and other projects                      |
-| `docs`      | A place for [specs, plans and decisions](https://megamono.com/docs/getting-started/documentation)                              |
-| `agents`    | Rules and a map of your repo in `AGENTS.md`, [for coding agents](https://megamono.com/docs/working-with-agents)                |
-| `skills`    | Instructions for common jobs, such as reviewing a new dependency                                                               |
-| `ci`        | A CI workflow that checks only what a change affects, unless you already have one                                              |
-| `release`   | A workflow for publishing packages. It starts as a dry run                                                                     |
+| Part        | What you get                                                                                                                        |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `lint`      | Import rules, so that a library can't use code it shouldn't                                                                         |
+| `health`    | A report on mismatched versions, old plans and libraries nothing uses, and a scheduled workflow that opens an issue about them      |
+| `inference` | The [platform plugins](https://megamono.com/docs/platforms) that find your Swift, Rust and other projects                           |
+| `docs`      | A place for [specs, plans and decisions](https://megamono.com/docs/getting-started/documentation)                                   |
+| `agents`    | Rules, a map of your repo and notes for projects in `AGENTS.md`, [for coding agents](https://megamono.com/docs/working-with-agents) |
+| `skills`    | Instructions for common jobs, such as reviewing a new dependency                                                                    |
+| `ci`        | A CI workflow that checks only what a change affects, unless you already have one                                                   |
+| `release`   | A workflow for publishing packages. It starts as a dry run                                                                          |
 
 Your settings go in `megamono.json`. Tags (labels for a project's type, area and platform) go on the projects you have. [All the setup options](https://megamono.com/docs/generators/workspace-init) are on the docs site.
 
@@ -79,7 +79,7 @@ npm exec -- nx g @megamono/plugin:feature billing --app=acme-api --dry-run
 | `nx run megamono:check --ci`          | The same, as strict as it is in CI                                       |
 | `nx run megamono:health`              | Writes a report to `.megamono/health.json`. It's advice                  |
 | `nx g @megamono/plugin:tidy`          | Shows a fix for each finding. `--yes` applies the safe ones              |
-| `nx run megamono:agents`              | Updates the rules and the map in `AGENTS.md`                             |
+| `nx run megamono:agents`              | Updates the rules, the map and the project notes for agents              |
 | `nx run megamono:verify-dependencies` | Checks Node, the package manager and the tools your scripts use          |
 | `nx run megamono:verify-container`    | Reads a Dockerfile. Add `--dockerfile`. It only builds with `--smoke`    |
 | `nx run megamono-docs:validate`       | Checks your documents and their links                                    |
@@ -104,7 +104,8 @@ npm exec -- nx run megamono:check
 
 Files and sections you edited stay as they are, and so do your projects and
 `megamono.json`. For each edited one, the migration prints how to make it yours or
-how to get the new version. Read the diff, delete `migrations.json`, then commit.
+how to get the new version. When one of your projects needs a change, it names the
+file and what to change. Read the diff, delete `migrations.json`, then commit.
 
 Moving an insecure Node pin to a secure version of the same major is a safe fix,
 so the migration does it. Moving to another major stays your choice, so it only
@@ -130,7 +131,8 @@ has every step, and what each release changes.
 recorded. Site, web, API and Worker `serve` targets (and `dev`, where the app
 has one) read `ports.<name>` at startup, and a `PORT` environment variable wins
 over it. The generated Playwright config and API e2e setup resolve the port in
-the same order. The API's `serve` target uses `@megamono/plugin:serve-node`, which
+the same order, and use the port the app was created with when there's no
+`megamono.json`. The API's `serve` target uses `@megamono/plugin:serve-node`, which
 sets `PORT` and runs `@nx/js:node` with the target's other options; a deployed API
 never reads `megamono.json`. The Worker runs
 Wrangler through `scripts/dev-server.cjs`; pass a Wrangler environment as
