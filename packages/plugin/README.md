@@ -139,7 +139,7 @@ the same order, and use the port the app was created with when there's no
 `megamono.json`. The API's `serve` target uses `@megamono/plugin:serve-node`, which
 sets `PORT` and runs `@nx/js:node` with the target's other options; a deployed API
 never reads `megamono.json`. The browser and API tests stop the server that they
-start, and no other. The Worker runs
+start. On Nx 23 and later, they never stop another one. The Worker runs
 Wrangler through `scripts/dev-server.cjs`; pass a Wrangler environment as
 `nx dev <project> --args=--env=staging` to keep the port, because the inferred
 per-environment configurations call `wrangler dev` directly. Applications
