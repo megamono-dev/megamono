@@ -46,7 +46,7 @@ Megamono distinguishes a pinned scaffold baseline from a broader adoption range.
 | Node.js                            | `>=22`; the recommended version pinned              | `>=22`; 18.18 to 21 with a warning      |
 | npm                                | `>=11`; default and exactly pinned                  | `>=9`; detected and preserved           |
 | pnpm                               | `>=11`; exactly pinned compatibility option         | `>=8`; detected and preserved           |
-| Yarn                               | `>=1.22`; exactly pinned compatibility option       | `>=1.22`; detected and preserved        |
+| Yarn                               | `>=2`; exactly pinned compatibility option          | `>=1.22`; detected and preserved        |
 | Bun                                | `>=1.1`; exactly pinned compatibility option        | `>=1.1`; detected and preserved         |
 | Nx core adoption                   | `>=23.1 <24`                                        | `>=17 <25`                              |
 | TypeScript                         | `>=6.0 <6.1`                                        | `>=5.2 <7`                              |

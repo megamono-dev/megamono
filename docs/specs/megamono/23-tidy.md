@@ -89,18 +89,18 @@ Every safe fix is:
 
 ### Decisions (never applied)
 
-| Finding                                                                 | The plan says                                                              |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Boundary violations (`module-boundaries`, platform rules)               | The import to move, and the structure-review skill                         |
-| Missing `scope:` tags                                                   | The candidate scopes from the project's path and neighbors                 |
-| Orphaned libraries                                                      | The library, its last change, and the archive-review skill. Never deleted. |
-| Dependency alignment                                                    | The versions in conflict, and the dependency-review skill                  |
-| Spec drift                                                              | The spec and the code that disagree, and the drift-check skill             |
-| Stale in-progress plans                                                 | The plan and its last update, and the plan-sync skill                      |
-| Broken document references                                              | The reference, and the closest match by ID                                 |
-| Duplicate skills, other tools' skill copies, Gemini context (spec 0020) | The files, and the tool that owns them                                     |
-| Edited managed files                                                    | The `workspace-eject` command, if you mean to keep the edit                |
-| Stale public review dates                                               | The document, and the visibility-recheck skill                             |
+| Finding                                                                 | The plan says                                                                                                          |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Boundary violations (`module-boundaries`, platform rules)               | The import to move, and the structure-review skill                                                                     |
+| Missing `scope:` tags                                                   | The candidate scopes from the project's path and neighbors                                                             |
+| Orphaned libraries                                                      | The library, its last change, and the archive-review skill. Never deleted.                                             |
+| Dependency alignment                                                    | The versions in conflict, and the dependency-review skill                                                              |
+| Spec drift                                                              | The spec and the code that disagree, and the drift-check skill                                                         |
+| Stale in-progress plans                                                 | The plan and its last update, and the plan-sync skill                                                                  |
+| Broken document references                                              | The reference, and the closest match by ID                                                                             |
+| Duplicate skills, other tools' skill copies, Gemini context (spec 0020) | The files, and the tool that owns them                                                                                 |
+| Edited managed files                                                    | The `workspace-eject` command, if you mean to keep the edit and the file can be ejected; otherwise restore it from Git |
+| Stale public review dates                                               | The document, and the visibility-recheck skill                                                                         |
 
 ## The plan
 
