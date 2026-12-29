@@ -1270,8 +1270,7 @@ function projectNotes(
   if (record.kind === 'package')
     return {
       schemaVersion: 1,
-      what: 'Swift package',
-      from: 'Package.swift',
+      found: [{ what: 'Swift package', from: 'Package.swift' }],
       tools: ['swift'],
       generated: [
         {
@@ -1296,8 +1295,7 @@ function projectNotes(
           .filter((path) => !path.startsWith('../') && !isAbsolute(path));
   return {
     schemaVersion: 1,
-    what: 'Xcode app',
-    from: container,
+    found: [{ what: 'Xcode app', from: container }],
     tools: ['xcodebuild'],
     generated: [
       ...(record.kind === 'workspace'
@@ -1435,7 +1433,16 @@ export function projectsFromAppleManifests(
                 ...(record.kind === 'package' ? ['swiftpm'] : ['xcode']),
               ],
               schemes: record.schemes,
-              [PROJECT_NOTES_METADATA_KEY]: projectNotes(record, workspaceRoot),
+              // Without Swift, even a package's name is a guess. The notes that
+              // are there already say more, so @megamono/plugin keeps them.
+              ...(record.kind === 'package' && record.diagnostics?.length
+                ? {}
+                : {
+                    [PROJECT_NOTES_METADATA_KEY]: projectNotes(
+                      record,
+                      workspaceRoot,
+                    ),
+                  }),
               [PROJECT_PREFLIGHT_METADATA_KEY]: preflightMetadata(
                 record,
                 workspaceRoot,

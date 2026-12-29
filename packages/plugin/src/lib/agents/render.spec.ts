@@ -120,6 +120,7 @@ describe('the rules section', () => {
         root: '/workspace',
         read: (path) =>
           path === 'megamono.json' ? JSON.stringify(config) : null,
+        bytes: () => null,
         children: () => [],
       },
       new Map(),

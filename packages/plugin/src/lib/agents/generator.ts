@@ -18,7 +18,7 @@ import { keepSectionMarkers } from '../section-markers';
 import { runOnCopy } from '../tree-copy';
 import {
   agentsFreshness,
-  agentsLinkProblem,
+  agentsFileProblem,
   editedSectionMessage,
   mayUpdateAgents,
   STRUCTURE_PARTS,
@@ -171,7 +171,7 @@ async function updateAgentsMap(
     const next = await plannedMap(tree, run.plan);
     if (!next) return undefined;
     const { changed: changes } = next;
-    const problem = changes ? agentsLinkProblem(tree.root) : undefined;
+    const problem = changes ? agentsFileProblem(tree.root) : undefined;
     if (problem) {
       warnOnce(
         tree,

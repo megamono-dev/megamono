@@ -251,16 +251,14 @@ describe("what a crate's AGENTS.md says", () => {
     const why = expect.any(String);
     expect(projects['packages/core'].metadata?.['megamono:notes']).toEqual({
       schemaVersion: 1,
-      what: 'Rust library',
-      from: 'Cargo.toml',
+      found: [{ what: 'Rust library', from: 'Cargo.toml' }],
       tools: ['cargo'],
       generated: [{ path: '../../Cargo.lock', why }],
       graph: [{ path: 'Cargo.toml', why }],
     });
     expect(projects['apps/desktop'].metadata?.['megamono:notes']).toEqual({
       schemaVersion: 1,
-      what: 'Tauri app',
-      from: 'src-tauri/Cargo.toml',
+      found: [{ what: 'Tauri app', from: 'src-tauri/Cargo.toml' }],
       tools: ['cargo', 'tauri'],
       generated: [
         { path: '../../Cargo.lock', why },

@@ -338,12 +338,16 @@ function projectNotes(
   const manifest = inProject(pkg.manifest_path);
   return {
     schemaVersion: 1,
-    what: tauri
-      ? 'Tauri app'
-      : isApplication(pkg)
-        ? 'Rust app'
-        : 'Rust library',
-    from: manifest,
+    found: [
+      {
+        what: tauri
+          ? 'Tauri app'
+          : isApplication(pkg)
+            ? 'Rust app'
+            : 'Rust library',
+        from: manifest,
+      },
+    ],
     tools: ['cargo', ...(tauri ? ['tauri'] : [])],
     generated: [
       {

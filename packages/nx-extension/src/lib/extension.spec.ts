@@ -213,7 +213,7 @@ describe('WXT project inference', () => {
     });
     expect(project.metadata?.['megamono:notes']).toMatchObject({
       schemaVersion: 1,
-      what: 'Browser extension',
+      found: [{ what: 'Browser extension' }],
       tools: [],
       generated: [],
       graph: [{ path: 'package.json' }],
@@ -276,8 +276,7 @@ describe('WXT project inference', () => {
     ]);
     expect(projects['apps/browser'].metadata?.['megamono:notes']).toEqual({
       schemaVersion: 1,
-      what: 'Browser extension',
-      from: 'wxt.config.ts',
+      found: [{ what: 'Browser extension', from: 'wxt.config.ts' }],
       tools: ['wxt'],
       generated: [
         { path: '.wxt/', why: expect.any(String) },

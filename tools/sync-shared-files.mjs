@@ -51,6 +51,7 @@ export const sharedFiles = [
         'nx-extension',
         'nx-laravel',
         'nx-nativephp',
+        'nx-render',
       ],
       'project-notes.ts',
     ),

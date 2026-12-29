@@ -411,6 +411,21 @@ describe('the AGENTS.md sections workspace-init writes', () => {
     expect(artifact(tree, 'agents.map').installedHash).toBe(installedHash);
   });
 
+  it("stops at an AGENTS.md that isn't UTF-8, instead of damaging it", async () => {
+    const tree = acme();
+    const latin1 = Buffer.from('R\xe9sum\xe9 rules\n', 'latin1');
+    tree.write('AGENTS.md', latin1);
+    await expect(init(tree, 'agents')).rejects.toThrow(
+      "Nothing was changed. AGENTS.md isn't UTF-8",
+    );
+    expect(tree.read('AGENTS.md')).toEqual(latin1);
+    // Without agents, Megamono has nothing in the file.
+    const other = acme();
+    other.write('AGENTS.md', latin1);
+    await init(other, 'ci');
+    expect(other.read('AGENTS.md')).toEqual(latin1);
+  });
+
   it('never rewrites an ejected map', async () => {
     const tree = acme();
     await init(tree, 'agents');

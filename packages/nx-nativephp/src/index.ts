@@ -81,8 +81,7 @@ function projectNotes(
 ): ProjectNotesMetadata {
   return {
     schemaVersion: 1,
-    what: `NativePHP ${platform} app`,
-    from: 'composer.json',
+    found: [{ what: `NativePHP ${platform} app`, from: 'composer.json' }],
     tools: [...(laravel.tools ?? ['php artisan'])],
     generated: [
       ...(laravel.generated ?? []),

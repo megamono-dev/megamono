@@ -1,6 +1,8 @@
 import { logger, type Tree } from '@nx/devkit';
 import { initializeWorkspace } from '../generators/workspace-init/workspace-init';
 import { isNoteEntry } from './agents/note-files';
+import { workspaceFilesInTree } from './agents/tree';
+import { isReadable } from './readable-text';
 import { AGENTS_SECTIONS } from './agents/sections';
 import { AGENTS_PATH } from './agents/types';
 import { editedSectionMessage } from './agents/freshness';
@@ -283,7 +285,8 @@ function takeManagedFiles(
       if (
         module !== 'agents' ||
         !tree.exists(AGENTS_PATH) ||
-        leaveLinked(tree, AGENTS_PATH)
+        leaveLinked(tree, AGENTS_PATH) ||
+        !isReadable(workspaceFilesInTree(tree), AGENTS_PATH)
       )
         continue;
       tree.write(AGENTS_PATH, copy.read(AGENTS_PATH) ?? '');
@@ -299,7 +302,9 @@ function takeManagedFiles(
         leaveLinked(tree, target)
       )
         continue;
-      tree.write(target, copy.read(target) ?? '');
+      const content = copy.read(target);
+      if (content === null) continue;
+      if (!tree.read(target)?.equals(content)) tree.write(target, content);
       registry = upsertArtifactEntry(registry, rendered);
       continue;
     }

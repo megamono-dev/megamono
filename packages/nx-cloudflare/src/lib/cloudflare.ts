@@ -572,8 +572,7 @@ function projectNotes(
   const typegen = targetName(options.typegenTargetName, 'typegen');
   return {
     schemaVersion: 1,
-    what: 'Cloudflare Worker',
-    from: config,
+    found: [{ what: 'Cloudflare Worker', from: config }],
     tools: ['wrangler'],
     generated: [
       {

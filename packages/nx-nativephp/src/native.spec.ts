@@ -111,10 +111,13 @@ describe('NativePHP projects', () => {
           {},
           { workspaceRoot: root },
         );
-        const { what, generated } = projects[app].metadata[
+        const { found, generated } = projects[app].metadata[
           'megamono:notes'
-        ] as unknown as { what: string; generated: { path: string }[] };
-        notes[platform] = [what, ...generated.map(({ path }) => path)];
+        ] as unknown as {
+          found: { what: string }[];
+          generated: { path: string }[];
+        };
+        notes[platform] = [found[0].what, ...generated.map(({ path }) => path)];
         for (const [name, target] of Object.entries(projects[app].targets))
           expect(target.metadata?.description, name).toMatch(/^[A-Z].+\.$/);
       }

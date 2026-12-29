@@ -126,8 +126,7 @@ describe('Laravel workspace support', () => {
     const laravel = { require: { 'laravel/framework': '^13' } };
     expect(notes(laravel, true)).toMatchObject({
       schemaVersion: 1,
-      what: 'Laravel app',
-      from: 'composer.json',
+      found: [{ what: 'Laravel app', from: 'composer.json' }],
       tools: ['composer', 'php artisan'],
       graph: [{ path: 'composer.json' }],
     });
@@ -136,6 +135,16 @@ describe('Laravel workspace support', () => {
       'vendor/',
       'bootstrap/cache/',
     ]);
+    // No target updates the lock file, so the notes can't send people to one.
+    expect(notes(laravel, true).generated[0]).toEqual({
+      path: 'composer.lock',
+      why: expect.stringContaining('run composer update yourself'),
+    });
+    expect(
+      Object.values(composerProject('a', laravel, true).targets ?? {}).some(
+        ({ options }) => JSON.stringify(options).includes('update'),
+      ),
+    ).toBe(false);
     const library = { config: { 'vendor-dir': 'lib/packages/' } };
     expect(notes(library, false).generated.map(({ path }) => path)).toEqual([
       'composer.lock',

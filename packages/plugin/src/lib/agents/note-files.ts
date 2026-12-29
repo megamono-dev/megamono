@@ -1,10 +1,13 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { isInside } from '../file-record';
+import { encodingProblem, isReadable } from '../readable-text';
 import {
+  ARTIFACT_REGISTRY_PATH,
   extractManagedSection,
   hasMarkers,
   hashManagedText,
+  isSafeArtifactPath,
   usesCrlf,
   type ManagedArtifactEntry,
   type ManagedArtifactRegistry,
@@ -16,13 +19,22 @@ import {
   NOTE_MARKERS,
   NOTE_POINTER_ID_PREFIX,
   POINTER_CONTENT,
+  holdsNoteText,
+  namesInNotes,
   noteFolder,
+  noteSlugChoices,
   notedProjects,
   renderNote,
+  unseenSource,
   type NotedProject,
 } from './notes';
 import { insertAt, sectionText } from './sections';
-import { AGENTS_PATH, type AgentsContext, type WorkspaceFiles } from './types';
+import {
+  AGENTS_PATH,
+  compareText,
+  type AgentsContext,
+  type WorkspaceFiles,
+} from './types';
 
 const CLAUDE_PATH = 'CLAUDE.md';
 const { startDelimiter, endDelimiter } = NOTE_MARKERS;
@@ -31,8 +43,10 @@ const { startDelimiter, endDelimiter } = NOTE_MARKERS;
  * - `current`, `stale`, `edited`, `missing` and `ejected`: as for the sections
  *   of the root file. A note that was never written is `stale` too.
  * - `leftover`: nobody edited it, and nothing should have it any more.
- * - `unlisted`: Nx doesn't list its project, but the folder still has files.
- * - `blocked`: Megamono never wrote one, and can't. `problem` says why.
+ * - `unlisted`: Nx doesn't list its project, or the plugin behind it says nothing
+ *   on this machine, but the files are still there.
+ * - `blocked`: Megamono can't write it, or can't tell whose the file is. `problem`
+ *   says why.
  *
  * A `stale` note can have a `problem` too, that has to be fixed first.
  */
@@ -118,18 +132,43 @@ export function withNoteEntries(
   };
 }
 
+/** What the AGENTS.md of a project holds, whatever the registry says. */
+type Holds =
+  /** There's no file. */
+  | 'nothing'
+  /** A section exactly as Megamono wrote it, for this project or another. */
+  | 'section'
+  /** Megamono's markers, around or beside something else. */
+  | 'edited section'
+  /** The text of a note without its markers, as after ejecting. */
+  | 'note text'
+  /** Only the repository's own text. */
+  | 'own text';
+
+/** One project folder, and the entries that belong to its files. */
+interface Place {
+  readonly root: string;
+  /** The names of the projects here. */
+  readonly names: readonly string[];
+  readonly path: string;
+  readonly source: string | null;
+  readonly holds: Holds;
+  note?: ManagedArtifactEntry;
+  pointer?: ManagedArtifactEntry;
+}
+
 class Planner {
   private readonly statuses: NoteStatus[] = [];
   private readonly sources = new Map<string, string | null>();
   private readonly entries = new Map<string, ManagedArtifactEntry>();
   private readonly dropped = new Set<string>();
   private readonly paths = new Map<string, string>();
-  /** Entries that belong to a project that should have a note. */
-  private readonly matched = new Set<string>();
   private readonly registered: readonly ManagedArtifactEntry[];
-  /** What Megamono last wrote in any note, to know a copied one. */
+  /** What Megamono last wrote in any note, to know it in another folder. */
   private readonly installed: ReadonlySet<string>;
-  private readonly wanted: ReadonlySet<string>;
+  private readonly places: ReadonlyMap<string, Place>;
+  /** Places whose note is already planned. */
+  private readonly planned = new Set<string>();
 
   constructor(
     private readonly files: WorkspaceFiles,
@@ -143,7 +182,9 @@ class Planner {
         .filter(({ state }) => state !== 'ejected')
         .map(({ installedHash }) => installedHash),
     );
-    this.wanted = new Set(notedProjects(context).map(({ root }) => root));
+    this.places = this.findPlaces();
+    this.matchNotes();
+    this.matchPointers();
   }
 
   result(): NotesPlan {
@@ -156,45 +197,264 @@ class Planner {
     };
   }
 
+  private findPlaces(): ReadonlyMap<string, Place> {
+    const names = new Map<string, string[]>();
+    for (const { name, root } of this.context.projects) {
+      const folder = noteFolder(root);
+      if (folder === '.' || !isSafeArtifactPath(`${folder}/${AGENTS_PATH}`))
+        continue;
+      names.set(folder, [...(names.get(folder) ?? []), name]);
+    }
+    return new Map(
+      [...names]
+        // Nx can still list a project for a moment after its folder is gone.
+        .filter(([root]) => this.files.children(root).length > 0)
+        .sort(([left], [right]) => compareText(left, right))
+        .map(([root, inFolder]) => {
+          const path = `${root}/${AGENTS_PATH}`;
+          const source = this.read(path);
+          const holds = this.whatItHolds(source);
+          return [root, { root, names: inFolder, path, source, holds }];
+        }),
+    );
+  }
+
+  private whatItHolds(source: string | null): Holds {
+    if (source === null) return 'nothing';
+    const body = extractManagedSection(source, startDelimiter, endDelimiter);
+    if (body !== undefined && this.installed.has(hashManagedText(body)))
+      return 'section';
+    if (hasAnyMarker(source)) return 'edited section';
+    return holdsNoteText(source) ? 'note text' : 'own text';
+  }
+
+  /**
+   * Find the entry of each project's note. People rename and move projects, and
+   * give old names to new ones, so neither the path nor the ID is enough. What a
+   * file holds decides whether Megamono may write to it. The entry only follows.
+   */
+  private matchNotes(): void {
+    const free = new Set(
+      this.registered.filter(({ id }) => id.startsWith(NOTE_ID_PREFIX)),
+    );
+    const take = (place: Place, entry: ManagedArtifactEntry | undefined) => {
+      if (!entry) return;
+      place.note = entry;
+      free.delete(entry);
+    };
+    const places = [...this.places.values()];
+    const at = ({ path }: Place) =>
+      [...free].find(({ target }) => target === path);
+    for (const place of places) {
+      const entry = at(place);
+      // An ejected note has no markers, so this is another project's file.
+      const replaced = entry?.state === 'ejected' && hasSection(place.holds);
+      if (place.holds !== 'nothing' && !replaced) take(place, entry);
+    }
+    for (const place of places)
+      if (!place.note && place.holds !== 'nothing')
+        take(
+          place,
+          this.followed(
+            place,
+            [...free].filter((entry) => this.isAway(entry)),
+          ),
+        );
+    for (const place of places) if (!place.note) take(place, at(place));
+    for (const place of places)
+      if (!place.note && place.holds === 'nothing')
+        take(
+          place,
+          [...free].find(
+            (entry) =>
+              this.isNamedLike(entry, place.names) &&
+              !this.places.has(posix.dirname(entry.target)) &&
+              (this.read(entry.target) === null || this.unedited(entry)),
+          ),
+        );
+  }
+
+  /** Whether the file that an entry is about isn't where the entry says. */
+  private isAway({ state, target }: ManagedArtifactEntry): boolean {
+    const source = this.read(target);
+    return (
+      source === null ||
+      (state === 'ejected' && hasSection(this.whatItHolds(source)))
+    );
+  }
+
+  /** The entry whose file moved here, out of the ones whose file is away. */
+  private followed(
+    { names, source, holds }: Place,
+    away: readonly ManagedArtifactEntry[],
+  ): ManagedArtifactEntry | undefined {
+    const managed = away.filter(({ state }) => state !== 'ejected');
+    const ejected = away.filter(({ state }) => state === 'ejected');
+    const named = (entries: readonly ManagedArtifactEntry[]) =>
+      entries.find((entry) => this.isNamedLike(entry, namesInNotes(source))) ??
+      entries.find((entry) => this.isNamedLike(entry, names));
+    switch (holds) {
+      case 'section': {
+        const same = managed.filter((entry) => isUnedited(source ?? '', entry));
+        return named(same) ?? same[0];
+      }
+      case 'edited section':
+        return named(managed) ?? managed[0];
+      case 'note text':
+        return named([...ejected, ...managed]) ?? ejected[0] ?? managed[0];
+      default:
+        return ejected.find((entry) => this.isNamedLike(entry, names));
+    }
+  }
+
+  /** The CLAUDE.md of a note goes where the note goes. */
+  private matchPointers(): void {
+    const free = new Set(
+      this.registered.filter(({ id }) => id.startsWith(NOTE_POINTER_ID_PREFIX)),
+    );
+    const find = (
+      place: Place,
+      matches: (entry: ManagedArtifactEntry) => boolean,
+    ) => {
+      const entry = place.pointer ? undefined : [...free].find(matches);
+      if (!entry) return;
+      place.pointer = entry;
+      free.delete(entry);
+    };
+    const places = [...this.places.values()];
+    const isHere = ({ root }: Place, { target }: ManagedArtifactEntry) =>
+      target === `${root}/${CLAUDE_PATH}`;
+    for (const place of places)
+      find(
+        place,
+        (entry) => isHere(place, entry) && this.read(entry.target) !== null,
+      );
+    for (const place of places)
+      find(
+        place,
+        ({ target }) =>
+          place.note !== undefined &&
+          posix.dirname(target) === posix.dirname(place.note.target),
+      );
+    for (const place of places) find(place, (entry) => isHere(place, entry));
+  }
+
+  /** Whether an entry's ID is one that a project with such a name can have. */
+  private isNamedLike(
+    { id }: ManagedArtifactEntry,
+    names: readonly string[],
+  ): boolean {
+    return names.some((name) =>
+      noteSlugChoices(name, '').some(
+        (slug) => id === `${NOTE_ID_PREFIX}${slug}`,
+      ),
+    );
+  }
+
+  /** The entry's own ID while it fits the project, or else one nobody has. */
+  private idFor(
+    prefix: string,
+    { project, slug, root }: NotedProject,
+    entry: ManagedArtifactEntry | undefined,
+  ): string {
+    const choices = [
+      ...new Set([slug, ...noteSlugChoices(project.name, root)]),
+    ].map((choice) => `${prefix}${choice}`);
+    if (entry && choices.includes(entry.id)) return entry.id;
+    return (
+      choices.find(
+        (id) =>
+          !this.entries.has(id) &&
+          (this.dropped.has(id) ||
+            !this.registered.some((registered) => registered.id === id)),
+      ) ?? choices[choices.length - 1]
+    );
+  }
+
   /** Bring one project's note, and its pointer, up to date. */
   note(noted: NotedProject): void {
-    const { project, slug, root } = noted;
-    // Nx can still list a project for a moment after its folder is gone.
-    if (this.files.children(root).length === 0) return;
-    const id = `${NOTE_ID_PREFIX}${slug}`;
-    const path = `${root}/${AGENTS_PATH}`;
-    const entry = this.entryFor(NOTE_ID_PREFIX, id, path);
-    const pointer = this.entryFor(
-      NOTE_POINTER_ID_PREFIX,
-      `${NOTE_POINTER_ID_PREFIX}${slug}`,
-      `${root}/${CLAUDE_PATH}`,
-    );
-    const source = this.read(path);
-    const add = (state: NoteState, problem?: string) =>
+    const { project, root } = noted;
+    const place = this.places.get(root);
+    if (!place || this.planned.has(root)) return;
+    this.planned.add(root);
+    const { path, source, holds, note: entry, pointer } = place;
+    const moved = entry !== undefined && entry.target !== path;
+    const id = this.idFor(NOTE_ID_PREFIX, noted, entry);
+    const link = () => this.paths.set(project.name, path);
+    const add = (state: NoteState, problem?: string, at = entry?.id ?? id) =>
       this.statuses.push({
-        id: entry?.id ?? id,
+        id: at,
         kind: 'note',
         path,
         state,
         ...(problem ? { problem } : {}),
       });
 
-    if (entry?.state === 'ejected') {
-      if (source !== null) this.paths.set(project.name, path);
+    if (entry?.state === 'ejected' || (!entry && holds === 'note text')) {
+      if (source !== null) {
+        link();
+        // Without an entry, the next edit could make it look like a new file.
+        if (!entry) this.register(undefined, ejectedEntry(id, path));
+        else if (moved && this.options.prune) this.follow(entry, path);
+      }
       add('ejected');
       if (pointer) this.pointer(noted, pointer);
       return;
     }
-    const moved = entry !== undefined && entry.target !== path;
     // Only a whole graph shows that the project really moved.
     if (moved && !this.options.prune) {
-      this.paths.set(project.name, path);
+      if (source !== null) link();
       return;
     }
-    const problem = blockedBecause(this.files.root, root, path);
+    if (entry && source !== null && holds !== 'section') {
+      link();
+      if (moved) this.follow(entry, path);
+      add(moved ? 'stale' : 'edited');
+      this.pointer(noted, pointer);
+      return;
+    }
+    if (entry && !moved && source === null && !this.options.restore) {
+      link();
+      add('missing');
+      this.pointer(noted, pointer);
+      return;
+    }
     const body = renderNote(this.context, noted);
     const hash = hashManagedText(body);
-    const write = () => {
+    const written =
+      source === null ? undefined : hashManagedText(noteBody(source));
+    const problem = this.whyBlocked(root, path);
+    const blocked =
+      problem ?? (written === hash ? undefined : this.whyUnclear(place));
+    if (!entry && blocked) {
+      add('blocked', blocked);
+      return;
+    }
+    const unseen =
+      entry && source !== null
+        ? unseenSource(this.files, noteBody(source), project)
+        : undefined;
+    if (entry && unseen) {
+      link();
+      if (moved) {
+        this.follow(entry, path);
+        add('stale');
+      } else add('unlisted', unseen);
+      this.pointer(noted, pointer);
+      return;
+    }
+    link();
+    if (
+      entry &&
+      !moved &&
+      entry.id === id &&
+      entry.installedHash === hash &&
+      written === hash
+    )
+      add('current');
+    else if (problem) add('stale', problem);
+    else {
+      if (moved && entry) this.removeSection(entry);
       const next = withSection(source, body);
       if (next !== source) this.write(path, next);
       this.register(entry, {
@@ -209,69 +469,46 @@ class Planner {
         ejectable: true,
         ...NOTE_MARKERS,
       });
-      add('stale');
-    };
-
-    if (entry && !moved) {
-      this.paths.set(project.name, path);
-      if (source === null && !(this.options.restore && !problem))
-        add('missing');
-      else if (source !== null && !isUnedited(source, entry)) add('edited');
-      else if (
-        source !== null &&
-        entry.installedHash === hash &&
-        entry.id === id
-      )
-        add('current');
-      else if (problem) add('stale', problem);
-      else write();
-      this.pointer(noted, pointer);
-      return;
+      add('stale', undefined, id);
     }
-    if (problem) {
-      add('blocked', problem);
-      return;
-    }
-    const marked =
-      source !== null &&
-      (source.includes(startDelimiter) || source.includes(endDelimiter));
-    // When the folder was copied or moved, the note came along.
-    const cameAlong =
-      source !== null &&
-      [hash, ...this.installed].some((installedHash) =>
-        isUnedited(source, { installedHash }),
-      );
-    if (marked && !cameAlong) {
-      if (entry) {
-        // Someone edited it and then moved it. It's still their edit.
-        this.paths.set(project.name, path);
-        this.register(entry, { ...entry, target: path });
-        add('stale');
-        this.pointer(noted, pointer);
-      } else
-        add(
-          'blocked',
-          `${path} has markers of a Megamono section that isn't in .megamono/artifacts.json, so Megamono leaves the file alone. Delete everything from ${startDelimiter} to ${endDelimiter}`,
-        );
-      return;
-    }
-    if (entry) this.removeSection(entry);
-    this.paths.set(project.name, path);
-    write();
     this.pointer(noted, pointer);
+  }
+
+  /** Why nobody can tell whose a file without an entry is. */
+  private whyUnclear({ path, holds }: Place): string | undefined {
+    if (holds === 'edited section')
+      return `${path} has markers of a Megamono section that isn't in ${ARTIFACT_REGISTRY_PATH}, so Megamono leaves the file alone. To keep all of its text as your own, delete only the lines ${startDelimiter} and ${endDelimiter}`;
+    if (holds !== 'own text') return undefined;
+    const matched = new Set([...this.places.values()].map(({ note }) => note));
+    const away = this.registered.find(
+      (entry) =>
+        entry.id.startsWith(NOTE_ID_PREFIX) &&
+        entry.state === 'ejected' &&
+        !matched.has(entry) &&
+        this.isAway(entry),
+    );
+    return away
+      ? `${path} may be the ejected file that was at ${away.target}, so Megamono leaves it alone. If it is, change the target of ${away.id} to ${path} in ${ARTIFACT_REGISTRY_PATH}. If it isn't, delete that entry`
+      : undefined;
   }
 
   /** CLAUDE.md, unless the project has its own. */
   private pointer(
-    { slug, root }: NotedProject,
+    noted: NotedProject,
     entry: ManagedArtifactEntry | undefined,
   ): void {
-    const id = `${NOTE_POINTER_ID_PREFIX}${slug}`;
+    const { root } = noted;
+    const id = this.idFor(NOTE_POINTER_ID_PREFIX, noted, entry);
     const path = `${root}/${CLAUDE_PATH}`;
     const add = (state: NoteState) =>
       this.statuses.push({ id: entry?.id ?? id, kind: 'pointer', path, state });
-    if (entry?.state === 'ejected') return;
     const source = this.read(path);
+    if (entry?.state === 'ejected') {
+      if (entry.target !== path && source !== null && this.options.prune)
+        this.follow(entry, path);
+      return;
+    }
+    if (entry && entry.target !== path && !this.options.prune) return;
     const hash = hashManagedText(POINTER_CONTENT);
     const register = () => {
       this.register(entry, {
@@ -301,7 +538,7 @@ class Planner {
       // note that Megamono can't write needs no pointer.
       if (
         source !== null ||
-        blockedBecause(this.files.root, root, path) ||
+        this.whyBlocked(root, path) ||
         isLink(this.files.root, path) ||
         this.after(`${root}/${AGENTS_PATH}`) === null
       )
@@ -319,68 +556,102 @@ class Planner {
 
   /** Notes that no project should have: it's gone, or the setting changed. */
   leftovers(): void {
-    const left = this.registered.filter(({ id }) => !this.matched.has(id));
-    const folders = new Set(
-      this.context.projects.map(({ root }) => noteFolder(root)),
-    );
+    const places = [...this.places.values()];
+    const left = this.registered
+      .map((entry) => ({
+        entry,
+        place: places.find(
+          ({ note, pointer }) => note === entry || pointer === entry,
+        ),
+      }))
+      .filter(({ place }) => !place || !this.planned.has(place.root));
     // Notes come before their pointers, which look at what stays beside them.
-    for (const entry of [
-      ...left.filter(({ id }) => id.startsWith(NOTE_ID_PREFIX)),
-      ...left.filter(({ id }) => !id.startsWith(NOTE_ID_PREFIX)),
-    ]) {
-      const { id, target } = entry;
-      const kind = id.startsWith(NOTE_ID_PREFIX) ? 'note' : 'pointer';
-      const folder = posix.dirname(target);
-      const add = (state: NoteState) =>
-        this.statuses.push({ id, kind, path: target, state });
-      if (this.read(target) === null) {
-        this.dropped.add(id);
-        if (entry.state !== 'ejected') add('leftover');
-      } else if (entry.state === 'ejected') continue;
-      else if (
-        // A machine without Cargo or Swift, for example, doesn't see its crates
-        // or packages. That's no reason to delete what's written about them.
-        this.context.projectNotes !== 'none' &&
-        !folders.has(folder) &&
-        this.files
-          .children(folder)
-          .some((name) => name !== AGENTS_PATH && name !== CLAUDE_PATH)
-      )
-        add('unlisted');
-      else if (!this.unedited(entry)) add('edited');
-      else if (blockedBecause(this.files.root, folder, target)) {
-        // Whatever the link points to isn't this project's to change.
-        this.dropped.add(id);
-        add('leftover');
-      } else {
-        if (kind === 'note') this.removeSection(entry);
-        // With text left in AGENTS.md, the pointer still helps. It's theirs now.
-        else if (this.after(`${folder}/${AGENTS_PATH}`) === null)
-          this.write(target, null);
-        this.dropped.add(id);
-        add('leftover');
-      }
-    }
+    for (const { entry, place } of left)
+      if (entry.id.startsWith(NOTE_ID_PREFIX)) this.leftover(entry, place);
+    for (const { entry, place } of left)
+      if (!entry.id.startsWith(NOTE_ID_PREFIX)) this.leftover(entry, place);
   }
 
-  private entryFor(
-    prefix: string,
-    id: string,
-    path: string,
-  ): ManagedArtifactEntry | undefined {
-    const entries = this.registered.filter((entry) =>
-      entry.id.startsWith(prefix),
+  private leftover(entry: ManagedArtifactEntry, place?: Place): void {
+    const { id } = entry;
+    const kind = id.startsWith(NOTE_ID_PREFIX) ? 'note' : 'pointer';
+    const folder = place?.root ?? posix.dirname(entry.target);
+    const path = `${folder}/${posix.basename(entry.target)}`;
+    const moved = path !== entry.target;
+    const here = { ...entry, target: path };
+    const add = (state: NoteState, problem?: string) =>
+      this.statuses.push({
+        id,
+        kind,
+        path,
+        state,
+        ...(problem ? { problem } : {}),
+      });
+    if (entry.state === 'ejected') {
+      // It's theirs. The entry stays, also without its file, to know the file
+      // when it turns up somewhere else.
+      if (moved && this.read(path) !== null) this.follow(entry, path);
+      return;
+    }
+    const source = this.read(path);
+    if (source === null) {
+      this.dropped.add(id);
+      add('leftover');
+      return;
+    }
+    const wanted = this.context.projectNotes !== 'none';
+    if (
+      // A machine without Cargo or Swift, for example, doesn't see its crates or
+      // packages. That's no reason to delete what's written about them.
+      wanted &&
+      !place &&
+      this.files
+        .children(folder)
+        .some((name) => name !== AGENTS_PATH && name !== CLAUDE_PATH)
+    ) {
+      add('unlisted');
+      return;
+    }
+    if (!this.unedited(here)) {
+      if (moved) this.follow(entry, path);
+      add(moved ? 'stale' : 'edited');
+      return;
+    }
+    const project = this.context.projects.find(
+      ({ root }) => noteFolder(root) === folder,
     );
-    const entry =
-      // A renamed project keeps its folder, and a moved one keeps its name.
-      entries.find(({ target }) => target === path) ??
-      entries.find(
-        (candidate) =>
-          candidate.id === id &&
-          !this.wanted.has(posix.dirname(candidate.target)),
-      );
-    if (entry) this.matched.add(entry.id);
-    return entry;
+    const note = place?.source ?? null;
+    const unseen =
+      wanted && project && note !== null && place?.holds === 'section'
+        ? unseenSource(this.files, noteBody(note), project)
+        : undefined;
+    if (unseen) {
+      if (moved) {
+        this.follow(entry, path);
+        add('stale');
+      } else if (kind === 'note') add('unlisted', unseen);
+      if (project && kind === 'note') this.paths.set(project.name, path);
+      return;
+    }
+    const problem = this.whyBlocked(folder, path);
+    if (problem && !isReadable(this.files, path)) {
+      add('blocked', problem);
+      return;
+    }
+    // Whatever a link points to isn't this project's to change.
+    if (!problem) {
+      if (kind === 'note') this.removeSection(here);
+      // With text left in AGENTS.md, the pointer still helps. It's theirs now.
+      else if (this.after(`${folder}/${AGENTS_PATH}`) === null)
+        this.write(path, null);
+    }
+    this.dropped.add(id);
+    add('leftover');
+  }
+
+  /** Keep an entry as it is, and only say where its file went. */
+  private follow(entry: ManagedArtifactEntry, target: string): void {
+    this.entries.set(entry.id, { ...entry, target });
   }
 
   private register(
@@ -393,19 +664,15 @@ class Planner {
 
   /** Take a note out of its file, and the file away if nothing else is in it. */
   private removeSection(entry: ManagedArtifactEntry): void {
-    const source = this.read(entry.target);
-    if (source === null || !isUnedited(source, entry)) return;
-    if (
-      blockedBecause(this.files.root, posix.dirname(entry.target), entry.target)
-    )
-      return;
+    const { target } = entry;
+    const source = this.read(target);
+    if (source === null || !this.unedited(entry)) return;
+    if (this.whyBlocked(posix.dirname(target), target)) return;
     const rest = withoutSection(source);
     this.write(
-      entry.target,
+      target,
       // Deleting a link would leave the note in the file it points to.
-      rest.trim() === '' && !isLink(this.files.root, entry.target)
-        ? null
-        : rest,
+      rest.trim() === '' && !isLink(this.files.root, target) ? null : rest,
     );
   }
 
@@ -413,8 +680,15 @@ class Planner {
     const source = this.read(entry.target);
     if (source === null) return false;
     return entry.mode === 'managed-section'
-      ? isUnedited(source, entry)
+      ? this.whatItHolds(source) === 'section'
       : hashManagedText(source) === entry.installedHash;
+  }
+
+  private whyBlocked(folder: string, path: string): string | undefined {
+    return (
+      blockedBecause(this.files.root, folder, path) ??
+      (isReadable(this.files, path) ? undefined : encodingProblem(path))
+    );
   }
 
   private read(path: string): string | null {
@@ -432,6 +706,34 @@ class Planner {
   private write(path: string, source: string | null): void {
     this.sources.set(path, source);
   }
+}
+
+function hasSection(holds: Holds): boolean {
+  return holds === 'section' || holds === 'edited section';
+}
+
+function hasAnyMarker(source: string): boolean {
+  return source.includes(startDelimiter) || source.includes(endDelimiter);
+}
+
+function noteBody(source: string): string {
+  return extractManagedSection(source, startDelimiter, endDelimiter) ?? '';
+}
+
+function ejectedEntry(id: string, target: string): ManagedArtifactEntry {
+  const hash = hashManagedText('');
+  return {
+    id,
+    module: 'agents',
+    mode: 'managed-section',
+    target,
+    sourceVersion: readPluginVersion(),
+    templateHash: hash,
+    installedHash: hash,
+    state: 'ejected',
+    ejectable: true,
+    ...NOTE_MARKERS,
+  };
 }
 
 function isUnedited(

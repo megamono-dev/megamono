@@ -111,8 +111,7 @@ describe('projectsFromWranglerConfigs', () => {
     };
     expect(notes()).toEqual({
       schemaVersion: 1,
-      what: 'Cloudflare Worker',
-      from: 'wrangler.jsonc',
+      found: [{ what: 'Cloudflare Worker', from: 'wrangler.jsonc' }],
       tools: ['wrangler'],
       generated: [
         {

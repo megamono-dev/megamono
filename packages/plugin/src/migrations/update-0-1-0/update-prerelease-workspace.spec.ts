@@ -791,6 +791,17 @@ describe('links in a repository on disk', () => {
     );
   });
 
+  it("leaves an AGENTS.md that isn't UTF-8 alone", async () => {
+    const bytes = Buffer.concat([
+      readFileSync(join(root, 'AGENTS.md')),
+      Buffer.from('R\xe9sum\xe9\n', 'latin1'),
+    ]);
+    writeFileSync(join(root, 'AGENTS.md'), bytes);
+    await migrate();
+    expect(readFileSync(join(root, 'AGENTS.md'))).toEqual(bytes);
+    expect(warnings.join()).toContain("AGENTS.md isn't UTF-8");
+  });
+
   it('updates a version file that another one links to', async () => {
     rmSync(join(root, '.nvmrc'), { force: true });
     writeFileSync(join(root, '.node-version'), '24.1.0\n');

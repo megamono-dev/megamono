@@ -100,6 +100,7 @@ import {
   SKILLS_PROJECTION_PATH,
   skillsProjectionIsMissing,
 } from '../../lib/skills-projection';
+import { encodingProblem, isReadable } from '../../lib/readable-text';
 import { leadsOutside } from '../../lib/workspace-links';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
 import { RUNTIME_POLICY } from '../../lib/workspace-runtime';
@@ -3036,6 +3037,14 @@ export async function initializeWorkspace(
   // The rules depend on which modules are adopted, and the map on the whole
   // workspace, so every run refreshes them once `agents` is adopted.
   const agentsSource = tree.read(AGENTS_PATH, 'utf8');
+  if (
+    (modules.has('agents') || adoptedModules.has('agents')) &&
+    !isReadable(workspaceFilesInTree(tree), AGENTS_PATH)
+  )
+    throw new WorkspaceInitError(
+      'conflict',
+      `Nothing was changed. ${encodingProblem(AGENTS_PATH)}, then run workspace-init again.`,
+    );
   const agentsContext =
     modules.has('agents') ||
     (adoptedModules.has('agents') && agentsSource !== null)

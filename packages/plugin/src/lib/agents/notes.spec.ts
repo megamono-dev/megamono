@@ -70,8 +70,7 @@ const notes = (
   generated: ProjectNotesMetadata['generated'],
 ): ProjectNotesMetadata => ({
   schemaVersion: 1,
-  what,
-  from,
+  found: [{ what, from }],
   tools: [...tools],
   generated: [...generated],
   graph: [{ path: from, why: 'its paths make edges' }],
@@ -273,7 +272,8 @@ describe('notes for the projects whose tools need them', () => {
       WORKER,
     ]) {
       const note = read(`${folder}/AGENTS.md`);
-      const { what, from, generated } = notes as ProjectNotesMetadata;
+      const { found, generated } = notes as ProjectNotesMetadata;
+      const [{ what, from }] = found;
       expect(note).toContain(`## Notes for \`${name}\``);
       expect(note).toContain(`${what} discovered from \`${from}\`.`);
       for (const [target, description] of Object.entries(targets))
@@ -528,6 +528,8 @@ describe('notes for the projects whose tools need them', () => {
       await expect(sync([CARGO])).resolves.toEqual({ success: true });
       expect(read(NOTE)).toBe(foreign);
       expect(output()).toContain('has markers of a Megamono section');
+      expect(output()).toContain('To keep all of its text as your own');
+      expect(output()).not.toMatch(/delete everything|delete the file/i);
       expect(entries()).toEqual([]);
       expect(read('AGENTS.md')).not.toContain('[Notes]');
     });
@@ -638,6 +640,257 @@ describe('notes for the projects whose tools need them', () => {
     });
   });
 
+  describe("a note that isn't Megamono's to write any more", () => {
+    const DAEMON = 'crates/daemon/AGENTS.md';
+    const renamed = { ...CARGO, name: 'daemon' };
+    const moved = { ...CARGO, root: 'crates/daemon' };
+    const both = { ...renamed, root: 'crates/daemon' };
+    /** Another project that takes the old name, and maybe the old folder. */
+    const newcomer = (root: string): TestProject => ({ ...CARGO, root });
+    const move = () => renameSync(path('crates/syncd'), path('crates/daemon'));
+
+    describe.each(['ejected', 'edited'])('because it is %s', (state) => {
+      const freeze = async () => {
+        write(NOTE, '# Syncd\n');
+        await sync([CARGO]);
+        if (state === 'ejected') await eject('agents.project.syncd');
+        write(NOTE, read(NOTE).replace('Rust app', 'Our Rust app'));
+        return read(NOTE);
+      };
+      const entryAt = (target: string) =>
+        readArtifactRegistryFromDisk(root).artifacts.filter(
+          (entry) => entry.target === target,
+        );
+      const steps: readonly [
+        string,
+        readonly (readonly [() => void, readonly TestProject[]])[],
+        string,
+      ][] = [
+        ['a new name', [[() => undefined, [renamed]]], NOTE],
+        ['a new folder', [[move, [moved]]], DAEMON],
+        ['both at once', [[move, [both]]], DAEMON],
+        [
+          'both, one after the other',
+          [
+            [() => undefined, [renamed]],
+            [move, [both]],
+          ],
+          DAEMON,
+        ],
+        [
+          'its old name for a new project',
+          [
+            [() => undefined, [renamed]],
+            [
+              () => write('crates/new/Cargo.toml', ''),
+              [renamed, newcomer('crates/new')],
+            ],
+          ],
+          NOTE,
+        ],
+        [
+          'its old name for a new project in the same run',
+          [
+            [
+              () => write('crates/new/Cargo.toml', ''),
+              [renamed, newcomer('crates/new')],
+            ],
+          ],
+          NOTE,
+        ],
+        [
+          'its old name and folder for a new project',
+          [
+            [
+              () => {
+                move();
+                write('crates/syncd/Cargo.toml', '');
+              },
+              [both, newcomer('crates/syncd')],
+            ],
+          ],
+          DAEMON,
+        ],
+      ];
+
+      it.each(steps)('leaves it alone after %s', async (_, runs, target) => {
+        const ours = await freeze();
+        for (const [change, projects] of runs) {
+          change();
+          await sync(projects);
+          const after = everything();
+          await sync(projects);
+          expect(everything()).toEqual(after);
+          expect(output()).not.toMatch(/delete/i);
+        }
+        const [, projects] = runs[runs.length - 1];
+        expect(read(target)).toBe(ours);
+        expect(entryAt(target)).toMatchObject([
+          { state: state === 'ejected' ? 'ejected' : 'managed' },
+        ]);
+        expect(
+          validateManagedArtifactRegistry(root).filter(
+            ({ path }) => path !== target,
+          ),
+        ).toEqual([]);
+        // An edit still needs a decision, and the check still says so.
+        await expect(sync(projects, { check: true })).resolves.toEqual(
+          state === 'ejected' ? { success: true } : FAILED,
+        );
+        for (const { name, root } of projects)
+          if (`${root}/AGENTS.md` !== target)
+            expect(read(`${root}/AGENTS.md`)).toContain(
+              `## Notes for \`${name}\``,
+            );
+      });
+    });
+
+    it('stays with its folder when two projects swap names', async () => {
+      await sync([CARGO, WORKER]);
+      await eject('agents.project.syncd');
+      const ours = read(NOTE);
+      const swapped = [
+        { ...CARGO, name: WORKER.name },
+        { ...WORKER, name: CARGO.name },
+      ];
+      await sync(swapped);
+      await sync(swapped);
+      expect(read(NOTE)).toBe(ours);
+      expect(read('apps/edge/AGENTS.md')).toContain('## Notes for `syncd`');
+      expect(await check(swapped, { ci: true })).toEqual([]);
+    });
+
+    it("asks when it can't tell whether a file is the ejected one", async () => {
+      await sync([CARGO]);
+      await eject('agents.project.syncd');
+      // Nothing of Megamono's is left in it.
+      write(NOTE, 'All ours.\n');
+      move();
+      await sync([both]);
+      expect(read(DAEMON)).toBe('All ours.\n');
+      expect(output()).toContain(
+        `${DAEMON} may be the ejected file that was at ${NOTE}`,
+      );
+    });
+  });
+
+  it('keeps one note for two projects in one folder', async () => {
+    write(NOTE, 'Ours.\n');
+    const twin = { ...CARGO, name: 'twin' };
+    await sync([twin, CARGO]);
+    const before = everything();
+    await sync([CARGO, twin]);
+    expect(everything()).toEqual(before);
+    expect(read(NOTE).split(NOTE_MARKERS.startDelimiter)).toHaveLength(2);
+    expect(await check([CARGO, twin], { ci: true })).toEqual([]);
+  });
+
+  describe("a file that isn't UTF-8", () => {
+    const latin1 = Buffer.from('R\xe9sum\xe9 rules\n', 'latin1');
+    const utf16 = Buffer.from('\ufeff# My rules\r\n', 'utf16le');
+
+    it.each([
+      ['Latin-1', latin1],
+      ['UTF-16', utf16],
+    ])('is left alone as %s', async (_, bytes) => {
+      writeFileSync(path(NOTE), bytes);
+      await sync([CARGO, WORKER]);
+      expect(readFileSync(path(NOTE))).toEqual(bytes);
+      expect(output()).toContain(`${NOTE} isn't UTF-8`);
+      expect(output()).toContain(RUN);
+      expect(has(POINTER)).toBe(false);
+      expect(has('apps/edge/AGENTS.md')).toBe(true);
+      // Ours can also change to another encoding later.
+      const other = Buffer.concat([
+        readFileSync(path('apps/edge/AGENTS.md')),
+        latin1,
+      ]);
+      writeFileSync(path('apps/edge/AGENTS.md'), other);
+      await sync([CARGO, { ...WORKER, targets: { deploy: 'Changed.' } }]);
+      setting('none');
+      await sync([CARGO, WORKER]);
+      expect(readFileSync(path('apps/edge/AGENTS.md'))).toEqual(other);
+      expect(readFileSync(path(NOTE))).toEqual(bytes);
+    });
+
+    it('stops every write when it is the root AGENTS.md', async () => {
+      const bytes = Buffer.concat([readFileSync(path('AGENTS.md')), latin1]);
+      writeFileSync(path('AGENTS.md'), bytes);
+      await expect(sync([CARGO])).resolves.toEqual(FAILED);
+      expect(output()).toContain("AGENTS.md isn't UTF-8");
+      expect(readFileSync(path('AGENTS.md'))).toEqual(bytes);
+      expect(has(NOTE)).toBe(false);
+    });
+  });
+
+  describe('a machine without a tool', () => {
+    const SWIFT: TestProject = {
+      name: 'Core',
+      root: 'libs/core',
+      tags: ['type:util', 'platform:apple'],
+      targets: { build: 'Build Swift package Core.' },
+      notes: notes(
+        'Swift package',
+        'Package.swift',
+        ['swift'],
+        [{ path: 'Package.resolved', why: 'SwiftPM writes it' }],
+      ),
+    };
+    const tools: readonly [string, string, TestProject, string][] = [
+      ['Cargo', '@megamono/nx-cargo', CARGO, 'Cargo.toml'],
+      ['Swift', '@megamono/nx-apple', SWIFT, 'Package.swift'],
+    ];
+
+    it.each(tools)(
+      'keeps the notes of a project.json project without %s',
+      async (tool, plugin, project, manifest) => {
+        write('nx.json', JSON.stringify({ plugins: [{ plugin }] }));
+        write(`${project.root}/${manifest}`, '');
+        await sync([project]);
+        const note = `${project.root}/AGENTS.md`;
+        const before = read(note);
+        // The same row in the map, so this is about the notes alone.
+        const unseen = { ...project, notes: undefined };
+        expect(await check([unseen], { ci: true })).toEqual([]);
+        expect(await health([unseen])).toEqual([]);
+        await expect(sync([unseen], { check: true })).resolves.toEqual({
+          success: true,
+        });
+        const warning = `If this machine doesn't have ${tool}, install it`;
+        expect(output()).toContain(warning);
+        for (const tags of [project.tags, ['type:util']]) {
+          await sync([{ ...unseen, tags, targets: {} }]);
+          expect(read(note)).toBe(before);
+          expect(entries()).toHaveLength(2);
+        }
+        // With the tool back, or the manifest gone, the notes follow again.
+        rmSync(path(`${project.root}/${manifest}`));
+        await sync([unseen]);
+        expect(read(note)).not.toContain('discovered from');
+      },
+    );
+
+    it('still removes the notes when the setting says none', async () => {
+      write('nx.json', JSON.stringify({ plugins: ['@megamono/nx-cargo'] }));
+      await sync([CARGO]);
+      setting('none');
+      await sync([{ ...CARGO, notes: undefined }]);
+      expect(has(NOTE)).toBe(false);
+      expect(entries()).toEqual([]);
+    });
+  });
+
+  it('says so when two plugins find one project', async () => {
+    const worker = WORKER.notes as ProjectNotesMetadata;
+    const render = { what: 'Render service', from: '../../render.yaml' };
+    await sync([
+      { ...WORKER, notes: { ...worker, found: [...worker.found, render] } },
+    ]);
+    expect(read('apps/edge/AGENTS.md')).toContain(
+      'Cloudflare Worker discovered from `wrangler.jsonc`. Render service discovered from `../../render.yaml`.',
+    );
+  });
+
   describe('links and odd paths', () => {
     it('keeps a CLAUDE.md that AGENTS.md links to', async () => {
       write(POINTER, '# Syncd\n');
@@ -730,7 +983,13 @@ describe('notes for the projects whose tools need them', () => {
     it.each([
       ['a later version', { ...(CARGO.notes as object), schemaVersion: 2 }],
       ['text', 'Rust'],
-      ['no lists', { schemaVersion: 1, what: 'Rust app', from: 'Cargo.toml' }],
+      [
+        'no lists',
+        {
+          schemaVersion: 1,
+          found: [{ what: 'Rust app', from: 'Cargo.toml' }],
+        },
+      ],
       [
         'a bad list',
         { ...(CARGO.notes as object), generated: [{ path: 1 }, 2] },
@@ -772,6 +1031,101 @@ describe('notes for the projects whose tools need them', () => {
     expect(read('apps/api/AGENTS.md')).toMatch(
       /^Laravel's\.\n[^]*## Notes for `api`/,
     );
+  });
+
+  it("loses nobody's text in any order of changes", async () => {
+    let seed = 49;
+    const random = (below: number) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return Math.floor(seed / 65536) % below;
+    };
+    const pick = <T>(choices: readonly T[]) => choices[random(choices.length)];
+    const ours = () =>
+      everything()
+        .flatMap(([file, text]) =>
+          file.startsWith('./c/') ? (text.match(/TOKEN\d+;/g) ?? []) : [],
+        )
+        .sort();
+    for (let round = 0; round < 12; round++) {
+      let token = 0;
+      const log = [`round ${round}`];
+      const ejected = new Set<string>();
+      rmSync(path('c'), { recursive: true, force: true });
+      setting();
+      const crate = (name: string, root: string) => {
+        write(`${root}/Cargo.toml`, '');
+        return { ...CARGO, name, root };
+      };
+      const projects = ['a', 'b', 'd'].map((name) => crate(name, `c/${name}`));
+      const rename = (name: string) =>
+        projects.some((project) => project.name === name) ? undefined : name;
+      const actions: Record<string, (index: number, file: string) => void> = {
+        rename: (index) => {
+          const { name } = projects[index];
+          projects[index].name = rename(pick(['a', 'b', 'd', 'e'])) ?? name;
+        },
+        move: (index, file) => {
+          const from = projects[index].root;
+          const to = `c/${pick(['a', 'b', 'd', 'g'])}`;
+          if (has(to)) return;
+          renameSync(path(from), path(to));
+          projects[index].root = to;
+          if (ejected.delete(file)) ejected.add(`${to}/AGENTS.md`);
+        },
+        add: (index) => {
+          const name = rename(pick(['a', 'b', 'd', 'e']));
+          const folder = `c/n${index}${token++}`;
+          if (name) projects.push(crate(name, folder));
+        },
+        top: (_, file) =>
+          write(file, `TOKEN${++token};\n${has(file) ? read(file) : ''}`),
+        edit: (_, file) => {
+          if (has(file))
+            write(file, read(file).replace('Rust app', `TOKEN${++token};`));
+        },
+        eject: (_, file) => {
+          const registry = readArtifactRegistryFromDisk(root);
+          const source = has(file) ? read(file) : '';
+          const { startDelimiter, endDelimiter } = NOTE_MARKERS;
+          const entry = registry.artifacts.find(
+            ({ target, state }) => target === file && state !== 'ejected',
+          );
+          if (!entry || !source.includes(startDelimiter)) return;
+          write(
+            file,
+            source.replace(startDelimiter, '').replace(endDelimiter, ''),
+          );
+          writeArtifactRegistryToDisk(root, {
+            ...registry,
+            artifacts: registry.artifacts.map((artifact) =>
+              artifact === entry ? { ...entry, state: 'ejected' } : artifact,
+            ),
+          });
+          ejected.add(file);
+        },
+        untag: (index) => {
+          Object.assign(projects[index], { tags: [], notes: undefined });
+        },
+        setting: () => setting(pick(['none', 'platform', 'all'])),
+        crlf: (_, file) => {
+          if (has(file)) write(file, read(file).replace(/\r?\n/g, '\r\n'));
+        },
+      };
+      for (let step = 0; step < 9; step++) {
+        const index = random(projects.length);
+        const action = pick(Object.keys(actions));
+        actions[action](index, `${projects[index].root}/AGENTS.md`);
+        log.push(`${action} ${index}`);
+        if (random(2)) continue;
+        const before = [ours(), [...ejected].map(read)];
+        await sync(projects);
+        log.push('sync');
+        const after = everything();
+        await sync(projects);
+        expect([ours(), [...ejected].map(read)], log.join()).toEqual(before);
+        expect(everything(), log.join()).toEqual(after);
+      }
+    }
   });
 
   it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(

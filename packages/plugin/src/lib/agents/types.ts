@@ -14,6 +14,8 @@ export type AdoptedModule = (typeof ADOPTION_MODULES)[number];
  */
 export interface WorkspaceFiles {
   read(path: string): string | null;
+  /** The same as it's stored, to see whether it's UTF-8. */
+  bytes(path: string): Buffer | null;
   children(path: string): readonly string[];
   /** The folder on disk, to see where symbolic links lead. */
   readonly root: string;

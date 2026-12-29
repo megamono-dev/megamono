@@ -66,13 +66,14 @@ function projectNotes(
       : 'vendor';
   return {
     schemaVersion: 1,
-    what: laravel ? 'Laravel app' : 'PHP package',
-    from: 'composer.json',
+    found: [
+      { what: laravel ? 'Laravel app' : 'PHP package', from: 'composer.json' },
+    ],
     tools: laravel ? ['composer', 'php artisan'] : ['composer'],
     generated: [
       {
         path: 'composer.lock',
-        why: 'Composer writes it. Change the dependencies in composer.json, then update with Composer',
+        why: 'Composer writes it. No target updates it, so after you change composer.json, run composer update yourself',
       },
       {
         path: `${vendor}/`,

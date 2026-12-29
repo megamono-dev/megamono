@@ -11,7 +11,7 @@ import {
 import { workspaceFilesOnDisk } from './context';
 import {
   agentsFreshness,
-  agentsLinkProblem,
+  agentsFileProblem,
   agentsProjectsInGraph,
   mayUpdateAgents,
   type AgentsFreshness,
@@ -32,7 +32,7 @@ export function writeAgentsSections(
   { original, source, noteFiles, registry, changed }: AgentsFreshness,
 ): boolean {
   if (!changed) return false;
-  const problem = agentsLinkProblem(workspaceRoot);
+  const problem = agentsFileProblem(workspaceRoot);
   if (problem) {
     logger.warn(`${problem}, then run the megamono:agents target.`);
     return false;

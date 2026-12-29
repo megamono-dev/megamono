@@ -112,6 +112,30 @@ describe('Render Blueprint inference', () => {
       blueprintPath: 'render.yaml',
       resources: [{ name: 'cache' }, { name: 'primary' }],
     });
+    // Render writes nothing into the repository, so nothing is off limits.
+    expect(projects['apps/api']?.metadata?.['megamono:notes']).toEqual({
+      schemaVersion: 1,
+      found: [{ what: 'Render service', from: '../../render.yaml' }],
+      tools: [],
+      generated: [],
+      graph: [
+        {
+          path: '../../render.yaml',
+          why: 'the build, start and pre-deploy commands of its services become targets',
+        },
+      ],
+    });
+    expect(projects['apps/api']?.targets?.['render-build']?.metadata).toEqual({
+      description:
+        'Run the build command of the Render service starterpacks-api.',
+    });
+    expect(
+      projectsFromRenderBlueprint(parsed, 'render.yaml', root, {
+        buildTargetName: false,
+        startTargetName: false,
+        preDeployTargetName: false,
+      })['apps/api']?.metadata?.['megamono:notes'],
+    ).toMatchObject({ graph: [] });
     expect(
       projects['apps/api']?.metadata?.['megamono:preflight'],
     ).toMatchObject({

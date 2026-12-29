@@ -3,7 +3,7 @@ import { workspaceFilesOnDisk } from '../../lib/agents/context';
 import {
   AGENTS_FINDINGS,
   agentsFreshness,
-  agentsLinkProblem,
+  agentsFileProblem,
   agentsProjectsInGraph,
   editedSectionMessage,
   listPaths,
@@ -52,7 +52,7 @@ export async function executeAgentsSync(
     );
     return { success: true };
   }
-  const problem = changed ? agentsLinkProblem(root) : undefined;
+  const problem = changed ? agentsFileProblem(root) : undefined;
   if (!check && problem) {
     logger.error(`${problem}, then run ${agentsCommand(nx, true)}.`);
     return { success: false, exitCode: 1 };

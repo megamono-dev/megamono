@@ -1,5 +1,5 @@
 import type { ProjectConfiguration } from '@nx/devkit';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { GENERATOR_AVAILABILITY } from '../availability';
@@ -33,6 +33,12 @@ export function workspaceFilesOnDisk(workspaceRoot: string): WorkspaceFiles {
     read: (path) => {
       const file = join(workspaceRoot, path);
       return existsSync(file) ? readFileSync(file, 'utf8') : null;
+    },
+    bytes: (path) => {
+      const file = join(workspaceRoot, path);
+      return statSync(file, { throwIfNoEntry: false })?.isFile()
+        ? readFileSync(file)
+        : null;
     },
     children: (path) => {
       try {
@@ -204,13 +210,19 @@ function declaredPackages(files: WorkspaceFiles): ReadonlySet<string> {
 /** What a platform plugin says about a project, or undefined if it's unreadable. */
 function readProjectNotes(value: unknown): ProjectNotesMetadata | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  const { schemaVersion, what, from, tools, generated, graph } =
-    value as Record<string, unknown>;
-  if (schemaVersion !== 1 || !isText(what) || !isText(from)) return undefined;
+  const { schemaVersion, found, tools, generated, graph } = value as Record<
+    string,
+    unknown
+  >;
+  if (schemaVersion !== 1 || !Array.isArray(found)) return undefined;
+  const sources = found.flatMap((entry: unknown) => {
+    const { what, from } = (entry ?? {}) as Record<string, unknown>;
+    return isText(what) && isText(from) ? [{ what, from }] : [];
+  });
+  if (sources.length === 0) return undefined;
   return {
     schemaVersion,
-    what,
-    from,
+    found: sources,
     tools: Array.isArray(tools) ? tools.filter(isText) : [],
     generated: readFiles(generated),
     graph: readFiles(graph),

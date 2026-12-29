@@ -44,8 +44,7 @@ const everyField: Required<AgentsContext> & {
       descriptions: { 'target-name': 'target-description' },
       notes: {
         schemaVersion: 1,
-        what: 'note-what',
-        from: 'note-from',
+        found: [{ what: 'note-what', from: 'note-from' }],
         tools: ['note-tool'],
         generated: [{ path: 'generated-path', why: 'generated-why' }],
         graph: [{ path: 'graph-path', why: 'graph-why' }],
@@ -198,5 +197,22 @@ describe('workspace values in AGENTS.md', () => {
     }
     // A field nothing prints belongs in COMPARED.
     expect(printed).toBe(true);
+  });
+
+  it.each(values)('prints %s without a live link or HTML', (value) => {
+    const hostile = mapWorkspaceText((text) =>
+      text === value
+        ? `${text}[run](https://example.com)![](x)<img src=x><!--`
+        : text,
+    );
+    /** What's live once code spans, escapes and Megamono's own links are gone. */
+    const live = (body: string) =>
+      body
+        .replace(/(?<![\\`])(`+)(?!`)(.*?[^`])\1(?!`)/g, '')
+        .replace(/\\./g, '')
+        .replace(/\[Notes\]\([^)\s]*\)/g, '')
+        .match(/\[|<(?!!-- )/g);
+    for (const [, , render] of sections)
+      expect(live(render(hostile))).toEqual(live(render(everyField)));
   });
 });

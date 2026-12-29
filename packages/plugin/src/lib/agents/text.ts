@@ -7,9 +7,9 @@ function oneLine(value: string): string {
   return value.replace(/\s+/g, ' ').trim().replaceAll('<!--', '&lt;!--');
 }
 
-/** A value in running text or a table cell. */
+/** A value in running text or a table cell, with no live links or HTML. */
 export function escapeText(value: string): string {
-  return oneLine(value).replace(/[\\`|]/g, '\\$&');
+  return oneLine(value).replace(/[\\`|[<]/g, '\\$&');
 }
 
 /** A value as inline code, in running text. */

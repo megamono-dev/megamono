@@ -22,10 +22,11 @@ export interface ProjectNotesFile {
 export interface ProjectNotesMetadata {
   /** Another number means a shape that the reader doesn't know, so it's ignored. */
   readonly schemaVersion: 1;
-  /** What the project is, such as `Xcode app`. */
-  readonly what: string;
-  /** The file it was found by. */
-  readonly from: string;
+  /**
+   * What the project is, such as `Xcode app`, and the file that says so. It's a
+   * list because several plugins can find one project.
+   */
+  readonly found: readonly { readonly what: string; readonly from: string }[];
   /** Commands that its targets run, so nobody has to. */
   readonly tools: readonly string[];
   /** Files that a tool writes, so an edit gets lost or breaks something. */

@@ -14,6 +14,7 @@ import {
 import { readPluginVersion } from '../managed-skills';
 import { packageManagerAdapter } from '../package-manager';
 import { isWorkspaceProjectRoot } from '../resolved-projects';
+import { encodingProblem, isReadable } from '../readable-text';
 import { outsideLinkProblem } from '../workspace-links';
 import {
   readAgentsContext,
@@ -142,6 +143,9 @@ export function noteProblem(
   switch (state) {
     case 'stale':
     case 'blocked':
+    case 'unlisted':
+      if (state === 'unlisted' && !problem && kind === 'note')
+        return `Nx doesn't list a project in ${path.slice(0, -AGENTS_PATH.length - 1)} now, so its notes stay as they are. If a tool is missing on this machine, install it. If the project is gone, you can take Megamono's section out of that file.`;
       return problem
         ? `${problem}, then run ${nx} run megamono:agents.`
         : undefined;
@@ -151,10 +155,6 @@ export function noteProblem(
         : `Someone edited ${what} in ${path} by hand, so Megamono leaves ${kind === 'note' ? 'that section' : 'the file'} alone. To make it yours, run ${ejectCommand(markers, nx)}. To go back to Megamono's version, restore it from Git.`;
     case 'missing':
       return `There is no ${path} to hold ${what}. Restore the file from Git, or run ${agentsCommand(nx, false)} to write a new one.`;
-    case 'unlisted':
-      return kind === 'note'
-        ? `Nx doesn't list a project in ${path.slice(0, -AGENTS_PATH.length - 1)} now, so its notes stay as they are. If a tool is missing on this machine, install it. If the project is gone, delete the file.`
-        : undefined;
     default:
       return undefined;
   }
@@ -322,10 +322,13 @@ export function staleNotes(
 }
 
 /** Why the two files can't be written, as `outsideLinkProblem` says it. */
-export function agentsLinkProblem(workspaceRoot: string): string | undefined {
+export function agentsFileProblem(workspaceRoot: string): string | undefined {
   return (
     outsideLinkProblem(workspaceRoot, AGENTS_PATH) ??
-    outsideLinkProblem(workspaceRoot, ARTIFACT_REGISTRY_PATH)
+    outsideLinkProblem(workspaceRoot, ARTIFACT_REGISTRY_PATH) ??
+    (isReadable(workspaceFilesOnDisk(workspaceRoot), AGENTS_PATH)
+      ? undefined
+      : encodingProblem(AGENTS_PATH))
   );
 }
 
@@ -381,7 +384,7 @@ export function staleAgentsParts(
       .map(({ id }) => ({
         id,
         message: AGENTS_FINDINGS[id].message,
-        advice: advice(agentsLinkProblem(workspaceRoot)),
+        advice: advice(agentsFileProblem(workspaceRoot)),
         paths: [AGENTS_PATH],
         artifacts: [],
       })),

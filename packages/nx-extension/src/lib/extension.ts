@@ -385,13 +385,13 @@ function genericExtensionTargets(
 
 /** What the project's AGENTS.md says about WXT, or about its manifest. */
 function projectNotes(record: WxtConfigRecord): ProjectNotesMetadata {
+  const config =
+    record.root === '.'
+      ? record.configPath
+      : record.configPath.slice(record.root.length + 1);
   const shared = {
     schemaVersion: 1,
-    what: 'Browser extension',
-    from:
-      record.root === '.'
-        ? record.configPath
-        : record.configPath.slice(record.root.length + 1),
+    found: [{ what: 'Browser extension', from: config }],
   } as const;
   if (record.framework === 'manifest')
     return {
@@ -415,7 +415,7 @@ function projectNotes(record: WxtConfigRecord): ProjectNotesMetadata {
       },
       {
         path: '.output/',
-        why: `WXT writes the built extensions here, with their manifest.json. Change ${shared.from} or the entrypoints`,
+        why: `WXT writes the built extensions here, with their manifest.json. Change ${config} or the entrypoints`,
       },
     ],
     graph: [

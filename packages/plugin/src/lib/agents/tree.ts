@@ -11,6 +11,7 @@ export function workspaceFilesInTree(tree: Tree): WorkspaceFiles {
   return {
     root: tree.root,
     read: (path) => tree.read(path, 'utf8'),
+    bytes: (path) => tree.read(path),
     children: (path) => tree.children(path),
   };
 }

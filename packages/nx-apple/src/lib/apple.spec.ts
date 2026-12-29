@@ -592,12 +592,13 @@ describe('projects and dependencies', () => {
     const notes = Object.fromEntries(
       projectsFromAppleManifests(records, root).flatMap(([, result]) =>
         Object.values(result.projects).map(({ name, metadata }) => {
-          const { what, from, tools, generated, graph } = metadata?.[
+          const { found, tools, generated, graph } = metadata?.[
             'megamono:notes'
           ] as ProjectNotesMetadata;
           const paths = [generated, graph].map((files) =>
             files.map(({ path }) => path),
           );
+          const [{ what, from }] = found;
           return [name, [what, from, tools.join(), ...paths]];
         }),
       ),
@@ -631,6 +632,30 @@ describe('projects and dependencies', () => {
         ['Package.resolved'],
         ['Package.swift'],
       ],
+    });
+  });
+
+  it('says nothing about a package that Swift could not read', async () => {
+    const { root } = await fixture();
+    const { records } = await collectAppleManifests(
+      [
+        'Apps/Studio/Studio.xcodeproj/project.pbxproj',
+        'Packages/Core/Package.swift',
+      ],
+      root,
+      () => Promise.reject(new Error('spawn swift ENOENT')),
+    );
+    // Xcode's own files need no tool to read, so Linux knows the same.
+    const told = projectsFromAppleManifests(records, root).flatMap(
+      ([, result]) =>
+        Object.values(result.projects).map(({ root, metadata }) => [
+          root,
+          metadata?.['megamono:notes'] !== undefined,
+        ]),
+    );
+    expect(Object.fromEntries(told)).toEqual({
+      'Apps/Studio': true,
+      'Packages/Core': false,
     });
   });
 
