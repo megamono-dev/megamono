@@ -854,6 +854,11 @@ describe('@megamono/cli', () => {
       (await runMegamonoCli(['add', 'docs', '--dry-run'], harness.value))
         .exitCode,
     ).toBe(0);
+    const directory = dirname(
+      harness.invocations[0].env?.NX_CACHE_DIRECTORY ?? '',
+    );
+    expect(dirname(directory)).toBe(tmpdir());
+    expect(existsSync(directory)).toBe(false);
     expect(harness.invocations).toEqual([
       {
         command: process.execPath,
@@ -866,6 +871,12 @@ describe('@megamono/cli', () => {
         ],
         cwd: root,
         capture: false,
+        env: {
+          NX_DAEMON: 'false',
+          NX_CACHE_DIRECTORY: join(directory, 'cache'),
+          NX_WORKSPACE_DATA_DIRECTORY: join(directory, 'data'),
+          NX_PROJECT_GRAPH_CACHE_DIRECTORY: join(directory, 'data'),
+        },
       },
     ]);
   });
@@ -1357,6 +1368,45 @@ describe('@megamono/cli', () => {
           harness.invocations[0].args.filter((arg) => arg.startsWith('--plan')),
         ).toEqual(['--planOnly=true']);
     });
+
+    it.each(
+      kinds.flatMap((kind) =>
+        [true, false].map((installed) => [kind, installed] as const),
+      ),
+    )(
+      'keeps Nx caches out of the workspace for a %s preview, installed=%s',
+      async (kind, installed) => {
+        const root = await workspace(
+          'npm',
+          installed ? LIBRARY : ['nx', '@megamono/plugin'],
+        );
+        let existed = false;
+        const harness = io(root, ({ env }) => {
+          existed = Boolean(
+            env?.NX_CACHE_DIRECTORY &&
+            existsSync(dirname(env.NX_CACHE_DIRECTORY)),
+          );
+          return { exitCode: 1 };
+        });
+        const result = await runMegamonoCli(
+          [...commands[kind], '--dry-run'],
+          harness.value,
+        );
+        expect(result.exitCode).toBe(1);
+        expect(harness.invocations).toHaveLength(1);
+        const { env } = harness.invocations[0];
+        expect(env?.NX_DAEMON).toBe('false');
+        const directory = dirname(env?.NX_CACHE_DIRECTORY ?? '');
+        expect(dirname(directory)).toBe(tmpdir());
+        expect(directory).not.toContain(root);
+        expect(env?.NX_WORKSPACE_DATA_DIRECTORY).toBe(join(directory, 'data'));
+        expect(env?.NX_PROJECT_GRAPH_CACHE_DIRECTORY).toBe(
+          join(directory, 'data'),
+        );
+        expect(existed).toBe(true);
+        expect(existsSync(directory)).toBe(false);
+      },
+    );
 
     it.each(kinds)('changes nothing for a %s that has them', async (kind) => {
       const root = await workspace('npm', LIBRARY);

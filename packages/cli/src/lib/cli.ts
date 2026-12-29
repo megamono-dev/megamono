@@ -2366,6 +2366,38 @@ async function installPlugins(
   }
 }
 
+// Nx normally records its project graph even when a generator writes no files.
+// Keep a preview's task cache and graph out of every checkout of this repo.
+async function runAddGenerator(
+  io: MegamonoCliIo,
+  command: string,
+  args: readonly string[],
+  {
+    preview,
+    ...options
+  }: Parameters<MegamonoCliIo['runCommand']>[2] & {
+    preview: boolean;
+  },
+): Promise<CommandResult> {
+  if (!preview) return io.runCommand(command, args, options);
+  const directory = await mkdtemp(join(tmpdir(), 'megamono-add-'));
+  try {
+    return await io.runCommand(command, args, {
+      ...options,
+      env: {
+        ...options.env,
+        NX_DAEMON: 'false',
+        NX_CACHE_DIRECTORY: join(directory, 'cache'),
+        NX_WORKSPACE_DATA_DIRECTORY: join(directory, 'data'),
+        // Older versions of Nx read the project graph from this setting.
+        NX_PROJECT_GRAPH_CACHE_DIRECTORY: join(directory, 'data'),
+      },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 /** Install what a generator needs, then run it. */
 async function installAndGenerate(
   io: MegamonoCliIo,
@@ -2398,8 +2430,9 @@ async function installAndGenerate(
   const changed = installed.length
     ? (await workspaceMutationState(io, workspace)).changed
     : undefined;
-  const generated = await io.runCommand(command, commandArgs, {
+  const generated = await runAddGenerator(io, command, commandArgs, {
     cwd: workspace.root,
+    preview: !install,
     ...(changed?.length
       ? { env: { MEGAMONO_INSTALL_CHANGES: JSON.stringify(changed) } }
       : {}),
@@ -2461,8 +2494,9 @@ async function addLibraries(
     workspace.root,
   );
   if (!accepted) previewPluginInstall(io, install);
-  const plan = await io.runCommand(command, commandArgs, {
+  const plan = await runAddGenerator(io, command, commandArgs, {
     cwd: workspace.root,
+    preview: true,
     ...(accepted ? { capture: true } : {}),
     env: { MEGAMONO_INSTALL_PLAN: JSON.stringify(install.missing) },
   });
@@ -2695,8 +2729,9 @@ async function runAdd(
       'workspace-init',
       workspace.root,
     );
-    const result = await io.runCommand(command, commandArgs, {
+    const result = await runAddGenerator(io, command, commandArgs, {
       cwd: workspace.root,
+      preview: options.dryRun,
     });
     suggestFeedback(io, command, commandArgs, result);
     return { exitCode: result.exitCode };
@@ -2719,8 +2754,9 @@ async function runAdd(
       'playstack-integrate',
       workspace.root,
     );
-    const generated = await io.runCommand(command, commandArgs, {
+    const generated = await runAddGenerator(io, command, commandArgs, {
       cwd: workspace.root,
+      preview: parsed.dryRun,
     });
     suggestFeedback(io, command, commandArgs, generated);
     return { exitCode: generated.exitCode };
@@ -2826,8 +2862,9 @@ async function runAdd(
       'database',
       workspace.root,
     );
-    const generated = await io.runCommand(command, commandArgs, {
+    const generated = await runAddGenerator(io, command, commandArgs, {
       cwd: workspace.root,
+      preview: parsed.dryRun,
     });
     suggestFeedback(io, command, commandArgs, generated);
     if (generated.exitCode !== 0 && !parsed.dryRun) {
