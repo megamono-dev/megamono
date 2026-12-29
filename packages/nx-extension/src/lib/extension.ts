@@ -8,6 +8,10 @@ import { basename, dirname, resolve } from 'node:path';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
 import { parseJsonSource } from './json-source';
 import {
+  PROJECT_NOTES_METADATA_KEY,
+  type ProjectNotesMetadata,
+} from './project-notes';
+import {
   manifestVersions,
   wxtTargets,
   type BrowserManifestVersions,
@@ -309,10 +313,35 @@ function extensionTargets(
     ...manifestVersions(record.browserManifestVersions),
   };
   const targets = wxtTargets(versions, options);
+  const describe = (name: string, description: string) => {
+    targets[name] = { ...targets[name], metadata: { description } };
+  };
+  describe('prepare', 'Write the types and tsconfig that WXT generates.');
+  describe('typecheck', 'Check the types.');
+  describe('test', 'Run the tests with Vitest.');
+  describe('lint', 'Lint the extension with ESLint.');
+  for (const [browser, label, dev] of [
+    ['chrome', 'Chrome', options.devChromeTargetName],
+    ['firefox', 'Firefox', options.devFirefoxTargetName],
+  ] as const) {
+    describe(dev ?? `dev-${browser}`, `Run the extension in ${label}.`);
+    describe(`build-${browser}`, `Build the extension for ${label}.`);
+    describe(`package-${browser}`, `Zip the extension for ${label}.`);
+  }
+  describe('package-firefox-source', 'Zip the source for a Firefox review.');
+  describe(
+    options.buildTargetName ?? 'build',
+    'Build the extension for both browsers.',
+  );
+  describe(
+    options.packageTargetName ?? 'package',
+    'Zip the extension for both browsers, and its source.',
+  );
   for (const [store, command] of Object.entries(record.storeCommands).sort()) {
     targets[`deploy-${store}`] = {
       ...runTarget(command, false),
       dependsOn: [store === 'firefox' ? 'package-firefox' : 'package-chrome'],
+      metadata: { description: `Run the ${store} command that publishes it.` },
     };
   }
   if (Object.keys(record.storeCommands).length > 0) {
@@ -322,6 +351,7 @@ function extensionTargets(
       dependsOn: Object.keys(record.storeCommands)
         .sort()
         .map((store) => `deploy-${store}`),
+      metadata: { description: 'Run every deploy target.' },
     };
   }
   return targets;
@@ -346,8 +376,55 @@ function genericExtensionTargets(
         cache,
         options: { script },
         ...(script === 'dev' ? { continuous: true } : {}),
+        metadata: {
+          description: `Run the ${script} script in package.json.`,
+        },
       };
   return targets;
+}
+
+/** What the project's AGENTS.md says about WXT, or about its manifest. */
+function projectNotes(record: WxtConfigRecord): ProjectNotesMetadata {
+  const shared = {
+    schemaVersion: 1,
+    what: 'Browser extension',
+    from:
+      record.root === '.'
+        ? record.configPath
+        : record.configPath.slice(record.root.length + 1),
+  } as const;
+  if (record.framework === 'manifest')
+    return {
+      ...shared,
+      tools: [],
+      generated: [],
+      graph: [
+        {
+          path: 'package.json',
+          why: 'its build, dev, test and lint scripts become targets',
+        },
+      ],
+    };
+  return {
+    ...shared,
+    tools: ['wxt'],
+    generated: [
+      {
+        path: '.wxt/',
+        why: 'WXT writes its types and tsconfig here. Run the prepare target',
+      },
+      {
+        path: '.output/',
+        why: `WXT writes the built extensions here, with their manifest.json. Change ${shared.from} or the entrypoints`,
+      },
+    ],
+    graph: [
+      {
+        path: 'extension.store.json',
+        why: 'each of its commands becomes a deploy target',
+      },
+    ],
+  };
 }
 
 export function projectsFromWxtConfigs(
@@ -379,6 +456,7 @@ export function projectsFromWxtConfigs(
             record.framework === 'manifest'
               ? 'Repository-authored browser extension application'
               : 'WXT browser extension application',
+          [PROJECT_NOTES_METADATA_KEY]: projectNotes(record),
           'megamono:extension': {
             schemaVersion: 1,
             configPath: record.configPath,

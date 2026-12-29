@@ -244,6 +244,33 @@ describe('projectsFromCargoMetadata', () => {
   });
 });
 
+describe("what a crate's AGENTS.md says", () => {
+  it('names the files that Cargo and Tauri write', async () => {
+    const { root, record } = await cargoFixture();
+    const [[, { projects }]] = projectsFromCargoMetadata([record], root);
+    const why = expect.any(String);
+    expect(projects['packages/core'].metadata?.['megamono:notes']).toEqual({
+      schemaVersion: 1,
+      what: 'Rust library',
+      from: 'Cargo.toml',
+      tools: ['cargo'],
+      generated: [{ path: '../../Cargo.lock', why }],
+      graph: [{ path: 'Cargo.toml', why }],
+    });
+    expect(projects['apps/desktop'].metadata?.['megamono:notes']).toEqual({
+      schemaVersion: 1,
+      what: 'Tauri app',
+      from: 'src-tauri/Cargo.toml',
+      tools: ['cargo', 'tauri'],
+      generated: [
+        { path: '../../Cargo.lock', why },
+        { path: 'src-tauri/gen/schemas/', why },
+      ],
+      graph: [{ path: 'src-tauri/Cargo.toml', why }],
+    });
+  });
+});
+
 describe('dependenciesFromCargoMetadata', () => {
   it('maps normal, development, build, and target-specific paths to deduplicated static edges', async () => {
     const { root, record } = await cargoFixture();

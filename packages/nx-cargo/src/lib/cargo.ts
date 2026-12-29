@@ -18,6 +18,10 @@ import { inferAppTypeTags, workspaceFiles } from './app-type';
 import { builtFiles, tauriFiles } from './build-outputs';
 import { ownSettings, projectTargets } from './own-settings';
 import {
+  PROJECT_NOTES_METADATA_KEY,
+  type ProjectNotesMetadata,
+} from './project-notes';
+import {
   NEVER_THE_SAME,
   resultCaches,
   type InputDefinition,
@@ -317,6 +321,53 @@ function createTargets(
   return targets;
 }
 
+/** What the project's AGENTS.md says about Cargo. */
+function projectNotes(
+  pkg: CargoMetadataPackage,
+  cargoWorkspace: string,
+): ProjectNotesMetadata {
+  const crate = dirname(pkg.manifest_path);
+  const tauri = hasTauriConfig(pkg);
+  const project = ['/src-tauri', '\\src-tauri'].some((end) =>
+    crate.endsWith(end),
+  )
+    ? dirname(crate)
+    : crate;
+  const inProject = (...path: string[]) =>
+    normalizePath(relative(project, resolve(...path)));
+  const manifest = inProject(pkg.manifest_path);
+  return {
+    schemaVersion: 1,
+    what: tauri
+      ? 'Tauri app'
+      : isApplication(pkg)
+        ? 'Rust app'
+        : 'Rust library',
+    from: manifest,
+    tools: ['cargo', ...(tauri ? ['tauri'] : [])],
+    generated: [
+      {
+        path: inProject(cargoWorkspace, 'Cargo.lock'),
+        why: 'Cargo writes it. Change the dependencies in Cargo.toml, then build',
+      },
+      ...(tauri
+        ? [
+            {
+              path: `${inProject(crate, 'gen/schemas')}/`,
+              why: 'Tauri writes these again in every build',
+            },
+          ]
+        : []),
+    ],
+    graph: [
+      {
+        path: manifest,
+        why: 'a dependency with a path to another crate in this repository makes this project depend on it',
+      },
+    ],
+  };
+}
+
 export function projectsFromCargoMetadata(
   records: readonly CargoMetadataRecord[],
   workspaceRoot: string,
@@ -380,6 +431,10 @@ export function projectsFromCargoMetadata(
         ),
         metadata: {
           technologies: ['rust', ...(hasTauriConfig(pkg) ? ['tauri'] : [])],
+          [PROJECT_NOTES_METADATA_KEY]: projectNotes(
+            pkg,
+            metadata.workspace_root,
+          ),
         },
       };
     }

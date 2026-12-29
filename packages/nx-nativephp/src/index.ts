@@ -10,6 +10,10 @@ import {
   type ComposerManifest,
 } from '@megamono/nx-laravel';
 import { parseJsonSource } from './lib/json-source';
+import {
+  PROJECT_NOTES_METADATA_KEY,
+  type ProjectNotesMetadata,
+} from './lib/project-notes';
 
 export function nativeTargets(
   root: string,
@@ -39,6 +43,23 @@ export function nativeTargets(
         }),
   };
 }
+const DESCRIPTIONS: Readonly<Record<string, string>> = {
+  'native-install': 'Set up NativePHP in the app.',
+  'native-run': 'Run the desktop app on this machine.',
+  'native-build': 'Build the desktop app.',
+  'native-run-ios': 'Run the app on an iOS device or simulator.',
+  'native-run-android': 'Run the app on an Android device or emulator.',
+  'native-package-ios': 'Package the iOS app for release.',
+  'native-package-android': 'Package the Android app for release.',
+};
+function describedTargets(...args: Parameters<typeof nativeTargets>) {
+  return Object.fromEntries(
+    Object.entries(nativeTargets(...args)).map(([name, target]) => [
+      name,
+      { ...target, metadata: { description: DESCRIPTIONS[name] } },
+    ]),
+  );
+}
 export function nativePlatform(
   manifest: ComposerManifest,
 ): 'desktop' | 'mobile' | undefined {
@@ -49,6 +70,34 @@ export function nativePlatform(
       'NativePHP desktop and mobile packages conflict; use separate Laravel application roots.',
     );
   return desktop ? 'desktop' : mobile ? 'mobile' : undefined;
+}
+/**
+ * What the project's AGENTS.md says about NativePHP, after what
+ * @megamono/nx-laravel says about Laravel. An older one says nothing.
+ */
+function projectNotes(
+  platform: 'desktop' | 'mobile',
+  laravel: Partial<ProjectNotesMetadata> = {},
+): ProjectNotesMetadata {
+  return {
+    schemaVersion: 1,
+    what: `NativePHP ${platform} app`,
+    from: 'composer.json',
+    tools: [...(laravel.tools ?? ['php artisan'])],
+    generated: [
+      ...(laravel.generated ?? []),
+      // On desktop, the folder is only there for people who want to change it.
+      ...(platform === 'mobile'
+        ? [
+            {
+              path: 'nativephp/',
+              why: 'NativePHP creates the native projects here, and native:install --force deletes everything in it',
+            },
+          ]
+        : []),
+    ],
+    graph: [...(laravel.graph ?? [])],
+  };
 }
 export const createNodes: CreateNodes<LaravelOptions> = [
   '**/composer.json',
@@ -88,11 +137,20 @@ export const createNodes: CreateNodes<LaravelOptions> = [
                   ...base,
                   targets: {
                     ...base.targets,
-                    ...nativeTargets(root, platform, options.runtime),
+                    ...describedTargets(root, platform, options.runtime),
                   },
                   metadata: {
                     ...base.metadata,
                     technologies: ['php', 'composer', 'laravel', 'nativephp'],
+                    [PROJECT_NOTES_METADATA_KEY]: projectNotes(
+                      platform,
+                      (
+                        base.metadata as Record<
+                          string,
+                          Partial<ProjectNotesMetadata> | undefined
+                        >
+                      )?.[PROJECT_NOTES_METADATA_KEY],
+                    ),
                     'megamono:nativephp': {
                       platform,
                       runtime: manifest.require[`nativephp/${platform}`],

@@ -23,7 +23,17 @@ describe('shared WXT scheduling', () => {
         browserManifestVersions: { chrome: 3, firefox: 3 },
       },
     ])['apps/browser'].targets;
-    expect(authored).toEqual(inferred);
+    // Only what the plugin infers says what each target is for.
+    expect(authored).toEqual(
+      Object.fromEntries(
+        Object.entries(inferred ?? {}).map(
+          ([name, { metadata, ...target }]) => {
+            expect(metadata?.description, name).toMatch(/^[A-Z].+\.$/);
+            return [name, target];
+          },
+        ),
+      ),
+    );
     const chain = [
       'prepare',
       'typecheck',

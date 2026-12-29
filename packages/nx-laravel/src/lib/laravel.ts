@@ -8,6 +8,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve, isAbsolute } from 'node:path';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
 import { parseJsonSource } from './json-source';
+import {
+  PROJECT_NOTES_METADATA_KEY,
+  type ProjectNotesMetadata,
+} from './project-notes';
 
 export interface LaravelOptions {
   runtime?: 'system' | 'herd';
@@ -15,6 +19,7 @@ export interface LaravelOptions {
 }
 export interface ComposerManifest {
   name?: string;
+  config?: { 'vendor-dir'?: unknown };
   require?: Record<string, string>;
   'require-dev'?: Record<string, string>;
   repositories?:
@@ -49,6 +54,47 @@ export function commandTarget(
     options: { root, tool, args, runtime },
   };
 }
+/** What the project's AGENTS.md says about Composer and Laravel. */
+function projectNotes(
+  manifest: ComposerManifest,
+  laravel: boolean,
+): ProjectNotesMetadata {
+  const configured = manifest.config?.['vendor-dir'];
+  const vendor =
+    typeof configured === 'string' && configured
+      ? configured.replace(/\/+$/, '')
+      : 'vendor';
+  return {
+    schemaVersion: 1,
+    what: laravel ? 'Laravel app' : 'PHP package',
+    from: 'composer.json',
+    tools: laravel ? ['composer', 'php artisan'] : ['composer'],
+    generated: [
+      {
+        path: 'composer.lock',
+        why: 'Composer writes it. Change the dependencies in composer.json, then update with Composer',
+      },
+      {
+        path: `${vendor}/`,
+        why: 'Composer installs packages here, and replaces what you change',
+      },
+      ...(laravel
+        ? [
+            {
+              path: 'bootstrap/cache/',
+              why: 'Laravel writes its cached configuration, routes and packages here',
+            },
+          ]
+        : []),
+    ],
+    graph: [
+      {
+        path: 'composer.json',
+        why: 'a required package that comes from a path in this repository makes this project depend on it',
+      },
+    ],
+  };
+}
 export function composerProject(
   root: string,
   manifest: ComposerManifest,
@@ -56,8 +102,14 @@ export function composerProject(
   options: LaravelOptions = {},
 ): ProjectConfiguration {
   const laravel = Boolean(manifest.require?.['laravel/framework'] && artisan);
-  const target = (tool: 'php' | 'composer', args: string[]) =>
-    commandTarget(root, tool, args, options.runtime);
+  const target = (
+    tool: 'php' | 'composer',
+    args: string[],
+    description: string,
+  ) => ({
+    ...commandTarget(root, tool, args, options.runtime),
+    metadata: { description },
+  });
   return {
     name: `php-${(root === '.' ? (manifest.name ?? 'workspace') : root).replace(/[^a-zA-Z0-9_-]+/g, '-')}`,
     root,
@@ -69,23 +121,53 @@ export function composerProject(
       'visibility:internal',
     ],
     targets: {
-      'composer-validate': target('composer', ['validate', '--no-interaction']),
-      'composer-install': target('composer', ['install', '--no-interaction']),
+      'composer-validate': target(
+        'composer',
+        ['validate', '--no-interaction'],
+        'Check composer.json and composer.lock.',
+      ),
+      'composer-install': target(
+        'composer',
+        ['install', '--no-interaction'],
+        'Install the Composer packages.',
+      ),
       ...(laravel
         ? {
-            test: target('php', ['artisan', 'test']),
-            'laravel-about': target('php', ['artisan', 'about']),
-            serve: { ...target('php', ['artisan', 'serve']), continuous: true },
+            test: target(
+              'php',
+              ['artisan', 'test'],
+              "Run the Laravel app's tests.",
+            ),
+            'laravel-about': target(
+              'php',
+              ['artisan', 'about'],
+              'Show the versions, drivers and environment the app uses.',
+            ),
+            serve: {
+              ...target(
+                'php',
+                ['artisan', 'serve'],
+                'Serve the Laravel app on this machine.',
+              ),
+              continuous: true,
+            },
           }
         : {}),
       ...(manifest['require-dev']?.['laravel/pint']
-        ? { lint: target('php', ['vendor/bin/pint', '--test']) }
+        ? {
+            lint: target(
+              'php',
+              ['vendor/bin/pint', '--test'],
+              'Check the code style with Pint.',
+            ),
+          }
         : {}),
     },
     metadata: {
       technologies: laravel
         ? ['php', 'composer', 'laravel']
         : ['php', 'composer'],
+      [PROJECT_NOTES_METADATA_KEY]: projectNotes(manifest, laravel),
       'megamono:composer': {
         name: manifest.name,
         php: manifest.require?.php,

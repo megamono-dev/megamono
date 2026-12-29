@@ -208,7 +208,15 @@ describe('WXT project inference', () => {
         executor: 'nx:run-script',
         cache: true,
         options: { script: 'build' },
+        metadata: { description: 'Run the build script in package.json.' },
       },
+    });
+    expect(project.metadata?.['megamono:notes']).toMatchObject({
+      schemaVersion: 1,
+      what: 'Browser extension',
+      tools: [],
+      generated: [],
+      graph: [{ path: 'package.json' }],
     });
     expect(project.metadata?.['megamono:extension']).toMatchObject({
       manifestPaths: files.slice(0, 2),
@@ -253,6 +261,30 @@ describe('WXT project inference', () => {
     await expect(callback(path, {}, { workspaceRoot: root })).rejects.toThrow(
       'package-relative',
     );
+  });
+
+  it("says which files WXT writes, for the project's AGENTS.md", () => {
+    const projects = projectsFromWxtConfigs([
+      {
+        configPath: 'apps/browser/wxt.config.ts',
+        root: 'apps/browser',
+        projectName: 'browser',
+        tags: [],
+        storeCommands: {},
+        browserManifestVersions: { chrome: 3, firefox: 3 },
+      },
+    ]);
+    expect(projects['apps/browser'].metadata?.['megamono:notes']).toEqual({
+      schemaVersion: 1,
+      what: 'Browser extension',
+      from: 'wxt.config.ts',
+      tools: ['wxt'],
+      generated: [
+        { path: '.wxt/', why: expect.any(String) },
+        { path: '.output/', why: expect.any(String) },
+      ],
+      graph: [{ path: 'extension.store.json', why: expect.any(String) }],
+    });
   });
 
   it('emits distinct browser build and package targets', () => {
