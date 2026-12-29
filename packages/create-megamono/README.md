@@ -1,64 +1,41 @@
 # `create-megamono`
 
-Create a new Megamono workspace: an Nx monorepo with conventions,
-documentation, and governance configured from the first commit.
+Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. Free and MIT licensed.
 
-[Getting started](https://megamono.com/docs/cli/create-megamono) ·
-[Repository structure](https://megamono.com/docs/workflows/repository-structure) ·
-[Requirements](https://megamono.com/docs/workflows/requirements)
+This package creates a new Nx monorepo, with your apps, shared code, docs and checks already set up.
 
-## When to use this package
+## When to use it
 
-Start here when you want a new repository containing applications, publishable
-TypeScript packages, or both. The guided setup creates the Nx workspace and
-configures the local Megamono plugin. You do not need to install a global CLI first.
+Use it to start a new repo with apps, packages to publish, or both. It sets the repo up with [Nx](https://nx.dev), a tool that runs builds and tests across many projects. You run it once, with nothing to install first.
 
-For an existing Nx workspace, use
-[`@megamono/cli`](https://megamono.com/docs/cli) and the
-[adoption workflow](https://megamono.com/docs/workflows/adoption) instead.
+**Already have a repo?** Use [`@megamono/cli`](https://megamono.com/docs/cli) instead. It [looks at your repo first](https://megamono.com/docs/getting-started/adoption), and changes only what you approve.
 
-## Create your first workspace
+You need Node 22 or later, on macOS or Linux. Native apps also need their platform's tools, such as Xcode for Apple. The [requirements](https://megamono.com/docs/getting-started/requirements) list them all.
 
-Use Node 22 or newer and run `create-megamono` with npm. Generated workspaces
-pin the recommended Node 26 version in `.nvmrc`:
+## Get started
+
+Run this from the folder where you keep your projects:
 
 ```sh
 npx create-megamono my-workspace
 ```
 
-The default package manager for the new workspace is npm; pnpm, Yarn, and Bun are
-also supported through `--package-manager`. Yarn has to be version 2 or newer;
-with Yarn 1, creation stops before it writes anything and says what to run. With
-Yarn 4, start with `yarn dlx create-megamono my-workspace --package-manager=yarn`.
-Creation never installs a package globally. Local workspace creation does not require a hosted account
-or Playstack.
-
-Creation installs the exact Nx baseline with matching Nx plugins and verifies
-the installed versions before generating applications. The workspace records
-its Node version in `.nvmrc` and the oldest it accepts in `engines.node`; run `nvm use` after entering
-the repository when using nvm. Source export conditions use the workspace's
-scope rather than Nx's `@org/source` placeholder.
-
-The guided flow selects named applications, optional publishable TypeScript
-packages, a database adapter, web styling, and local services. Springbar can
-optionally configure the requested apps and services; setup never starts them.
-Use arrow keys and Enter for menus, and Space to toggle services.
-
-After setup, explore the generated projects:
+It asks which apps you want and what to call them, then about packages, a database, styling and local services. When it's done, look around:
 
 ```sh
 cd my-workspace
-npm exec nx -- show projects
+npm exec -- nx show projects
 ```
 
-Use a reported project name with `npm exec nx -- show project <project>` to see
-its targets, then run the appropriate development target. Native applications
-need their platform toolchains. Review generated environment examples and
-database configuration before connecting services.
+If you added a site, start it and open the address it prints:
 
-## Choose a starting shape
+```sh
+npm exec -- nx run my-workspace-site:serve
+```
 
-Create a web application and API without the guided prompts:
+## Choose everything up front
+
+Flags skip their questions, and `--interactive=false` skips the rest. Add `--dry-run` to see the plan without creating anything:
 
 ```sh
 npx create-megamono my-workspace \
@@ -68,16 +45,17 @@ npx create-megamono my-workspace \
   --services=postgres,redis \
   --service-runner=none \
   --package-manager=npm \
-  --interactive=false
+  --interactive=false \
+  --dry-run
 ```
 
-Use positional `type:name` descriptors for a marketing site and several apps:
+To name your apps, list each one as `type:name`:
 
 ```sh
 npx create-megamono studio site:marketing api web:admin web
 ```
 
-Or start a toolkit with publishable packages and no applications:
+The types are `web`, `site`, `api`, `worker`, `mobile`, `desktop`, `apple`, `android` and `extension`. For packages without an app:
 
 ```sh
 npx create-megamono toolkit \
@@ -88,109 +66,71 @@ npx create-megamono toolkit \
   --interactive=false
 ```
 
-Package creation does not publish anything. Add `--dry-run` to preview a setup.
-Use `npx create-megamono --help` for the full command reference.
+`--package-access=public` only sets who will be able to install the packages. Nothing gets published.
 
-## Create an iOS-first Apple workspace
+The [`create-megamono` page](https://megamono.com/docs/cli/create-megamono) explains every flag, and `npx create-megamono --help` lists them.
 
-Create one Xcode project for iOS and macOS:
+### Package managers
+
+The new repo uses npm unless you choose `pnpm`, `yarn` or `bun` with `--package-manager`. Yarn has to be version 2 or later. With Yarn 1, it stops before it writes anything and says what to run. With Yarn 4, start with `yarn dlx create-megamono my-workspace --package-manager=yarn`.
+
+It never installs a package globally.
+
+## Create an Apple app
+
+One Xcode project can cover several of Apple's platforms:
 
 ```sh
 npx create-megamono indie-int apple \
   --apple-project-name=Indie \
   --apple-platforms=ios,macos \
-  --apple-target-layout=multiplatform \
-  --apple-device-family=universal \
   --package-manager=pnpm \
   --database-adapter=none \
   --interactive=false
 ```
 
-This creates `apps/apple/Indie.xcodeproj`, with native target/scheme `Indie`
-and Nx project `indie-int-apple`. The selected SwiftUI platforms and unit tests
-stay in this one Xcode project. Build with
-`pnpm exec nx run indie-int-apple:build-ios` or
-`pnpm exec nx run indie-int-apple:build-macos`, test with the corresponding
-`test-ios` or `test-macos` target, or open its `.xcodeproj` in Xcode.
-Use macOS with Xcode and an installed iOS simulator runtime for native execution.
+This creates `apps/apple/Indie.xcodeproj`, with SwiftUI code and unit tests. In Nx, the project is `indie-int-apple`, with a task for each platform:
 
-`--apple-platforms` accepts `ios,ipados,macos,watchos,tvos,visionos`. iOS defaults
-to iPhone and iPad; `ipados` selects iPad only. The default without a platform
-choice remains macOS. Platform shorthands such as `apple:ios` and
-`apple:ios+macos` also keep the app named `apple` under `apps/apple`; selecting
-another platform does not create another app directory.
-`apple:reader:ios+macos` explicitly selects a named app with several platforms;
-`apple:phone:ios apple:desktop:macos` creates separate application projects.
-An explicit global `--apple-platforms` selection applies to every Apple app.
+```sh
+cd indie-int
+pnpm exec nx run indie-int-apple:build-ios
+pnpm exec nx run indie-int-apple:test-macos
+```
 
-`--apple-project-name` preserves the requested case for the native project,
-targets, schemes and default display name. It does not rename the app directory
-or Nx project. Supply the base name, such as `Indie`, without `.xcodeproj`.
+You need macOS and Xcode to build it, and an iOS simulator to run the iOS tests.
 
-`--apple-target-layout=multiplatform` shares supported platforms in one target;
-`separate` creates one native target per platform inside each app's Xcode
-project. watchOS always receives its own standalone target. Interactive creation
-asks for platforms and, for multiple selections, the target layout. `--dry-run`
-prints the actual platform flags passed to each generator.
+| Flag                    | What it sets                                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `--apple-platforms`     | Any of `ios`, `ipados`, `macos`, `watchos`, `tvos` and `visionos`, for every Apple app. It's `macos` if you leave it out |
+| `--apple-project-name`  | The name in Xcode, without `.xcodeproj`. The folder and the Nx name stay the same                                        |
+| `--apple-target-layout` | `multiplatform` shares one target. `separate` makes one for each platform. A watchOS app always has its own              |
+| `--apple-device-family` | `universal`, `iphone` or `ipad`, for iOS. `ipados` on its own means iPad only                                            |
 
-## Options
+You can also give the platforms with the app: `apple:ios+macos` is one app in `apps/apple`, and `apple:reader:ios+macos` names it. For two separate apps, use `apple:phone:ios apple:desktop:macos`.
 
-| Option                  | Values                                                                                                        |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `--apps`                | `web`, `api`, `worker`, `mobile`, `desktop`, `apple`, `android`, `site`, `extension`; optional `:name` suffix |
-| `--packages`            | Comma-separated TypeScript library names under `packages/`                                                    |
-| `--package-scope`       | npm scope for generated libraries                                                                             |
-| `--package-access`      | `restricted` (default), `public`; creation does not publish                                                   |
-| `--database-adapter`    | `none`, `prisma`, `drizzle`                                                                                   |
-| `--database-name`       | Database project name                                                                                         |
-| `--styling`             | `chakra`, `emotion`, `tailwind`, `panda`, `stylex`, `css-modules`, `inline`                                   |
-| `--apple-platforms`     | `ios`, `ipados`, `macos`, `watchos`, `tvos`, `visionos`; comma-separated                                      |
-| `--apple-project-name`  | Case-preserving native name, such as `Indie`; defaults to the Nx project name                                 |
-| `--apple-target-layout` | `multiplatform` (default), `separate`                                                                         |
-| `--apple-device-family` | `universal`, `iphone`, `ipad`; iOS/iPadOS only                                                                |
-| `--router`              | `pages` (default), `app`                                                                                      |
-| `--services`            | `postgres`, `redis`, `clickhouse`, `typesense`                                                                |
-| `--service-runner`      | `none`, `springbar`                                                                                           |
-| `--springbar`           | Shortcut for `--service-runner=springbar`                                                                     |
-| `--package-manager`     | `npm`, `pnpm`, `yarn`, `bun`                                                                                  |
-| `--directory`           | Target directory for the new workspace                                                                        |
-| `--interactive=false`   | Disable guided prompts                                                                                        |
-| `--dry-run`             | Print the plan without creating a workspace                                                                   |
-| `--resume`              | Continue a failed creation from its staging directory with the recorded options                               |
-| `--help`                | Show usage and options                                                                                        |
+## What it does and doesn't do
 
-Use `--apps=` to create without applications and `--packages=` to skip
-publishable libraries. Pass app descriptors positionally or through `--apps`,
-not both. See the [requirements guide](https://megamono.com/docs/workflows/requirements)
-for the scaffold baseline, supported package managers, and platform-specific tools.
+It creates the repo, installs its packages and checks the result. The repo records its Node version in `.nvmrc`, and the oldest one it accepts in `engines` in `package.json`. If you use nvm, run `nvm use` once you're in the folder.
 
-## What happens during creation
+It doesn't deploy or publish anything, start a service or run a database migration. You don't need an account. Look over the example environment files and the database settings before you connect anything real.
 
-Megamono builds the workspace from a reviewed plan and configures its applications,
-libraries, and repository tooling. Service configuration is optional. It does not
-deploy applications, publish packages, start services, or run database migrations.
-Application behavior, environment values, credentials, and release approval stay
-with your repository.
+## If it stops partway
 
-Creation runs in a `megamono-<name>-staging` directory next to the destination
-and moves it into place only after every step succeeds. When a step fails, the
-staging directory keeps `MEGAMONO-RECOVERY.md` and `.megamono-create-state.json`.
-Rerun `create-megamono <name> --resume` from the same directory (add the original
-`--directory` if you used one) to rerun the failed step and continue with the
-recorded options; completed steps are skipped. Pass only the name, `--directory`
-and `--dry-run` with `--resume`. A failure before any step completed, or state
-recorded by a different create-megamono version, cannot be resumed; remove the
-staging directory and start over.
+It works in a folder called `megamono-<name>-staging`, and moves it into place only when every step has worked. If a step fails, `MEGAMONO-RECOVERY.md` in that folder says why. Fix the problem, then continue from the same place:
 
-## Related packages
+```sh
+npx create-megamono my-workspace --resume
+```
 
-- [`@megamono/cli`](https://megamono.com/docs/cli) — the `megamono` command for working with an existing workspace
-- [`@megamono/plugin`](https://megamono.com/docs/generators) — workspace-local generators, conventions, and checks
-- [Platform plugins](https://megamono.com/docs/platforms) — native projects, Workers, browser extensions, Render, and PHP
+If you used `--directory`, add it again. [If it stops partway](https://megamono.com/docs/cli/create-megamono#if-it-stops-partway) says when you have to start over.
 
-For help, use the [documentation](https://megamono.com/docs) or
-[report an issue](https://github.com/megamono-dev/megamono/issues).
+## Learn more
 
-## License
+- [Every flag and app type](https://megamono.com/docs/cli/create-megamono)
+- [Where things go in your new repo](https://megamono.com/docs/getting-started/repository-structure)
+- [Start with packages only](https://megamono.com/docs/getting-started/packages-only)
+- [Add an app later](https://megamono.com/docs/generators/app)
+- [New to Nx or monorepos? Start with the basics](https://megamono.com/docs/getting-started/new-to-nx)
+- [Report an issue](https://github.com/megamono-dev/megamono/issues)
 
-MIT © Ryan Hefner
+MIT licensed. See [LICENSE](./LICENSE).

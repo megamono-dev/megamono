@@ -1,79 +1,64 @@
 # `@megamono/nx-laravel`
 
-Bring Laravel applications and Composer packages into an Nx workspace. Run
-PHP tasks beside your other projects and connect local Composer path dependencies
-in the Nx graph.
+Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. Free and MIT licensed.
 
-[Documentation](https://megamono.com/docs/platforms/laravel) · [Requirements](https://megamono.com/docs/workflows/requirements)
+This plugin lets Nx serve and test your Laravel apps alongside everything else, and sets up new ones.
 
 ## When to use it
 
-Choose this plugin to adopt an existing Laravel/Composer project or create a
-separate Laravel application inside Nx. PHP, Composer, the application lifecycle,
-and deployment remain owned by your repository.
+Use it when Laravel apps or Composer packages live in the same repo as your other projects. It finds the ones you have, and which packages an app uses from a Composer `path` repository. PHP and Composer stay in charge, and each app keeps its own `.env`, dependencies and database.
 
-For PHP desktop or mobile applications, pair this package with
-[`@megamono/nx-nativephp`](https://megamono.com/docs/platforms/phpnative).
+It needs a repo that uses [Nx](https://nx.dev) 22 or later. Nx is a tool that runs builds and tests across many projects. It works with or without the rest of Megamono. For a desktop or mobile app in PHP, add [`@megamono/nx-nativephp`](https://megamono.com/docs/platforms/nativephp) too.
 
 ## Get started
 
-Install the plugin at the root of a compatible Nx workspace:
+You need PHP and Composer. Install the plugin:
 
 ```sh
 npm install --save-dev @megamono/nx-laravel
 ```
 
-To discover existing applications and packages, merge this registration into
-`nx.json`. Do not generate over an existing application:
+Add it to the `plugins` you already have in `nx.json`:
 
 ```json
-{
-  "plugins": ["@megamono/nx-laravel"]
-}
+{ "plugins": ["@megamono/nx-laravel"] }
 ```
+
+Then find your app in the list, and start it:
 
 ```sh
-npm exec nx -- show projects
-npm exec nx -- show project your-php-project
+npm exec -- nx show projects
+npm exec -- nx run <project>:serve
 ```
 
-Replace `your-php-project` with a discovered name. The plugin recognizes
-repository-owned `composer.json` files; Laravel applications additionally
-contain `laravel/framework` and `artisan`.
+## What you get
 
-| Project                | Typical targets                                        |
-| ---------------------- | ------------------------------------------------------ |
-| Composer package       | `composer-validate`, `composer-install`                |
-| Laravel application    | Composer targets plus `test`, `serve`, `laravel-about` |
-| Project declaring Pint | `lint`                                                 |
+| When your repo has                | You get these tasks (Nx calls them targets)       |
+| --------------------------------- | ------------------------------------------------- |
+| A Composer package                | `composer-validate`, `composer-install`           |
+| A Laravel app                     | The same, and `serve`, `test` and `laravel-about` |
+| Laravel Pint in an app or package | `lint` as well                                    |
 
-## Create a Laravel application
+Nx doesn't cache any of these. If you use [Laravel Herd](https://herd.laravel.com), set `runtime` to `herd` in the [plugin's options](https://megamono.com/docs/platforms/laravel).
 
-Preview a new app, then rerun without `--dry-run` to write the scaffold plan:
+`megamono doctor` checks PHP, Composer, Herd and the `laravel` command for these projects, and prints the command that fixes each problem.
+
+## Create a Laravel app
+
+Don't run this for an app you already have. The plugin finds that one by itself.
 
 ```sh
-npm exec nx -- generate @megamono/nx-laravel:application --name=api --dry-run
+npm exec -- nx g @megamono/nx-laravel:application --name=api --dry-run
 ```
 
-Fetch the Laravel skeleton explicitly after generating the plan:
+Without `--dry-run`, this adds the project's Nx config and a plan. Two more steps fetch Laravel and install its dependencies. Look over the files in between:
 
 ```sh
-npm exec nx -- run api:setup
+npm exec -- nx run api:setup
+npm exec -- nx run api:composer-install
 ```
 
-Generation writes Nx configuration and the setup plan; `setup` fetches the
-upstream skeleton without installing Composer dependencies or running scripts.
-Review that skeleton, prepare the application's `.env`, and select its PHP and
-database configuration before continuing:
-
-```sh
-npm exec nx -- run api:composer-install
-```
-
-From `apps/api`, generate the Laravel key and install/build frontend assets using
-the application's chosen package manager. Composer installation may run upstream
-scripts. Database creation, migrations, workers, and deployment are explicit
-application steps. Use the reference below for Herd and multiple apps.
+You get Laravel 13, which needs PHP 8.3 or later. [The generator's page](https://megamono.com/docs/generators/laravel-application) has the last steps, such as the `.env` file and the application key, and the options for Laravel 12 and Herd. Nothing creates a database or runs a migration for you.
 
 ## Tests and your `.env`
 
@@ -142,89 +127,11 @@ sure, write it to a file for the `test` target:
 - run: npx nx run api:test
 ```
 
-## Requirements and help
+## Learn more
 
-This is a workspace development dependency. It can be used with Nx without
-adopting the core Megamono workspace modules or creating a hosted account.
-Examples use npm; retain your workspace's established package manager.
-
-See [requirements and compatibility](https://megamono.com/docs/workflows/requirements)
-for supported Node/Nx versions and platform tools, and the
-[package guide](https://megamono.com/docs/platforms/laravel) for the full workflow.
-The package exports `doctorChecks`, so `megamono doctor` checks PHP, Composer, Herd and the `laravel` CLI for
-these projects, and prints the command that fixes each problem.
-
-For problems, [report an issue](https://github.com/megamono-dev/megamono/issues).
+- [Laravel](https://megamono.com/docs/platforms/laravel): every option, and what the plugin finds
+- [Requirements](https://megamono.com/docs/getting-started/requirements)
+- [New to Nx or monorepos? Start with the basics](https://megamono.com/docs/getting-started/new-to-nx)
+- [Report an issue](https://github.com/megamono-dev/megamono/issues)
 
 MIT licensed. See [LICENSE](./LICENSE).
-
-## Advanced reference
-
-<details>
-<summary>Configuration, execution details, and maintainer qualification</summary>
-
-Initial Laravel/Composer inference and staged application generation for Nx 22–24 and Node 22 or newer. Composer and PHP remain application-owned. Laravel 13 is the new-app default (PHP 8.3+); `--laravelVersion=^12.0` selects Laravel 12.
-
-### Generate applications
-
-Install this package and its Nx peers in your workspace first. Use your locally installed Nx executable:
-
-```sh
-npm exec nx -- generate @megamono/nx-laravel:application --name=api --dry-run
-npm exec nx -- generate @megamono/nx-laravel:application --name=api
-npm exec nx -- generate @megamono/nx-laravel:application --name=backoffice --directory=apps/php/backoffice
-npm exec nx -- run api:setup
-npm exec nx -- run backoffice:setup
-```
-
-Generation writes only `project.json`, `megamono-laravel.json`, and the plugin registration in `nx.json`. It never invokes Composer, changes global runtimes, installs dependencies, creates credentials, or migrates a database. Occupied project names/paths fail without overwriting files.
-
-The explicit `setup` target downloads the official `laravel/laravel` skeleton into a temporary sibling directory with Composer installation, scripts and plugins disabled. After validation it copies into the otherwise-empty planned app. Completed setup is a no-op. Interrupted copies retain staged source and partial destination for manual recovery; setup never forces an overwrite or deletes application files. Constraints resolve at setup time: commit the resulting application and lockfiles for reproducibility.
-
-After setup, review the upstream skeleton, create `.env` from `.env.example`, set URL/database configuration, and explicitly install dependencies:
-
-```sh
-npm exec nx -- run api:composer-install
-# From apps/api, using the selected PHP and frontend package manager:
-php artisan key:generate
-npm install
-npm run build
-```
-
-Composer installation can execute upstream application scripts. Database creation/migration, workers and deployment are not automated. Each app owns its Composer manifest, lockfile, vendor directory, environment and database. Review frontend workspace membership and lockfile ownership: asset targets initially use upstream npm scripts; pnpm/Yarn users can override `assets-build`/`assets-dev` in `project.json`.
-
-### Herd and multiple apps
-
-```sh
-npm exec nx -- generate @megamono/nx-laravel:application --name=portal --runtime=herd --herdDomain=acme-portal --phpVersion=8.4
-npm exec nx -- run portal:herd-link
-npm exec nx -- run portal:herd-isolate
-npm exec nx -- run portal:setup
-```
-
-Optional targets run `herd link acme-portal` and `herd isolate 8.4` from the app root only when invoked. With `--runtime=herd`, PHP/Composer targets use `herd php`/`herd composer`. Give each app a distinct Herd name and matching `APP_URL`. Herd serves the linked Laravel app without Nx running `artisan serve` alongside it. No Springbar or Herd settings change automatically. See [Herd's CLI documentation](https://herd.laravel.com/docs/macos/advanced-usage/herd-cli).
-
-### Adopt existing applications
-
-Register the plugin without running generation over existing files:
-
-```json
-{
-  "plugins": [
-    {
-      "plugin": "@megamono/nx-laravel",
-      "options": { "runtime": "herd", "scope": "shared" }
-    }
-  ]
-}
-```
-
-Owned `composer.json` files become PHP projects. `laravel/framework` plus `artisan` identifies an application; ordinary Composer packages remain libraries. Targets include `composer-validate`, `composer-install`, Laravel `test`, `serve`, `laravel-about`, and Pint `lint` when declared. Explicit `project.json` targets are the place for application overrides. All inferred commands disable caching because tests/framework commands can affect external state.
-
-Composer `path` repositories add graph edges only to actually required local package names. Explicit paths and `*` patterns are supported; complex globs require review. Vendor, node_modules, Yalc, build output and generated NativePHP trees are excluded.
-
-### Initial scope
-
-Not yet integrated into `create-megamono` shorthand or `megamono add`. Shared Composer/Blade library generation, Inertia cross-language edges, deployment scaffolding and native Windows command execution qualification remain follow-on work. See `@megamono/nx-nativephp` for separate desktop/mobile app roots.
-
-</details>

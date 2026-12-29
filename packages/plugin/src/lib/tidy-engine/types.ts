@@ -93,7 +93,7 @@ export interface TidyContext {
 
 /**
  * One fix. To add one, write it in its own file in `fixes/`, then add it to the
- * list in `fixes/index.ts`. `packages/plugin/README.md` has the steps.
+ * list in `fixes/index.ts`. `docs/PACKAGES.md` has the steps.
  */
 export interface TidyFix {
   readonly id: string;
