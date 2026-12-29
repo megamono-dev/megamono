@@ -368,12 +368,8 @@ function projectConfiguration(
     return {
       name: analysis.name,
       projectType: 'library',
-      tags: [
-        'platform:node',
-        'scope:shared',
-        'type:util',
-        'visibility:internal',
-      ],
+      // Only apps have a visibility tag.
+      tags: ['platform:node', 'scope:shared', 'type:util'],
       targets: {},
     };
   const targets = Object.fromEntries(

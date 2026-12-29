@@ -23,6 +23,10 @@ import {
 import { featureDocsSection } from '../../lib/feature-docs';
 import { healthUsesDocs } from '../../lib/health';
 import { keepLineEndings } from '../../lib/managed-artifacts';
+import {
+  missingNxPackages,
+  missingNxPackagesNote,
+} from '../../lib/nx-library-packages';
 import { packageManagerAdapter } from '../../lib/package-manager';
 import { resolvedProjects } from '../../lib/resolved-projects';
 import { includedByWorkspace } from '../../lib/workspace-dependency-verification';
@@ -462,7 +466,16 @@ async function generateFeature(
   await planAgentsMap(tree, {
     projects: libraries.map(plannedLibraryProject),
   });
-  if (options.dryRun && !listOnly) return () => undefined;
+  const planned = listOnly || options.dryRun === true;
+  const missing = planned ? missingNxPackages() : [];
+  if (missing.length)
+    logger.info(
+      missingNxPackagesNote(
+        missing,
+        packageManagerAdapter(config.conventions.packageManager),
+      ),
+    );
+  if (missing.length || (planned && !listOnly)) return () => undefined;
 
   for (const library of libraries) await createLibrary(tree, library, true);
   const wiring = wiringSteps(tree, target, feature, config);

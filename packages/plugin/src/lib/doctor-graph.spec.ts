@@ -124,11 +124,16 @@ describe('the process that makes the graph', () => {
 
   it("sends the graph with what the plugins couldn't read", async () => {
     // Stands in for the repository's own Nx, with a plugin that can't read x.
-    const devkit = join(root, 'node_modules/@nx/devkit');
-    mkdirSync(devkit, { recursive: true });
+    // There's no @nx/devkit next to it, as pnpm lays out a repository.
+    const nx = join(root, 'node_modules/nx');
+    mkdirSync(join(nx, 'src'), { recursive: true });
     writeFileSync(join(root, 'package.json'), '{}');
     writeFileSync(
-      join(devkit, 'index.js'),
+      join(nx, 'package.json'),
+      '{ "name": "nx", "exports": { "./src/*": "./src/*.js" } }',
+    );
+    writeFileSync(
+      join(nx, 'src/devkit-exports.js'),
       `exports.createProjectGraphAsync = async () => {
         process.stderr.write("@megamono/nx-cargo: can't read x\\n");
         return {

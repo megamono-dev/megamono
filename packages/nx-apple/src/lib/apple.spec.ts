@@ -707,6 +707,71 @@ describe('projects and dependencies', () => {
     });
   });
 
+  const linted: AppleManifestRecord = {
+    manifest: 'Packages/My Core/Package.swift',
+    root: 'Packages/My Core',
+    kind: 'package',
+    name: 'Core',
+    localPaths: [],
+    application: false,
+    schemes: [],
+    swiftLint: true,
+    selected: true,
+  };
+  const lintOf = (record: AppleManifestRecord) =>
+    projectsFromAppleManifests([record], '/workspace')[0][1].projects[
+      record.root
+    ].targets?.lint?.options as { command: string; cwd: string };
+
+  it.each([
+    ['a Swift package', linted],
+    [
+      'an Xcode project',
+      {
+        ...linted,
+        manifest: 'Packages/My Core/Core.xcodeproj/project.pbxproj',
+        kind: 'project' as const,
+      },
+    ],
+  ])('gives SwiftLint the folder of %s without --path', (_kind, record) => {
+    expect(lintOf(record)).toEqual({
+      command: "'swiftlint' 'lint' '--strict' 'Packages/My Core'",
+      cwd: '{workspaceRoot}',
+    });
+  });
+
+  it.runIf(spawnSync('swiftlint', ['version']).status === 0)(
+    "lints with the SwiftLint on this machine, by the project's own config",
+    async () => {
+      const root = await mkdtemp(resolve(tmpdir(), 'nx-apple-real-swiftlint-'));
+      const write = async (path: string, content: string) => {
+        await mkdir(resolve(root, path, '..'), { recursive: true });
+        await writeFile(resolve(root, path), content);
+      };
+      const forced = 'let first = [1].first!\n';
+      await write('Packages/My Core/Sources/Core/Core.swift', forced);
+      // Another project's problems aren't this one's.
+      await write('Packages/Other/Other.swift', 'let other = [1].first!;\n');
+      const lint = () =>
+        spawnSync('sh', ['-c', lintOf(linted).command], {
+          cwd: root,
+          encoding: 'utf8',
+        });
+      const config = 'Packages/My Core/.swiftlint.yml';
+      await write(config, 'only_rules: [trailing_semicolon]\n');
+      expect(lint()).toMatchObject({ status: 0, stdout: '' });
+      await write(config, 'only_rules: [force_unwrapping]\n');
+      const { status, stdout } = lint();
+      expect(status).toBe(2);
+      expect(stdout.trim().split('\n')).toEqual([
+        expect.stringMatching(
+          /My Core\/Sources\/Core\/Core\.swift:1:\d+: error: .*\(force_unwrapping\)$/,
+        ),
+      ]);
+    },
+    120_000,
+  );
+
   it('infers a sole shared scheme and omits SwiftLint without configuration', () => {
     const record: AppleManifestRecord = {
       manifest: 'apps/Studio/Studio.xcodeproj/project.pbxproj',

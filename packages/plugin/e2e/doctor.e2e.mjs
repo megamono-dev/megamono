@@ -728,6 +728,49 @@ Socket.prototype.connect = function (...args) {
   assert.deepEqual(readdirSync(home), [], 'doctor wrote to the home folder');
   assert.deepEqual(readdirSync(temporary), [], 'doctor left files behind');
 
+  // pnpm links only what package.json names, and nobody has to name @nx/devkit.
+  const linked = join(base, 'linked');
+  put(
+    'package.json',
+    {
+      name: 'linked',
+      private: true,
+      packageManager: 'pnpm@11.28.9',
+      devDependencies: {
+        '@megamono/plugin': packed['@megamono/plugin'],
+        nx: require('nx/package.json').version,
+        typescript: require('typescript/package.json').version,
+      },
+    },
+    linked,
+  );
+  put(
+    'pnpm-workspace.yaml',
+    `packages: ['apps/*']\nminimumReleaseAge: 0\nstoreDir: ${join(base, 'pnpm-store')}\n`,
+    linked,
+  );
+  put('nx.json', {}, linked);
+  // No package.json here, so doctor's own search for projects can't name it.
+  put('apps/web/project.json', { name: 'web', tags: ['type:app'] }, linked);
+  execute(
+    process.execPath,
+    [
+      join(managers, 'node_modules/pnpm/bin/pnpm.mjs'),
+      'install',
+      '--ignore-scripts',
+    ],
+    linked,
+  );
+  assert.ok(!existsSync(join(linked, 'node_modules/@nx/devkit')));
+  tool(
+    'pnpm',
+    `exec node "${join(managers, 'node_modules/pnpm/bin/pnpm.mjs')}" "$@"`,
+  );
+  const pnpmReport = report([], linked);
+  assert.equal(pnpmReport.complete, true, JSON.stringify(pnpmReport));
+  assert.equal(find(pnpmReport, 'graph'), undefined);
+  rmSync(join(bin, 'pnpm'));
+
   // A repository without Nx, and a folder with nothing in it.
   const plain = join(base, 'plain');
   put('package.json', { name: 'plain' }, plain);
