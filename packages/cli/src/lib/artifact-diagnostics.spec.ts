@@ -125,6 +125,43 @@ describe('installed artifact diagnostics', () => {
         ?.findings,
     ).toEqual([]);
   });
+  it("asks for a review of a missing package only when it's one the repo uses", () => {
+    const options = { ...fixture(), packages: undefined };
+    const findings = () =>
+      Object.fromEntries(
+        diagnoseArtifacts(options).packages.map((entry) => [
+          entry.name,
+          entry.findings,
+        ]),
+      );
+    artifact(
+      join(options.root, 'node_modules/@megamono/plugin'),
+      undefined,
+      '@megamono/plugin',
+    );
+    const declare = (devDependencies: Record<string, string>) =>
+      writeFileSync(
+        join(options.root, 'package.json'),
+        JSON.stringify({ devDependencies }),
+      );
+    declare({ '@megamono/plugin': '0.0.1' });
+    expect(findings()).toEqual({
+      '@megamono/cli': [],
+      '@megamono/plugin': [],
+      'create-megamono': [],
+    });
+    const missing = ['No inspectable built artifact found.'];
+    declare({ '@megamono/plugin': '0.0.1', '@megamono/nx-cargo': '0.0.1' });
+    expect(findings()).toMatchObject({
+      '@megamono/nx-cargo': missing,
+      'create-megamono': [],
+    });
+    // Someone who names a package wants to know that it isn't there.
+    expect(
+      diagnoseArtifacts({ ...options, packages: ['create-megamono'] })
+        .packages[0].findings,
+    ).toEqual(missing);
+  });
   it('validates diagnostic paths/options and rejects package traversal', () => {
     const options = fixture();
     expect(

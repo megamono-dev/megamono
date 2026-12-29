@@ -256,6 +256,8 @@ export function diagnoseArtifacts(options: {
       Object.keys((rootManifest[key] as object | undefined) ?? {}),
     )
     .filter(validName);
+  // The others are listed to compare what's there, and needn't be here at all.
+  const needed = new Set(options.packages ?? declared);
   const names = [
     ...new Set(
       options.packages ?? [
@@ -326,7 +328,8 @@ export function diagnoseArtifacts(options: {
       findings.push(
         'Yalc payload is present but no installed package resolves. A push alone did not complete installation.',
       );
-    if (!present.length) findings.push('No inspectable built artifact found.');
+    if (!present.length && needed.has(name))
+      findings.push('No inspectable built artifact found.');
     return { name, locations, findings };
   });
   return {
