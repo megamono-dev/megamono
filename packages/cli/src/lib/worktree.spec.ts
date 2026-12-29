@@ -302,6 +302,44 @@ describe('worktree setup', () => {
     expect(readFileSync(join(path, '.env.local'), 'utf8')).toBe('A=mine');
   });
 
+  it("also copies what only the main checkout's settings list", async () => {
+    settings(['.env.local']);
+    commit('Settings');
+    git(['push', '-q']);
+    // Nobody has committed this list yet.
+    settings(['.env.local', 'certs/dev.pem']);
+    put('.env.local', 'A=1');
+    put('certs/dev.pem', 'B');
+    const { report } = checked(await addWorktree(root, 'a', {}, io));
+    expect(report.setup).toMatchObject({
+      copied: ['.env.local', 'certs/dev.pem'],
+      notCopied: [],
+    });
+    const path = report.setup?.path as string;
+    expect(readFileSync(join(path, 'certs/dev.pem'), 'utf8')).toBe('B');
+    // One that was made some other way gets them too.
+    rmSync(join(path, 'certs'), { recursive: true });
+    const again = checked(await setupWorktree(path, undefined, io));
+    expect(again.report.setup?.copied).toEqual(['certs/dev.pem']);
+  });
+
+  it("goes on when the main checkout's settings are broken, and says so", async () => {
+    settings(['.env.local']);
+    commit('Settings');
+    git(['push', '-q']);
+    git(['worktree', 'add', '-q', '-b', 'a', join(base, 'a')]);
+    put('.env.local', 'A=1');
+    put('megamono.json', '{');
+    const { report } = checked(await setupWorktree(join(base, 'a'), '.', io));
+    expect(report).toMatchObject({
+      status: 'ok',
+      setup: { copied: ['.env.local'] },
+    });
+    expect(report.setup?.warnings).toContain(
+      `The main checkout's list of files to copy wasn't used. ${join(root, 'megamono.json')} isn't valid JSON, so its worktree settings can't be read.`,
+    );
+  });
+
   it('never copies through a link', async () => {
     settings(['.env.local', 'linked/.env.local', 'out/.env.local']);
     commit('Settings');
@@ -1004,6 +1042,27 @@ describe('worktree remove', () => {
         lost(".env.local (can't be read, so it counts as different)"),
       ]);
       expect(existsSync(join(path, '.env.local'))).toBe(true);
+    });
+
+    it("refuses an edited file that only the main checkout's settings listed", async () => {
+      put('.git/info/exclude', 'local.json\n');
+      const list = (copy: readonly string[]) =>
+        put('megamono.json', JSON.stringify({ worktrees: { copy } }));
+      list(['local.json']);
+      put('local.json', secret);
+      const path = await add('a');
+      // Neither this checkout nor the worktree lists it.
+      const third = await add('third');
+      const from = () => remove('a', plan, third);
+      expect(why(await from())).toEqual([]);
+      put('local.json', changed, path);
+      const refused = [
+        lost('local.json (differs from the one in the main checkout)'),
+      ];
+      expect(why(await from())).toEqual(refused);
+      // It was copied, so it still counts when the list is gone.
+      list([]);
+      expect(why(await from())).toEqual(refused);
     });
 
     it('lets go of a copy that nobody edited', async () => {
