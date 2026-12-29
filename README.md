@@ -35,6 +35,9 @@ the Java launcher support Windows paths as well, with cross-host CI qualificatio
 
 ## Development
 
+[Working on the packages](docs/PACKAGES.md) has the commands for each package, and the
+steps to add a generator, a tidy fix or a doctor check.
+
 Use the Node in `.nvmrc` (`nvm use`), or any version from 24.22.1 up, with pnpm
 11.28.9, to maintain this repository. CI uses the committed pnpm lockfile. Node
 26 runs blocking build, lint, unit, tooling, and fresh-workspace checks. Packed

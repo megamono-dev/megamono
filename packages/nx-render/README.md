@@ -1,107 +1,47 @@
 # `@megamono/nx-render`
 
-Make repository-owned Render service configuration visible in Nx. Discover
-service-to-project relationships, expose declared service commands as Nx
-targets, and identify configuration that needs review before deployment.
+Megamono keeps Nx monorepos organized for people and agents, with a clear place for every app, library and decision. Free and MIT licensed.
 
-[Documentation](https://megamono.com/docs/platforms/render) · [Requirements](https://megamono.com/docs/workflows/requirements)
+This plugin connects the services in your Render Blueprint to their Nx projects, and lets Nx run their build and start commands.
 
 ## When to use it
 
-Choose this plugin when your Nx projects are deployed with a Render Blueprint,
-or when you want to turn a reviewed service inventory or Procfile into a
-Blueprint proposal. It does not query the Render dashboard or deploy services.
+Use it when you deploy to [Render](https://render.com) from a repo with several projects, or want to write a Blueprint for the services you have. It reads the files in your repo. It never looks at your Render dashboard, and it never deploys anything.
+
+It needs a repo that uses [Nx](https://nx.dev) 18 or later. Nx is a tool that runs builds and tests across many projects. It works with or without the rest of Megamono.
 
 ## Get started
-
-Install at the workspace root and register the plugin alongside your existing
-`nx.json` plugins:
 
 ```sh
 npm install --save-dev @megamono/nx-render
 ```
 
-```json
-{
-  "plugins": ["@megamono/nx-render"]
-}
-```
-
-The plugin reads `render.yaml`, `render.yml`, or a committed
-`render.services.json` inventory. A service's `rootDir` connects it to its Nx
-project; use `serviceProjects` mappings when that relationship is ambiguous.
-Existing project identities and explicit target overrides remain authoritative.
-
-```sh
-npm exec nx -- show projects
-npm exec nx -- show project your-project
-npm exec nx -- graph
-```
-
-Replace `your-project` with the owning project's reported name. Targets are
-inferred only when the corresponding service command exists:
-
-| Target              | Runs the service's declared command |
-| ------------------- | ----------------------------------- |
-| `render-build`      | Build command                       |
-| `render-start`      | Start command                       |
-| `render-pre-deploy` | Pre-deploy command                  |
-
-These commands execute only when you run their targets. Configuration validation
-reports missing roots, malformed health paths, unresolved references, and build
-filters that exclude the owning project.
-
-## Propose a Blueprint
-
-For a reviewed Procfile or service inventory, run the adoption generator:
-
-```sh
-npm exec nx -- generate @megamono/nx-render:adopt
-```
-
-It writes `render.proposed.yaml` for review. It does not replace `render.yaml`,
-run database migrations, or deploy anything. The advanced reference explains
-explicit service mappings and Prisma build/pre-deploy ordering. Keep environment
-values, credentials, migration review, and release approval in your deployment
-workflow.
-
-## Requirements and help
-
-This is a workspace development dependency. It can be used with Nx without
-adopting the core Megamono workspace modules or creating a hosted account.
-Examples use npm; retain your workspace's established package manager.
-
-See [requirements and compatibility](https://megamono.com/docs/workflows/requirements)
-for supported Node/Nx versions and platform tools, and the
-[package guide](https://megamono.com/docs/platforms/render) for the full workflow.
-For problems, [report an issue](https://github.com/megamono-dev/megamono/issues).
-
-MIT licensed. See [LICENSE](./LICENSE).
-
-## Advanced reference
-
-<details>
-<summary>Configuration, execution details, and maintainer qualification</summary>
-
-Nx inference and validation for repository-owned Render Blueprints.
+Add the plugin to the `plugins` you already have in `nx.json`:
 
 ```json
-{
-  "plugins": ["@megamono/nx-render"]
-}
+{ "plugins": ["@megamono/nx-render"] }
 ```
 
-The plugin reads explicit `render.yaml`, `render.yml`, or
-`render.services.json` services. The JSON form is a commit-safe inventory for
-teams that keep service authority in the Render dashboard. A service with `rootDir`
-contributes bounded `render-build`, `render-start`, and `render-pre-deploy`
-targets to the owning Nx project when the corresponding Blueprint command is
-present. It records service type, runtime, health path, build filters,
-environment-variable names, resource references, Postgres, and Key Value
-metadata under `megamono:render`. Secret values are never included.
+Then look at a project that you deploy. Its Render tasks are in the list:
 
-Services without `rootDir` require an explicit mapping because Megamono will
-not assume that every Nx application is deployed:
+```sh
+npm exec -- nx show projects
+npm exec -- nx show project <project>
+```
+
+## What you get
+
+The plugin reads `render.yaml`, `render.yml` or a `render.services.json` with the services you keep in the dashboard. A service's `rootDir` says which project it belongs to. That project then gets a task (Nx calls them targets) for each command the service has:
+
+| Task                | What it runs                |
+| ------------------- | --------------------------- |
+| `render-build`      | The service's build command |
+| `render-start`      | Its start command           |
+| `render-pre-deploy` | Its pre-deploy command      |
+
+Look at a command before you run it. A pre-deploy command may apply database migrations.
+
+If a service has no `rootDir`, or it's the root of the repo, name its project in `nx.json`. Put this in place of `"@megamono/nx-render"`:
 
 ```json
 {
@@ -114,85 +54,37 @@ not assume that every Nx application is deployed:
 }
 ```
 
-Graph preflight reports malformed health checks, missing roots, duplicate
-service names, unresolved service/database references, build filters that omit
-their owning Nx root, and multi-instance Next services without a detectable
-shared `cacheHandler`. A Procfile alone is reported by the core workspace
-inventory as partial deployment evidence; this plugin never reconstructs
-dashboard-owned Render services from it.
+`megamono:check` and the health report also look for problems in the Blueprint, such as a health check path that's wrong or a build filter that leaves out the service's own project. They show the names of environment variables, never their values.
 
-For an explicit, reviewable conversion, the package also exposes an adoption
-generator:
+## Write a Blueprint
+
+If you have a Procfile or a `render.services.json`, the `adopt` generator writes a Blueprint for you to review:
 
 ```sh
-npm exec nx -- generate @megamono/nx-render:adopt
-npm exec nx -- generate @megamono/nx-render:adopt \
-  --inventory=render.services.json \
-  --serviceProjects=render-adoption.json
+npm exec -- nx g @megamono/nx-render:adopt --dry-run
 ```
 
-It writes `render.proposed.yaml`, never `render.yaml`. Procfile commands that
-name one Nx project inherit that project's root; dashboard-only services need
-an explicit mapping. Web services without a verified health endpoint retain a
-validator warning—the generator does not invent an application route.
+Without `--dry-run`, the result goes in `render.proposed.yaml`. Your `render.yaml` stays as it is, and no migration runs.
 
-### Prisma deployment chain
-
-For Prisma services, the adoption generator also updates the mapped Nx project's
-`build.dependsOn` with each database's `generate` target and records the explicit
-project dependencies. Review these changes with the Blueprint proposal. It never
-runs a migration or promotes the proposal to `render.yaml`.
-
-Register schema/project ownership in `megamono.json`. Database dependencies can
-be selected from declared Nx/package dependencies, or supplied explicitly in the
-adoption map (required when only source-inferred relationships are available):
+The generator needs to know each service's project. It gets it from the `rootDir` in `render.services.json`, or from a command such as `npx nx start api`. If it can't tell, it stops and names the service. It doesn't use the `serviceProjects` in `nx.json`, so put the same names in a file, such as `render-projects.json`:
 
 ```json
 {
   "services": {
-    "api": {
-      "project": "api",
-      "root": "apps/api",
-      "databases": ["primary"]
-    }
+    "web": { "project": "api", "root": "apps/api" }
   }
 }
 ```
 
-`primary` is the logical Megamono database name, not a guessed Render resource
-name. Every selection needs an existing schema and a database `generate` target.
-An unresolved Node service in a Prisma workspace requires a reviewed selection;
-use an empty list only for a service that does not consume Prisma. This does not
-override a known Prisma dependency.
+Then add `--serviceProjects=render-projects.json` to the command.
 
-The proposal uses the workspace as Render's `rootDir` so sibling libraries,
-Prisma configuration, and migrations remain available. An existing narrower
-service root must be reviewed first. With npm, a typical result is:
+For a service that uses Prisma, it also makes the build generate the Prisma client first, and proposes a pre-deploy command that applies your committed migrations. Review the migrations and your backups before you use it. [The generator's page](https://megamono.com/docs/generators/render-adopt) has the details.
 
-```yaml
-rootDir: .
-buildCommand: npm ci && npm exec nx -- run 'api:build'
-preDeployCommand: npm exec prisma -- migrate deploy --schema 'libs/prisma/primary/prisma' --config 'libs/prisma/primary/prisma.config.ts'
-```
+## Learn more
 
-The schema and configuration paths come from the selected database, including
-custom schema locations. The API build runs client generation through its Nx
-dependencies. Keep the same service-to-project mapping in the Render inference
-plugin when promoting this workspace-root proposal. Existing build commands must
-invoke the mapped Nx build; existing custom pre-deploy commands require explicit
-composition and are never silently replaced or appended to.
+- [Render deployments](https://megamono.com/docs/platforms/render): every option, and what gets checked
+- [Requirements](https://megamono.com/docs/getting-started/requirements)
+- [New to Nx or monorepos? Start with the basics](https://megamono.com/docs/getting-started/new-to-nx)
+- [Report an issue](https://github.com/megamono-dev/megamono/issues)
 
-Render runs pre-deploy commands on a separate instance: generating a client there
-does not update the deployed filesystem. Pre-deploy is supported for paid web,
-private, and worker services. Docker, cron, and explicitly free services require
-a separately reviewed strategy rather than this generated Node chain. See
-[Render deploy steps](https://render.com/docs/deploys) and
-[monorepo roots](https://render.com/docs/monorepo-support).
-
-Before enabling deployment, review and commit migration SQL, confirm backups,
-release approval, credentials, and the intended database. Keep the Prisma CLI,
-configuration, schema, and migrations in the pre-deploy artifact. `migrate deploy`
-applies committed migrations; it does not replace review or backup procedures.
-Do not substitute `migrate dev`, `db push`, or reset commands in production.
-
-</details>
+MIT licensed. See [LICENSE](./LICENSE).
