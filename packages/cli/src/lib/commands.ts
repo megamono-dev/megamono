@@ -231,6 +231,8 @@ const PASSES_ON = (what: string) =>
 const REFUSED = 'the CLI refused an argument or option before it ran anything';
 const COULD_NOT_START =
   "It couldn't start, for example because of uncommitted changes or because the workspace isn't initialized";
+const COULD_NOT_START_OR_INSTALL =
+  "It couldn't start, for example because of uncommitted changes, or couldn't install the Nx plugins it needs";
 const VERIFY_COULD_NOT_START =
   "It couldn't start, for example because installed packages don't match the baseline";
 const SERVICE_FAILED =
@@ -544,12 +546,13 @@ const definitions = {
       {
         name: '--skipInstall',
         type: 'boolean',
-        description: "Don't install dependencies afterwards",
+        description: "Don't install any packages, before or afterwards",
       },
       DRY_RUN,
       {
         ...YES,
-        description: 'Apply the plan. Without it, the plan is only shown',
+        description:
+          'Apply the plan, and first install the Nx plugins it lists. Without it, the plan is only shown',
       },
     ],
     examples: LIBRARY_EXAMPLES,
@@ -557,7 +560,7 @@ const definitions = {
       { code: 0, description: 'It showed the plan or added the library' },
       { code: 1, description: PASSES_ON('Nx or the generator') },
       { code: 2, description: `The name is missing, or ${REFUSED}` },
-      { code: 3, description: COULD_NOT_START },
+      { code: 3, description: COULD_NOT_START_OR_INSTALL },
     ],
   },
   'add feature': {
@@ -606,12 +609,13 @@ const definitions = {
       {
         name: '--skipInstall',
         type: 'boolean',
-        description: "Don't install dependencies afterwards",
+        description: "Don't install any packages, before or afterwards",
       },
       {
         name: '--dry-run',
         type: 'boolean',
-        description: 'List every file without writing anything',
+        description:
+          'List every file, or the packages to install first, without writing anything',
       },
     ],
     examples: [
@@ -624,7 +628,7 @@ const definitions = {
       { code: 0, description: 'It showed the plan or added the feature' },
       { code: 1, description: PASSES_ON('Nx or the generator') },
       { code: 2, description: `The name is missing, or ${REFUSED}` },
-      { code: 3, description: COULD_NOT_START },
+      { code: 3, description: COULD_NOT_START_OR_INSTALL },
     ],
   },
   'add database': {

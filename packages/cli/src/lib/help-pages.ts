@@ -166,6 +166,9 @@ ${helpSections({ ...feature, exitCodes: undefined, examples: undefined })}
 Without --app, pass both --scope and --platform. That's for a feature that
 several apps will use, and its spec lists only the libraries.
 
+If the repository doesn't have @nx/js or @nx/eslint, it installs them first, in
+the version of your Nx. --dry-run lists them.
+
 It writes without asking, so it needs a branch of your own with nothing
 uncommitted. If a library, the spec or the plan already exists, or a file is in the
 way, it says so and writes nothing.

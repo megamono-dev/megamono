@@ -1243,6 +1243,177 @@ describe('@megamono/cli', () => {
   megamono add app web '--name=my shop'`);
   });
 
+  describe('the plugins that a library and a feature need', () => {
+    const LIBRARY = ['nx', '@megamono/plugin', '@nx/js', '@nx/eslint'];
+    const commands = {
+      library: ['add', 'library', 'shared', '--interactive=false', '--yes'],
+      feature: ['add', 'feature', 'billing', '--app=acme-api'],
+    } as const;
+    const plans = {
+      library: ['--planOnly=true'],
+      feature: ['--dry-run'],
+    } as const;
+    const kinds = ['library', 'feature'] as const;
+    const isPlan = (args: readonly string[]) =>
+      args.includes('--planOnly=true') || args.includes('--dry-run');
+    /** What happened, in order. */
+    const steps = (invocations: readonly Invocation[]) =>
+      invocations.map(({ args }) =>
+        isPlan(args)
+          ? 'plan'
+          : args.includes('generate')
+            ? 'generate'
+            : 'install',
+      );
+
+    it.each(
+      kinds.flatMap((kind) =>
+        (
+          [
+            ['npm', ['install', '--save-dev', '--save-exact']],
+            ['pnpm', ['add', '--save-dev', '--save-exact']],
+            ['yarn', ['add', '--dev', '--exact']],
+            ['bun', ['add', '--dev', '--exact']],
+          ] as const
+        ).map(([manager, add]) => [kind, manager, add] as const),
+      ),
+    )('installs them before the %s with %s', async (kind, manager, add) => {
+      const root = await workspace(manager);
+      const harness = io(root);
+      let installed = false;
+      const state = {
+        available: true,
+        branch: 'feat/x',
+        defaultBranch: 'main',
+      };
+      const result = await runMegamonoCli(commands[kind], {
+        ...harness.value,
+        workspaceMutationState: async () =>
+          installed
+            ? { ...state, clean: false, changed: ['package.json'] }
+            : { ...state, clean: true },
+        runCommand: async (command, args, options) => {
+          installed ||= args.includes('@nx/js@0.0.1');
+          return harness.value.runCommand(command, args, options);
+        },
+      });
+      expect(result.exitCode).toBe(0);
+      expect(steps(harness.invocations)).toEqual([
+        'plan',
+        'install',
+        'generate',
+      ]);
+      const [plan, install, generate] = harness.invocations;
+      expect(plan).toMatchObject({
+        capture: true,
+        env: { MEGAMONO_INSTALL_PLAN: '["@nx/js","@nx/eslint"]' },
+      });
+      expect(plan.args).toEqual(expect.arrayContaining([...plans[kind]]));
+      expect(install).toMatchObject({
+        command: manager,
+        args: [...add, '@nx/js@0.0.1', '@nx/eslint@0.0.1'],
+        cwd: root,
+      });
+      expect(generate.args).toEqual(
+        expect.arrayContaining([
+          `@megamono/plugin:${kind}`,
+          ...commands[kind].slice(3),
+        ]),
+      );
+      expect(generate.env).toEqual({
+        MEGAMONO_INSTALL_CHANGES: '["package.json"]',
+      });
+    });
+
+    it.each([
+      ['library', ['--dry-run']],
+      ['library', []],
+      ['feature', ['--dry-run']],
+    ] as const)('only lists them for a %s with %j', async (kind, flags) => {
+      const root = await workspace('pnpm', [
+        'nx',
+        '@megamono/plugin',
+        '@nx/js',
+      ]);
+      const harness = io(root);
+      const args = commands[kind].filter((arg) => arg !== '--yes');
+      expect(
+        (await runMegamonoCli([...args, ...flags], harness.value)).exitCode,
+      ).toBe(0);
+      expect(harness.stdout).toEqual([
+        'Dry run prerequisite plan: add @nx/eslint@0.0.1 as development dependencies.',
+      ]);
+      expect(harness.invocations).toHaveLength(1);
+      expect(harness.invocations[0]).toMatchObject({
+        capture: false,
+        env: { MEGAMONO_INSTALL_PLAN: '["@nx/eslint"]' },
+      });
+    });
+
+    it.each(kinds)('changes nothing for a %s that has them', async (kind) => {
+      const root = await workspace('npm', LIBRARY);
+      const harness = io(root);
+      expect(
+        (await runMegamonoCli(commands[kind], harness.value)).exitCode,
+      ).toBe(0);
+      expect(steps(harness.invocations)).toEqual(['generate']);
+      expect(harness.invocations[0]).not.toHaveProperty('env');
+      expect(harness.stdout).toEqual([]);
+    });
+
+    it.each(kinds)("doesn't install with --skipInstall, %s", async (kind) => {
+      const root = await workspace('npm');
+      const harness = io(root);
+      await runMegamonoCli([...commands[kind], '--skipInstall'], harness.value);
+      expect(steps(harness.invocations)).toEqual(['generate']);
+    });
+
+    it.each(kinds)('installs nothing for a refused %s', async (kind) => {
+      const root = await workspace('npm');
+      const harness = io(root, () => ({
+        exitCode: 1,
+        stdout: 'The apps here are acme-api and acme-web.',
+      }));
+      expect(
+        (await runMegamonoCli(commands[kind], harness.value)).exitCode,
+      ).toBe(1);
+      expect(steps(harness.invocations)).toEqual(['plan']);
+      expect(harness.stdout).toEqual([
+        'The apps here are acme-api and acme-web.',
+      ]);
+    });
+
+    it.each(kinds)('stops when the install for a %s fails', async (kind) => {
+      const root = await workspace('npm');
+      const harness = io(root, ({ args }) => ({
+        exitCode: args.includes('install') ? 1 : 0,
+      }));
+      expect(
+        (await runMegamonoCli(commands[kind], harness.value)).exitCode,
+      ).toBe(3);
+      expect(steps(harness.invocations)).toEqual(['plan', 'install']);
+      expect(harness.stderr.at(-1)).toContain(
+        'Retry: npm install --save-dev --save-exact @nx/js@0.0.1 @nx/eslint@0.0.1',
+      );
+    });
+
+    it.each(kinds)('says how to go on when the %s fails', async (kind) => {
+      const root = await workspace('npm');
+      const harness = io(root, ({ args }) => ({
+        exitCode: args.includes('generate') && !isPlan(args) ? 1 : 0,
+      }));
+      expect(
+        (await runMegamonoCli(commands[kind], harness.value)).exitCode,
+      ).toBe(1);
+      expect(harness.stderr.at(-1)).toContain(
+        'Dependencies already installed: @nx/js, @nx/eslint.',
+      );
+      expect(harness.stderr.at(-1)).toContain(
+        `then retry: megamono ${commands[kind].join(' ')}`,
+      );
+    });
+  });
+
   it('previews missing adapters without installation', async () => {
     const root = await workspace('pnpm');
     const harness = io(root);
@@ -1251,7 +1422,7 @@ describe('@megamono/cli', () => {
         .exitCode,
     ).toBe(0);
     expect(harness.stdout[0]).toContain(
-      '@nx/next, @nx/playwright, @nx/js, @nx/eslint',
+      'add @nx/next@0.0.1, @nx/playwright@0.0.1, @nx/js@0.0.1, @nx/eslint@0.0.1 as development dependencies',
     );
     expect(harness.invocations).toHaveLength(1);
     expect(harness.invocations[0].args).toContain('@megamono/plugin:app');

@@ -562,6 +562,25 @@ describe('library generator', () => {
         allowDirty: true,
       }),
     ).rejects.toThrow(/uncommitted work: tsconfig\.base\.json\b/);
+    // megamono add installs Nx's plugins first, and says what that changed.
+    vi.stubEnv('MEGAMONO_INSTALL_CHANGES', '["package.json","pnpm-lock.yaml"]');
+    const installed = hosted(['package.json', 'pnpm-lock.yaml']);
+    await libraryGenerator(installed, {
+      name: 'emails',
+      scope: 'fixture',
+      yes: true,
+      testRunner: 'none',
+    });
+    expect(installed.exists('libs/emails/package.json')).toBe(true);
+    await expect(
+      libraryGenerator(hosted(['package.json', 'docs/notes.md']), {
+        name: 'emails',
+        scope: 'fixture',
+        yes: true,
+        testRunner: 'none',
+      }),
+    ).rejects.toThrow('docs/notes.md');
+    vi.unstubAllEnvs();
     const locked = hosted(['pnpm-lock.yaml']);
     await expect(
       libraryGenerator(locked, {
