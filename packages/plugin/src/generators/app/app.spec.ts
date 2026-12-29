@@ -1016,7 +1016,11 @@ describe('app generator', () => {
         {},
       ),
     ).toMatchObject({
-      default: { use: { baseURL: 'http://localhost:45451' } },
+      default: {
+        use: { baseURL: 'http://localhost:45451' },
+        // Nx needs up to 6 seconds to stop a server that ignores the signal.
+        webServer: { gracefulShutdown: { signal: 'SIGTERM', timeout: 15_000 } },
+      },
     });
     // The spec runs code in the page, and the config reads process.env.
     expect(
@@ -1254,6 +1258,13 @@ describe('app generator', () => {
       executor: '@megamono/plugin:serve-node',
       options: { buildTarget: 'fixture-api:build', portName: 'api' },
     });
+    // Nx stops the API that it starts. The tests leave any other one alone.
+    const teardown = tree.read(
+      'apps/api-e2e/src/support/global-teardown.ts',
+      'utf8',
+    );
+    expect(teardown).toContain('__TEARDOWN_MESSAGE__');
+    expect(teardown).not.toMatch(/killPort|const port/);
     const setup =
       tree.read('apps/api-e2e/src/support/global-setup.ts', 'utf8') ?? '';
     for (const [port, configured, expected] of e2ePortCases(45449)) {

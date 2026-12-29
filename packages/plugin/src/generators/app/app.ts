@@ -950,6 +950,22 @@ module.exports = {
       );
     }
     configureE2eTypes(tree, e2eRoot, { types: ['jest', 'node'] });
+    const teardown = `${e2eRoot}/src/support/global-teardown.ts`;
+    // Nx's template stops any server on the port, even one that somebody else
+    // started. With continuous tasks, Nx stops the one that the tests started.
+    if (
+      nxWorkspaceCapabilities(tree).continuousTargets &&
+      tree.exists(teardown)
+    )
+      tree.write(
+        teardown,
+        (tree.read(teardown, 'utf8') ?? '')
+          .replace(/^import \{ killPort \} from '@nx\/node\/utils';\n/m, '')
+          .replace(
+            /^( *)const port = .*;\n *await killPort\(port\);\n/m,
+            "$1// Nx stops the API if it started it. Any other server on its port isn't ours.\n",
+          ),
+      );
     if (options.port) {
       const replacements = [
         [
@@ -1014,6 +1030,9 @@ export default defineConfig({
     url: baseURL,
     reuseExistingServer: false,
     cwd: workspaceRoot,
+    // Nx starts the server in a process group of its own, so let Nx stop it.
+    // Otherwise Playwright kills only Nx, and the server keeps running.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 15_000 },
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },

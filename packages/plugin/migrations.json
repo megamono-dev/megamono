@@ -20,6 +20,11 @@
       "version": "0.1.0-next.2",
       "description": "Say what to change in the shared theme from 0.1.0-next.0, so that typecheck passes. Changes no files.",
       "implementation": "./dist/migrations/update-0-1-0/explain-theme-types"
+    },
+    "0-1-0-explain-test-servers": {
+      "version": "0.1.0-next.2",
+      "description": "Say what to change in the browser and API tests of apps made with an earlier 0.1.0 prerelease, so that they stop the servers they start, and no others. Changes no files.",
+      "implementation": "./dist/migrations/update-0-1-0/explain-test-servers"
     }
   }
 }

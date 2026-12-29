@@ -9,7 +9,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -312,12 +312,32 @@ async function answers(port) {
   }
 }
 
+/** Whatever starts a server has to stop it, the tests of the apps included. */
+async function assertNothingListens(id, ports) {
+  const listens = (port) =>
+    new Promise((resolvePromise) => {
+      const socket = connect({ port, host: 'localhost' });
+      const finish = (answer) => {
+        socket.destroy();
+        resolvePromise(answer);
+      };
+      socket.once('connect', () => finish(true));
+      socket.once('error', () => finish(false));
+    });
+  for (const port of new Set(ports))
+    assert(
+      !(await listens(port)),
+      `${id}: a server still listens on port ${port}.`,
+    );
+}
+
 /** megamono.json `ports` is the only place a development port is recorded. */
 async function verifyDevelopmentPorts(testCase, scope, destination, base) {
   const { packageManager } = testCase;
   const env = { ...process.env, ...base };
   const configPath = resolve(destination, 'megamono.json');
   const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const used = [];
   const playwright = async (name, port) => {
     const { stdout } = await run(
       process.execPath,
@@ -343,6 +363,7 @@ async function verifyDevelopmentPorts(testCase, scope, destination, base) {
     );
     const changed = await availablePort();
     const injected = await availablePort();
+    used.push(changed, injected);
     for (const [port, PORT] of [
       [assigned, undefined],
       [changed, undefined],
@@ -400,6 +421,7 @@ async function verifyDevelopmentPorts(testCase, scope, destination, base) {
       );
     }
   }
+  return used;
 }
 
 /**
@@ -538,6 +560,9 @@ async function verifyCase(root, testCase, environment, createCliPath) {
   const megamono = JSON.parse(
     await readFile(resolve(destination, 'megamono.json'), 'utf8'),
   );
+  const ports = Object.values(megamono.ports ?? {});
+  // With MEGAMONO_MATRIX_VERIFY=build, the browser and API tests have now run.
+  await assertNothingListens(testCase.id, ports);
   const expectedPlatforms = [
     ...new Set([
       ...(testCase.packages?.length ? ['node'] : []),
@@ -877,7 +902,15 @@ async function verifyCase(root, testCase, environment, createCliPath) {
   );
   await verifyTasks(testCase, scope, destination, caseEnvironment);
   if (testCase.serve)
-    await verifyDevelopmentPorts(testCase, scope, destination, caseEnvironment);
+    ports.push(
+      ...(await verifyDevelopmentPorts(
+        testCase,
+        scope,
+        destination,
+        caseEnvironment,
+      )),
+    );
+  await assertNothingListens(testCase.id, ports);
   await rm(destination, { recursive: true, force: true });
   await rm(npmCache, { recursive: true, force: true });
   process.stdout.write(
