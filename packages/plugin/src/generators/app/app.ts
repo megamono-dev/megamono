@@ -19,6 +19,7 @@ import {
   prependEslintFlatConfig,
 } from '../../lib/eslint-flat-config';
 import {
+  installedNx,
   legacyEslintConfig,
   missingNxEslintPackages,
 } from '../../lib/eslint-setup';
@@ -821,6 +822,38 @@ test('keeps the onboarding layout within a narrow mobile viewport', async ({ pag
 `;
 }
 
+/** For the e2e files that start or wait for the app: the port in megamono.json. */
+function configuredPortSource({ name }: NormalizedAppOptions): string {
+  return `// Resolve the port as the development server does: PORT, then megamono.json.
+function configuredPort(): number | undefined {
+  try {
+    const value = readJsonFile(\`\${workspaceRoot}/megamono.json\`).ports?.['${name}'];
+    return Number.isInteger(value) ? value : undefined;
+  } catch {
+    // A new workspace has no megamono.json yet, and an older one can remove it.
+    return undefined;
+  }
+}
+`;
+}
+
+/**
+ * The base tsconfig has no browser types, and with TypeScript 6 it can leave out
+ * every `@types` package. So each e2e project names the ones that it uses.
+ */
+function configureE2eTypes(
+  tree: Tree,
+  e2eRoot: string,
+  compilerOptions: { lib?: string[]; types: string[] },
+): void {
+  const path = `${e2eRoot}/tsconfig.json`;
+  if (!tree.exists(path)) return;
+  updateJson(tree, path, (value) => ({
+    ...value,
+    compilerOptions: { ...value.compilerOptions, ...compilerOptions },
+  }));
+}
+
 function configureE2ePackage(tree: Tree, options: NormalizedAppOptions): void {
   const e2eRoot = `${options.directory}-e2e`;
   const packagePath = `${e2eRoot}/package.json`;
@@ -909,6 +942,7 @@ module.exports = {
         }),
       );
     }
+    configureE2eTypes(tree, e2eRoot, { types: ['jest', 'node'] });
     if (options.port) {
       const replacements = [
         [
@@ -945,13 +979,18 @@ module.exports = {
           ).replace(
             /module\.exports = async function\s*\(\) \{\n/,
             (start) =>
-              `${start}  // Resolve the port as the development server does: PORT, then megamono.json.\n  const configured = readJsonFile(\`\${workspaceRoot}/megamono.json\`).ports?.['${options.name}'];\n  process.env.PORT ||= String(Number.isInteger(configured) ? configured : ${options.port});\n\n`,
+              `${configuredPortSource(options)}\n${start}  process.env.PORT ||= String(configuredPort() ?? ${options.port});\n\n`,
           )}`,
         );
     }
     return;
   }
 
+  // The specs run code in the page, and the config runs in Node.
+  configureE2eTypes(tree, e2eRoot, {
+    lib: ['ES2022', 'DOM', 'DOM.Iterable'],
+    types: ['node'],
+  });
   const nx = packageManagerAdapter(options.packageManager).nx;
   const port = options.port ?? 4200;
   tree.write(
@@ -960,17 +999,7 @@ module.exports = {
 import { readJsonFile, workspaceRoot } from '@nx/devkit';
 import { nxE2EPreset } from '@nx/playwright/preset';
 
-// Resolve the port as the development server does: PORT, then megamono.json.
-function configuredPort(): number | undefined {
-  try {
-    const value = readJsonFile(\`\${workspaceRoot}/megamono.json\`).ports?.['${options.name}'];
-    return Number.isInteger(value) ? value : undefined;
-  } catch {
-    // Nx also loads this file while a new workspace has no megamono.json yet.
-    return undefined;
-  }
-}
-const port = process.env['PORT'] || String(configuredPort() ?? ${port});
+${configuredPortSource(options)}const port = process.env['PORT'] || String(configuredPort() ?? ${port});
 const baseURL = process.env['BASE_URL'] || \`http://localhost:\${port}\`;
 
 export default defineConfig({
@@ -1511,6 +1540,13 @@ async function createApiApp(
   }
   configureApiDevPort(tree, options.projectName, options.name);
   configureE2ePackage(tree, options);
+  // The e2e setup imports it, and only Playwright's generator declares it.
+  const nx = installedNx(tree);
+  const manifest = readJson<DependencyManifest>(tree, 'package.json');
+  if (nx && !dependencyDeclarations(manifest, '@nx/devkit').length)
+    callbacks.push(
+      addDependenciesToPackageJson(tree, {}, { '@nx/devkit': nx }),
+    );
   return callbacks;
 }
 
@@ -2051,6 +2087,16 @@ async function createDelegatedApp(
     logger.warn(
       'Install expo-doctor compatible with this app SDK and Node version before running its expo-doctor/build targets. Direct EAS commands need their own validation checks.',
     );
+    // Nx's template leaves these two untyped, which a strict workspace refuses.
+    const testSetup = `${options.directory}/src/test-setup.ts`;
+    if (tree.exists(testSetup))
+      tree.write(
+        testSetup,
+        (tree.read(testSetup, 'utf8') ?? '').replace(
+          'defineGlobal = (name, value) =>',
+          'defineGlobal = (name: string, value: unknown) =>',
+        ),
+      );
     const appSource = `${options.directory}/src/app/App.tsx`;
     if (tree.exists(appSource)) {
       tree.write(

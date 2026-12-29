@@ -54,11 +54,11 @@ function e2ePortCases(generated: number) {
   ] as const;
 }
 
-/** Run a generated e2e file against a megamono.json with these ports. */
+/** Run a generated e2e file against a megamono.json with these ports, or none. */
 function evaluateGenerated(
   source: string,
   env: Record<string, string | undefined>,
-  ports: Record<string, unknown>,
+  ports?: Record<string, unknown>,
   waited: number[] = [],
 ): unknown {
   const module = { exports: {} as unknown };
@@ -75,7 +75,10 @@ function evaluateGenerated(
       ({
         '@nx/devkit': {
           workspaceRoot: '/workspace',
-          readJsonFile: () => ({ ports }),
+          readJsonFile: () => {
+            if (!ports) throw new Error('ENOENT: megamono.json');
+            return { ports };
+          },
         },
         '@nx/node/utils': {
           waitForPortOpen: async (port: number) => waited.push(port),
@@ -592,6 +595,10 @@ describe('app generator', () => {
     expect(
       readJson(tree, 'apps/mobile/app.json').expo.newArchEnabled,
     ).toBeUndefined();
+    // A strict workspace refuses parameters without a type.
+    expect(tree.read('apps/mobile/src/test-setup.ts', 'utf8')).toContain(
+      'defineGlobal = (name: string, value: unknown) =>',
+    );
     expect(Object.values(app.dependencies)).not.toContain('*');
     expect(app.devDependencies['@testing-library/react-native']).toBe(
       '~13.2.0',
@@ -1000,6 +1007,21 @@ describe('app generator', () => {
       ) as { default: { use: { baseURL: string } } };
       expect(config.use.baseURL).toBe(`http://localhost:${expected}`);
     }
+    expect(
+      evaluateGenerated(
+        tree.read('apps/web-e2e/playwright.config.mts', 'utf8') ?? '',
+        {},
+      ),
+    ).toMatchObject({
+      default: { use: { baseURL: 'http://localhost:45451' } },
+    });
+    // The spec runs code in the page, and the config reads process.env.
+    expect(
+      readJson(tree, 'apps/web-e2e/tsconfig.json').compilerOptions,
+    ).toMatchObject({
+      lib: ['ES2022', 'DOM', 'DOM.Iterable'],
+      types: ['node'],
+    });
     // The generated platform boundary rejects Node built-ins in web projects.
     expect(
       tree.read('apps/web-e2e/playwright.config.mts', 'utf8'),
@@ -1185,6 +1207,10 @@ describe('app generator', () => {
 
   it('creates a Nest feature library and keeps the API a composition root', async () => {
     const tree = workspace();
+    updateJson(tree, 'package.json', (manifest) => ({
+      ...manifest,
+      devDependencies: { nx: '23.3.1' },
+    }));
     await appGenerator(tree, {
       type: 'api',
       scope: 'fixture',
@@ -1235,6 +1261,18 @@ describe('app generator', () => {
       expect(env.PORT).toBe(expected);
       expect(waited).toEqual([Number(expected)]);
     }
+    const env: Record<string, string | undefined> = {};
+    const withoutConfig = evaluateGenerated(setup, env);
+    await (withoutConfig as () => Promise<void>)();
+    expect(env.PORT).toBe('45449');
+    const { compilerOptions } = readJson(tree, 'apps/api-e2e/tsconfig.json');
+    expect(compilerOptions.types).toEqual(['jest', 'node']);
+    // Nothing here runs in a browser.
+    expect(compilerOptions.lib).toBeUndefined();
+    // The setup imports it, and pnpm only links what a manifest declares.
+    expect(readJson(tree, 'package.json').devDependencies['@nx/devkit']).toBe(
+      '23.3.1',
+    );
   });
 
   it.each([
