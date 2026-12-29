@@ -343,6 +343,15 @@ function lane(name) {
     assert.equal(json('package.json').engines.node, '>=24');
     assert.match(text('.nvmrc'), /^24\.\d+\.\d+\n$/);
   }
+  // CI now checks types, and the upgrade says so before it names any changes.
+  const ci = '.github/workflows/megamono-ci.yml';
+  const notice = output.indexOf(`CI now runs \`typecheck\` too, in \`${ci}\``);
+  assert.equal(notice >= 0, kind === 'new', output);
+  if (kind === 'new') {
+    assert.match(text(ci), /affected -t lint typecheck test build/);
+    const types = output.indexOf('use types that');
+    assert.ok(types < 0 || notice < types, output);
+  }
   // Only a repository with Rust or Apple projects hears about their caches.
   assert.match(output, /0-1-0-explain-native-caches/);
   assert.equal(

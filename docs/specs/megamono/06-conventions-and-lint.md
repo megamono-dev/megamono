@@ -150,7 +150,7 @@ Emitted per repo, tuned to the selected platforms.
     fetch-depth: 0
 - run: pnpm install --frozen-lockfile
 - uses: nrwl/nx-set-shas@v5
-- run: pnpm exec nx affected -t lint test build
+- run: pnpm exec nx affected -t lint typecheck test build
 ```
 
 The CI job grants `contents: read` and `actions: read`; pull-request and merge-queue jobs also grant `pull-requests: read`. No generic CI job has write permission.

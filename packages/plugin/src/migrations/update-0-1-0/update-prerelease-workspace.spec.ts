@@ -152,9 +152,11 @@ function makeOld(tree: Tree): void {
 
 describe('the migration from an earlier 0.1.0 prerelease', () => {
   let warnings: string[];
+  let notes: string[];
   beforeEach(() => {
     warnings = [];
-    jestLike(logger, 'info', () => undefined);
+    notes = [];
+    jestLike(logger, 'info', (message) => notes.push(message));
     jestLike(logger, 'warn', (message) => warnings.push(message));
   });
   afterEach(() => vi.restoreAllMocks());
@@ -311,6 +313,102 @@ describe('the migration from an earlier 0.1.0 prerelease', () => {
     await update(tree);
     expect(tree.exists(HEALTH)).toBe(false);
     expect(warnings).toEqual([]);
+  });
+
+  describe('typecheck in CI', () => {
+    const without = (source: string) =>
+      source.replaceAll('lint typecheck test build', 'lint test build');
+    const aboutCi = () => notes.filter((note) => note.startsWith('CI '));
+
+    it('adds it to a workflow that nobody edited, and says so once', async () => {
+      const tree = await prerelease();
+      age(tree, 'ci.affected', without);
+      await update(tree);
+      expect(text(tree, CI)).toContain('affected -t lint typecheck test build');
+      expect(aboutCi()).toEqual([
+        `CI now runs \`typecheck\` too, in \`${CI}\`, so it can fail where it passed before. If this upgrade also names type changes for your tests or your theme, make those first. Then run \`npm exec -- nx run-many -t typecheck\` before you push.`,
+      ]);
+      notes = [];
+      await update(tree);
+      expect(aboutCi()).toEqual([]);
+    });
+
+    it('names the line in an edited workflow, and leaves it alone', async () => {
+      const tree = await prerelease();
+      age(tree, 'ci.affected', without);
+      const edited = `# Ours\n${text(tree, CI)}`;
+      tree.write(CI, edited);
+      await update(tree);
+      expect(text(tree, CI)).toBe(edited);
+      const line =
+        edited.split('\n').findIndex((row) => row.includes('lint test build')) +
+        1;
+      expect(aboutCi()).toEqual([
+        expect.stringContaining(
+          `On line ${line} of \`${CI}\`, change \`-t lint test build\` to \`-t lint typecheck test build\`.`,
+        ),
+      ]);
+    });
+
+    it.each([
+      [
+        'nx affected -t lint test build --parallel=3',
+        '-t lint test build',
+        '-t lint typecheck test build',
+      ],
+      [
+        'pnpm exec nx run-many --parallel=2 --targets=build,test,lint',
+        '--targets=build,test,lint',
+        '--targets=build,test,lint,typecheck',
+      ],
+      [
+        'npm exec nx -- affected --target=lint,test,e2e,build',
+        '--target=lint,test,e2e,build',
+        '--target=lint,typecheck,test,e2e,build',
+      ],
+    ])("reads a repository's own workflow with %s", async (run, from, to) => {
+      const own = '.github/workflows/checks.yaml';
+      const tree = await prerelease();
+      await workspaceEjectGenerator(tree, { artifact: 'ci.affected' });
+      tree.delete(CI);
+      const source = `jobs:\n  checks:\n    steps:\n      - run: ${run}\n`;
+      tree.write(own, source);
+      await update(tree);
+      expect(text(tree, own)).toBe(source);
+      expect(aboutCi()).toEqual([
+        expect.stringContaining(
+          `On line 4 of \`${own}\`, change \`${from}\` to \`${to}\`.`,
+        ),
+      ]);
+    });
+
+    it('says nothing when another workflow runs it, or for other commands', async () => {
+      const own = '.github/workflows/checks.yml';
+      const tree = await prerelease();
+      await workspaceEjectGenerator(tree, { artifact: 'ci.affected' });
+      tree.write(CI, without(text(tree, CI)));
+      tree.write(
+        own,
+        'jobs: { types: { steps: [{ run: npm run typecheck }] } }\n',
+      );
+      await update(tree);
+      expect(aboutCi()).toEqual([]);
+
+      tree.delete(CI);
+      tree.write(own, '      - run: npx nx run-many -t lint test\n');
+      await update(tree);
+      expect(aboutCi()).toEqual([]);
+    });
+
+    it('says nothing in a repository without the ci part', async () => {
+      const tree = await prerelease('agents');
+      tree.write(
+        '.github/workflows/checks.yml',
+        '      - run: npx nx affected -t lint test build\n',
+      );
+      await update(tree);
+      expect(aboutCi()).toEqual([]);
+    });
   });
 
   it('gives advice that works when the markers of a section are gone', async () => {
