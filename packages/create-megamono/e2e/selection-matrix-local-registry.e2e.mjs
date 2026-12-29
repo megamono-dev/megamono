@@ -92,8 +92,9 @@ const matrixCases = [
     serve: true,
   },
   {
+    // The only case with apps that runs for every pull request.
     id: 'web-npm',
-    apps: ['web'],
+    apps: ['web', 'api'],
     packageManager: 'npm',
     database: { adapter: 'prisma', name: 'primary' },
   },
@@ -392,8 +393,57 @@ async function verifyDevelopmentPorts(testCase, scope, destination, base) {
       process.stdout.write(
         `${projectName}-e2e passed against port ${changed} from megamono.json.\n`,
       );
+      await rm(configPath);
+      await run(e2e.command, e2e.args, { cwd: destination, env });
+      process.stdout.write(
+        `${projectName}-e2e passed without megamono.json.\n`,
+      );
     }
   }
+}
+
+/**
+ * What the new AGENTS.md says to run before a push, in every project, the e2e
+ * ones included. Apple and Rust code compiles in scripts of its own. A mobile
+ * build needs an Expo account and an `expo-doctor` that the owner picks.
+ */
+async function verifyTasks({ id, apps, packageManager }, scope, cwd, env) {
+  const started = Date.now();
+  // run-many skips a project without the target, and Nx infers an `echo` for one
+  // that it can't check.
+  for (const { type, name } of apps.map(appInstance)) {
+    if (!['api', 'site', 'web'].includes(type)) continue;
+    const project = `${scope}-${name}-e2e`;
+    const show = nxInvocation(packageManager, [
+      'show',
+      'project',
+      project,
+      '--json',
+    ]);
+    const { stdout } = await run(show.command, show.args, { cwd, env });
+    const { targets } = parseJsonRecord(stdout, `${id}: ${project} query`);
+    const command = targets?.typecheck?.options?.command;
+    assert(
+      /^tsc --build /.test(command ?? ''),
+      `${id}: ${project} has no typecheck that runs TypeScript: ${command}`,
+    );
+  }
+  for (const [targets, skipped] of [
+    ['lint,typecheck,test', ['apple', 'rust']],
+    ['build', ['apple', 'mobile']],
+  ]) {
+    const tasks = nxInvocation(packageManager, [
+      'run-many',
+      `--targets=${targets}`,
+      `--exclude=${skipped.map((name) => `tag:platform:${name}`).join(',')}`,
+      '--parallel=1',
+      '--output-style=static',
+    ]);
+    await run(tasks.command, tasks.args, { cwd, env });
+  }
+  process.stdout.write(
+    `${id}: lint, typecheck, test and build passed in ${Math.round((Date.now() - started) / 1000)}s.\n`,
+  );
 }
 
 async function verifyCase(root, testCase, environment, createCliPath) {
@@ -825,6 +875,7 @@ async function verifyCase(root, testCase, environment, createCliPath) {
       /^sha256:[a-f0-9]{64}$/.test(skillArtifact.templateHash),
     `${testCase.id}: managed skill provenance is invalid.`,
   );
+  await verifyTasks(testCase, scope, destination, caseEnvironment);
   if (testCase.serve)
     await verifyDevelopmentPorts(testCase, scope, destination, caseEnvironment);
   await rm(destination, { recursive: true, force: true });

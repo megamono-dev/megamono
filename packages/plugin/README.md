@@ -69,7 +69,8 @@ npm exec nx -- run megamono:check
 
 Files and sections you edited stay as they are, and so do your projects and
 `megamono.json`. For each edited one, the migration prints how to make it yours or
-how to get the new version. Read the diff, delete `migrations.json`, then commit.
+how to get the new version. When one of your projects needs a change, it names the
+file and what to change. Read the diff, delete `migrations.json`, then commit.
 
 Moving an insecure Node pin to a secure version of the same major is a safe fix,
 so the migration does it. Moving to another major stays your choice, so it only
@@ -508,7 +509,8 @@ Nx 17 retains its legacy generator path.
 recorded. Site, web, API and Worker `serve` targets (and `dev`, where the app
 has one) read `ports.<name>` at startup, and a `PORT` environment variable wins
 over it. The generated Playwright config and API e2e setup resolve the port in
-the same order. The API's `serve` target uses `@megamono/plugin:serve-node`, which
+the same order, and use the port the app was created with when there's no
+`megamono.json`. The API's `serve` target uses `@megamono/plugin:serve-node`, which
 sets `PORT` and runs `@nx/js:node` with the target's other options; a deployed API
 never reads `megamono.json`. The Worker runs
 Wrangler through `scripts/dev-server.cjs`; pass a Wrangler environment as
