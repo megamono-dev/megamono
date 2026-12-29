@@ -46,7 +46,7 @@ Megamono distinguishes a pinned scaffold baseline from a broader adoption range.
 | Node.js                            | `>=22`; the recommended version pinned              | `>=22`; 18.18 to 21 with a warning      |
 | npm                                | `>=11`; default and exactly pinned                  | `>=9`; detected and preserved           |
 | pnpm                               | `>=11`; exactly pinned compatibility option         | `>=8`; detected and preserved           |
-| Yarn                               | `>=1.22`; exactly pinned compatibility option       | `>=1.22`; detected and preserved        |
+| Yarn                               | `>=2`; exactly pinned compatibility option          | `>=1.22`; detected and preserved        |
 | Bun                                | `>=1.1`; exactly pinned compatibility option        | `>=1.1`; detected and preserved         |
 | Nx core adoption                   | `>=23.1 <24`                                        | `>=17 <25`                              |
 | TypeScript                         | `>=6.0 <6.1`                                        | `>=5.2 <7`                              |
@@ -263,7 +263,7 @@ Every generator follows these rules:
 1. **Deterministic planning.** Resolve inputs and produce an in-memory change plan before writing.
 2. **No hidden prompts.** `--interactive=false` either has enough flags/config to finish or exits before mutation with the missing option names.
 3. **Idempotency.** Re-running with the same options produces no diff and exits successfully.
-4. **Conflict safety.** Workspace-governance artifacts use the ownership modes and committed registry from `spec-megamono-0014`. A pristine managed artifact may update only while its installed hash matches. A modified managed artifact is preserved, receives a diff, and must be made repository-owned with `workspace-eject`; `--force` never reclaims it. Generator-specific files outside that registry may expose a separately specified scoped `--force`, but `--force` never applies to workspace-init, convert, or import.
+4. **Conflict safety.** Workspace-governance artifacts use the ownership modes and committed registry from `spec-megamono-0014`. A pristine managed artifact may update only while its installed hash matches. A modified managed artifact is preserved, receives a diff, and must be made repository-owned with `workspace-eject` if it can be ejected, or otherwise restored from Git; `--force` never reclaims it. Generator-specific files outside that registry may expose a separately specified scoped `--force`, but `--force` never applies to workspace-init, convert, or import.
 5. **No implicit commits.** Generators write files but do not commit, push, open PRs, create secrets, run migrations against a database, or deploy.
 6. **External commands last.** Package installation and ecosystem CLIs run only after file preflight succeeds. Failure leaves a recovery report naming every completed step.
 7. **Secrets by name only.** Workflows declare required secret names; generators never request or persist secret values.

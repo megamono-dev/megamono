@@ -352,7 +352,7 @@ All file/config preflight completes before the Nx tree is flushed. Mutation requ
 
 ## Re-running and recovery
 
-Init is idempotent and resumable. A later run detects installed modules, skips current managed artifacts, regenerates derived artifacts, and plans only missing or safely upgradable managed pieces. Seeded and ejected artifacts are never rewritten. A modified managed artifact is preserved, reported with a diff, and points to `workspace-eject`; `--force` cannot reclaim it. A missing managed artifact is recreated only in an explicitly confirmed plan for its selected module.
+Init is idempotent and resumable. A later run detects installed modules, skips current managed artifacts, regenerates derived artifacts, and plans only missing or safely upgradable managed pieces. Seeded and ejected artifacts are never rewritten. A modified managed artifact is preserved, reported with a diff, and points to `workspace-eject` if the file can be ejected; otherwise restore it from Git. `--force` cannot reclaim it. A missing managed artifact is recreated only in an explicitly confirmed plan for its selected module.
 
 The completion summary lists modules adopted or skipped, paths added or modified, conventions retained, confidence gaps, and follow-up commands. `--report=<path>` persists the same Markdown only when explicitly requested. If an external command fails after tree flush, `MEGAMONO-RECOVERY.md` records the completed steps and exact retry command; init never attempts an automatic rollback.
 
