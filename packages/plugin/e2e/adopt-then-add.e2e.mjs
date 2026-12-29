@@ -7,6 +7,7 @@
  * A lane is nx@version:package-manager[@version]:eslint|none, for example
  * 24.1.1:npm:eslint or 23.3.3:pnpm@9.15.9:none.
  */
+import { publishLocally } from '../../../tools/local-registry.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -488,19 +489,13 @@ try {
     await new Promise((done) => setTimeout(done, 100));
   }
   // Everything under test comes from this registry; the rest from npm.
-  for (const name of ['plugin', 'cli', 'nx-cloudflare'])
-    passes(
-      process.execPath,
-      [
-        npmCli,
-        'publish',
-        '--access=public',
-        '--provenance=false',
-        '--tag=latest',
-        '--ignore-scripts',
-      ],
+  await publishLocally({
+    url: registry,
+    directory: root,
+    sources: ['plugin', 'cli', 'nx-cloudflare'].map((name) =>
       join(workspace, 'packages', name),
-    );
+    ),
+  });
   passes(
     process.execPath,
     [npmCli, 'install', '-g', '--prefix', tools, '@megamono/cli'],

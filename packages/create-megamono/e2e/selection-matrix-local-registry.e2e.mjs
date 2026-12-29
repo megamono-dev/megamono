@@ -1,3 +1,4 @@
+import { publishLocally } from '../../../tools/local-registry.mjs';
 import { packageVersion } from '../../../tools/package-version.mjs';
 import { spawn } from 'node:child_process';
 import {
@@ -1124,9 +1125,11 @@ try {
       : {}),
   };
   const publishCache = resolve(temporaryRoot, 'npm-cache-publish');
-  for (const packagePath of consumerRegistry
-    ? []
-    : [
+  if (!consumerRegistry)
+    await publishLocally({
+      url: registry,
+      directory: temporaryRoot,
+      sources: [
         './packages/plugin',
         './packages/nx-apple',
         './packages/nx-cargo',
@@ -1134,22 +1137,8 @@ try {
         './packages/nx-extension',
         './packages/cli',
         './packages/create-megamono',
-      ]) {
-    await run(
-      'npm',
-      [
-        'publish',
-        packagePath,
-        '--registry',
-        registry,
-        '--access',
-        'public',
-        '--provenance=false',
-        '--tag=latest',
-      ],
-      { env: { ...environment, npm_config_cache: publishCache } },
-    );
-  }
+      ].map((path) => resolve(workspaceRoot, path)),
+    });
   const launcher = resolve(temporaryRoot, 'launcher');
   await mkdir(launcher);
   await writeFile(

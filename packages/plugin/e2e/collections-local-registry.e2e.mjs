@@ -1,3 +1,4 @@
+import { publishLocally } from '../../../tools/local-registry.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -336,20 +337,11 @@ try {
     npm_config_fund: 'false',
     npm_config_userconfig: npmConfig,
   };
-  await run(
-    'npm',
-    [
-      'publish',
-      './packages/plugin',
-      '--registry',
-      registry,
-      '--access',
-      'public',
-      '--provenance=false',
-      '--tag=latest',
-    ],
-    { env: environment },
-  );
+  await publishLocally({
+    url: registry,
+    directory: temporaryRoot,
+    sources: [resolve(workspaceRoot, './packages/plugin')],
+  });
   await run('npm', ['install', '--registry', registry], {
     cwd: fixtureRoot,
     env: environment,
