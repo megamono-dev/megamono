@@ -75,6 +75,9 @@ describe('the note about the shared theme', () => {
     const base = { moduleResolution: undefined };
     expect(await said(repository({}, base))).toHaveLength(1);
     expect(await said(repository({ module: 'commonjs' }, base))).toEqual([]);
+    // These find Chakra UI's types.
+    const older = { module: 'commonjs', moduleResolution: 'node10' };
+    expect(await said(repository(older))).toEqual([]);
   });
 
   it('adds the setting that the base lacks', async () => {

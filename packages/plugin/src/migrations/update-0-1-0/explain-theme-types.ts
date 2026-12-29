@@ -19,7 +19,7 @@ export default async function explainThemeTypes(tree: Tree): Promise<void> {
     const { options, complete } = compilerOptions(tree, path);
     // A `module` for Node also sets how modules are found.
     const resolution = options.moduleResolution ?? options.module ?? '';
-    if (!complete || !/^node(?:1\d|2\d|next)$/i.test(resolution)) continue;
+    if (!complete || !/^node(?:1[68]|20|next)$/i.test(resolution)) continue;
     const lines = [
       '"module": "ESNext",',
       '"moduleResolution": "Bundler",',
