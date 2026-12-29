@@ -1,12 +1,15 @@
 import {
   getProjects,
   logger,
-  readNxJson,
   type ProjectConfiguration,
   type Tree,
 } from '@nx/devkit';
 import semver = require('semver');
-import { compilerOptions, readTsConfig } from '../../lib/tsconfig';
+import {
+  compilerOptions,
+  infersTypecheck,
+  readTsConfig,
+} from '../../lib/tsconfig';
 import { workspaceDependencyVersion } from '../../lib/workspace-compatibility';
 
 /**
@@ -45,17 +48,6 @@ export default async function explainTestTypes(tree: Tree): Promise<void> {
         `The tests in \`${project.root}\` use types that \`${path}\` doesn't include: ${missing.map((name) => `\`${name}\``).join(' and ')}. Set \`"types": ${JSON.stringify([...(types ?? []), ...missing]).replaceAll(',', ', ')}\` in its \`compilerOptions\`.`,
       );
   }
-}
-
-/** With Nx's TypeScript plugin, `typecheck` is in no project's own settings. */
-function infersTypecheck(tree: Tree): boolean {
-  return (readNxJson(tree)?.plugins ?? []).some((entry) =>
-    typeof entry === 'string'
-      ? entry === '@nx/js/typescript'
-      : entry.plugin === '@nx/js/typescript' &&
-        (entry.options as { typecheck?: unknown } | undefined)?.typecheck !==
-          false,
-  );
 }
 
 /** What the e2e tests that Megamono made use. Empty for any other project. */

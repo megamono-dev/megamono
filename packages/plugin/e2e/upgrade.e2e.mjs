@@ -366,15 +366,34 @@ function lane(name) {
     output,
   );
   if (kind === 'adopted') assert.doesNotMatch(output, /The tests in `/);
-  for (const [app, { path, types }] of advice) {
+  // The theme from next.0 needs an edit by hand. Nobody else hears about it.
+  assert.match(output, /0-1-0-explain-theme-types/);
+  const theme = output.match(
+    /In the `compilerOptions` of `([^`]+)`, set:\n((?:\s*"\w+": .+,\n)+)/,
+  );
+  assert.equal(
+    theme?.[1],
+    kind === 'new' && version === '0.1.0-next.0'
+      ? 'packages/theme/tsconfig.lib.json'
+      : undefined,
+    output,
+  );
+  // With only that advice, `typecheck` passes in every project.
+  const edits = [...advice.values()].map(({ path, types }) => [path, types]);
+  if (theme) edits.push([theme[1], theme[2].trim().replace(/,$/, '')]);
+  const sources = edits.map(([path, options]) => {
     const source = text(path);
     const config = JSON.parse(source);
-    Object.assign((config.compilerOptions ??= {}), JSON.parse(`{${types}}`));
+    Object.assign((config.compilerOptions ??= {}), JSON.parse(`{${options}}`));
     write(path, `${JSON.stringify(config, null, 2)}\n`);
-    // The upgrade doesn't sync the project references, so neither does this.
+    return [path, source];
+  });
+  // The upgrade doesn't sync the project references, so neither does this.
+  for (const app of advice.keys())
     passes(...nx('run', `acme-${app}-e2e:typecheck`, '--skip-sync'));
-    write(path, source);
-  }
+  if (kind === 'new')
+    passes(...nx('run-many', '-t', 'typecheck', '--skip-sync'));
+  for (const [path, source] of sources) write(path, source);
   if (kind === 'adopted') {
     assert.ok(agents.startsWith('# Ours\n\nAsk Sam about billing.\n'));
     assert.match(output, /nx-phpnative was renamed to @megamono\/nx-nativephp/);

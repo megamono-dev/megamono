@@ -1,9 +1,12 @@
-import { parseJson, type Tree } from '@nx/devkit';
+import { parseJson, readNxJson, type Tree } from '@nx/devkit';
 import { posix } from 'node:path';
 
 export interface CompilerOptions {
   readonly strict?: boolean;
   readonly noImplicitAny?: boolean;
+  readonly skipLibCheck?: boolean;
+  readonly module?: string;
+  readonly moduleResolution?: string;
   readonly lib?: readonly string[];
   readonly types?: readonly string[];
 }
@@ -20,6 +23,17 @@ export interface InheritedOptions {
   readonly options: CompilerOptions;
   /** False when part of what the file extends isn't in the tree. */
   readonly complete: boolean;
+}
+
+/** With Nx's TypeScript plugin, `typecheck` is in no project's own settings. */
+export function infersTypecheck(tree: Tree): boolean {
+  return (readNxJson(tree)?.plugins ?? []).some((entry) =>
+    typeof entry === 'string'
+      ? entry === '@nx/js/typescript'
+      : entry.plugin === '@nx/js/typescript' &&
+        (entry.options as { typecheck?: unknown } | undefined)?.typecheck !==
+          false,
+  );
 }
 
 /** Undefined without the file, or when it can't be read. */
