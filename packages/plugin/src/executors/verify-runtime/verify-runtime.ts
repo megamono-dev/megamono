@@ -29,9 +29,12 @@ const runExecutor: PromiseExecutor<VerifyRuntimeExecutorSchema> = async (
   options,
   context,
 ) => {
-  const project = options.project ?? context.projectName;
+  // `nx run` takes --project for itself, so `project` only arrives from a
+  // project.json or nx.json, or after `--`.
+  const project =
+    options.targetProject ?? options.project ?? context.projectName;
   if (!project) {
-    logger.error('verify-runtime requires a project option or target project.');
+    logger.error('verify-runtime needs a project: pass --targetProject.');
     return { success: false };
   }
   const node = context.projectGraph?.nodes[project];

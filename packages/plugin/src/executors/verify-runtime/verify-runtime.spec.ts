@@ -22,6 +22,12 @@ const context = {
           targets: { build: { options: { outputPath: 'dist/apps/api' } } },
         },
       },
+      web: {
+        data: {
+          root: 'apps/web',
+          targets: { build: { options: { outputPath: 'dist/apps/web' } } },
+        },
+      },
     },
   },
 } as unknown as ExecutorContext;
@@ -62,6 +68,30 @@ describe('runtime evidence executor', () => {
       });
     },
   );
+  it.each([
+    [{ targetProject: 'web' }, 'web'],
+    [{ project: 'web' }, 'web'],
+    [{ targetProject: 'web', project: 'api' }, 'web'],
+    [{}, 'api'],
+  ])('checks the project that %j names', async (options, project) => {
+    vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    vi.mocked(verifyRuntimeDependencies).mockResolvedValue({
+      schemaVersion: 1,
+      project,
+      outputPath: `dist/apps/${project}`,
+      manifests: [],
+      externalPackages: [],
+      findings: [],
+    });
+    expect(await runExecutor(options, context)).toEqual({ success: true });
+    expect(verifyRuntimeDependencies).toHaveBeenCalledWith(
+      expect.objectContaining({
+        project,
+        projectRoot: `apps/${project}`,
+        outputPath: `dist/apps/${project}`,
+      }),
+    );
+  });
   it('rejects an out-of-workspace evidence path before reading', async () => {
     vi.spyOn(logger, 'error').mockImplementation(() => undefined);
     expect(

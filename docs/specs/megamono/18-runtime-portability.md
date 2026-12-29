@@ -25,8 +25,8 @@ The verifier recursively inspects JavaScript output for literal CommonJS require
 The managed `megamono` Nx project exposes this executor as `verify-runtime`, allowing a repository to run:
 
 ```text
-nx run megamono:verify-runtime --project=api
-nx run megamono:verify-runtime --project=api --outputPath=dist/apps/api --report=.megamono/runtime-api.json
+nx run megamono:verify-runtime --targetProject=api
+nx run megamono:verify-runtime --targetProject=api --outputPath=dist/apps/api --report=.megamono/runtime-api.json
 ```
 
 The global dispatcher provides equivalent workspace-local commands for humans and composable CI steps:
