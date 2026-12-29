@@ -76,6 +76,60 @@ describe('NativePHP projects', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it("adds NativePHP's files to Laravel's, for the project's AGENTS.md", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nx-nativephp-notes-'));
+    try {
+      const notes: Record<string, unknown> = {};
+      for (const platform of ['desktop', 'mobile']) {
+        const app = `apps/${platform}`;
+        await mkdir(join(root, app), { recursive: true });
+        await writeFile(join(root, app, 'artisan'), '');
+        await writeFile(
+          join(root, app, 'composer.json'),
+          JSON.stringify({
+            require: {
+              'laravel/framework': '^13',
+              [`nativephp/${platform}`]: '*',
+            },
+          }),
+        );
+        const infer = createNodes[1] as unknown as (
+          file: string,
+          options: object,
+          context: { workspaceRoot: string },
+        ) => Promise<{
+          projects: Record<
+            string,
+            {
+              metadata: Record<string, { generated: { path: string }[] }>;
+              targets: Record<string, { metadata?: { description?: string } }>;
+            }
+          >;
+        }>;
+        const { projects } = await infer(
+          `${app}/composer.json`,
+          {},
+          { workspaceRoot: root },
+        );
+        const { found, generated } = projects[app].metadata[
+          'megamono:notes'
+        ] as unknown as {
+          found: { what: string }[];
+          generated: { path: string }[];
+        };
+        notes[platform] = [found[0].what, ...generated.map(({ path }) => path)];
+        for (const [name, target] of Object.entries(projects[app].targets))
+          expect(target.metadata?.description, name).toMatch(/^[A-Z].+\.$/);
+      }
+      const laravel = ['composer.lock', 'vendor/', 'bootstrap/cache/'];
+      expect(notes).toEqual({
+        desktop: ['NativePHP desktop app', ...laravel],
+        mobile: ['NativePHP mobile app', ...laravel, 'nativephp/'],
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('rejects invalid application IDs and mutually exclusive runtime packages', async () => {
     const tree = createTreeWithEmptyWorkspace(),
       before = tree.listChanges();

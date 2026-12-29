@@ -1,5 +1,10 @@
 import type { DocsLayout } from '../docs-layout';
-import type { ADOPTION_MODULES, DatabaseAdapter } from '../config';
+import type {
+  ADOPTION_MODULES,
+  DatabaseAdapter,
+  ProjectNotesSetting,
+} from '../config';
+import type { ProjectNotesMetadata } from '../project-notes';
 
 export type AdoptedModule = (typeof ADOPTION_MODULES)[number];
 
@@ -9,7 +14,11 @@ export type AdoptedModule = (typeof ADOPTION_MODULES)[number];
  */
 export interface WorkspaceFiles {
   read(path: string): string | null;
+  /** The same as it's stored, to see whether it's UTF-8. */
+  bytes(path: string): Buffer | null;
   children(path: string): readonly string[];
+  /** The folder on disk, to see where symbolic links lead. */
+  readonly root: string;
 }
 
 /** A resolved Nx project, reduced to what the sections show. */
@@ -19,6 +28,12 @@ export interface AgentProject {
   readonly projectType?: string;
   readonly tags: readonly string[];
   readonly targets: readonly string[];
+  /** What targets say they do, by name. */
+  readonly descriptions?: Readonly<Record<string, string>>;
+  /** What the platform plugin that found it says about its folder. */
+  readonly notes?: ProjectNotesMetadata;
+  /** A planned PHP app that nobody has set up yet, so its folder is empty. */
+  readonly awaitsSetup?: boolean;
 }
 
 export interface AgentGenerator {
@@ -41,6 +56,10 @@ export interface AgentsContext {
   /** Where specs and plans go. A missing setting means nested. */
   readonly docsLayout: DocsLayout;
   readonly projects: readonly AgentProject[];
+  /** Which projects get notes. A missing setting means platform. */
+  readonly projectNotes: ProjectNotesSetting;
+  /** The path of each project's note, by project name, for the map. */
+  readonly notePaths?: ReadonlyMap<string, string>;
   readonly ports: Readonly<Record<string, number>>;
   readonly services: {
     readonly runner: string;

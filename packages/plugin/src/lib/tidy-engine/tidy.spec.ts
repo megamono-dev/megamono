@@ -2341,6 +2341,35 @@ describe('agents-map', () => {
     expect(read(fixture.root, 'AGENTS.md')).toContain('By hand.');
   });
 
+  it("leaves an AGENTS.md that isn't UTF-8 alone, and says so", async () => {
+    const latin1 = Buffer.from('R\xe9sum\xe9\n', 'latin1');
+    const fixture = workspace({
+      projects: [{ ...WEB, tags: WEB.tags.slice(0, 3) }],
+      prepare: (root) => {
+        installAgents(root);
+        const path = join(root, 'AGENTS.md');
+        writeFileSync(path, Buffer.concat([latin1, readFileSync(path)]));
+      },
+    });
+    const file = join(fixture.root, 'AGENTS.md');
+    const registry = read(fixture.root, '.megamono/artifacts.json');
+    const before = readFileSync(file);
+    // On its own, and to follow another fix.
+    for (const group of ['agents', 'tags', undefined]) {
+      const applied = await tidy(fixture, { yes: true, only: group });
+      expect(applied.error).toBeUndefined();
+      expect(readFileSync(file)).toEqual(before);
+      expect(read(fixture.root, '.megamono/artifacts.json')).toBe(registry);
+      if (group !== 'tags')
+        expect(
+          decisions(applied.items).find(
+            ({ code }) => code === 'agents-map-stale',
+          )?.next,
+        ).toContain("AGENTS.md isn't UTF-8");
+      if (applied.changes.length > 0) commit(fixture.root);
+    }
+  });
+
   it('keeps a current map current when another fix changes the project', async () => {
     const fixture = workspace({
       projects: [{ ...WEB, tags: WEB.tags.slice(0, 3) }],
@@ -2373,6 +2402,70 @@ describe('agents-map', () => {
       expect.objectContaining({ code: 'agents-map-stale' }),
     );
     expect(read(fixture.root, 'AGENTS.md')).toBe(agents);
+  });
+});
+
+describe('the notes of a project', () => {
+  const only = { yes: true, only: 'agents' };
+  const NOTE = 'crates/syncd/AGENTS.md';
+  const CRATE: Project = {
+    name: 'syncd',
+    root: 'crates/syncd',
+    type: 'app',
+    projectType: 'application',
+    tags: [
+      'type:app',
+      'scope:shop',
+      'platform:rust',
+      'visibility:internal',
+      'app:cli',
+    ],
+    targets: { build: { executor: 'nx:noop' } },
+  };
+
+  it('are written with the map, around the text that is there', async () => {
+    const fixture = workspace({
+      projects: [WEB, CRATE],
+      files: { [NOTE]: '# Syncd\n' },
+      prepare: (root) => installAgents(root),
+    });
+    const applied = await tidy(fixture, only);
+    expect(applied.error).toBeUndefined();
+    expect(safe(applied.items).map(({ code }) => code)).toContain(
+      'agents-notes-stale',
+    );
+    expect(read(fixture.root, NOTE)).toMatch(
+      /^# Syncd\n[^]*## Notes for `syncd`/,
+    );
+    expect(read(fixture.root, 'AGENTS.md')).toContain(`[Notes](${NOTE})`);
+    commit(fixture.root);
+    const { report } = await planned(fixture, { only: ['agents'] });
+    expect(report.items).toEqual([]);
+  });
+
+  it('are never deleted, which megamono:agents does instead', async () => {
+    const fixture = workspace({
+      projects: [WEB, CRATE],
+      prepare: (root) => installAgents(root),
+    });
+    await tidy(fixture, only);
+    const config = JSON.parse(read(fixture.root, 'megamono.json'));
+    write(fixture.root, {
+      'megamono.json': JSON.stringify({
+        ...config,
+        agents: { projectNotes: 'none' },
+      }),
+    });
+    commit(fixture.root);
+    const note = read(fixture.root, NOTE);
+    const applied = await tidy(fixture, only);
+    expect(applied.error).toBeUndefined();
+    expect(read(fixture.root, NOTE)).toBe(note);
+    expect(
+      decisions(applied.items).find(
+        ({ code }) => code === 'agents-notes-stale',
+      ),
+    ).toMatchObject({ command: expect.stringMatching(/agents/) });
   });
 });
 

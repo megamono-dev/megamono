@@ -60,6 +60,23 @@ describe('resolved qualification projects', () => {
     expect(getProjects(tree).get('email')?.targets?.preview).toBeUndefined();
     expect(tree.listChanges()).toEqual(before);
   });
+  it('keeps what a plugin says about a project that has its own file', async () => {
+    const tree = createTreeWithEmptyWorkspace();
+    addProjectConfiguration(tree, 'email', {
+      root: 'libs/email',
+      metadata: { description: 'Ours' },
+    });
+    const inferred = graph();
+    inferred.nodes.email.data.metadata = {
+      description: 'Inferred',
+      technologies: ['jest'],
+    };
+    const projects = await resolvedProjects(tree, async () => inferred);
+    expect(projects.get('email')?.metadata).toEqual({
+      description: 'Ours',
+      technologies: ['jest'],
+    });
+  });
   it('fails closed on graph errors and does not merge a stale project root', async () => {
     const tree = createTreeWithEmptyWorkspace();
     addProjectConfiguration(tree, 'email', { root: 'libs/moved' });

@@ -188,6 +188,63 @@ describe('generators and the repository map', () => {
     expect(printed).toEqual([]);
   });
 
+  describe("a project's own notes", () => {
+    const addCrate = updatesAgentsMap(async (tree: Tree, name: string) => {
+      addProjectConfiguration(tree, name, {
+        root: `crates/${name}`,
+        projectType: 'application',
+        tags: ['type:app', 'scope:acme', 'platform:rust'],
+        targets: { build: { executor: 'nx:noop' } },
+      });
+    });
+
+    it('are written in the same run, and linked in the map', async () => {
+      const tree = await workspace();
+      await addCrate(tree, 'syncd');
+      expect(tree.read('crates/syncd/AGENTS.md', 'utf8')).toContain(
+        '## Notes for `syncd`',
+      );
+      expect(tree.read('crates/syncd/CLAUDE.md', 'utf8')).toBe('@AGENTS.md\n');
+      expect(agents(tree)).toContain('[Notes](crates/syncd/AGENTS.md)');
+      expect(states(tree)).toEqual(['current', 'current']);
+    });
+
+    it('are written without a map, and never with "none"', async () => {
+      const tree = await workspace();
+      await workspaceEjectGenerator(tree, { artifact: 'agents.map' });
+      const before = agents(tree);
+      await addCrate(tree, 'syncd');
+      expect(tree.exists('crates/syncd/AGENTS.md')).toBe(true);
+      expect(agents(tree)).toBe(before);
+
+      const none = await workspace();
+      updateJson(none, 'megamono.json', (config) => ({
+        ...config,
+        agents: { projectNotes: 'none' },
+      }));
+      await addCrate(none, 'syncd');
+      expect(none.exists('crates/syncd/AGENTS.md')).toBe(false);
+      expect(agents(none)).toContain('crates/syncd');
+      expect(agents(none)).not.toContain('[Notes]');
+    });
+
+    it("stay when a generator can't see their project", async () => {
+      const tree = await workspace();
+      await addCrate(tree, 'syncd');
+      const note = tree.read('crates/syncd/AGENTS.md', 'utf8');
+      tree.delete('crates/syncd/project.json');
+      tree.write('crates/syncd/Cargo.toml', '');
+      await addCrate(tree, 'other');
+      expect(tree.read('crates/syncd/AGENTS.md', 'utf8')).toBe(note);
+      expect(tree.exists('crates/other/AGENTS.md')).toBe(true);
+      expect(
+        readArtifactRegistry(tree).artifacts.filter(({ id }) =>
+          id.startsWith('agents.project.'),
+        ),
+      ).toHaveLength(2);
+    });
+  });
+
   it('keeps the text around the map, and its line endings', async () => {
     const tree = await workspace();
     const crlf = `# Ours\n\n${agents(tree)}\nKept.\n`.replaceAll('\n', '\r\n');
@@ -285,9 +342,18 @@ describe('generators and the repository map', () => {
       )
         .split('\n')
         .filter((line) => /^[+-] ./.test(line));
+      const notes = printed
+        .filter((text) => text.startsWith('## Project notes'))
+        .at(-1);
       const real = await workspace();
       await run(real, false);
       expect(states(real)).toEqual(['current', 'current']);
+      expect((notes ?? '').match(/(?<=^- ).+$/gm) ?? []).toEqual(
+        readArtifactRegistry(real)
+          .artifacts.filter(({ id }) => id.startsWith('agents.project'))
+          .map(({ target }) => target)
+          .sort(),
+      );
       const map = (source: string) =>
         source.slice(source.indexOf('## Repository map')).split('\n');
       const changed = changedLines(map(before), map(agents(real))).filter(

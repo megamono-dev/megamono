@@ -100,6 +100,7 @@ import {
   SKILLS_PROJECTION_PATH,
   skillsProjectionIsMissing,
 } from '../../lib/skills-projection';
+import { encodingProblem, isReadable } from '../../lib/readable-text';
 import { leadsOutside } from '../../lib/workspace-links';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
 import { RUNTIME_POLICY } from '../../lib/workspace-runtime';
@@ -125,8 +126,9 @@ import {
   applyAgentsSections,
   renderAgentsSections,
 } from '../../lib/agents/sections';
-import { editedSectionMessage } from '../../lib/agents/freshness';
-import { showAgentsMap } from '../../lib/agents/generator';
+import { editedSectionMessage, noteProblem } from '../../lib/agents/freshness';
+import { planNotes, withNoteEntries } from '../../lib/agents/note-files';
+import { showAgentsMap, writeNoteFiles } from '../../lib/agents/generator';
 import { runOnCopy } from '../../lib/tree-copy';
 import { refreshAgentsSectionsAfterSetup } from '../../lib/agents/refresh';
 import { AGENTS_PATH } from '../../lib/agents/types';
@@ -3035,23 +3037,47 @@ export async function initializeWorkspace(
   // The rules depend on which modules are adopted, and the map on the whole
   // workspace, so every run refreshes them once `agents` is adopted.
   const agentsSource = tree.read(AGENTS_PATH, 'utf8');
-  const agents =
+  if (
+    (modules.has('agents') || adoptedModules.has('agents')) &&
+    !isReadable(workspaceFilesInTree(tree), AGENTS_PATH)
+  )
+    throw new WorkspaceInitError(
+      'conflict',
+      `Nothing was changed. ${encodingProblem(AGENTS_PATH)}, then run workspace-init again.`,
+    );
+  const agentsContext =
     modules.has('agents') ||
     (adoptedModules.has('agents') && agentsSource !== null)
-      ? applyAgentsSections(
-          agentsSource,
-          renderAgentsSections(
-            readAgentsContext(
-              workspaceFilesInTree(tree),
-              await projectsForAgents(tree),
-            ),
-          ),
-          readArtifactRegistry(tree).artifacts,
+      ? readAgentsContext(
+          workspaceFilesInTree(tree),
+          await projectsForAgents(tree),
         )
       : undefined;
+  // The refresh at the end removes what nothing needs. It has the whole graph.
+  const notes =
+    agentsContext &&
+    planNotes(
+      workspaceFilesInTree(tree),
+      readArtifactRegistry(tree),
+      agentsContext,
+      { prune: false, restore: modules.has('agents') },
+    );
+  const agents =
+    agentsContext &&
+    applyAgentsSections(
+      agentsSource,
+      renderAgentsSections({ ...agentsContext, notePaths: notes?.paths }),
+      readArtifactRegistry(tree).artifacts,
+    );
   for (const warning of agents?.warnings ?? []) logger.warn(warning);
   for (const id of agents?.edited ?? [])
     logger.warn(editedSectionMessage(id, agentNxInTree(tree), agentsSource));
+  for (const note of notes?.statuses ?? []) {
+    const problem = noteProblem(note, agentNxInTree(tree), (path) =>
+      tree.read(path, 'utf8'),
+    );
+    if (problem) logger.warn(problem);
+  }
   if (
     modules.has('agents') &&
     !artifactIsEjected(tree, 'agents.claude-pointer') &&
@@ -3316,6 +3342,13 @@ export async function initializeWorkspace(
       );
     }
   }
+  if (notes && notes.entries.length > 0) {
+    writeNoteFiles(tree, notes.files);
+    writeArtifactRegistry(
+      tree,
+      withNoteEntries(readArtifactRegistry(tree), notes),
+    );
+  }
   if (agents) {
     for (const { id, startDelimiter, endDelimiter } of AGENTS_SECTIONS) {
       if (!agents.written.has(id)) continue;
@@ -3488,7 +3521,7 @@ export async function initializeWorkspace(
     ...(modules.has('skills')
       ? [linkSkillsCallback(tree.root, pluginVersion, planConfirmed)]
       : []),
-    ...(agents && agents.written.size > 0
+    ...(agents && (agents.written.size > 0 || notes)
       ? [() => refreshAgentsSectionsAfterSetup(tree.root)]
       : []),
   );

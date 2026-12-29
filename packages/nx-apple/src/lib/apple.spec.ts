@@ -16,6 +16,7 @@ import {
   type ApplePluginOptions,
   type SwiftPackageDumpRunner,
 } from './apple';
+import type { ProjectNotesMetadata } from './project-notes';
 
 describe('Apple createNodes compatibility', () => {
   it('adapts the Nx 18/19 single-file createNodes contract', async () => {
@@ -575,6 +576,87 @@ describe('projects and dependencies', () => {
         type: DependencyType.static,
       },
     ]);
+  });
+
+  it("says which files Xcode and SwiftPM write, for the project's AGENTS.md", async () => {
+    const { root, runner } = await fixture();
+    const { records } = await collectAppleManifests(
+      [
+        'Apps/Portfolio.xcworkspace/contents.xcworkspacedata',
+        'Apps/Studio/Studio.xcodeproj/project.pbxproj',
+        'Packages/Core/Package.swift',
+      ],
+      root,
+      runner,
+    );
+    const notes = Object.fromEntries(
+      projectsFromAppleManifests(records, root).flatMap(([, result]) =>
+        Object.values(result.projects).map(({ name, metadata }) => {
+          const { found, tools, generated, graph } = metadata?.[
+            'megamono:notes'
+          ] as ProjectNotesMetadata;
+          const paths = [generated, graph].map((files) =>
+            files.map(({ path }) => path),
+          );
+          const [{ what, from }] = found;
+          return [name, [what, from, tools.join(), ...paths]];
+        }),
+      ),
+    );
+    expect(notes).toEqual({
+      Portfolio: [
+        'Xcode app',
+        'Portfolio.xcworkspace',
+        'xcodebuild',
+        [
+          'Portfolio.xcworkspace/contents.xcworkspacedata',
+          'Studio/Studio.xcodeproj/project.pbxproj',
+          'Portfolio.xcworkspace/xcshareddata/swiftpm/Package.resolved',
+        ],
+        ['Portfolio.xcworkspace/contents.xcworkspacedata'],
+      ],
+      Studio: [
+        'Xcode app',
+        'Studio.xcodeproj',
+        'xcodebuild',
+        [
+          'Studio.xcodeproj/project.pbxproj',
+          'Studio.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
+        ],
+        ['Studio.xcodeproj/project.pbxproj'],
+      ],
+      Core: [
+        'Swift package',
+        'Package.swift',
+        'swift',
+        ['Package.resolved'],
+        ['Package.swift'],
+      ],
+    });
+  });
+
+  it('says nothing about a package that Swift could not read', async () => {
+    const { root } = await fixture();
+    const { records } = await collectAppleManifests(
+      [
+        'Apps/Studio/Studio.xcodeproj/project.pbxproj',
+        'Packages/Core/Package.swift',
+      ],
+      root,
+      () => Promise.reject(new Error('spawn swift ENOENT')),
+    );
+    // Xcode's own files need no tool to read, so Linux knows the same.
+    const told = projectsFromAppleManifests(records, root).flatMap(
+      ([, result]) =>
+        Object.values(result.projects).map(({ root, metadata }) => [
+          root,
+          metadata?.['megamono:notes'] !== undefined,
+        ]),
+    );
+    expect(Object.fromEntries(told)).toEqual({
+      'Apps/Studio': true,
+      'Packages/Core': false,
+    });
   });
 
   it('creates package-scoped Swift build and test targets', () => {

@@ -6,8 +6,10 @@ import {
   createNodes,
   dependenciesFromWranglerConfigs,
   projectsFromWranglerConfigs,
+  type CloudflarePluginOptions,
   type CloudflareProjectMetadata,
 } from './cloudflare';
+import type { ProjectNotesMetadata } from './project-notes';
 import type { WranglerConfigRecord } from './wrangler-config';
 
 function record(
@@ -93,6 +95,39 @@ describe('projectsFromWranglerConfigs', () => {
         },
       ],
     });
+  });
+
+  it("says which files Wrangler writes, for the project's AGENTS.md", () => {
+    const notes = (options: CloudflarePluginOptions = {}) => {
+      const config = { name: 'edge', main: 'src/index.ts' };
+      const [[, { projects }]] = projectsFromWranglerConfigs(
+        [record('apps/edge', config)],
+        '/workspace',
+        options,
+      );
+      return projects['apps/edge'].metadata?.[
+        'megamono:notes'
+      ] as ProjectNotesMetadata;
+    };
+    expect(notes()).toEqual({
+      schemaVersion: 1,
+      found: [{ what: 'Cloudflare Worker', from: 'wrangler.jsonc' }],
+      tools: ['wrangler'],
+      generated: [
+        {
+          path: 'worker-configuration.d.ts',
+          why: 'Wrangler writes these types from wrangler.jsonc. Run the typegen target after you change the bindings',
+        },
+        { path: '.wrangler/', why: 'Wrangler keeps its local data here' },
+      ],
+      graph: [{ path: 'wrangler.jsonc', why: expect.any(String) }],
+    });
+    expect(notes({ typegenOutput: './src/env.d.ts' }).generated[0].path).toBe(
+      'src/env.d.ts',
+    );
+    expect(notes({ typegenTargetName: false }).generated[0].why).toContain(
+      'Run wrangler types after',
+    );
   });
 
   it('adapts the Nx 18/19 single-file createNodes contract', async () => {

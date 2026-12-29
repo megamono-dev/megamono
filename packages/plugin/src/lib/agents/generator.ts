@@ -18,18 +18,17 @@ import { keepSectionMarkers } from '../section-markers';
 import { runOnCopy } from '../tree-copy';
 import {
   agentsFreshness,
-  agentsLinkProblem,
+  agentsFileProblem,
   editedSectionMessage,
-  hasUneditedAgentsSection,
+  mayUpdateAgents,
+  STRUCTURE_PARTS,
   type AgentsFreshness,
 } from './freshness';
 import { refreshAgentsSectionsAfterSetup } from './refresh';
+import { isNoteEntry, type NoteFile } from './note-files';
 import type { AgentsSectionId } from './sections';
 import { workspaceFilesInTree } from './tree';
 import { AGENTS_PATH, MAP_END, MAP_START, type WorkspaceFiles } from './types';
-
-/** Structure only shows in the map. The rules don't list any. */
-const MAP_ONLY: readonly AgentsSectionId[] = ['agents.map'];
 
 /** A project that a generator is about to add or change. */
 export interface PlannedProject extends Pick<
@@ -62,10 +61,10 @@ export const UPDATES_AGENTS_MAP = Symbol.for('megamono.updates-agents-map');
 
 /**
  * Wrap a generator that adds or changes projects, so it updates the repository
- * map in AGENTS.md as its last file step. The map follows the same rules as
- * everywhere else: an edited or ejected one stays as it is. If the generator
- * fails or changes nothing, so does this. It also keeps the markers that Nx
- * drops from the root ESLint config.
+ * map in AGENTS.md, and the projects' own notes, as its last file step. They
+ * follow the same rules as everywhere else: an edited or ejected one stays as it
+ * is. If the generator fails or changes nothing, so does this. It also keeps the
+ * markers that Nx drops from the root ESLint config.
  */
 export function updatesAgentsMap<
   Options extends unknown[],
@@ -143,6 +142,13 @@ export function showAgentsMap(tree: Tree, copy: Tree): void {
     {
       original: tree.read(AGENTS_PATH, 'utf8'),
       source: copy.read(AGENTS_PATH, 'utf8'),
+      noteFiles: readArtifactRegistry(copy)
+        .artifacts.filter(isNoteEntry)
+        .map(({ target }) => ({
+          path: target,
+          source: copy.read(target, 'utf8'),
+        }))
+        .filter(({ path, source }) => source !== tree.read(path, 'utf8')),
     },
     { plan: {} },
   );
@@ -164,8 +170,8 @@ async function updateAgentsMap(
   try {
     const next = await plannedMap(tree, run.plan);
     if (!next) return undefined;
-    const changes = next.source !== null && next.source !== next.original;
-    const problem = changes ? agentsLinkProblem(tree.root) : undefined;
+    const { changed: changes } = next;
+    const problem = changes ? agentsFileProblem(tree.root) : undefined;
     if (problem) {
       warnOnce(
         tree,
@@ -173,7 +179,10 @@ async function updateAgentsMap(
       );
       return undefined;
     }
-    const readOnly = readOnlyFiles(tree.root);
+    const readOnly = readOnlyFiles(
+      tree.root,
+      next.noteFiles.map(({ path }) => path),
+    );
     if (readOnly.length > 0) {
       if (changes)
         warnOnce(
@@ -182,12 +191,14 @@ async function updateAgentsMap(
         );
       return undefined;
     }
-    if (changes && next.source !== null) {
-      tree.write(AGENTS_PATH, next.source);
+    if (changes) {
+      if (next.source !== null && next.source !== next.original)
+        tree.write(AGENTS_PATH, next.source);
+      writeNoteFiles(tree, next.noteFiles);
       writeArtifactRegistry(tree, next.registry);
       if (process.env.NX_DRY_RUN === 'true') show(next, run);
     }
-    return () => refreshAgentsSectionsAfterSetup(tree.root, MAP_ONLY);
+    return () => refreshAgentsSectionsAfterSetup(tree.root, STRUCTURE_PARTS);
   } catch (error) {
     logger.warn(
       `The repository map in ${AGENTS_PATH} wasn't updated. ${(error as Error).message} Run the megamono:agents target once that's fixed.`,
@@ -214,29 +225,43 @@ async function plannedMap(
     });
   }
   return agentsFreshness(
-    withSettings(workspaceFilesInTree(tree), plan.settings),
+    withPlan(workspaceFilesInTree(tree), plan),
     readArtifactRegistry(tree),
     projects,
-    MAP_ONLY,
+    STRUCTURE_PARTS,
+    // The projects that this run adds aren't in Nx's graph yet, and what
+    // plugins infer about them isn't either.
+    { prune: false },
   );
 }
 
-/** Whether the map is Megamono's to write. Says so when someone edited it. */
+export function writeNoteFiles(tree: Tree, files: readonly NoteFile[]): void {
+  for (const { path, source } of files)
+    if (source === null) tree.delete(path);
+    else tree.write(path, source);
+}
+
+/** Whether there's anything to write. Says so when someone edited the map. */
 function canUpdateMap(tree: Tree): boolean {
   const files = workspaceFilesInTree(tree);
   const registry = readArtifactRegistry(tree);
-  if (hasUneditedAgentsSection(files, registry, MAP_ONLY)) return true;
-  const [map] = agentsFreshness(files, registry, new Map(), MAP_ONLY).sections;
-  if (map?.state === 'edited') warnOnce(tree, editedMessage(tree, map.id));
-  return false;
+  const map: readonly AgentsSectionId[] = ['agents.map'];
+  if (mayUpdateAgents(files, registry, map)) return true;
+  const [section] = agentsFreshness(files, registry, new Map(), map).sections;
+  if (section?.state === 'edited')
+    warnOnce(tree, editedMessage(tree, section.id));
+  return mayUpdateAgents(files, registry, STRUCTURE_PARTS);
 }
 
 /**
- * The files the map needs that this run couldn't write. Nx writes a generator's
+ * The files this needs that it couldn't write. Nx writes a generator's
  * files one by one, so one that fails would leave the others behind.
  */
-function readOnlyFiles(root: string): readonly string[] {
-  return [AGENTS_PATH, ARTIFACT_REGISTRY_PATH].filter((path) => {
+function readOnlyFiles(
+  root: string,
+  notes: readonly string[],
+): readonly string[] {
+  return [AGENTS_PATH, ARTIFACT_REGISTRY_PATH, ...notes].filter((path) => {
     const file = join(root, path);
     if (!existsSync(file)) return false;
     try {
@@ -274,12 +299,19 @@ function mergeSettings(
   return { ...left, ...Object.fromEntries(added) };
 }
 
-function withSettings(
+/** The files as the plan leaves them, for what the sections read from them. */
+function withPlan(
   files: WorkspaceFiles,
-  settings: AgentsMapPlan['settings'],
+  { projects = [], settings }: AgentsMapPlan,
 ): WorkspaceFiles {
   return {
     ...files,
+    children: (path) => {
+      const children = files.children(path);
+      return children.length === 0 && projects.some(({ root }) => root === path)
+        ? ['project.json']
+        : children;
+    },
     read: (path) => {
       const source = files.read(path);
       return path === 'megamono.json' && source !== null
@@ -290,7 +322,11 @@ function withSettings(
 }
 
 function show(
-  { original, source }: Pick<AgentsFreshness, 'original' | 'source'>,
+  {
+    original,
+    source,
+    noteFiles,
+  }: Pick<AgentsFreshness, 'original' | 'source' | 'noteFiles'>,
   run: GeneratorRun,
 ): void {
   const body = (text: string | null) =>
@@ -298,9 +334,13 @@ function show(
       /\r?\n/,
     );
   const change = changedLines(body(original), body(source)).join('\n');
-  if (change === '' || change === run.shown) return;
-  run.shown = change;
-  logger.info(`## Repository map in ${AGENTS_PATH}\n\n${change}\n`);
+  const notes = noteFiles.map(({ path }) => `- ${path}`).join('\n');
+  const shown = `${change}\n${notes}`;
+  if (shown === '\n' || shown === run.shown) return;
+  run.shown = shown;
+  if (change !== '')
+    logger.info(`## Repository map in ${AGENTS_PATH}\n\n${change}\n`);
+  if (notes !== '') logger.info(`## Project notes to write\n\n${notes}\n`);
 }
 
 /** The lines that differ, removed ones first, as in a diff without context. */

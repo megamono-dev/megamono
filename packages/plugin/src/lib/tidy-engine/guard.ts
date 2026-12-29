@@ -72,6 +72,17 @@ export interface StagedChange {
   readonly type: 'CREATE' | 'UPDATE' | 'DELETE';
 }
 
+/** Why tidy can't rewrite a file on disk, whatever it would write. */
+export function encodingReason(
+  { root }: Pick<TidyContext, 'root'>,
+  path: string,
+): string | undefined {
+  const bytes = readFileSync(join(root, path));
+  return isUtf8(bytes)
+    ? undefined
+    : `${path} isn't UTF-8, so tidy can't change it safely. Convert it first, or make the change yourself.`;
+}
+
 /**
  * Why a fix has to wait for a person, from what it staged. This is one rule for
  * every fix: tidy only rewrites, moves or deletes a file that Git tracks, and
@@ -94,11 +105,10 @@ export function reasonToAsk(
     }
     const problem = context.restoreProblem(path);
     if (problem) return problem;
-    if (
-      (type === 'UPDATE' || moves.some(({ from }) => from === path)) &&
-      !isUtf8(readFileSync(join(context.root, path)))
-    )
-      return `${path} isn't UTF-8, so tidy can't change it safely. Convert it first, or make the change yourself.`;
+    if (type === 'UPDATE' || moves.some(({ from }) => from === path)) {
+      const unreadable = encodingReason(context, path);
+      if (unreadable) return unreadable;
+    }
   }
   return undefined;
 }

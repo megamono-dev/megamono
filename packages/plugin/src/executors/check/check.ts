@@ -1,10 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { logger, type ExecutorContext, type PromiseExecutor } from '@nx/devkit';
-import {
-  AGENTS_FINDINGS,
-  staleAgentsSections,
-} from '../../lib/agents/freshness';
-import { AGENTS_PATH } from '../../lib/agents/types';
+import { AGENTS_FINDINGS, staleAgentsParts } from '../../lib/agents/freshness';
 import { cargoCacheFindings } from '../../lib/cargo-cache-check';
 import { readMegamonoConfig, type MegamonoConfig } from '../../lib/config';
 import {
@@ -115,22 +111,30 @@ export async function collectCheckFindings(
   add(cargoCacheFindings(context.root, context.projectGraph));
   add(validateInstalledSkills(context.root));
   add(findGeminiContext(context.root));
-  add(validateManagedArtifactRegistry(context.root));
   const enforced =
     options.ci === true ||
     process.env.CI === 'true' ||
     packageSourceProfile === 'ci' ||
     packageSourceProfile === 'release';
+  const staleAgents = staleAgentsParts(
+    context.root,
+    context.projectGraph,
+    config,
+  );
+  add(
+    validateManagedArtifactRegistry(
+      context.root,
+      new Set(staleAgents.flatMap(({ artifacts }) => artifacts)),
+    ),
+  );
   add(
     // Local work is never blocked halfway through a change.
-    staleAgentsSections(context.root, context.projectGraph, config).map(
-      ({ id, advice }) => ({
-        severity: enforced ? ('error' as const) : ('warning' as const),
-        code: AGENTS_FINDINGS[id].code,
-        path: AGENTS_PATH,
-        message: `${AGENTS_FINDINGS[id].message}. ${advice}`,
-      }),
-    ),
+    staleAgents.map(({ id, message, advice, paths }) => ({
+      severity: enforced ? ('error' as const) : ('warning' as const),
+      code: AGENTS_FINDINGS[id].code,
+      path: paths[0],
+      message: `${message}. ${advice}`,
+    })),
   );
   const excludedNames = [
     ...new Set(

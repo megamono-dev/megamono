@@ -118,6 +118,43 @@ describe('Laravel workspace support', () => {
     ])
       expect(ownedComposer(root)).toBe(false);
   });
+  it("says which files Composer and Laravel write, for the project's AGENTS.md", () => {
+    const notes = (manifest: object, laravel: boolean) =>
+      composerProject('apps/api', manifest, laravel).metadata?.[
+        'megamono:notes'
+      ] as { generated: { path: string }[] };
+    const laravel = { require: { 'laravel/framework': '^13' } };
+    expect(notes(laravel, true)).toMatchObject({
+      schemaVersion: 1,
+      found: [{ what: 'Laravel app', from: 'composer.json' }],
+      tools: ['composer', 'php artisan'],
+      graph: [{ path: 'composer.json' }],
+    });
+    expect(notes(laravel, true).generated.map(({ path }) => path)).toEqual([
+      'composer.lock',
+      'vendor/',
+      'bootstrap/cache/',
+    ]);
+    // No target updates the lock file, so the notes can't send people to one.
+    expect(notes(laravel, true).generated[0]).toEqual({
+      path: 'composer.lock',
+      why: expect.stringContaining('run composer update yourself'),
+    });
+    expect(
+      Object.values(composerProject('a', laravel, true).targets ?? {}).some(
+        ({ options }) => JSON.stringify(options).includes('update'),
+      ),
+    ).toBe(false);
+    const library = { config: { 'vendor-dir': 'lib/packages/' } };
+    expect(notes(library, false).generated.map(({ path }) => path)).toEqual([
+      'composer.lock',
+      'lib/packages/',
+    ]);
+    // Nx adds the lists of two plugins together, in place.
+    expect(notes(laravel, true).generated).not.toBe(
+      notes(laravel, true).generated,
+    );
+  });
   it('creates only declared Composer path dependency edges, including nested wildcard packages', () => {
     const records = [
       {

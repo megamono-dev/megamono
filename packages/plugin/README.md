@@ -1300,8 +1300,9 @@ npm exec nx -- run megamono:agents --check
 | ------------------------------ | ----------------------------------------------------- |
 | `agents-map-stale`             | The projects or settings changed after the map did    |
 | `agents-instructions-outdated` | The rules are from an older version or other settings |
+| `agents-notes-stale`           | A project's own `AGENTS.md` is out of date            |
 
-Health reports the same two in `spec-drift`, and `tidy` fixes them.
+Health reports the same three in `spec-drift`, and `tidy` fixes them.
 
 - If someone edited a section, it stays as it is. The command says so, and
   `--check` fails until you undo the edit or run

@@ -46,6 +46,7 @@ import {
   withDerivedArtifactHashes,
 } from './managed-artifacts';
 import { packageManagerAdapter } from './package-manager';
+import { encodingProblem } from './readable-text';
 import {
   findRepository,
   git,
@@ -220,6 +221,10 @@ export async function planDocsRelayout(
   if (plan.agentsRules === 'edited' || plan.agentsRules === 'ejected')
     notes.push(
       `The Megamono rules in ${AGENTS_PATH} ${plan.agentsRules === 'edited' ? 'were edited by hand' : 'are ejected'}, so they stay as they are. Update the paths they name yourself.`,
+    );
+  if (plan.agentsRules === 'unreadable')
+    notes.push(
+      `${encodingProblem(AGENTS_PATH)}, then run the megamono:agents target to update the paths it names.`,
     );
   if (ignored.length > 0)
     notes.push(

@@ -1,11 +1,16 @@
 import type { ProjectConfiguration } from '@nx/devkit';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { GENERATOR_AVAILABILITY } from '../availability';
 import { megamonoConfigSchema } from '../config';
 import { resolveDocsLayout } from '../docs-layout';
 import { packageManagerAdapter } from '../package-manager';
+import {
+  PROJECT_NOTES_METADATA_KEY,
+  type ProjectNotesFile,
+  type ProjectNotesMetadata,
+} from '../project-notes';
 import {
   compareText,
   type AgentGenerator,
@@ -24,9 +29,16 @@ const SOURCE_ROOT = resolve(__dirname, '../..');
 
 export function workspaceFilesOnDisk(workspaceRoot: string): WorkspaceFiles {
   return {
+    root: workspaceRoot,
     read: (path) => {
       const file = join(workspaceRoot, path);
       return existsSync(file) ? readFileSync(file, 'utf8') : null;
+    },
+    bytes: (path) => {
+      const file = join(workspaceRoot, path);
+      return statSync(file, { throwIfNoEntry: false })?.isFile()
+        ? readFileSync(file)
+        : null;
     },
     children: (path) => {
       try {
@@ -195,16 +207,85 @@ function declaredPackages(files: WorkspaceFiles): ReadonlySet<string> {
   );
 }
 
+/** What a platform plugin says about a project, or undefined if it's unreadable. */
+function readProjectNotes(value: unknown): ProjectNotesMetadata | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { schemaVersion, found, tools, generated, graph } = value as Record<
+    string,
+    unknown
+  >;
+  if (schemaVersion !== 1 || !Array.isArray(found)) return undefined;
+  const sources = found.flatMap((entry: unknown) => {
+    const { what, from } = (entry ?? {}) as Record<string, unknown>;
+    return isText(what) && isText(from) ? [{ what, from }] : [];
+  });
+  if (sources.length === 0) return undefined;
+  return {
+    schemaVersion,
+    found: sources,
+    tools: Array.isArray(tools) ? tools.filter(isText) : [],
+    generated: readFiles(generated),
+    graph: readFiles(graph),
+  };
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function readFiles(value: unknown): ProjectNotesFile[] {
+  return Array.isArray(value)
+    ? value.flatMap((entry: unknown) => {
+        const { path, why } = (entry ?? {}) as Record<string, unknown>;
+        return isText(path) && isText(why) ? [{ path, why }] : [];
+      })
+    : [];
+}
+
+/** What the sections use of a project in Nx's graph. */
+export type AgentsProjectSource = Pick<
+  ProjectConfiguration,
+  'root' | 'projectType' | 'tags' | 'targets' | 'metadata'
+>;
+
+function readProject(
+  files: WorkspaceFiles,
+  name: string,
+  { root, projectType, tags = [], targets = {}, metadata }: AgentsProjectSource,
+): AgentProject {
+  const notes = readProjectNotes(
+    (metadata as Record<string, unknown> | undefined)?.[
+      PROJECT_NOTES_METADATA_KEY
+    ],
+  );
+  return {
+    name,
+    root: root || '.',
+    projectType,
+    tags,
+    targets: Object.keys(targets),
+    descriptions: Object.fromEntries(
+      Object.entries(targets).flatMap(([target, { metadata }]) =>
+        typeof metadata?.description === 'string'
+          ? [[target, metadata.description]]
+          : [],
+      ),
+    ),
+    ...(notes ? { notes } : {}),
+    ...(tags.includes('platform:php') &&
+    files.read(`${root || '.'}/composer.json`) === null
+      ? { awaitsSetup: true }
+      : {}),
+  };
+}
+
 /**
  * Collect everything both sections use. Pass projects from the resolved Nx
  * graph, so inferred projects and targets are included.
  */
 export function readAgentsContext(
   files: WorkspaceFiles,
-  projects: ReadonlyMap<
-    string,
-    Pick<ProjectConfiguration, 'root' | 'projectType' | 'tags' | 'targets'>
-  >,
+  projects: ReadonlyMap<string, AgentsProjectSource>,
 ): AgentsContext {
   const config = megamonoConfigSchema.parse(
     JSON.parse(files.read('megamono.json') ?? 'null'),
@@ -219,13 +300,10 @@ export function readAgentsContext(
     modules,
     docsRoot,
     docsLayout: resolveDocsLayout(config),
-    projects: [...projects].map(([name, project]) => ({
-      name,
-      root: project.root || '.',
-      projectType: project.projectType,
-      tags: project.tags ?? [],
-      targets: Object.keys(project.targets ?? {}),
-    })),
+    projects: [...projects].map(([name, project]) =>
+      readProject(files, name, project),
+    ),
+    projectNotes: config.agents?.projectNotes ?? 'platform',
     ports: config.ports,
     services: {
       runner: config.services.runner,
