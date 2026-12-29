@@ -612,6 +612,22 @@ process.stdout.write(JSON.stringify({
       .includes(`node-version: ${process.versions.node}`),
     'Generated CI did not retain the fixture Node version.',
   );
+  // In these versions @nx/js reinterprets a library's name and folder by
+  // default. Exercise the packed generator with the consumer's own devkit.
+  if (nxMajor < 20) {
+    run('npm', [
+      'install',
+      '--no-save',
+      '--no-audit',
+      '--no-fund',
+      `@nx/js@${nxVersion}`,
+      `@nx/eslint@${nxVersion}`,
+    ]);
+    run(process.execPath, [
+      join(workspaceRoot, 'packages/plugin/e2e/legacy-library.mjs'),
+    ]);
+    console.log('Verified the generated library name, folder and import path.');
+  }
   console.log(
     testsCli
       ? 'Ran megamono verify runtime from the packed CLI.'

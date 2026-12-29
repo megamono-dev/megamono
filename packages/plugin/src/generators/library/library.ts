@@ -444,6 +444,10 @@ export async function createLibrary(
   const callback = await generate(tree, {
     name,
     directory: root,
+    // Nx 17–19 otherwise derive a new name and path from the workspace layout.
+    ...(nxWorkspaceCapabilities(tree).major < 20
+      ? { projectNameAndRootFormat: 'as-provided' }
+      : {}),
     importPath,
     tags: tags.join(','),
     bundler: options.publishable ? 'tsc' : 'none',
