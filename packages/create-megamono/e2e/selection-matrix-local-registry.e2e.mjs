@@ -407,8 +407,27 @@ async function verifyDevelopmentPorts(testCase, scope, destination, base) {
  * ones included. Apple and Rust code compiles in scripts of its own. A mobile
  * build needs an Expo account and an `expo-doctor` that the owner picks.
  */
-async function verifyTasks({ id, packageManager }, cwd, env) {
+async function verifyTasks({ id, apps, packageManager }, scope, cwd, env) {
   const started = Date.now();
+  // run-many skips a project without the target, and Nx infers an `echo` for one
+  // that it can't check.
+  for (const { type, name } of apps.map(appInstance)) {
+    if (!['api', 'site', 'web'].includes(type)) continue;
+    const project = `${scope}-${name}-e2e`;
+    const show = nxInvocation(packageManager, [
+      'show',
+      'project',
+      project,
+      '--json',
+    ]);
+    const { stdout } = await run(show.command, show.args, { cwd, env });
+    const { targets } = parseJsonRecord(stdout, `${id}: ${project} query`);
+    const command = targets?.typecheck?.options?.command;
+    assert(
+      /^tsc --build /.test(command ?? ''),
+      `${id}: ${project} has no typecheck that runs TypeScript: ${command}`,
+    );
+  }
   for (const [targets, skipped] of [
     ['lint,typecheck,test', ['apple', 'rust']],
     ['build', ['apple', 'mobile']],
@@ -856,7 +875,7 @@ async function verifyCase(root, testCase, environment, createCliPath) {
       /^sha256:[a-f0-9]{64}$/.test(skillArtifact.templateHash),
     `${testCase.id}: managed skill provenance is invalid.`,
   );
-  await verifyTasks(testCase, destination, caseEnvironment);
+  await verifyTasks(testCase, scope, destination, caseEnvironment);
   if (testCase.serve)
     await verifyDevelopmentPorts(testCase, scope, destination, caseEnvironment);
   await rm(destination, { recursive: true, force: true });

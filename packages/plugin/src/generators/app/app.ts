@@ -837,6 +837,23 @@ function configuredPort(): number | undefined {
 `;
 }
 
+/** The base tsconfig's `lib` with the browser's types, for browser code. */
+function browserLib(tree: Tree): string[] {
+  const base = ['tsconfig.base.json', 'tsconfig.json'].find((path) =>
+    tree.exists(path),
+  );
+  const lib: string[] = (base && readJson(tree, base).compilerOptions?.lib) || [
+    'ES2022',
+  ];
+  const included = new Set(lib.map((name) => name.toLowerCase()));
+  return [
+    ...lib,
+    ...['DOM', 'DOM.Iterable'].filter(
+      (name) => !included.has(name.toLowerCase()),
+    ),
+  ];
+}
+
 /**
  * The base tsconfig has no browser types, and with TypeScript 6 it can leave out
  * every `@types` package. So each e2e project names the ones that it uses.
@@ -988,7 +1005,7 @@ module.exports = {
 
   // The specs run code in the page, and the config runs in Node.
   configureE2eTypes(tree, e2eRoot, {
-    lib: ['ES2022', 'DOM', 'DOM.Iterable'],
+    lib: browserLib(tree),
     types: ['node'],
   });
   const nx = packageManagerAdapter(options.packageManager).nx;

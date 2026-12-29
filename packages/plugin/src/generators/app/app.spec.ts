@@ -971,6 +971,9 @@ describe('app generator', () => {
 
   it('composes the maintained web preset and is idempotent', async () => {
     const tree = workspace();
+    writeJson(tree, 'tsconfig.base.json', {
+      compilerOptions: { lib: ['es2023'] },
+    });
     await appGenerator(tree, {
       type: 'web',
       scope: 'fixture',
@@ -1019,7 +1022,7 @@ describe('app generator', () => {
     expect(
       readJson(tree, 'apps/web-e2e/tsconfig.json').compilerOptions,
     ).toMatchObject({
-      lib: ['ES2022', 'DOM', 'DOM.Iterable'],
+      lib: ['es2023', 'DOM', 'DOM.Iterable'],
       types: ['node'],
     });
     // The generated platform boundary rejects Node built-ins in web projects.
