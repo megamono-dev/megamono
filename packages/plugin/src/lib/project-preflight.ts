@@ -1,8 +1,7 @@
 import type { ProjectGraph } from '@nx/devkit';
-import { access } from 'node:fs/promises';
-import { delimiter, isAbsolute, join } from 'node:path';
-import { constants } from 'node:fs';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import type { Diagnostic, DiagnosticSeverity } from './diagnostics';
+import { findTool } from './run-tool.js';
 
 export const PROJECT_PREFLIGHT_METADATA_KEY = 'megamono:preflight';
 
@@ -58,25 +57,29 @@ export function unreadableConfigs(
   });
 }
 
+/**
+ * Where Nx looks first for a command's program: in the packages installed at the
+ * root, or in a folder above it. Only `npm exec` and the like put these on PATH.
+ */
+function installedPrograms(workspaceRoot: string): readonly string[] {
+  const folders: string[] = [];
+  for (let folder = resolve(workspaceRoot); ; folder = dirname(folder)) {
+    folders.push(join(folder, 'node_modules', '.bin'));
+    if (folder === dirname(folder)) return folders;
+  }
+}
+
+/** Whether a task that runs at `workspaceRoot` would find this program. */
 export async function executableIsAvailable(
   executable: string,
+  workspaceRoot?: string,
 ): Promise<boolean> {
   if (!executable || executable.includes('\0')) return false;
-  const candidates = isAbsolute(executable)
-    ? [executable]
-    : (process.env.PATH ?? '')
-        .split(delimiter)
-        .filter(Boolean)
-        .map((directory) => join(directory, executable));
-  for (const candidate of candidates) {
-    try {
-      await access(candidate, constants.X_OK);
-      return true;
-    } catch {
-      // Continue searching PATH.
-    }
-  }
-  return false;
+  const path = [
+    ...(workspaceRoot === undefined ? [] : installedPrograms(workspaceRoot)),
+    process.env.PATH ?? '',
+  ].join(delimiter);
+  return findTool(executable, path) !== undefined;
 }
 
 export async function checkProjectPreflights(

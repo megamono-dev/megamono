@@ -1,8 +1,14 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { logger, type ExecutorContext } from '@nx/devkit';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterAll, afterEach } from 'vitest';
 import {
   DEFAULT_MEGAMONO_CONFIG,
   megamonoConfigSchema,
@@ -13,7 +19,7 @@ import type { Diagnostic } from '../../lib/diagnostics';
 import type { DependencyFindingIdentity } from '../../lib/dependency-policy-contract';
 import { inspectWorkspaceDependencies } from '../../lib/workspace-dependency-health';
 import { workspaceRuntimeFindings } from '../../lib/workspace-runtime';
-import check from './check';
+import check, { collectCheckFindings } from './check';
 
 vi.mock('../../lib/config', async (original) => ({
   ...(await original<object>()),
@@ -21,9 +27,6 @@ vi.mock('../../lib/config', async (original) => ({
 }));
 vi.mock('../../lib/structural-check', () => ({
   analyzeWorkspaceStructure: vi.fn(),
-}));
-vi.mock('../../lib/project-preflight', () => ({
-  checkProjectPreflights: async () => [],
 }));
 vi.mock('../../lib/managed-skills', () => ({
   validateInstalledSkills: () => [],
@@ -612,5 +615,58 @@ describe('package-source exclusions', () => {
     expect(warn).toHaveBeenCalledWith(
       'WARNING workspace-dependencies libs/ui/package.json: ui imports workspace package @fixture/core without declaring it. Declare @fixture/core.',
     );
+  });
+});
+
+describe('the tools that projects need', () => {
+  const root = mkdtempSync(join(tmpdir(), 'megamono-check-tools-'));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  const missing = async (folder: string) => {
+    vi.stubEnv('PATH', '');
+    vi.mocked(readMegamonoConfig).mockResolvedValue(DEFAULT_MEGAMONO_CONFIG);
+    vi.mocked(analyzeWorkspaceStructure).mockResolvedValue({
+      diagnostics: [],
+      rawDiagnostics: [],
+      allowed: [],
+    });
+    const { diagnostics } = await collectCheckFindings(
+      { skipDocs: true },
+      {
+        root: folder,
+        projectGraph: {
+          nodes: {
+            edge: {
+              name: 'edge',
+              type: 'app',
+              data: {
+                root: 'apps/edge',
+                metadata: {
+                  'megamono:preflight': {
+                    requiredTools: [
+                      { executable: 'wrangler', reason: 'its tasks' },
+                    ],
+                  },
+                } as object,
+              },
+            },
+          },
+          dependencies: {},
+        },
+      },
+    );
+    return diagnostics
+      .filter(({ code }) => code === 'missing-toolchain')
+      .map(({ message }) => message);
+  };
+
+  it('finds one the repository installed, without npm exec to put it on PATH', async () => {
+    expect(await missing(root)).toEqual(['edge requires wrangler: its tasks']);
+    const programs = join(root, 'node_modules/.bin');
+    mkdirSync(programs, { recursive: true });
+    writeFileSync(join(programs, 'wrangler'), '#!/bin/sh\n', { mode: 0o755 });
+    expect(await missing(root)).toEqual([]);
+    // Nx looks in the folders above the repository too.
+    mkdirSync(join(root, 'nested'));
+    expect(await missing(join(root, 'nested'))).toEqual([]);
   });
 });

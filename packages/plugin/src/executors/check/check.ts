@@ -21,7 +21,10 @@ import {
   analyzeWorkspaceStructure,
   type StructuralAnalysis,
 } from '../../lib/structural-check';
-import { checkProjectPreflights } from '../../lib/project-preflight';
+import {
+  checkProjectPreflights,
+  executableIsAvailable,
+} from '../../lib/project-preflight';
 import { inspectWorkspaceDependencies } from '../../lib/workspace-dependency-health';
 import { findGeminiContext } from '../../lib/agent-discovery';
 import { validateInstalledSkills } from '../../lib/managed-skills';
@@ -90,7 +93,11 @@ export async function collectCheckFindings(
   );
   diagnostics.push(...structure.diagnostics);
   rawDiagnostics.push(...structure.rawDiagnostics);
-  add(await checkProjectPreflights(context.projectGraph));
+  add(
+    await checkProjectPreflights(context.projectGraph, (executable) =>
+      executableIsAvailable(executable, context.root),
+    ),
+  );
   // Advisory: reported as warnings outside structural rule budgets, so
   // adopters see undeclared workspace imports and split UI singletons
   // without a new failing rule.
