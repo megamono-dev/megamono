@@ -169,8 +169,8 @@ function command(parts: readonly string[]): string {
 }
 
 /**
- * SwiftLint 0.56 removed `--path`, and earlier versions take the folder this way
- * too. It runs at the root of the repository, so a config there still applies
+ * SwiftLint 0.56 removed `--path`. It has taken the folder this way since 0.27.
+ * It runs at the root of the repository, so a config there still applies
  * under the project's own.
  */
 function swiftLintCommand(root: string): string {

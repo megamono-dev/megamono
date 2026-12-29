@@ -23,7 +23,10 @@ import {
 import { featureDocsSection } from '../../lib/feature-docs';
 import { healthUsesDocs } from '../../lib/health';
 import { keepLineEndings } from '../../lib/managed-artifacts';
-import { hasNxEslint, missingNxEslint } from '../../lib/nx-eslint';
+import {
+  missingNxPackages,
+  missingNxPackagesNote,
+} from '../../lib/nx-library-packages';
 import { packageManagerAdapter } from '../../lib/package-manager';
 import { resolvedProjects } from '../../lib/resolved-projects';
 import { includedByWorkspace } from '../../lib/workspace-dependency-verification';
@@ -464,12 +467,15 @@ async function generateFeature(
     projects: libraries.map(plannedLibraryProject),
   });
   const planned = listOnly || options.dryRun === true;
-  const unlisted = planned && !hasNxEslint();
-  if (unlisted)
+  const missing = planned ? missingNxPackages() : [];
+  if (missing.length)
     logger.info(
-      missingNxEslint(packageManagerAdapter(config.conventions.packageManager)),
+      missingNxPackagesNote(
+        missing,
+        packageManagerAdapter(config.conventions.packageManager),
+      ),
     );
-  if (unlisted || (planned && !listOnly)) return () => undefined;
+  if (missing.length || (planned && !listOnly)) return () => undefined;
 
   for (const library of libraries) await createLibrary(tree, library, true);
   const wiring = wiringSteps(tree, target, feature, config);

@@ -25,7 +25,7 @@ import {
   isHostedWorkspaceTree,
   type WorkspaceInitHostState,
 } from '../../lib/workspace-init-preflight';
-import { hasNxEslint } from '../../lib/nx-eslint';
+import { missingNxPackages } from '../../lib/nx-library-packages';
 import { libraryGenerator } from '../library/library';
 import { workspaceInitGenerator } from '../workspace-init/workspace-init';
 import { featureGenerator } from './feature';
@@ -60,9 +60,10 @@ vi.mock('../../lib/workspace-init-preflight', async (original) => {
   };
 });
 
-vi.mock('../../lib/nx-eslint', async (original) => {
-  const actual = await original<typeof import('../../lib/nx-eslint')>();
-  return { ...actual, hasNxEslint: vi.fn(actual.hasNxEslint) };
+vi.mock('../../lib/nx-library-packages', async (original) => {
+  const actual =
+    await original<typeof import('../../lib/nx-library-packages')>();
+  return { ...actual, missingNxPackages: vi.fn(actual.missingNxPackages) };
 });
 
 // Nx's own generators read the graph each time, which is slow on a busy machine.
@@ -338,23 +339,32 @@ describe('megamono add feature', () => {
     expect(files(dry.tree)).toEqual(files(real.tree));
   });
 
-  it("shows the plan and what's missing on Nx's dry run without @nx/eslint", async () => {
-    const repo = await workspace();
-    const before = files(repo.tree);
-    vi.stubEnv('NX_DRY_RUN', 'true');
-    vi.mocked(hasNxEslint).mockReturnValue(false);
-    await repo.add({ name: 'billing', app: 'acme-api' });
-    // Half of the files would be worse than none.
-    expect(files(repo.tree)).toEqual(before);
-    const plan = printed.join('\n');
-    expect(plan).toContain('acme-nest-billing in libs/nest-billing');
-    expect(plan).toContain(PATHS.nested.spec);
-    expect(plan).toContain('+ | acme-nest-billing |');
-    expect(plan).toContain('the real run can stop with an error');
-    expect(plan).toContain(
-      `Add \`@nx/eslint\` ${NX_VERSION} to \`devDependencies\``,
-    );
-  });
+  it.each([
+    [['@nx/js'], "`@nx/js` isn't", 'stops'],
+    [['@nx/eslint'], "`@nx/eslint` isn't", 'can stop'],
+    [['@nx/js', '@nx/eslint'], "`@nx/js` and `@nx/eslint` aren't", 'stops'],
+  ])(
+    "shows the plan on Nx's dry run without %j",
+    async (missing, are, stops) => {
+      const repo = await workspace();
+      const before = files(repo.tree);
+      vi.stubEnv('NX_DRY_RUN', 'true');
+      vi.mocked(missingNxPackages).mockReturnValue(missing);
+      await repo.add({ name: 'billing', app: 'acme-api' });
+      // Half of the files would be worse than none.
+      expect(files(repo.tree)).toEqual(before);
+      const plan = printed.join('\n');
+      expect(plan).toContain('acme-nest-billing in libs/nest-billing');
+      expect(plan).toContain(PATHS.nested.spec);
+      expect(plan).toContain('+ | acme-nest-billing |');
+      expect(plan).toContain(`${are} installed`);
+      expect(plan).toContain(`the real run ${stops} with an error`);
+      const names = missing.map((name) => `\`${name}\``).join(' and ');
+      expect(plan).toContain(
+        `Add ${names} ${NX_VERSION} to \`devDependencies\``,
+      );
+    },
+  );
 
   it.each([
     ['nested', 'nested'],
