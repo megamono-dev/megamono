@@ -233,9 +233,9 @@ it does what megamono worktree setup does.
 ${helpSections(WORKTREE_COMMANDS['worktree add'])}`,
   'worktree setup': `${intro(WORKTREE_COMMANDS['worktree setup'])}
 
-It copies the files that worktrees.copy in megamono.json lists, installs what the
-lockfile says, and checks that the worktree shares Nx's cache. It never
-overwrites a file, so you can run it again.
+It copies the files that worktrees.copy lists in megamono.json, here or in the main
+checkout. It installs what the lockfile says, and checks that the worktree shares
+Nx's cache. It never overwrites a file, so you can run it again.
 
 ${helpSections(WORKTREE_COMMANDS['worktree setup'])}`,
   'worktree list': `${intro(WORKTREE_COMMANDS['worktree list'])}

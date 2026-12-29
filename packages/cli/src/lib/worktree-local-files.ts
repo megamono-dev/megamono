@@ -121,7 +121,7 @@ function whyLost(
 
 /**
  * The local settings in a worktree that the main checkout doesn't have: files in
- * `worktrees.copy`, and every other ignored `.env` or `.dev.vars` file. They hold
+ * `worktrees.copy`, files that setup copied, and every other ignored `.env` or `.dev.vars` file. They hold
  * secrets, so this gives their names only. Undefined when Git can't say what's there.
  */
 export function lostLocalFiles(
@@ -132,16 +132,26 @@ export function lostLocalFiles(
     prefix,
   }: { readonly copy: readonly string[]; readonly prefix: string },
 ): readonly LostFile[] | undefined {
-  let own: readonly string[] = [];
-  try {
-    own = worktreeSettings(join(checkout, prefix)).copy;
-  } catch (error) {
-    // Then the settings of the checkout that the command runs in have to do.
-    if (!(error instanceof SettingsError)) throw error;
-  }
-  const listed = [...new Set([...copy, ...own])].map((path) =>
-    posix.join(prefix, path).replace(/\/$/, ''),
-  );
+  // Setup copies what either of these lists.
+  const lists = [checkout, main.path].flatMap((path) => {
+    try {
+      return worktreeSettings(join(path, prefix)).copy;
+    } catch (error) {
+      // Then the settings of the checkout that the command runs in have to do.
+      if (!(error instanceof SettingsError)) throw error;
+      return [];
+    }
+  });
+  const copied = copiedHashes(checkout);
+  const listed = [
+    ...new Set([
+      ...[...copy, ...lists].map((path) =>
+        posix.join(prefix, path).replace(/\/$/, ''),
+      ),
+      // The list can have changed since.
+      ...copied.keys(),
+    ]),
+  ];
   const ignored = readGit(checkout, [
     ...['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--'],
     ':(top,glob,icase)**/.env*',
@@ -151,7 +161,6 @@ export function lostLocalFiles(
     ?.split('\0')
     .filter(Boolean);
   if (!ignored) return undefined;
-  const copied = copiedHashes(checkout);
   return ignored
     .filter(
       (path) =>

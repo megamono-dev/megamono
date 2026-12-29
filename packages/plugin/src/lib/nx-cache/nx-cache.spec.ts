@@ -279,6 +279,10 @@ describe('where the cache is', () => {
       { id: 'nx-cache-fallback', committed: false, blocks: true },
     ]);
     expect(findings[0].fix.note).toBe('Let Codex write to ~/.nx.');
+    // Agents are told to look for this name, without --json.
+    expect(renderCacheReport(cacheStatus(options()))).toContain(
+      '(nx-cache-fallback).\n',
+    );
     expect(committedCacheFindings(root)).toEqual([]);
     chmodSync(home, 0o700);
     symlinkSync(base, join(home, '.nx'));
@@ -299,10 +303,17 @@ describe('where the cache is', () => {
       shared: false,
       findings: [{ id: 'nx-version-too-old' }],
     });
+    // From 22.7 to 23.1, worktrees do share a cache: the main checkout's.
+    const old = renderCacheReport(cacheStatus({ root, env }));
+    expect(old).toContain('  Not in the shared folder in ~/.nx (Nx 22.7.0)\n');
+    expect(old).not.toContain('only this checkout');
     put('node_modules/nx/package.json', { name: 'nx', version: '99.0.0' });
     expect(cacheLocation(root, { env })).toMatchObject({
       findings: [{ id: 'nx-cache-unknown' }],
     });
+    expect(renderCacheReport(cacheStatus({ root, env }))).toContain(
+      '  Not shared: only this checkout uses it (Nx 99.0.0)\n',
+    );
     rmSync(join(root, 'node_modules'), { recursive: true });
     const report = cacheStatus({ root, env });
     expect(report).toMatchObject({
