@@ -4653,9 +4653,9 @@ exports[`plain help > \`megamono worktree setup\` prints this 1`] = `
 
 Prepare a worktree that something else made.
 
-It copies the files that worktrees.copy in megamono.json lists, installs what the
-lockfile says, and checks that the worktree shares Nx's cache. It never
-overwrites a file, so you can run it again.
+It copies the files that worktrees.copy lists in megamono.json, here or in the main
+checkout. It installs what the lockfile says, and checks that the worktree shares
+Nx's cache. It never overwrites a file, so you can run it again.
 
 Arguments:
   [path]               The worktree. Without it, that's the one you're in

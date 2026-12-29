@@ -143,7 +143,7 @@ These are the changes to the two plugins, whatever the settings.
 
 `setup` does these, in order:
 
-1. Copies each `worktrees.copy` file that exists in the main checkout and not in the worktree. It never overwrites one.
+1. Copies each `worktrees.copy` file that exists in the main checkout and not in the worktree. It never overwrites one. It also reads the list in the main checkout, so a setting that isn't merged yet still counts.
 2. Runs the package manager's frozen install. With `global-store`, this is mostly links. When a `node_modules` folder is a link that leads out of the checkout, it doesn't install and says so, because the install could empty the other one.
 3. Checks the Nx cache location (below), and fails with the reason if this worktree wouldn't share it.
 4. Prints the worktree's path, branch, base, and the commands to start.

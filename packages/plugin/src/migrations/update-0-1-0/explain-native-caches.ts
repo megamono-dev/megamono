@@ -32,7 +32,7 @@ export default async function explainNativeCaches(tree: Tree): Promise<void> {
             ]
           : []),
         "An app isn't cached any more if it uses a dynamic library from a Swift package, or shares a package library with a framework that it links. If that package only has a prebuilt framework, you can set `cache` to `true` for the target. If a build stops because Nx can't cache it, it prints the setting to add to `project.json`. That also happens when `targetDefaults` in `nx.json` sets both `cache: true` and `inputs` for the build. The printed setting fixes that too.",
-        'The old, larger entries are still in the Nx cache. To see them, run `megamono cache prune --stale-outputs`. Add `--yes` to delete them. Otherwise Nx does, about a week after they were last used.',
+        'The old, larger entries are still in the Nx cache. To see them, run `megamono cache prune --stale-outputs`. Nx deletes them about a week after they were last used.',
       ].join(' '),
     );
   }
