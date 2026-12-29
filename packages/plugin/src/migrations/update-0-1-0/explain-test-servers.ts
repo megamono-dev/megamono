@@ -5,6 +5,7 @@ import {
   type ProjectConfiguration,
   type Tree,
 } from '@nx/devkit';
+import { packageManagerInTree } from '../../lib/package-manager';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
 
 /**
@@ -14,13 +15,13 @@ import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
  * this only says what to change in the files that Megamono made.
  */
 export default async function explainTestServers(tree: Tree): Promise<void> {
-  const { major, continuousTargets } = nxWorkspaceCapabilities(tree);
+  // Nx 23 gives a command a process group of its own. Playwright then kills Nx,
+  // but not the server. Older versions don't always wait until an API has stopped.
+  if (nxWorkspaceCapabilities(tree).major < 23) return;
   const projects = getProjects(tree);
   for (const { root, targets } of projects.values()) {
     if (!root.endsWith('-e2e')) continue;
-    const server = major >= 23 ? testedServer(tree, root, projects) : undefined;
-    // Nx 23 gives a command a process group of its own. Playwright then kills Nx,
-    // but not the server.
+    const server = testedServer(tree, root, projects);
     if (server?.isCommand && !server.stops)
       logger.info(
         `The browser tests in \`${root}\` leave their development server running. In the \`webServer\` of \`${root}/playwright.config.mts\`, add this line, which needs Playwright 1.50 or newer:\n\n    gracefulShutdown: { signal: 'SIGTERM', timeout: 15_000 },\n`,
@@ -35,12 +36,17 @@ export default async function explainTestServers(tree: Tree): Promise<void> {
       })
     )
       logger.info(
-        `When you stop the browser tests in \`${root}\` with Ctrl+C, their development server keeps running. In \`${root}/project.json\`, set these in the \`e2e\` target:\n\n    "executor": "nx:run-commands",\n    "options": { "command": "playwright test", "cwd": "${root}" },\n\nThe target then no longer installs browsers. After you update Playwright, run \`playwright install\`.`,
+        `When you stop the browser tests in \`${root}\` with Ctrl+C, their development server keeps running. In \`${root}/project.json\`, set these in the \`e2e\` target:\n\n    "executor": "nx:run-commands",\n    "options": { "command": "playwright test", "cwd": "${root}" },\n\nThe target then no longer installs browsers. Run \`${packageManagerInTree(tree).exec('playwright', ['install'])}\` on each new machine, in CI, and after you update Playwright.`,
       );
     const teardown = `${root}/src/support/global-teardown.ts`;
-    // Before Nx 21, the tests couldn't start the API themselves.
+    // Apps made before Nx 21 have tests that don't start the API.
     if (
-      continuousTargets &&
+      /^const swcJestConfig = /m.test(
+        tree.read(`${root}/jest.config.cjs`, 'utf8') ?? '',
+      ) &&
+      targets?.e2e?.dependsOn?.some(
+        (task) => typeof task === 'string' && task.endsWith(':serve'),
+      ) &&
       /^\s*await killPort\(port\);/m.test(tree.read(teardown, 'utf8') ?? '')
     )
       logger.info(

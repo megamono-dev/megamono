@@ -1289,6 +1289,29 @@ describe('app generator', () => {
     );
   });
 
+  it("keeps Nx's own teardown for an API before Nx 23", async () => {
+    const tree = workspace();
+    updateJson(tree, 'package.json', (manifest) => ({
+      ...manifest,
+      devDependencies: { nx: '22.7.12' },
+    }));
+    await appGenerator(tree, {
+      type: 'api',
+      scope: 'fixture',
+      port: 4302,
+      interactive: false,
+      yes: true,
+    });
+    const teardown = tree.read(
+      'apps/api-e2e/src/support/global-teardown.ts',
+      'utf8',
+    );
+    expect(teardown).toContain("import { killPort } from '@nx/node/utils';");
+    expect(teardown).toMatch(
+      /const port = .* : 4302;\n\s*await killPort\(port\);/,
+    );
+  });
+
   it.each([
     [
       'chakra',

@@ -952,11 +952,9 @@ module.exports = {
     configureE2eTypes(tree, e2eRoot, { types: ['jest', 'node'] });
     const teardown = `${e2eRoot}/src/support/global-teardown.ts`;
     // Nx's template stops any server on the port, even one that somebody else
-    // started. With continuous tasks, Nx stops the one that the tests started.
-    if (
-      nxWorkspaceCapabilities(tree).continuousTargets &&
-      tree.exists(teardown)
-    )
+    // started. Nx 23 stops the one that it started for the tests. Older versions
+    // don't always wait until it has stopped.
+    if (nxWorkspaceCapabilities(tree).major >= 23 && tree.exists(teardown))
       tree.write(
         teardown,
         (tree.read(teardown, 'utf8') ?? '')

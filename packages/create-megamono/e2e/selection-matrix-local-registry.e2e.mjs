@@ -5,7 +5,9 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
+  readlink,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -325,10 +327,56 @@ async function assertNothingListens(id, ports) {
       socket.once('error', () => finish(false));
     });
   for (const port of new Set(ports))
-    assert(
-      !(await listens(port)),
-      `${id}: a server still listens on port ${port}.`,
-    );
+    if (await listens(port))
+      throw new Error(
+        `${id}: port ${port} is still in use by ${await listeners(port)}.`,
+      );
+}
+
+/** Who listens on a port, so that a process that isn't ours is easy to spot. */
+async function listeners(port) {
+  try {
+    const pids =
+      process.platform === 'linux'
+        ? await linuxListeners(port)
+        : (
+            await run('lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'])
+          ).stdout.split('\n');
+    const { stdout } = await run('ps', [
+      ...['-ww', '-o', 'pid=,ppid=,command='],
+      ...['-p', pids.filter(Boolean).join(',')],
+    ]);
+    return `process (pid, parent, command) ${stdout.trim()}`;
+  } catch {
+    return "a process that can't be identified";
+  }
+}
+
+/** Playwright's image has neither lsof nor ss. */
+async function linuxListeners(port) {
+  const address = `:${port.toString(16).toUpperCase().padStart(4, '0')}`;
+  const sockets = new Set();
+  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    if (!(await exists(file))) continue;
+    for (const line of (await readFile(file, 'utf8')).split('\n')) {
+      const [, local, , state, , , , , , inode] = line.trim().split(/\s+/);
+      // 0A is a socket that listens.
+      if (local?.endsWith(address) && state === '0A')
+        sockets.add(`socket:[${inode}]`);
+    }
+  }
+  const pids = (await readdir('/proc')).filter((name) => /^\d+$/.test(name));
+  const matches = await Promise.all(
+    pids.map(async (pid) => {
+      const folder = `/proc/${pid}/fd`;
+      const files = await readdir(folder).catch(() => []);
+      const links = await Promise.all(
+        files.map((file) => readlink(`${folder}/${file}`).catch(() => '')),
+      );
+      return links.some((link) => sockets.has(link));
+    }),
+  );
+  return pids.filter((_, index) => matches[index]);
 }
 
 /** megamono.json `ports` is the only place a development port is recorded. */

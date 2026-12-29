@@ -10,6 +10,7 @@ import explain from './explain-test-servers';
 
 const CONFIG = 'apps/web-e2e/playwright.config.mts';
 const TEARDOWN = 'apps/api-e2e/src/support/global-teardown.ts';
+const JEST = 'apps/api-e2e/jest.config.cjs';
 const playwright = (
   command: string,
   more = '',
@@ -32,6 +33,8 @@ function repository(nx = '23.2.1'): Tree {
   for (const name of ['web', 'web-e2e', 'api', 'api-e2e'])
     addProjectConfiguration(tree, `acme-${name}`, { root: `apps/${name}` });
   tree.write(CONFIG, playwright('npm exec nx --'));
+  startsApi(tree, 'acme-api:serve');
+  tree.write(JEST, 'const swcJestConfig = JSON.parse(\n');
   tree.write(
     TEARDOWN,
     `import { killPort } from '@nx/node/utils';
@@ -43,6 +46,14 @@ module.exports = async function () {
 `,
   );
   return tree;
+}
+
+/** What the API's tests depend on besides the build. */
+function startsApi(tree: Tree, ...tasks: string[]): void {
+  updateProjectConfiguration(tree, 'acme-api-e2e', {
+    root: 'apps/api-e2e',
+    targets: { e2e: { dependsOn: ['acme-api:build', ...tasks] } },
+  });
 }
 
 async function said(tree: Tree): Promise<string[]> {
@@ -136,10 +147,58 @@ describe('the note about the servers of tests', () => {
     expect(await said(tree)).toEqual([]);
   });
 
-  it('knows which versions of Nx have each problem', async () => {
-    const [api, ...more] = await said(repository('22.2.3'));
-    expect(api).toContain(TEARDOWN);
-    expect(more).toEqual([]);
-    expect(await said(repository('20.0.1'))).toEqual([]);
+  it.each([
+    ['npm', 'npm exec playwright -- install'],
+    ['pnpm', 'pnpm exec playwright install'],
+    ['yarn', 'yarn playwright install'],
+    ['bun', 'bunx playwright install'],
+  ])(
+    'says how to install browsers with %s',
+    async (packageManager, command) => {
+      const tree = repository();
+      tree.delete(TEARDOWN);
+      tree.write(
+        'megamono.json',
+        JSON.stringify({ conventions: { packageManager } }),
+      );
+      updateProjectConfiguration(tree, 'acme-web', {
+        root: 'apps/web',
+        targets: { serve: { executor: '@nx/next:server' } },
+      });
+      updateProjectConfiguration(tree, 'acme-web-e2e', {
+        root: 'apps/web-e2e',
+        targets: {
+          e2e: {
+            executor: '@nx/playwright:playwright',
+            options: { config: CONFIG },
+          },
+        },
+      });
+      expect(await said(tree)).toEqual([
+        expect.stringContaining(
+          `Run \`${command}\` on each new machine, in CI,`,
+        ),
+      ]);
+    },
+  );
+
+  it("says nothing about API tests that Megamono didn't make", async () => {
+    const tree = repository();
+    tree.delete(CONFIG);
+    expect(await said(tree)).toHaveLength(1);
+    tree.write(JEST, 'module.exports = {};\n');
+    expect(await said(tree)).toEqual([]);
+  });
+
+  it("says nothing about API tests that don't start the API", async () => {
+    const tree = repository();
+    tree.delete(CONFIG);
+    startsApi(tree);
+    expect(await said(tree)).toEqual([]);
+  });
+
+  it('says nothing before Nx 23', async () => {
+    expect(await said(repository('23.0.0'))).toHaveLength(2);
+    expect(await said(repository('22.7.12'))).toEqual([]);
   });
 });

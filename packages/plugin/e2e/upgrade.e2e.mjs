@@ -74,6 +74,7 @@ const env = {
     ),
   ),
   CI: 'false',
+  PLAYWRIGHT_BROWSERS_PATH: join(root, 'browsers'),
   NX_DAEMON: 'false',
   NX_DEFAULT_OUTPUT_STYLE: 'static',
   NX_NO_CLOUD: 'true',
@@ -446,6 +447,25 @@ function lane(name) {
     passes(...nx('run', `acme-${app}-e2e:typecheck`, '--skip-sync'));
   if (kind === 'new')
     passes(...nx('run-many', '-t', 'typecheck', '--skip-sync'));
+  // The tests pass too, and leave no server. Each version has its own advice.
+  if (kind === 'new' && pm === 'npm') {
+    const [, browsers = 'npm exec playwright -- install'] =
+      output.match(/Run `([^`]+)` on each new machine/) ?? [];
+    passes(...command('sh', ['-c', `${browsers} chromium`]));
+    const skip = ['--skip-sync', '--skip-nx-cache'];
+    passes(
+      ...nx('run', 'acme-web-e2e:e2e', '--args=--project=chromium', ...skip),
+    );
+    passes(...nx('run', 'acme-api-e2e:e2e', ...skip));
+    for (const used of Object.values(json('megamono.json').ports))
+      passes(
+        ...command(process.execPath, [
+          '-e',
+          `require('node:net').connect(${used}, 'localhost').on('connect', () => process.exit(1)).on('error', () => process.exit(0))`,
+        ]),
+      );
+    step('ran the browser and API tests');
+  }
   for (const [path, source] of sources) write(path, source);
   if (kind === 'adopted') {
     assert.ok(agents.startsWith('# Ours\n\nAsk Sam about billing.\n'));
