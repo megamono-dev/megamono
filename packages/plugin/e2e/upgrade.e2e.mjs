@@ -74,6 +74,7 @@ const env = {
     ),
   ),
   CI: 'false',
+  PLAYWRIGHT_BROWSERS_PATH: join(root, 'browsers'),
   NX_DAEMON: 'false',
   NX_DEFAULT_OUTPUT_STYLE: 'static',
   NX_NO_CLOUD: 'true',
@@ -378,6 +379,34 @@ function lane(name) {
       : undefined,
     output,
   );
+  // The tests left servers running, or stopped somebody else's.
+  assert.match(output, /0-1-0-explain-test-servers/);
+  const [, playwrightConfig, shutdown] =
+    output.match(
+      /In the `webServer` of `([^`]+)`, add this line.*:\n\s*(gracefulShutdown: .+,)\n/,
+    ) ?? [];
+  const [, e2eProject, e2eTarget] =
+    output.match(
+      /In `([^`]+)`, set these in the `e2e` target:\n\n((?: {4}.+\n)+)/,
+    ) ?? [];
+  const [, teardown] =
+    output.match(/In `([^`]+)`, remove the `killPort` import/) ?? [];
+  assert.deepEqual(
+    [playwrightConfig, e2eProject, teardown],
+    [
+      // Nx's own executors ran the app and its tests in next.0.
+      kind === 'new' && version === '0.1.0-next.1'
+        ? 'apps/web-e2e/playwright.config.mts'
+        : undefined,
+      kind === 'new' && version === '0.1.0-next.0'
+        ? 'apps/web-e2e/project.json'
+        : undefined,
+      kind === 'new'
+        ? 'apps/api-e2e/src/support/global-teardown.ts'
+        : undefined,
+    ],
+    output,
+  );
   // With only that advice, `typecheck` passes in every project.
   const edits = [...advice.values()].map(({ path, types }) => [path, types]);
   if (theme) edits.push([theme[1], theme[2].trim().replace(/,$/, '')]);
@@ -388,11 +417,55 @@ function lane(name) {
     write(path, `${JSON.stringify(config, null, 2)}\n`);
     return [path, source];
   });
+  const change = (path, edit) => {
+    const source = text(path);
+    write(path, edit(source));
+    assert.notEqual(text(path), source, path);
+    sources.push([path, source]);
+  };
+  if (playwrightConfig)
+    change(playwrightConfig, (source) =>
+      source.replace(/^( *)webServer: \{$/m, `$&\n$1  ${shutdown}`),
+    );
+  if (e2eProject)
+    change(e2eProject, (source) => {
+      const project = JSON.parse(source);
+      Object.assign(
+        project.targets.e2e,
+        JSON.parse(`{${e2eTarget.trim().replace(/,$/, '')}}`),
+      );
+      return `${JSON.stringify(project, null, 2)}\n`;
+    });
+  if (teardown)
+    change(teardown, (source) =>
+      source
+        .replace(/^import \{ killPort \}.*\n/m, '')
+        .replace(/^ *(?:const port = |await killPort\().*\n/gm, ''),
+    );
   // The upgrade doesn't sync the project references, so neither does this.
   for (const app of advice.keys())
     passes(...nx('run', `acme-${app}-e2e:typecheck`, '--skip-sync'));
   if (kind === 'new')
     passes(...nx('run-many', '-t', 'typecheck', '--skip-sync'));
+  // The tests pass too, and leave no server. Each version has its own advice.
+  if (kind === 'new' && pm === 'npm') {
+    const [, browsers = 'npm exec playwright -- install'] =
+      output.match(/Run `([^`]+)` on each new machine/) ?? [];
+    passes(...command('sh', ['-c', `${browsers} chromium`]));
+    const skip = ['--skip-sync', '--skip-nx-cache'];
+    passes(
+      ...nx('run', 'acme-web-e2e:e2e', '--args=--project=chromium', ...skip),
+    );
+    passes(...nx('run', 'acme-api-e2e:e2e', ...skip));
+    for (const used of Object.values(json('megamono.json').ports))
+      passes(
+        ...command(process.execPath, [
+          '-e',
+          `require('node:net').connect(${used}, 'localhost').on('connect', () => process.exit(1)).on('error', () => process.exit(0))`,
+        ]),
+      );
+    step('ran the browser and API tests');
+  }
   for (const [path, source] of sources) write(path, source);
   if (kind === 'adopted') {
     assert.ok(agents.startsWith('# Ours\n\nAsk Sam about billing.\n'));

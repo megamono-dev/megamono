@@ -5,11 +5,13 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
+  readlink,
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -312,12 +314,78 @@ async function answers(port) {
   }
 }
 
+/** Whatever starts a server has to stop it, the tests of the apps included. */
+async function assertNothingListens(id, ports) {
+  const listens = (port) =>
+    new Promise((resolvePromise) => {
+      const socket = connect({ port, host: 'localhost' });
+      const finish = (answer) => {
+        socket.destroy();
+        resolvePromise(answer);
+      };
+      socket.once('connect', () => finish(true));
+      socket.once('error', () => finish(false));
+    });
+  for (const port of new Set(ports))
+    if (await listens(port))
+      throw new Error(
+        `${id}: port ${port} is still in use by ${await listeners(port)}.`,
+      );
+}
+
+/** Who listens on a port, so that a process that isn't ours is easy to spot. */
+async function listeners(port) {
+  try {
+    const pids =
+      process.platform === 'linux'
+        ? await linuxListeners(port)
+        : (
+            await run('lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'])
+          ).stdout.split('\n');
+    const { stdout } = await run('ps', [
+      ...['-ww', '-o', 'pid=,ppid=,command='],
+      ...['-p', pids.filter(Boolean).join(',')],
+    ]);
+    return `process (pid, parent, command) ${stdout.trim()}`;
+  } catch {
+    return "a process that can't be identified";
+  }
+}
+
+/** Playwright's image has neither lsof nor ss. */
+async function linuxListeners(port) {
+  const address = `:${port.toString(16).toUpperCase().padStart(4, '0')}`;
+  const sockets = new Set();
+  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    if (!(await exists(file))) continue;
+    for (const line of (await readFile(file, 'utf8')).split('\n')) {
+      const [, local, , state, , , , , , inode] = line.trim().split(/\s+/);
+      // 0A is a socket that listens.
+      if (local?.endsWith(address) && state === '0A')
+        sockets.add(`socket:[${inode}]`);
+    }
+  }
+  const pids = (await readdir('/proc')).filter((name) => /^\d+$/.test(name));
+  const matches = await Promise.all(
+    pids.map(async (pid) => {
+      const folder = `/proc/${pid}/fd`;
+      const files = await readdir(folder).catch(() => []);
+      const links = await Promise.all(
+        files.map((file) => readlink(`${folder}/${file}`).catch(() => '')),
+      );
+      return links.some((link) => sockets.has(link));
+    }),
+  );
+  return pids.filter((_, index) => matches[index]);
+}
+
 /** megamono.json `ports` is the only place a development port is recorded. */
 async function verifyDevelopmentPorts(testCase, scope, destination, base) {
   const { packageManager } = testCase;
   const env = { ...process.env, ...base };
   const configPath = resolve(destination, 'megamono.json');
   const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const used = [];
   const playwright = async (name, port) => {
     const { stdout } = await run(
       process.execPath,
@@ -343,6 +411,7 @@ async function verifyDevelopmentPorts(testCase, scope, destination, base) {
     );
     const changed = await availablePort();
     const injected = await availablePort();
+    used.push(changed, injected);
     for (const [port, PORT] of [
       [assigned, undefined],
       [changed, undefined],
@@ -400,6 +469,7 @@ async function verifyDevelopmentPorts(testCase, scope, destination, base) {
       );
     }
   }
+  return used;
 }
 
 /**
@@ -538,6 +608,9 @@ async function verifyCase(root, testCase, environment, createCliPath) {
   const megamono = JSON.parse(
     await readFile(resolve(destination, 'megamono.json'), 'utf8'),
   );
+  const ports = Object.values(megamono.ports ?? {});
+  // With MEGAMONO_MATRIX_VERIFY=build, the browser and API tests have now run.
+  await assertNothingListens(testCase.id, ports);
   const expectedPlatforms = [
     ...new Set([
       ...(testCase.packages?.length ? ['node'] : []),
@@ -877,7 +950,15 @@ async function verifyCase(root, testCase, environment, createCliPath) {
   );
   await verifyTasks(testCase, scope, destination, caseEnvironment);
   if (testCase.serve)
-    await verifyDevelopmentPorts(testCase, scope, destination, caseEnvironment);
+    ports.push(
+      ...(await verifyDevelopmentPorts(
+        testCase,
+        scope,
+        destination,
+        caseEnvironment,
+      )),
+    );
+  await assertNothingListens(testCase.id, ports);
   await rm(destination, { recursive: true, force: true });
   await rm(npmCache, { recursive: true, force: true });
   process.stdout.write(
