@@ -7,8 +7,7 @@ import { createRequire } from 'node:module';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { readJsonFile, type ProjectGraph } from '@nx/devkit';
 import { valid as validVersion } from 'semver';
-import { AGENTS_FINDINGS, staleAgentsSections } from './agents/freshness';
-import { AGENTS_PATH } from './agents/types';
+import { AGENTS_FINDINGS, staleAgentsParts } from './agents/freshness';
 import { repositoryOwnedGraph } from './repository-graph';
 import {
   inspectWorkspaceDependencies,
@@ -1369,12 +1368,10 @@ function specDriftFindings(
       });
     }
   }
-  for (const { id, advice } of staleAgentsSections(
-    workspaceRoot,
-    graph,
-    config,
-  )) {
-    const { code, fingerprint, message } = AGENTS_FINDINGS[id];
+  const staleAgents = staleAgentsParts(workspaceRoot, graph, config);
+  const staleIds = new Set(staleAgents.flatMap(({ artifacts }) => artifacts));
+  for (const { id, message, advice, paths } of staleAgents) {
+    const { code, fingerprint } = AGENTS_FINDINGS[id];
     findings.push({
       check: 'spec-drift',
       fingerprint,
@@ -1382,7 +1379,7 @@ function specDriftFindings(
       state: code,
       confidence: 'complete',
       summary: `${message}.`,
-      evidence: [AGENTS_PATH],
+      evidence: [...paths],
       recommendation: advice,
     });
   }
@@ -1393,6 +1390,7 @@ function specDriftFindings(
       if (
         artifact.id.startsWith('skill.') ||
         artifact.mode === 'seeded' ||
+        staleIds.has(artifact.id) ||
         state === 'current' ||
         state === 'ejected'
       ) {

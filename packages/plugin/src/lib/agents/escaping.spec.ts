@@ -1,5 +1,6 @@
 import { extractManagedSection } from '../managed-artifacts';
 import { mapForms, renderMapForm } from './map';
+import { NOTE_MARKERS, renderNote } from './notes';
 import { renderRules } from './rules';
 import {
   INSTRUCTIONS_END,
@@ -39,7 +40,16 @@ const everyField: Required<AgentsContext> & {
         'platform:tag-platform',
         'visibility:tag-visibility',
       ],
-      targets: ['lint'],
+      targets: ['lint', 'target-name'],
+      descriptions: { 'target-name': 'target-description' },
+      notes: {
+        schemaVersion: 1,
+        what: 'note-what',
+        from: 'note-from',
+        tools: ['note-tool'],
+        generated: [{ path: 'generated-path', why: 'generated-why' }],
+        graph: [{ path: 'graph-path', why: 'graph-why' }],
+      },
     },
     {
       name: 'megamono-docs',
@@ -59,6 +69,8 @@ const everyField: Required<AgentsContext> & {
   },
   skills: [{ name: 'skill-name', description: 'skill-description' }],
   specs: new Map([['project-name', ['spec-id']]]),
+  projectNotes: 'platform',
+  notePaths: new Map([['project-name', 'note-path/AGENTS.md']]),
 };
 
 /** Megamono's own values, not the workspace's. */
@@ -70,6 +82,7 @@ const COMPARED = new Set([
   'lint',
   'validate',
   'nested',
+  'platform',
 ]);
 
 /** Rebuild a value, passing each text in it through `change`. */
@@ -113,6 +126,17 @@ const sections: [string, string, (context: AgentsContext) => string][] = [
     INSTRUCTIONS_END,
     (context) => renderRules({ ...context, docsLayout: 'flat' }),
   ],
+  [
+    NOTE_MARKERS.startDelimiter,
+    NOTE_MARKERS.endDelimiter,
+    (context) =>
+      renderNote(context, {
+        project: context.projects[0],
+        slug: 'project-name',
+        root: 'project-root',
+        // The name is in the first heading, which may differ.
+      }).replace(/^## Notes for .*$/m, '## Notes'),
+  ],
   ...[...mapForms(1), ...mapForms(41)].map(
     (form): [string, string, (context: AgentsContext) => string] => [
       MAP_START,
@@ -153,7 +177,7 @@ describe('workspace values in AGENTS.md', () => {
   it.each(values)('prints %s without letting it add structure', (value) => {
     const hostile = mapWorkspaceText((text) =>
       text === value
-        ? `${text}INJECTED\`|\n## Injected\r\n${MAP_END}${INSTRUCTIONS_END}`
+        ? `${text}INJECTED\`|\n## Injected\r\n${MAP_END}${INSTRUCTIONS_END}${NOTE_MARKERS.endDelimiter}`
         : text,
     );
     let printed = false;
@@ -165,7 +189,11 @@ describe('workspace values in AGENTS.md', () => {
       expect(extractManagedSection(`${start}${body}${end}`, start, end)).toBe(
         body,
       );
-      for (const delimiter of [MAP_END, INSTRUCTIONS_END])
+      for (const delimiter of [
+        MAP_END,
+        INSTRUCTIONS_END,
+        NOTE_MARKERS.endDelimiter,
+      ])
         expect(body).not.toContain(delimiter);
     }
     // A field nothing prints belongs in COMPARED.

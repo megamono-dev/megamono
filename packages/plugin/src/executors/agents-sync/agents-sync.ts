@@ -6,6 +6,10 @@ import {
   agentsLinkProblem,
   agentsProjectsInGraph,
   editedSectionMessage,
+  listPaths,
+  noteProblem,
+  PROJECT_NOTES_PART,
+  staleNotes,
   type AgentsFreshness,
   type AgentsSectionStatus,
 } from '../../lib/agents/freshness';
@@ -24,13 +28,14 @@ export async function executeAgentsSync(
   { check = false }: AgentsSyncExecutorSchema,
   { root, projectGraph }: Pick<ExecutorContext, 'root' | 'projectGraph'>,
 ): Promise<{ success: boolean; exitCode?: number }> {
+  const files = workspaceFilesOnDisk(root);
   let nx: string;
   let freshness: AgentsFreshness;
   try {
     const config = await readMegamonoConfig(root);
     nx = packageManagerAdapter(config.conventions.packageManager).agentNx;
     freshness = agentsFreshness(
-      workspaceFilesOnDisk(root),
+      files,
       readArtifactRegistryFromDisk(root),
       agentsProjectsInGraph(projectGraph),
     );
@@ -40,14 +45,14 @@ export async function executeAgentsSync(
     );
     return { success: false, exitCode: PREFLIGHT_REFUSAL };
   }
-  const { sections, original, source } = freshness;
+  const { sections, original, changed } = freshness;
   if (sections.length === 0) {
     logger.info(
       `Megamono has no sections in ${AGENTS_PATH} here. To add them, run ${agentsCommand(nx, false)}.`,
     );
     return { success: true };
   }
-  const problem = source !== original ? agentsLinkProblem(root) : undefined;
+  const problem = changed ? agentsLinkProblem(root) : undefined;
   if (!check && problem) {
     logger.error(`${problem}, then run ${agentsCommand(nx, true)}.`);
     return { success: false, exitCode: 1 };
@@ -57,7 +62,7 @@ export async function executeAgentsSync(
       writeAgentsSections(root, freshness);
     } catch (error) {
       logger.error(
-        `Couldn't write ${AGENTS_PATH}, so it stays as it was. ${(error as Error).message}`,
+        `Couldn't write ${AGENTS_PATH} or the project notes, so every file stays as it was. ${(error as Error).message}`,
       );
       return { success: false, exitCode: 1 };
     }
@@ -72,7 +77,49 @@ export async function executeAgentsSync(
     } else if (section.state === 'stale') logger.info(line);
     else logger.warn(line);
   }
+  if (!reportNotes(freshness, nx, check, problem, files.read)) success = false;
   return success ? { success } : { success, exitCode: 1 };
+}
+
+/** The same for the projects' own notes. False when `--check` should fail. */
+function reportNotes(
+  { notes }: AgentsFreshness,
+  nx: string,
+  check: boolean,
+  linkProblem: string | undefined,
+  read: (path: string) => string | null,
+): boolean {
+  let success = true;
+  const writable = staleNotes(notes).filter(({ problem }) => !problem);
+  const { label, message } = AGENTS_FINDINGS[PROJECT_NOTES_PART];
+  if (check && writable.length > 0) {
+    const first = linkProblem
+      ? `${linkProblem}, then run`
+      : 'To update them, run';
+    logger.error(
+      `${message}: ${listPaths(writable)}. ${first} ${agentsCommand(nx, true)}.`,
+    );
+    success = false;
+  } else if (writable.length > 0) {
+    const written = writable.filter(({ state }) => state === 'stale');
+    const removed = writable.filter(({ state }) => state === 'leftover');
+    if (written.length > 0)
+      logger.info(`Updated ${label}: ${listPaths(written)}.`);
+    if (removed.length > 0)
+      logger.info(
+        `Removed project notes that nothing needs any more: ${listPaths(removed)}. Any other text in those files stays.`,
+      );
+  } else if (notes.some(({ state }) => state === 'current'))
+    logger.info(`Nothing to change in ${label}.`);
+  for (const note of notes) {
+    const line = noteProblem(note, nx, read);
+    if (!line) continue;
+    // The other states are for a person to know, not for CI to stop at.
+    const fails = ['stale', 'edited', 'missing'].includes(note.state);
+    logger[check && fails ? 'error' : 'warn'](line);
+    if (check && fails) success = false;
+  }
+  return success;
 }
 
 /** One line about a section: what happened, then what to do. */

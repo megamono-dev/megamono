@@ -85,7 +85,40 @@ export function compareScopes(left: string, right: string): number {
   return Number(left === '') - Number(right === '') || compareText(left, right);
 }
 
+/** A path as the target of a Markdown link, whatever is in it. */
+function linkTarget(path: string): string {
+  return path
+    .split('/')
+    .map((part) =>
+      encodeURIComponent(Buffer.from(part).toString()).replace(
+        /[!'()*]/g,
+        (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+      ),
+    )
+    .join('/')
+    .replaceAll('%40', '@');
+}
+
+function noteLink(path: string | undefined): string {
+  return path === undefined ? EMPTY : `[Notes](${linkTarget(path)})`;
+}
+
+/** The table only shows some projects, or none, so say where notes are. */
+function noteCount(
+  { notePaths }: AgentsContext,
+  projects: AgentProject[],
+): string[] {
+  const count = projects.filter(({ name }) => notePaths?.has(name)).length;
+  return count === 0
+    ? []
+    : [
+        `${count} ${count === 1 ? 'project has' : 'projects have'} notes in an \`AGENTS.md\` of ${count === 1 ? 'its' : 'their'} own. Look for one in a project's folder before you change it.`,
+      ];
+}
+
 function projectRows(context: AgentsContext, projects: AgentProject[]): string {
+  const { notePaths } = context;
+  const withNotes = projects.some(({ name }) => notePaths?.has(name));
   const rows = [...projects]
     .sort(
       (left, right) =>
@@ -107,7 +140,9 @@ function projectRows(context: AgentsContext, projects: AgentProject[]): string {
         ...(context.specs
           ? [(context.specs.get(project.name) ?? []).join(', ')]
           : []),
-      ].map((cell) => escapeText(cell) || EMPTY);
+      ]
+        .map((cell) => escapeText(cell) || EMPTY)
+        .concat(withNotes ? [noteLink(notePaths?.get(project.name))] : []);
     });
   const scopes = [
     ...new Set(projects.flatMap((project) => tagValues(project, 'scope'))),
@@ -121,6 +156,7 @@ function projectRows(context: AgentsContext, projects: AgentProject[]): string {
         'Platform',
         'Port',
         ...(context.specs ? ['Specs'] : []),
+        ...(withNotes ? ['Notes'] : []),
       ],
       rows,
     ),
@@ -174,6 +210,7 @@ function scopeRows(context: AgentsContext, projects: AgentProject[]): string {
   return [
     table(['Scope', 'Projects', 'By type'], rows),
     `List a scope's projects with \`${context.nx} show projects --projects="tag:scope:<scope>"\`.`,
+    ...noteCount(context, projects),
   ].join('\n\n');
 }
 
@@ -184,7 +221,10 @@ function renderProjects(
   const projects = mappedProjects(context);
   if (projects.length === 0) return 'None yet.';
   if (form.projects === 'count')
-    return `${projects.length} projects. List them with \`${context.nx} show projects\`.`;
+    return [
+      `${projects.length} projects. List them with \`${context.nx} show projects\`.`,
+      ...noteCount(context, projects),
+    ].join('\n\n');
   return form.projects === 'scopes'
     ? scopeRows(context, projects)
     : projectRows(context, projects);
@@ -464,7 +504,7 @@ function renderSkills(
   );
 }
 
-function hasTarget(
+export function hasTarget(
   { projects }: AgentsContext,
   name: string,
   target: string,

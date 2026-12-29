@@ -9,6 +9,7 @@ import type { WorkspaceFiles } from './types';
 
 export function workspaceFilesInTree(tree: Tree): WorkspaceFiles {
   return {
+    root: tree.root,
     read: (path) => tree.read(path, 'utf8'),
     children: (path) => tree.children(path),
   };

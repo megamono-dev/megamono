@@ -2376,6 +2376,70 @@ describe('agents-map', () => {
   });
 });
 
+describe('the notes of a project', () => {
+  const only = { yes: true, only: 'agents' };
+  const NOTE = 'crates/syncd/AGENTS.md';
+  const CRATE: Project = {
+    name: 'syncd',
+    root: 'crates/syncd',
+    type: 'app',
+    projectType: 'application',
+    tags: [
+      'type:app',
+      'scope:shop',
+      'platform:rust',
+      'visibility:internal',
+      'app:cli',
+    ],
+    targets: { build: { executor: 'nx:noop' } },
+  };
+
+  it('are written with the map, around the text that is there', async () => {
+    const fixture = workspace({
+      projects: [WEB, CRATE],
+      files: { [NOTE]: '# Syncd\n' },
+      prepare: (root) => installAgents(root),
+    });
+    const applied = await tidy(fixture, only);
+    expect(applied.error).toBeUndefined();
+    expect(safe(applied.items).map(({ code }) => code)).toContain(
+      'agents-notes-stale',
+    );
+    expect(read(fixture.root, NOTE)).toMatch(
+      /^# Syncd\n[^]*## Notes for `syncd`/,
+    );
+    expect(read(fixture.root, 'AGENTS.md')).toContain(`[Notes](${NOTE})`);
+    commit(fixture.root);
+    const { report } = await planned(fixture, { only: ['agents'] });
+    expect(report.items).toEqual([]);
+  });
+
+  it('are never deleted, which megamono:agents does instead', async () => {
+    const fixture = workspace({
+      projects: [WEB, CRATE],
+      prepare: (root) => installAgents(root),
+    });
+    await tidy(fixture, only);
+    const config = JSON.parse(read(fixture.root, 'megamono.json'));
+    write(fixture.root, {
+      'megamono.json': JSON.stringify({
+        ...config,
+        agents: { projectNotes: 'none' },
+      }),
+    });
+    commit(fixture.root);
+    const note = read(fixture.root, NOTE);
+    const applied = await tidy(fixture, only);
+    expect(applied.error).toBeUndefined();
+    expect(read(fixture.root, NOTE)).toBe(note);
+    expect(
+      decisions(applied.items).find(
+        ({ code }) => code === 'agents-notes-stale',
+      ),
+    ).toMatchObject({ command: expect.stringMatching(/agents/) });
+  });
+});
+
 describe('health and tidy', () => {
   it('counts the fixes in the issue exactly as the plan does', async () => {
     const { root, graph } = seeded();

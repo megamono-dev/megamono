@@ -1,5 +1,6 @@
 import { logger, type Tree } from '@nx/devkit';
 import { initializeWorkspace } from '../generators/workspace-init/workspace-init';
+import { isNoteEntry } from './agents/note-files';
 import { AGENTS_SECTIONS } from './agents/sections';
 import { AGENTS_PATH } from './agents/types';
 import { editedSectionMessage } from './agents/freshness';
@@ -22,6 +23,7 @@ import {
   upsertArtifactEntry,
   writeArtifactRegistry,
   type ManagedArtifactEntry,
+  type ManagedArtifactRegistry,
 } from './managed-artifacts';
 import {
   applyManagedSkillTemplates,
@@ -289,6 +291,18 @@ function takeManagedFiles(
       continue;
     }
     const current = before.artifacts.find((artifact) => artifact.id === id);
+    if (isNoteEntry(rendered)) {
+      // Like the map, a note can be new here. A deleted one stays deleted.
+      if (
+        module !== 'agents' ||
+        (current && !tree.exists(current.target)) ||
+        leaveLinked(tree, target)
+      )
+        continue;
+      tree.write(target, copy.read(target) ?? '');
+      registry = upsertArtifactEntry(registry, rendered);
+      continue;
+    }
     if (
       !current ||
       current.state === 'ejected' ||
@@ -314,5 +328,23 @@ function takeManagedFiles(
     } else tree.write(target, content);
     registry = upsertArtifactEntry(registry, rendered);
   }
+  if (module === 'agents') registry = withoutRenamedNotes(registry, copy);
   if (registry !== before) writeArtifactRegistry(tree, registry);
+}
+
+/** The note of a renamed project has a new ID, so the old one goes. */
+function withoutRenamedNotes(
+  registry: ManagedArtifactRegistry,
+  copy: Tree,
+): ManagedArtifactRegistry {
+  const rendered = readArtifactRegistry(copy).artifacts.filter(isNoteEntry);
+  const artifacts = registry.artifacts.filter(
+    (artifact) =>
+      !isNoteEntry(artifact) ||
+      rendered.some(({ id }) => id === artifact.id) ||
+      !rendered.some(({ target }) => target === artifact.target),
+  );
+  return artifacts.length === registry.artifacts.length
+    ? registry
+    : { ...registry, artifacts };
 }

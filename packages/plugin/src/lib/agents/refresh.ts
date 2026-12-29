@@ -1,6 +1,6 @@
 import { createProjectGraphAsync, logger, type ProjectGraph } from '@nx/devkit';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   ARTIFACT_REGISTRY_PATH,
@@ -13,46 +13,57 @@ import {
   agentsFreshness,
   agentsLinkProblem,
   agentsProjectsInGraph,
-  hasUneditedAgentsSection,
+  mayUpdateAgents,
   type AgentsFreshness,
+  type AgentsPart,
 } from './freshness';
-import { AGENTS_SECTIONS, type AgentsSectionId } from './sections';
 import { AGENTS_PATH } from './types';
 
-const RULES_ONLY: readonly AgentsSectionId[] = ['agents.instructions'];
+const RULES_ONLY: readonly AgentsPart[] = ['agents.instructions'];
 const REFRESH_WARNING = `Nx couldn't resolve the project graph, so the repository map in ${AGENTS_PATH} may be out of date. Fix the graph, then run the megamono:agents target.`;
 
 /**
- * Write what `agentsFreshness` worked out. Both files change or neither does:
- * a section without its hash would look edited from then on. Neither does when a
+ * Write what `agentsFreshness` worked out. Every file changes or none does:
+ * a section without its hash would look edited from then on. None does when a
  * link leads outside the repository.
  */
 export function writeAgentsSections(
   workspaceRoot: string,
-  { original, source, registry }: AgentsFreshness,
+  { original, source, noteFiles, registry, changed }: AgentsFreshness,
 ): boolean {
-  if (source === null || source === original) return false;
+  if (!changed) return false;
   const problem = agentsLinkProblem(workspaceRoot);
   if (problem) {
     logger.warn(`${problem}, then run the megamono:agents target.`);
     return false;
   }
   const files = [
-    { path: AGENTS_PATH, content: source },
+    ...(source !== null && source !== original
+      ? [{ path: AGENTS_PATH, source }]
+      : []),
+    ...noteFiles,
     {
       path: ARTIFACT_REGISTRY_PATH,
-      content: renderArtifactRegistryForDisk(workspaceRoot, registry),
+      source: renderArtifactRegistryForDisk(workspaceRoot, registry),
     },
-  ].map(({ path, content }) => {
+  ].map(({ path, source }) => {
     const file = join(workspaceRoot, path);
-    return { file, content, before: readFileSync(file) };
+    return {
+      file,
+      source,
+      before: existsSync(file) ? readFileSync(file) : undefined,
+    };
   });
+  const put = (file: string, content: string | Buffer | null | undefined) =>
+    content === null || content === undefined
+      ? rmSync(file, { force: true })
+      : writeFileSync(file, content);
   try {
-    for (const { file, content } of files) writeFileSync(file, content, 'utf8');
+    for (const { file, source } of files) put(file, source);
   } catch (error) {
     for (const { file, before } of files)
       try {
-        writeFileSync(file, before);
+        put(file, before);
       } catch {
         // The first error says what is wrong.
       }
@@ -62,15 +73,15 @@ export function writeAgentsSections(
 }
 
 /**
- * Render both sections again from the workspace on disk. Only registered
- * sections are touched, by the same rules as any other run. Returns whether
+ * Render the sections and notes again from the workspace on disk. An edited or
+ * ejected one stays as it is, by the same rules as any other run. Returns whether
  * anything changed.
  */
 export async function refreshAgentsSections(
   workspaceRoot: string,
   loadGraph: () => Promise<ProjectGraph> = () =>
     createProjectGraphAsync({ exitOnError: false }),
-  only?: readonly AgentsSectionId[],
+  only?: readonly AgentsPart[],
 ): Promise<boolean> {
   if (!canRefresh(workspaceRoot, only)) return false;
   let graph: ProjectGraph;
@@ -92,14 +103,14 @@ export async function refreshAgentsSections(
   );
 }
 
-/** Whether AGENTS.md has a section that Megamono may write. */
+/** Whether there's a section or a note that Megamono may write. */
 function canRefresh(
   workspaceRoot: string,
-  only?: readonly AgentsSectionId[],
+  only?: readonly AgentsPart[],
 ): boolean {
   const files = workspaceFilesOnDisk(workspaceRoot);
   try {
-    return hasUneditedAgentsSection(
+    return mayUpdateAgents(
       files,
       readArtifactRegistryFromDisk(workspaceRoot),
       only,
@@ -171,20 +182,14 @@ export function agentsRulesOutlook(
  */
 export function refreshAgentsSectionsAfterSetup(
   workspaceRoot: string,
-  only?: readonly AgentsSectionId[],
+  only?: readonly AgentsPart[],
 ): void {
   if (!canRefresh(workspaceRoot, only)) return;
   const script =
-    'require(process.argv[1]).refreshAgentsSections(process.argv[2], undefined, JSON.parse(process.argv[3])).then(() => process.exit(0), () => process.exit(1))';
+    'require(process.argv[1]).refreshAgentsSections(process.argv[2], undefined, JSON.parse(process.argv[3]) ?? undefined).then(() => process.exit(0), () => process.exit(1))';
   const { status } = spawnSync(
     process.execPath,
-    [
-      '-e',
-      script,
-      __filename,
-      workspaceRoot,
-      JSON.stringify(only ?? AGENTS_SECTIONS.map(({ id }) => id)),
-    ],
+    ['-e', script, __filename, workspaceRoot, JSON.stringify(only ?? null)],
     {
       cwd: workspaceRoot,
       env: { ...process.env, NX_DAEMON: 'false' },

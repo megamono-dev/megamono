@@ -24,6 +24,7 @@ function context(overrides: Partial<AgentsContext> = {}): AgentsContext {
     packages: new Set(['@nx/js', '@nx/eslint']),
     generators: new Map(),
     skills: [],
+    projectNotes: 'platform',
     ...overrides,
   };
 }
@@ -116,6 +117,7 @@ describe('the rules section', () => {
     };
     const value = readAgentsContext(
       {
+        root: '/workspace',
         read: (path) =>
           path === 'megamono.json' ? JSON.stringify(config) : null,
         children: () => [],
@@ -281,6 +283,25 @@ describe('the repository map', () => {
         'List a scope\'s projects with `npm exec -- nx show projects --projects="tag:scope:<scope>"`.',
       ].join('\n'),
     );
+  });
+
+  it('says how many projects have notes when it has no row for each', () => {
+    const projects = manyProjects(41, 3);
+    const paths = (count: number) =>
+      new Map(
+        projects
+          .slice(0, count)
+          .map(({ name, root }) => [name, `${root}/AGENTS.md`]),
+      );
+    const map = (count: number) =>
+      renderMap(context({ projects, notePaths: paths(count) }));
+    expect(map(2)).toContain(
+      '2 projects have notes in an `AGENTS.md` of their own.',
+    );
+    expect(map(1)).toContain(
+      '1 project has notes in an `AGENTS.md` of its own.',
+    );
+    expect(map(0)).not.toContain('notes in an');
   });
 
   it('does not count e2e or Megamono projects toward the 40', () => {

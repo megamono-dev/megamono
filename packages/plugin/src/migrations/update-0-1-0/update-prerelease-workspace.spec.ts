@@ -256,6 +256,37 @@ describe('the migration from an earlier 0.1.0 prerelease', () => {
     ).not.toContain('workspace-eject');
   });
 
+  it('adds notes for a project that needs them, unless someone deleted them', async () => {
+    const tree = await prerelease();
+    makeOld(tree);
+    addProjectConfiguration(tree, 'syncd', {
+      root: 'crates/syncd',
+      projectType: 'application',
+      tags: ['type:app', 'scope:acme', 'platform:rust'],
+      targets: { build: { executor: 'nx:noop' } },
+    });
+    tree.write('crates/syncd/AGENTS.md', '# Syncd\n');
+    warnings = [];
+    await update(tree);
+    expect(warnings).toEqual([]);
+    expect(text(tree, 'crates/syncd/AGENTS.md')).toMatch(
+      /^# Syncd\n[^]*## Notes for `syncd`/,
+    );
+    expect(text(tree, 'AGENTS.md')).toContain(
+      '[Notes](crates/syncd/AGENTS.md)',
+    );
+    const after = files(tree);
+    await update(tree);
+    expect(files(tree)).toEqual(after);
+
+    tree.delete('crates/syncd/AGENTS.md');
+    await update(tree);
+    expect(tree.exists('crates/syncd/AGENTS.md')).toBe(false);
+    expect(warnings).toEqual([
+      expect.stringContaining('crates/syncd/AGENTS.md'),
+    ]);
+  });
+
   it('leaves ejected and deleted files alone', async () => {
     const tree = await prerelease();
     makeOld(tree);

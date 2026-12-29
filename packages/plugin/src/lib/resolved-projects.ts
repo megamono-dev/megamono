@@ -47,7 +47,16 @@ export async function resolvedProjects(
     };
     for (const [target, configuration] of Object.entries(project.targets ?? {}))
       targets[target] = { ...targets[target], ...configuration };
-    projects.set(name, { ...project, targets });
+    // What a plugin says about the project isn't in the project's own file.
+    const metadata = {
+      ...(inferred?.root === project.root ? inferred.metadata : {}),
+      ...project.metadata,
+    };
+    projects.set(name, {
+      ...project,
+      targets,
+      ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+    });
   }
   return projects;
 }

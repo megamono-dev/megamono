@@ -928,8 +928,10 @@ export function inspectManagedArtifacts(
   });
 }
 
+/** Leave out the `stale` IDs: another finding has the command that fixes them. */
 export function validateManagedArtifactRegistry(
   workspaceRoot: string,
+  stale: ReadonlySet<string> = new Set(),
 ): Diagnostic[] {
   const path = resolve(workspaceRoot, ARTIFACT_REGISTRY_PATH);
   if (!existsSync(path)) {
@@ -961,7 +963,8 @@ export function validateManagedArtifactRegistry(
       if (
         state === 'current' ||
         state === 'ejected' ||
-        artifact.mode === 'seeded'
+        artifact.mode === 'seeded' ||
+        stale.has(artifact.id)
       ) {
         return [];
       }

@@ -1,6 +1,7 @@
 import {
   addProjectConfiguration,
   getProjects,
+  logger,
   readJson,
   updateJson,
   type Tree,
@@ -320,6 +321,63 @@ describe('the AGENTS.md sections workspace-init writes', () => {
       state: 'managed',
       target: 'AGENTS.md',
       ejectable: true,
+    });
+  });
+
+  describe("a project's own notes", () => {
+    const NOTE = 'crates/syncd/AGENTS.md';
+    const withCrate = () => {
+      const tree = acme();
+      addProjectConfiguration(tree, 'syncd', {
+        root: 'crates/syncd',
+        projectType: 'application',
+        tags: ['type:app', 'scope:acme', 'platform:rust'],
+        targets: { build: { executor: 'nx:noop' } },
+      });
+      return tree;
+    };
+
+    it('come with agents, and only for a project that needs them', async () => {
+      const tree = withCrate();
+      tree.write(NOTE, '# Syncd\n');
+      await init(tree, 'agents');
+      expect(tree.read(NOTE, 'utf8')).toMatch(
+        /^# Syncd\n[^]*## Notes for `syncd`/,
+      );
+      expect(tree.read('crates/syncd/CLAUDE.md', 'utf8')).toBe('@AGENTS.md\n');
+      expect(agents(tree)).toContain(`[Notes](${NOTE})`);
+      expect(artifact(tree, 'agents.project.syncd').target).toBe(NOTE);
+      expect(tree.exists('apps/web/AGENTS.md')).toBe(false);
+      const before = tree.read('.megamono/artifacts.json', 'utf8');
+      await init(tree, 'agents');
+      expect(tree.read('.megamono/artifacts.json', 'utf8')).toBe(before);
+    });
+
+    it('come back when agents is set up again, but not for another module', async () => {
+      const tree = withCrate();
+      await init(tree, 'agents');
+      const note = tree.read(NOTE, 'utf8');
+      tree.delete(NOTE);
+      await init(tree, 'ci');
+      expect(tree.exists(NOTE)).toBe(false);
+      await init(tree, 'agents');
+      expect(tree.read(NOTE, 'utf8')).toBe(note);
+    });
+
+    it('stay as they are once someone edited them', async () => {
+      const tree = withCrate();
+      await init(tree, 'agents');
+      const edited = tree
+        .read(NOTE, 'utf8')
+        ?.replace('Rust app', 'Our Rust app');
+      tree.write(NOTE, edited ?? '');
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      await init(tree, 'agents');
+      expect(tree.read(NOTE, 'utf8')).toBe(edited);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('--artifact=agents.project.syncd'),
+      );
+      warn.mockRestore();
     });
   });
 
