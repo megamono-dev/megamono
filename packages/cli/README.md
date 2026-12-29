@@ -43,7 +43,9 @@ git commit -m "Add Megamono"
 megamono adopt --profile=pilot --dry-run
 ```
 
-The `pilot` profile is a small first step: lint rules, health checks and finding the projects on each platform. Your CI and release workflows stay as they are. Read the plan, then apply it and check the result:
+The `pilot` profile is a small first step: lint rules, health checks and finding the projects on each platform. Your CI and release workflows stay as they are. If Megamono can't tell which platform an app is for, it asks. In a script it stops and names the app, so add one such as `--defaultPlatform=node` to both `adopt` commands.
+
+Read the plan, then apply it and check the result:
 
 ```sh
 megamono adopt --profile=pilot --write --yes
@@ -52,6 +54,7 @@ megamono health --profile=development
 
 Read the diff and run your own tests before you commit.
 
+- **If it stops because `nx.json` changed,** that's Nx's own setting for usage data, which it can save there the first time you use Nx in a terminal. Commit the file and run the command again.
 - **Yarn** doesn't add the packages that the plugin needs next to it. Megamono names any that are missing, with the command that adds them.
 - **No `package.json`?** Run `npm init -y` and `npm install --save-dev nx` first.
 - **On pnpm 11,** an install can stop at a package's build script. The [plugin's README](https://www.npmjs.com/package/@megamono/plugin#build-scripts-on-pnpm-11) says what to do.

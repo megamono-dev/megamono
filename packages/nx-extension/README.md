@@ -40,6 +40,8 @@ An extension with a WXT config gets these tasks (Nx calls them targets):
 | `package`                   | Makes the archive for each browser, and Firefox's source archive |
 | `typecheck`, `lint`, `test` | Checks the types, runs ESLint, and runs the tests with Vitest    |
 
+`lint` needs ESLint in your repo. The plugin doesn't install it.
+
 Run one Nx command at a time for an extension, and stop its development server before you build. WXT writes to the same folders each time.
 
 An extension with only a `manifest.json` gets tasks for the `build`, `dev`, `test` and `lint` scripts you already have. The plugin finds `manifest.chrome.json` and `manifest.firefox.json` too.

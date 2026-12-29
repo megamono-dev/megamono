@@ -66,6 +66,18 @@ npm exec -- nx g @megamono/nx-render:adopt --dry-run
 
 Without `--dry-run`, the result goes in `render.proposed.yaml`. Your `render.yaml` stays as it is, and no migration runs.
 
+The generator needs to know each service's project. It gets it from the `rootDir` in `render.services.json`, or from a command such as `npx nx start api`. If it can't tell, it stops and names the service. It doesn't use the `serviceProjects` in `nx.json`, so put the same names in a file, such as `render-projects.json`:
+
+```json
+{
+  "services": {
+    "web": { "project": "api", "root": "apps/api" }
+  }
+}
+```
+
+Then add `--serviceProjects=render-projects.json` to the command.
+
 For a service that uses Prisma, it also makes the build generate the Prisma client first, and proposes a pre-deploy command that applies your committed migrations. Review the migrations and your backups before you use it. [The generator's page](https://megamono.com/docs/generators/render-adopt) has the details.
 
 ## Learn more
