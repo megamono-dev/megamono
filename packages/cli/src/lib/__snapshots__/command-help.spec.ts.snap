@@ -2854,7 +2854,9 @@ exports[`--help --json > prints the help of \`megamono verify runtime\`, and not
     },
   ],
   "commands": [],
-  "examples": [],
+  "examples": [
+    "megamono verify runtime api --outputPath=dist/apps/api",
+  ],
   "exitCodes": [
     {
       "code": 0,
@@ -2932,6 +2934,7 @@ exports[`--help --json > prints the help of \`megamono verify\`, and nothing els
     },
   ],
   "examples": [
+    "megamono verify runtime api --outputPath=dist/apps/api",
     "megamono verify dependencies --checkActiveToolchain=false",
     "megamono verify container --dockerfile=apps/api/Dockerfile",
     "megamono verify container --dockerfile=apps/api/Dockerfile --smoke",
@@ -4485,7 +4488,10 @@ Exit codes:
   2  You didn't name a project, you added another word before the options, or
      --artifact-manifest has no value
   3  It couldn't start, for example because installed packages don't match the
-     baseline"
+     baseline
+
+Examples:
+  megamono verify runtime api --outputPath=dist/apps/api"
 `;
 
 exports[`plain help > \`megamono verify\` prints this 1`] = `
@@ -4505,6 +4511,7 @@ Commands:
   container            Check a Dockerfile's dependency inputs
 
 Examples:
+  megamono verify runtime api --outputPath=dist/apps/api
   megamono verify dependencies --checkActiveToolchain=false
   megamono verify container --dockerfile=apps/api/Dockerfile
   megamono verify container --dockerfile=apps/api/Dockerfile --smoke

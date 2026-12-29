@@ -73,6 +73,7 @@ Read the diff and run your own tests before you commit.
 | Make a Git worktree that's ready to work in          | `megamono worktree add feat/search`                     |
 | See where Nx's cache is and how big it is            | `megamono cache status`                                 |
 | See which Megamono packages are installed            | `megamono diagnostics packages`                         |
+| Check that a built app declares the packages it uses | `megamono verify runtime acme-api`                      |
 | Make a report you can share, without paths or tokens | `megamono feedback --json`                              |
 
 Put your own project name in place of `acme-api`.

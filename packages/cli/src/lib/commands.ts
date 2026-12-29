@@ -250,8 +250,8 @@ const INTEGRATION_EXAMPLES = [
 const MODULE_EXAMPLES = ['megamono add docs', 'megamono add ci --dry-run'];
 const SPRINGBAR_EXAMPLES = ['megamono add springbar --dry-run'];
 
-/** None for `runtime`, which Nx can't run yet: it takes --project for itself. */
 const VERIFY_EXAMPLES = {
+  runtime: ['megamono verify runtime api --outputPath=dist/apps/api'],
   dependencies: ['megamono verify dependencies --checkActiveToolchain=false'],
   container: [
     'megamono verify container --dockerfile=apps/api/Dockerfile',
@@ -1122,6 +1122,7 @@ const definitions = {
   'verify runtime': {
     summary: 'Check that a built project declares the packages it needs to run',
     usage: VERIFY_USAGE.runtime,
+    examples: VERIFY_EXAMPLES.runtime,
     arguments: [
       {
         name: 'project',

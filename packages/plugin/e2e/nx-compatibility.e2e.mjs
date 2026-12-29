@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync,
   mkdirSync,
 } from 'node:fs';
@@ -26,8 +28,15 @@ const temporaryRoot = mkdtempSync(join(tmpdir(), 'megamono-nx-compatibility-'));
 const fixtureRoot = join(temporaryRoot, 'fixture');
 mkdirSync(fixtureRoot, { recursive: true });
 let fixtureToolPath;
+// The CLI needs Node 22, and a build that this script doesn't start.
+const testsCli =
+  Number(process.versions.node.split('.', 1)[0]) >= 22 &&
+  existsSync(join(workspaceRoot, 'packages/cli/dist/bin.js'));
 const packageRoots = {
   '@megamono/plugin': resolve(workspaceRoot, 'packages/plugin'),
+  ...(testsCli
+    ? { '@megamono/cli': resolve(workspaceRoot, 'packages/cli') }
+    : {}),
   ...(supportsInferencePlugins
     ? {
         '@megamono/nx-apple': resolve(workspaceRoot, 'packages/nx-apple'),
@@ -295,6 +304,51 @@ try {
     run('npm', check, fixtureRoot, { CI: '' });
   } else run('npm', check);
 
+  // Nx takes some option names for itself, and only a real Nx shows whether the
+  // project still reaches the check.
+  mkdirSync(join(fixtureRoot, 'dist/apps/demo'), { recursive: true });
+  const builtApp = join(fixtureRoot, 'dist/apps/demo/main.js');
+  const runtimeReport = '.megamono/runtime-demo.json';
+  const readRuntimeReport = () =>
+    JSON.parse(readFileSync(join(fixtureRoot, runtimeReport), 'utf8'));
+  for (const command of [
+    ['nx', 'run', 'megamono:verify-runtime', '--targetProject=demo'],
+    ...(testsCli ? [['megamono', 'verify', 'runtime', 'demo']] : []),
+  ]) {
+    const verifyRuntime = [
+      'exec',
+      '--',
+      ...command,
+      '--outputPath=dist/apps/demo',
+      `--report=${runtimeReport}`,
+    ];
+    const name = `${command.join(' ')} with Nx ${nxVersion}`;
+    writeFileSync(builtApp, "require('node:path');\n");
+    run('npm', verifyRuntime);
+    const passing = readRuntimeReport();
+    assert(
+      passing.project === 'demo' && passing.findings.length === 0,
+      `${name} did not check demo.\n${JSON.stringify(passing)}`,
+    );
+    rmSync(join(fixtureRoot, runtimeReport));
+    writeFileSync(builtApp, "require('not-declared');\n");
+    let undeclaredPassed = true;
+    try {
+      run('npm', verifyRuntime);
+    } catch {
+      undeclaredPassed = false;
+    }
+    const failing = readRuntimeReport();
+    assert(
+      !undeclaredPassed &&
+        failing.project === 'demo' &&
+        failing.findings.some((finding) => finding.package === 'not-declared'),
+      `${name} let an undeclared package through.\n${JSON.stringify(failing)}`,
+    );
+    rmSync(join(fixtureRoot, runtimeReport));
+  }
+  rmSync(join(fixtureRoot, 'dist'), { recursive: true });
+
   if (supportsInferencePlugins) {
     mkdirSync(
       join(fixtureRoot, 'apps/apple/Fixture.xcodeproj/xcshareddata/xcschemes'),
@@ -557,6 +611,11 @@ process.stdout.write(JSON.stringify({
       .replaceAll(/["']/g, '')
       .includes(`node-version: ${process.versions.node}`),
     'Generated CI did not retain the fixture Node version.',
+  );
+  console.log(
+    testsCli
+      ? 'Ran megamono verify runtime from the packed CLI.'
+      : 'Did not run megamono verify runtime: the CLI is not built, or Node is older than 22.',
   );
   console.log(
     `Verified packed ${supportsInferencePlugins ? 'Megamono plugins' : '@megamono/plugin'} with Nx ${nxVersion}, TypeScript ${typescriptVersion}, and Node ${process.versions.node}.`,

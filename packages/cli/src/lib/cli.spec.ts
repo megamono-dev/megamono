@@ -2459,7 +2459,7 @@ describe('@megamono/cli', () => {
         expect.stringMatching(/node_modules\/nx\/bin\/cli\.js$/),
         'run',
         'megamono:verify-runtime',
-        '--project=api',
+        '--targetProject=api',
         '--outputPath=dist/apps/api',
         '--webpackEvidence=.megamono/api-webpack-evidence.json',
       ],
