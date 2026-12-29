@@ -24,8 +24,9 @@ They all have the same shape, from [the writing guide](WRITING.md#readmes): name
 standard description, one sentence, "When to use it", "Get started" and "Learn more".
 Option tables and background go on the docs site.
 
-Keep two headings as they are, because other pages link to them: "What's cached" in
-`@megamono/nx-apple`, and "Tests and your `.env`" in `@megamono/nx-laravel`.
+Keep three headings as they are, because other pages link to them: "What's cached" in
+`@megamono/nx-apple`, "Tests and your `.env`" in `@megamono/nx-laravel`, and "Build
+scripts on pnpm 11" in `@megamono/plugin`.
 
 ## Add a generator that changes projects
 

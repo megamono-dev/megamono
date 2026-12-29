@@ -58,22 +58,21 @@ Read the diff and run your own tests before you commit.
 
 ## Everyday commands
 
-| To                                                   | Run                                                      |
-| ---------------------------------------------------- | -------------------------------------------------------- |
-| See what an app would add                            | `megamono add app web --dry-run`                         |
-| See what a shared library would add                  | `megamono add library shared --dry-run`                  |
-| See what a feature, its spec and its plan would add  | `megamono add feature billing --app=acme-api --dry-run`  |
-| Check your repo                                      | `megamono health`                                        |
-| See how to fix what the checks find                  | `megamono tidy`                                          |
-| See what this machine is missing                     | `megamono doctor`                                        |
-| Learn what a project is and what uses it             | `megamono explain acme-api`                              |
-| Make a Git worktree that's ready to work in          | `megamono worktree add feat/search`                      |
-| See where Nx's cache is and how big it is            | `megamono cache status`                                  |
-| Check that a built app lists the packages it needs   | `megamono verify runtime api --outputPath=dist/apps/api` |
-| See which Megamono packages are installed            | `megamono diagnostics packages`                          |
-| Make a report you can share, without paths or tokens | `megamono feedback --json`                               |
+| To                                                   | Run                                                     |
+| ---------------------------------------------------- | ------------------------------------------------------- |
+| See what an app would add                            | `megamono add app web --dry-run`                        |
+| See what a shared library would add                  | `megamono add library shared --dry-run`                 |
+| See what a feature, its spec and its plan would add  | `megamono add feature billing --app=acme-api --dry-run` |
+| Check your repo                                      | `megamono health`                                       |
+| See how to fix what the checks find                  | `megamono tidy`                                         |
+| See what this machine is missing                     | `megamono doctor`                                       |
+| Learn what a project is and what uses it             | `megamono explain acme-api`                             |
+| Make a Git worktree that's ready to work in          | `megamono worktree add feat/search`                     |
+| See where Nx's cache is and how big it is            | `megamono cache status`                                 |
+| See which Megamono packages are installed            | `megamono diagnostics packages`                         |
+| Make a report you can share, without paths or tokens | `megamono feedback --json`                              |
 
-Put your own project names in place of `acme-api` and `api`. `verify runtime` looks at a build that's already there, so build the app first.
+Put your own project name in place of `acme-api`.
 
 Every command has its own help, with each option and exit code:
 
@@ -84,17 +83,20 @@ megamono help tidy
 
 ## What changes your repo
 
-- **These only read:** `adopt` without `--write`, `doctor`, `explain`, `diagnostics`, `cache status` and `worktree list`.
+- **These only read:** `adopt` without `--write`, `doctor`, `explain`, `diagnostics`, `cache status`, `cache verify` and `worktree list`.
 - **`health`** runs the checks and saves a report in `.megamono/health.json`. It fixes nothing.
-- **These show a plan first,** and need `--yes` to go ahead: `add library`, `tidy`, `worktree remove`, `worktree prune` and `cache prune`.
-- **`add app` and `add database`** show a plan and ask. They need a branch other than your default one, with nothing uncommitted.
-- **`add feature` writes without asking.** Use `--dry-run` to see the plan first. It needs a branch like that too.
+- **These show a plan, and need `--yes` to go ahead:** `add library`, `add springbar`, `tidy`, `worktree remove`, `worktree prune` and `cache prune`. `add integration` stops without `--yes`, so look at its plan with `--dry-run` first.
+- **These show a plan and ask:** `init`, `adopt --write`, `add database`, and `add` with a part such as `docs` or `ci`.
+- **`add app` asks before it shows the whole plan.** Use `--dry-run` to see it first.
+- **These don't ask:** `add feature`, `worktree add` and `worktree setup`. `add feature` has `--dry-run`. `generate` runs any of the plugin's generators, so it depends on the one you choose.
+
+To write anything, `add app`, `add library`, `add feature`, `add database`, `add integration` and `add springbar` need a branch other than your default one, with nothing uncommitted.
 
 If adding something fails partway, the command says which step finished, where to look for new files and how to try again.
 
 ## Use it in scripts and with agents
 
-Add `--json` to `doctor`, `explain`, `tidy`, `health`, `worktree` or `cache`, and the report is the only thing on stdout. The JSON schemas for these are in the `schemas` folder of this package and of `@megamono/plugin`. A schema can gain optional fields in any release, so ignore the ones you don't know.
+Add `--json` to `doctor`, `explain`, `tidy`, `health`, `worktree` or `cache`, and the report is the only thing on stdout. The formats can gain optional fields, so ignore the ones you don't know. There's a JSON schema for each one except `health`: `worktree` and the help below have theirs in this package's `schemas` folder, and the others are in the one of `@megamono/plugin`.
 
 ```sh
 megamono health --profile=ci --json

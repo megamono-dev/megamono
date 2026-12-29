@@ -80,7 +80,6 @@ npm exec -- nx g @megamono/plugin:feature billing --app=acme-api --dry-run
 | `nx run megamono:health`              | Writes a report to `.megamono/health.json`. It's advice                  |
 | `nx g @megamono/plugin:tidy`          | Shows a fix for each finding. `--yes` applies the safe ones              |
 | `nx run megamono:agents`              | Updates the rules and the map in `AGENTS.md`                             |
-| `nx run megamono:verify-runtime`      | Checks that a built app lists the packages it needs. Add `--project`     |
 | `nx run megamono:verify-dependencies` | Checks Node, the package manager and the tools your scripts use          |
 | `nx run megamono:verify-container`    | Reads a Dockerfile. Add `--dockerfile`. It only builds with `--smoke`    |
 | `nx run megamono-docs:validate`       | Checks your documents and their links                                    |
