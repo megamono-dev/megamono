@@ -939,7 +939,10 @@ function nxInvocation(
   generator = 'workspace-init',
   root?: string,
 ): readonly [string, readonly string[]] {
-  if (root && diagnosticArgs(generatorArgs))
+  if (
+    root &&
+    (diagnosticArgs(generatorArgs) || process.env.NX_DRY_RUN === 'true')
+  )
     return localNxCommandInvocation(root, [
       'generate',
       `@megamono/plugin:${generator}`,
@@ -952,16 +955,15 @@ function nxInvocation(
   ]);
 }
 
+// Nx accepts -d and --d as well as the two long spellings. Recognize them
+// before installing anything, even though the flag is passed through to Nx.
+function dryRunFlag(argument: string): boolean {
+  return /^(?:--dry-run|--dryRun|--?d)(?:=true)?$/.test(argument);
+}
+
 function diagnosticArgs(args: readonly string[]): boolean {
-  return args.some((arg) =>
-    [
-      '--dry-run',
-      '--dry-run=true',
-      '--dryRun',
-      '--dryRun=true',
-      '--survey',
-      '--survey=true',
-    ].includes(arg),
+  return args.some(
+    (arg) => dryRunFlag(arg) || arg === '--survey' || arg === '--survey=true',
   );
 }
 
@@ -2127,11 +2129,8 @@ function parseAddOptions(
     localPackages,
     dryRun:
       planOnly ||
-      forwarded.some((argument) =>
-        ['--dry-run', '--dry-run=true', '--dryRun', '--dryRun=true'].includes(
-          argument,
-        ),
-      ),
+      process.env.NX_DRY_RUN === 'true' ||
+      forwarded.some(dryRunFlag),
     yes: forwarded.some(
       (argument, index) =>
         (argument === '--yes' && forwarded[index + 1] !== 'false') ||
@@ -2324,6 +2323,18 @@ function previewPluginInstall(
     );
 }
 
+function requirePreinstalled(
+  io: MegamonoCliIo,
+  { local, registry }: PluginInstall,
+  preview: boolean,
+): void {
+  const packages = [...local, ...registry];
+  if (!packages.length) return;
+  const hint = `--skipInstall requires preinstalled generator plugins: ${packages.join(', ')}. Install them using the workspace's existing package-manager/store configuration, then rerun.`;
+  if (!preview) throw new CliError(hint, 3);
+  io.stdout(hint);
+}
+
 async function installPlugins(
   io: MegamonoCliIo,
   workspace: Workspace,
@@ -2387,6 +2398,7 @@ async function runAddGenerator(
       env: {
         ...options.env,
         NX_DAEMON: 'false',
+        NX_DRY_RUN: 'true',
         NX_CACHE_DIRECTORY: join(directory, 'cache'),
         NX_WORKSPACE_DATA_DIRECTORY: join(directory, 'data'),
         // Older versions of Nx read the project graph from this setting.
@@ -2476,10 +2488,13 @@ async function addLibraries(
 ): Promise<MegamonoCliResult> {
   const install = await planPluginInstall(
     workspace,
-    skipInstall ? [] : LIBRARY_PLUGINS,
+    LIBRARY_PLUGINS,
     'registry',
   );
-  if (install.missing.length === 0)
+  // Even with skipInstall, @nx/js can fetch an absent linter into a temporary
+  // directory. Only delegate a write once both plugins are present.
+  if (skipInstall) requirePreinstalled(io, install, !accepted);
+  if (skipInstall || install.missing.length === 0)
     return installAndGenerate(io, workspace, {
       ...run,
       args: accepted ? run.args : planArgs,
@@ -2900,14 +2915,9 @@ async function runAdd(
     parsed.localPackages,
   );
   const { missing } = install;
-  if (parsed.skipInstall && !parsed.dryRun && missing.length) {
-    throw new CliError(
-      `--skipInstall requires preinstalled generator plugins: ${missing.join(', ')}. Install them using the workspace's existing package-manager/store configuration, then rerun.`,
-      3,
-    );
-  }
+  if (parsed.skipInstall) requirePreinstalled(io, install, parsed.dryRun);
   if (parsed.dryRun) {
-    previewPluginInstall(io, install);
+    if (!parsed.skipInstall) previewPluginInstall(io, install);
   } else if (!parsed.yes) {
     if (!parsed.interactive || !io.confirmAddPlan) {
       throw new CliError(

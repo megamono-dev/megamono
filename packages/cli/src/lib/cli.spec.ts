@@ -873,6 +873,7 @@ describe('@megamono/cli', () => {
         capture: false,
         env: {
           NX_DAEMON: 'false',
+          NX_DRY_RUN: 'true',
           NX_CACHE_DIRECTORY: join(directory, 'cache'),
           NX_WORKSPACE_DATA_DIRECTORY: join(directory, 'data'),
           NX_PROJECT_GRAPH_CACHE_DIRECTORY: join(directory, 'data'),
@@ -1419,12 +1420,91 @@ describe('@megamono/cli', () => {
       expect(harness.stdout).toEqual([]);
     });
 
-    it.each(kinds)("doesn't install with --skipInstall, %s", async (kind) => {
-      const root = await workspace('npm');
-      const harness = io(root);
-      await runMegamonoCli([...commands[kind], '--skipInstall'], harness.value);
-      expect(steps(harness.invocations)).toEqual(['generate']);
-    });
+    it.each(kinds)(
+      'requires the plugins before delegating a %s with --skipInstall',
+      async (kind) => {
+        for (const installed of [[], ['@nx/js'], ['@nx/eslint']]) {
+          const root = await workspace('npm', [
+            'nx',
+            '@megamono/plugin',
+            ...installed,
+          ]);
+          const harness = io(root);
+          const args = [...commands[kind], '--skipInstall'];
+          const missing = ['@nx/js', '@nx/eslint'].filter(
+            (name) => !installed.includes(name),
+          );
+          const hint = missing.map((name) => `${name}@0.0.1`).join(', ');
+          const preview = io(root);
+          expect(
+            (await runMegamonoCli([...args, '--dry-run'], preview.value))
+              .exitCode,
+          ).toBe(0);
+          expect(steps(preview.invocations)).toEqual(['plan']);
+          expect(preview.stdout.join(' ')).toContain(
+            `requires preinstalled generator plugins: ${hint}`,
+          );
+          expect(preview.invocations[0].env).not.toHaveProperty(
+            'MEGAMONO_INSTALL_PLAN',
+          );
+          expect((await runMegamonoCli(args, harness.value)).exitCode).toBe(3);
+          expect(harness.invocations).toEqual([]);
+          expect(harness.stderr.join(' ')).toContain(
+            `requires preinstalled generator plugins: ${hint}`,
+          );
+        }
+      },
+    );
+
+    it.each(kinds)(
+      "doesn't install with --skipInstall when a %s has its plugins",
+      async (kind) => {
+        const root = await workspace('npm', LIBRARY);
+        const harness = io(root);
+        const result = await runMegamonoCli(
+          [...commands[kind], '--skipInstall'],
+          harness.value,
+        );
+        expect(result.exitCode).toBe(0);
+        expect(steps(harness.invocations)).toEqual(['generate']);
+        expect(harness.invocations[0].args).toContain('--skipInstall');
+      },
+    );
+
+    it.each(kinds)(
+      'respects Nx preview flags and NX_DRY_RUN for a %s',
+      async (kind) => {
+        const root = await workspace('npm');
+        for (const flag of [
+          '-d',
+          '--d',
+          '-d=true',
+          '--d=true',
+          '--dry-run=false',
+        ]) {
+          const harness = io(root);
+          if (flag === '--dry-run=false') vi.stubEnv('NX_DRY_RUN', 'true');
+          try {
+            const result = await runMegamonoCli(
+              [...commands[kind], flag],
+              harness.value,
+            );
+            expect(result.exitCode).toBe(0);
+            expect(harness.invocations).toHaveLength(1);
+            expect(harness.invocations[0]).toMatchObject({
+              capture: false,
+              command: process.execPath,
+              env: { NX_DRY_RUN: 'true' },
+            });
+            expect(harness.stdout.join(' ')).toContain(
+              '@nx/js@0.0.1, @nx/eslint@0.0.1',
+            );
+          } finally {
+            vi.unstubAllEnvs();
+          }
+        }
+      },
+    );
 
     it.each(kinds)('installs nothing for a refused %s', async (kind) => {
       const root = await workspace('npm');
