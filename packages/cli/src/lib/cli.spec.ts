@@ -1328,6 +1328,10 @@ describe('@megamono/cli', () => {
     it.each([
       ['library', ['--dry-run']],
       ['library', []],
+      ['library', ['--yes', 'false']],
+      ['library', ['--yes=false']],
+      ['library', ['--yes', '--plan-only']],
+      ['library', ['--yes', '--planOnly=true']],
       ['feature', ['--dry-run']],
     ] as const)('only lists them for a %s with %j', async (kind, flags) => {
       const root = await workspace('pnpm', [
@@ -1348,6 +1352,10 @@ describe('@megamono/cli', () => {
         capture: false,
         env: { MEGAMONO_INSTALL_PLAN: '["@nx/eslint"]' },
       });
+      if (flags.some((flag) => flag.startsWith('--plan')))
+        expect(
+          harness.invocations[0].args.filter((arg) => arg.startsWith('--plan')),
+        ).toEqual(['--planOnly=true']);
     });
 
     it.each(kinds)('changes nothing for a %s that has them', async (kind) => {

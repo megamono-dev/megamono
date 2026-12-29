@@ -2084,11 +2084,26 @@ interface AddOptions {
   readonly skipInstall: boolean;
 }
 
-function parseAddOptions(args: readonly string[]): AddOptions {
+function parseAddOptions(
+  args: readonly string[],
+  { library = false } = {},
+): AddOptions {
   const forwarded: string[] = [];
   let skipInstall = false;
+  let planOnly = false;
   let localPackages: LocalPackageSource = 'registry';
   for (let index = 0; index < args.length;) {
+    // The library generator also accepts planOnly. Consume it here so a
+    // preview never installs plugins or passes Nx the same boolean twice.
+    const plan =
+      library &&
+      args[index].match(/^--(?:planOnly|plan-only)(?:=(true|false))?$/);
+    if (plan) {
+      const separate = !plan[1] && ['true', 'false'].includes(args[index + 1]);
+      planOnly = (plan[1] ?? (separate ? args[index + 1] : 'true')) === 'true';
+      index += separate ? 2 : 1;
+      continue;
+    }
     const skip = args[index].match(/^--skip-?[Ii]nstall(?:=(true|false))?$/);
     if (skip)
       skipInstall =
@@ -2110,13 +2125,17 @@ function parseAddOptions(args: readonly string[]): AddOptions {
     args: forwarded,
     skipInstall,
     localPackages,
-    dryRun: forwarded.some((argument) =>
-      ['--dry-run', '--dry-run=true', '--dryRun', '--dryRun=true'].includes(
-        argument,
+    dryRun:
+      planOnly ||
+      forwarded.some((argument) =>
+        ['--dry-run', '--dry-run=true', '--dryRun', '--dryRun=true'].includes(
+          argument,
+        ),
       ),
-    ),
     yes: forwarded.some(
-      (argument) => argument === '--yes' || argument === '--yes=true',
+      (argument, index) =>
+        (argument === '--yes' && forwarded[index + 1] !== 'false') ||
+        argument === '--yes=true',
     ),
     interactive: !forwarded.some(
       (argument, index) =>
@@ -2709,7 +2728,9 @@ async function runAdd(
   if (target === 'library') {
     const positional =
       args[1] && !args[1].startsWith('-') ? args[1] : undefined;
-    const parsed = parseAddOptions(args.slice(positional ? 2 : 1));
+    const parsed = parseAddOptions(args.slice(positional ? 2 : 1), {
+      library: true,
+    });
     const explicitName = explicitOption(parsed.args, '--name');
     if (!positional && !explicitName)
       throw new CliError('Usage: megamono add library <name> [options]', 2);
