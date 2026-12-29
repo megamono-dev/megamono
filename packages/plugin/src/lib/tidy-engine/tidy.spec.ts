@@ -2341,6 +2341,35 @@ describe('agents-map', () => {
     expect(read(fixture.root, 'AGENTS.md')).toContain('By hand.');
   });
 
+  it("leaves an AGENTS.md that isn't UTF-8 alone, and says so", async () => {
+    const latin1 = Buffer.from('R\xe9sum\xe9\n', 'latin1');
+    const fixture = workspace({
+      projects: [{ ...WEB, tags: WEB.tags.slice(0, 3) }],
+      prepare: (root) => {
+        installAgents(root);
+        const path = join(root, 'AGENTS.md');
+        writeFileSync(path, Buffer.concat([latin1, readFileSync(path)]));
+      },
+    });
+    const file = join(fixture.root, 'AGENTS.md');
+    const registry = read(fixture.root, '.megamono/artifacts.json');
+    const before = readFileSync(file);
+    // On its own, and to follow another fix.
+    for (const group of ['agents', 'tags', undefined]) {
+      const applied = await tidy(fixture, { yes: true, only: group });
+      expect(applied.error).toBeUndefined();
+      expect(readFileSync(file)).toEqual(before);
+      expect(read(fixture.root, '.megamono/artifacts.json')).toBe(registry);
+      if (group !== 'tags')
+        expect(
+          decisions(applied.items).find(
+            ({ code }) => code === 'agents-map-stale',
+          )?.next,
+        ).toContain("AGENTS.md isn't UTF-8");
+      if (applied.changes.length > 0) commit(fixture.root);
+    }
+  });
+
   it('keeps a current map current when another fix changes the project', async () => {
     const fixture = workspace({
       projects: [{ ...WEB, tags: WEB.tags.slice(0, 3) }],

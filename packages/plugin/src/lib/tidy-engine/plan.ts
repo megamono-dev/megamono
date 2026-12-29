@@ -11,6 +11,7 @@ import { restoreProblem } from './git';
 import {
   assertAllowed,
   assertUntouched,
+  encodingReason,
   fileOwnership,
   reasonToAsk,
   type StagedChange,
@@ -422,7 +423,16 @@ export async function planTidy(
       const followed = await fix.follow(context);
       restoreLineEndings(tree);
       const changes = difference(tree, before, snapshot(tree));
-      const reason = reasonToAsk({}, changes, context);
+      // A file that can't be written has no change that gives this away.
+      const reason =
+        reasonToAsk({}, changes, context) ??
+        (followed ?? [])
+          .map(({ path }) =>
+            path && existsSync(join(tree.root, path))
+              ? encodingReason(context, path)
+              : undefined,
+          )
+          .find((problem) => problem !== undefined);
       if (reason) {
         undo();
         const known = new Set(items.map(({ code }) => code));

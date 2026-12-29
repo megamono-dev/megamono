@@ -75,7 +75,10 @@ export interface AgentsFreshness {
   readonly notes: readonly NoteStatus[];
   readonly noteFiles: readonly NoteFile[];
   readonly registry: ManagedArtifactRegistry;
-  /** Whether any file, or the registry, should change. */
+  /**
+   * Whether any file, or the registry, should change. `source` is still the same
+   * as `original` when AGENTS.md isn't UTF-8.
+   */
   readonly changed: boolean;
 }
 
@@ -282,7 +285,8 @@ export function agentsFreshness(
   const planned = withNotes ? notes : undefined;
   let source = original;
   let next = planned ? withNoteEntries(registry, planned) : registry;
-  if (original !== null && stale.length > 0) {
+  // Nobody can write text back that didn't decode, so the sections stay stale.
+  if (original !== null && stale.length > 0 && isReadable(files, AGENTS_PATH)) {
     ({ source } = applyAgentsSections(original, stale, registry.artifacts));
     const hashes = new Map<string, string>(
       stale.map(({ id, body }) => [id, hashManagedText(body)]),
@@ -310,7 +314,7 @@ export function agentsFreshness(
     notes: planned?.statuses ?? [],
     noteFiles: planned?.files ?? [],
     registry: next,
-    changed: next !== registry || source !== original,
+    changed: next !== registry || stale.length > 0,
   };
 }
 

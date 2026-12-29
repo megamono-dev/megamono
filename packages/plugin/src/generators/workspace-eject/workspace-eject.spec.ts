@@ -160,6 +160,26 @@ describe('workspace-eject generator', () => {
     },
   );
 
+  it.each([
+    ['agents.instructions', 'AGENTS.md'],
+    ['agents.project.api', 'apps/api/AGENTS.md'],
+  ])("refuses %s in a file that isn't UTF-8", async (id, target) => {
+    const tree = createTreeWithEmptyWorkspace();
+    const { artifact, body } = installArtifact(target, { id });
+    const bytes = Buffer.from(
+      `R\xe9sum\xe9\n${SECTION_START}${body}${SECTION_END}\n`,
+      'latin1',
+    );
+    tree.write(target, bytes);
+    writeArtifactRegistry(tree, { schemaVersion: 1, artifacts: [artifact] });
+    for (const dryRun of [true, false])
+      await expect(
+        workspaceEjectGenerator(tree, { artifact: id, dryRun }),
+      ).rejects.toThrow(`${target} isn't UTF-8`);
+    expect(tree.read(target)).toEqual(bytes);
+    expect(readArtifactRegistry(tree).artifacts).toEqual([artifact]);
+  });
+
   it('refuses unknown, non-ejectable, and malformed sections before mutation', async () => {
     const tree = createTreeWithEmptyWorkspace();
     const { artifact } = installArtifact('AGENTS.md');

@@ -143,7 +143,7 @@ export function renderAgentsRules(
 }
 
 export type AgentsRulesOutlook =
-  'updated' | 'current' | 'edited' | 'ejected' | 'absent';
+  'updated' | 'current' | 'edited' | 'ejected' | 'unreadable' | 'absent';
 
 /**
  * What `renderAgentsRules` would do once `config` is the text of
@@ -154,7 +154,7 @@ export function agentsRulesOutlook(
   config?: string,
 ): AgentsRulesOutlook {
   const disk = workspaceFilesOnDisk(workspaceRoot);
-  const { sections, original } = agentsFreshness(
+  const { sections, original, source } = agentsFreshness(
     {
       ...disk,
       read: (path) =>
@@ -170,7 +170,8 @@ export function agentsRulesOutlook(
   // An ejected section stays ejected without its file, but there's no text to
   // say anything about.
   if (original === null || !rules || rules.state === 'missing') return 'absent';
-  return rules.state === 'stale' ? 'updated' : rules.state;
+  if (rules.state !== 'stale') return rules.state;
+  return source === original ? 'unreadable' : 'updated';
 }
 
 /**

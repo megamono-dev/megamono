@@ -14,6 +14,7 @@ import {
   readArtifactRegistry,
   writeArtifactRegistry,
 } from '../../managed-artifacts';
+import { encodingProblem, isReadable } from '../../readable-text';
 import type { TidyContext, TidyFinding, TidyFix, TidyProposal } from '../types';
 
 const IDS = Object.keys(AGENTS_FINDINGS) as readonly AgentsPart[];
@@ -60,6 +61,10 @@ function render(
   });
 }
 
+function updateCommand({ graph, nx }: TidyContext): string {
+  return agentsCommand(nx, Boolean(graph.nodes.megamono?.data.targets?.agents));
+}
+
 function planNotesFix(context: TidyContext): TidyProposal | undefined {
   const { changed, notes } = freshness(context, [PROJECT_NOTES_PART], true);
   if (!changed) return undefined;
@@ -72,10 +77,7 @@ function planNotesFix(context: TidyContext): TidyProposal | undefined {
     return {
       safe: false,
       next: 'Projects were moved or removed, or their notes are no longer wanted. Commit first, then bring the notes in line. That deletes the ones nobody edited.',
-      command: agentsCommand(
-        context.nx,
-        Boolean(context.graph.nodes.megamono?.data.targets?.agents),
-      ),
+      command: updateCommand(context),
     };
   return {
     safe: true,
@@ -97,6 +99,12 @@ export const agentsMap: TidyFix = {
     );
     if (id === PROJECT_NOTES_PART) return planNotesFix(context);
     if (!id || freshness(context, [id]).sections[0]?.state !== 'stale') return;
+    if (!isReadable(workspaceFilesInTree(context.tree), AGENTS_PATH))
+      return {
+        safe: false,
+        next: `${encodingProblem(AGENTS_PATH)}, then bring it up to date.`,
+        command: updateCommand(context),
+      };
     return {
       safe: true,
       summary: AGENTS_FINDINGS[id].message,

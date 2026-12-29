@@ -12,6 +12,7 @@ import {
 import { join, posix, relative, resolve, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import type { Diagnostic } from './diagnostics';
+import { encodingProblem, isReadable } from './readable-text';
 
 export const ARTIFACT_REGISTRY_PATH = '.megamono/artifacts.json';
 export const ARTIFACT_REGISTRY_SCHEMA_VERSION = 1;
@@ -632,6 +633,10 @@ export function planManagedArtifactEjection(
     };
   }
   if (artifact.mode === 'managed-section') {
+    if (!isReadable({ bytes: (path) => tree.read(path) }, artifact.target))
+      throw new ArtifactRegistryError(
+        `${encodingProblem(artifact.target)}, then run workspace-eject again.`,
+      );
     const source = tree.read(artifact.target, 'utf8');
     if (
       source === null ||

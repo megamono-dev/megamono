@@ -1121,6 +1121,22 @@ const actions = {
     expect(snapshot()).toEqual(before);
   });
 
+  it("moves the docs, but leaves an AGENTS.md that isn't UTF-8 alone", async () => {
+    await addAgents();
+    const bytes = Buffer.concat([
+      Buffer.from('R\xe9sum\xe9\n', 'latin1'),
+      readFileSync(join(root, 'AGENTS.md')),
+    ]);
+    writeFileSync(join(root, 'AGENTS.md'), bytes);
+    commit();
+    expect((await plan('flat')).notes.join()).toContain(
+      "AGENTS.md isn't UTF-8",
+    );
+    expect(await relayout('flat')).toEqual({ success: true });
+    expect(readFileSync(join(root, 'AGENTS.md'))).toEqual(bytes);
+    expect(read('docs/specs/web-00-contract.md')).toContain('spec-web-0000');
+  });
+
   it('warns about links to folders that go away', async () => {
     write('NOTES.md', '[API specs](docs/specs/api/)\n');
     commit();
