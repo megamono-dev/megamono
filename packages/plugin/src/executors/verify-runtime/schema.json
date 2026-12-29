@@ -5,9 +5,13 @@
   "description": "Inspect built JavaScript output and require every external package to be declared as a production dependency.",
   "type": "object",
   "properties": {
+    "targetProject": {
+      "type": "string",
+      "description": "Nx project to verify; defaults to the project that has this target. Write it as --targetProject: Nx can drop --target-project without an error."
+    },
     "project": {
       "type": "string",
-      "description": "Nx project to verify; defaults to the target project."
+      "description": "The same as targetProject, for a project.json or nx.json. On the command line, Nx takes --project for itself, so use --targetProject there."
     },
     "outputPath": {
       "type": "string",

@@ -544,7 +544,7 @@ describe('the definitions and the code', () => {
      --no-pure --no-renames --no-show-signature --no-track --no-walk --not
      --others --parents --planOnly --porcelain --quiet --raw --remotes --root
      --save-dev --save-exact --short --show-prefix --show-toplevel
-     --skip-nx-cache --stage --symref --tags --topo-order --track --type
+     --skip-nx-cache --stage --symref --tags --targetProject --topo-order --track --type
      --untracked-files --verify`.split(/\s+/),
   );
   /** Other ways to write an option that has help. */

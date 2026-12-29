@@ -3734,7 +3734,9 @@ async function runVerify(
     if (!project || project.startsWith('-')) throw new CliError(VERIFY_HELP, 2);
     refuseExtraWords('verify runtime', args.slice(1));
     return runWorkspaceTarget(io, 'megamono:verify-runtime', [
-      `--project=${project}`,
+      // Nx takes --project for itself. It has a --target too, and then it
+      // drops --target-project without a word.
+      `--targetProject=${project}`,
       ...args.slice(2),
     ]);
   }
