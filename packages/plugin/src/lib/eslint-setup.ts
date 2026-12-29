@@ -58,7 +58,7 @@ function declaredVersion(tree: Tree, name: string): string | undefined {
  * The running Nx is exact, where the manifest may hold a range. An in-memory
  * tree has no Nx of its own.
  */
-function installedNx(tree: Tree): string | undefined {
+export function installedNx(tree: Tree): string | undefined {
   return tree.root === '/virtual'
     ? semver.coerce(workspaceDependencyVersion(tree, 'nx'))?.version
     : NX_VERSION;
