@@ -168,6 +168,15 @@ function command(parts: readonly string[]): string {
   return parts.map(quote).join(' ');
 }
 
+/**
+ * SwiftLint 0.56 removed `--path`, and earlier versions take the folder this way
+ * too. It runs at the root of the repository, so a config there still applies
+ * under the project's own.
+ */
+function swiftLintCommand(root: string): string {
+  return command(['swiftlint', 'lint', '--strict', root]);
+}
+
 function manifestKind(path: string): AppleManifestRecord['kind'] {
   if (path.endsWith('contents.xcworkspacedata')) return 'workspace';
   if (path.endsWith('project.pbxproj')) return 'project';
@@ -798,13 +807,7 @@ function createPackageTargets(
       cache: true,
       inputs: ['default', '^default'],
       options: {
-        command: command([
-          'swiftlint',
-          'lint',
-          '--strict',
-          '--path',
-          record.root,
-        ]),
+        command: swiftLintCommand(record.root),
         cwd: '{workspaceRoot}',
       },
       metadata: { description: `Lint Swift package ${record.name}.` },
@@ -1011,13 +1014,7 @@ function createXcodeTargets(
         cache: true,
         inputs: ['default', '^default'],
         options: {
-          command: command([
-            'swiftlint',
-            'lint',
-            '--strict',
-            '--path',
-            record.root,
-          ]),
+          command: swiftLintCommand(record.root),
           cwd: '{workspaceRoot}',
         },
         metadata: { description: `Lint Apple project ${record.name}.` },
