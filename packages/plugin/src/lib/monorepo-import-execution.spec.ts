@@ -10,7 +10,9 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { collectCheckFindings } from '../executors/check/check';
 import { DEFAULT_MEGAMONO_CONFIG } from './config';
+import type { Diagnostic } from './diagnostics';
 import {
   analyzeRepositoryImport,
   type RepositoryImportOptions,
@@ -79,6 +81,12 @@ describe('history-preserving monorepo imports', { timeout: 60_000 }, () => {
         ...DEFAULT_MEGAMONO_CONFIG.conventions,
         packageManager: 'npm',
       },
+      // With this part, the check reads every project's tags.
+      adoption: { ...DEFAULT_MEGAMONO_CONFIG.adoption, modules: ['lint'] },
+    });
+    await json(target, '.megamono/artifacts.json', {
+      schemaVersion: 1,
+      artifacts: [],
     });
     await json(target, 'libs/sdk/package.json', {
       name: '@fixture/sdk',
@@ -88,6 +96,7 @@ describe('history-preserving monorepo imports', { timeout: 60_000 }, () => {
     await json(target, 'libs/sdk/project.json', {
       name: 'sdk',
       projectType: 'library',
+      tags: ['scope:shared', 'type:util'],
     });
     await json(target, 'libs/sdk/tsconfig.json', {});
     await writeFile(
@@ -188,6 +197,7 @@ describe('history-preserving monorepo imports', { timeout: 60_000 }, () => {
       if (mode === 'rename') {
         const configuration = (packageName: string) => ({
           projectType: 'library' as const,
+          tags: ['platform:node', 'scope:shared', 'type:util'],
           targets: {
             build: {
               executor: 'nx:run-commands',
@@ -230,6 +240,9 @@ describe('history-preserving monorepo imports', { timeout: 60_000 }, () => {
         typeof nxManifest.bin === 'string' ? nxManifest.bin : nxManifest.bin.nx,
       );
       const commands: string[] = [];
+      const nx = (args: string[]) =>
+        run(target, process.execPath, [nxBin, ...args]);
+      const checked: Diagnostic[][] = [];
       const runner: ImportCommandRunner = async (command) => {
         commands.push(command.display);
         if (command.phase === 'dependencies') {
@@ -246,14 +259,27 @@ describe('history-preserving monorepo imports', { timeout: 60_000 }, () => {
           command.phase === 'build' ||
           command.args.includes('show')
         ) {
-          // Docs and Megamono checks have their own integration fixtures. This fixture
-          // executes actual package resolution, Nx discovery, dependency edges and builds.
-          return run(target, process.execPath, [
-            nxBin,
-            ...command.args
+          // The docs have their own integration fixtures. This fixture executes
+          // actual package resolution, Nx discovery, dependency edges and builds.
+          return nx(
+            command.args
               .slice(command.args.indexOf('nx') + 1)
               .filter((arg) => arg !== '--'),
-          ]);
+          );
+        } else if (command.args.includes('megamono:check')) {
+          // What megamono:check does with Nx's graph, before it prints. The Node
+          // that runs this test isn't part of the import.
+          const { graph } = JSON.parse(await nx(['graph', '--print']));
+          const { diagnostics } = await collectCheckFindings(
+            { skipDocs: true },
+            { root: target, projectGraph: graph },
+          );
+          checked.push(
+            diagnostics.filter(
+              ({ severity, code }) =>
+                severity === 'error' && !code.startsWith('node-'),
+            ),
+          );
         }
         return undefined;
       };
@@ -263,6 +289,7 @@ describe('history-preserving monorepo imports', { timeout: 60_000 }, () => {
         options,
         runner,
       );
+      expect(checked).toEqual([[]]);
       expect(
         await run(target, 'git', [
           'merge-base',
