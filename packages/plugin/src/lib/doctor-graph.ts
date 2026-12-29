@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DoctorProject } from './doctor-types.js';
+import { requireFromNx } from './nx-cache/location';
 import { unreadableConfigs } from './project-preflight';
 import { isWorkspaceProjectRoot } from './resolved-projects';
 import { OFFLINE_ENVIRONMENT } from './run-tool.js';
@@ -174,10 +175,13 @@ export async function sendGraph(
   process.chdir(root);
   const written = recordStderr();
   if (request !== 'every-plugin') keepOnlyOwnPlugins(root, request.skip);
-  // The repository's own Nx, which this plugin's peer dependency can miss.
-  const { createProjectGraphAsync } = createRequire(join(root, 'package.json'))(
-    '@nx/devkit',
-  ) as typeof import('@nx/devkit');
+  // The repository's own Nx, which this plugin's peer dependency can miss. Nx
+  // gives @nx/devkit this function, and pnpm hides @nx/devkit from the root
+  // unless package.json names it.
+  const { createProjectGraphAsync } = requireFromNx(
+    root,
+    'nx/src/devkit-exports',
+  ) as Pick<typeof import('@nx/devkit'), 'createProjectGraphAsync'>;
   const graph: ProjectGraph = await createProjectGraphAsync({
     exitOnError: false,
   });
