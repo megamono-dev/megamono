@@ -1,3 +1,4 @@
+import { publishLocally } from '../../../tools/local-registry.mjs';
 import { packageVersion } from '../../../tools/package-version.mjs';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -344,20 +345,11 @@ try {
     npm_config_cache: npmCache,
     npm_config_userconfig: npmConfig,
   };
-  await run(
-    'npm',
-    [
-      'publish',
-      './packages/nx-cloudflare',
-      '--registry',
-      registry,
-      '--access',
-      'public',
-      '--provenance=false',
-      '--tag=latest',
-    ],
-    { env: npmEnvironment },
-  );
+  await publishLocally({
+    url: registry,
+    directory: temporaryRoot,
+    sources: [resolve(workspaceRoot, './packages/nx-cloudflare')],
+  });
 
   await writeFile(
     resolve(incompatibleRoot, 'package.json'),

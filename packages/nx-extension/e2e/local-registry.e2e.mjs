@@ -1,3 +1,4 @@
+import { publishLocally } from '../../../tools/local-registry.mjs';
 import { packageVersion } from '../../../tools/package-version.mjs';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -204,20 +205,13 @@ try {
   process.stdout.write(
     `Extension fixture: npm ${npmVersion.stdout.trim()}, Node ${process.versions.node}, ${mixedWorkspace ? 'Next/Nest/Chakra workspace' : 'minimal workspace'}.\n`,
   );
-  await run(
-    'npm',
-    [
-      'publish',
-      packageTarball ?? './packages/nx-extension',
-      '--registry',
-      registry,
-      '--access',
-      'public',
-      '--provenance=false',
-      '--tag=latest',
+  await publishLocally({
+    url: registry,
+    directory: temporaryRoot,
+    sources: [
+      resolve(workspaceRoot, packageTarball ?? './packages/nx-extension'),
     ],
-    { env: environment },
-  );
+  });
   await writeFile(
     resolve(fixtureRoot, 'package.json'),
     `${JSON.stringify(

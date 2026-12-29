@@ -1,3 +1,4 @@
+import { publishLocally } from '../../../tools/local-registry.mjs';
 import { packageVersion } from '../../../tools/package-version.mjs';
 import { spawn } from 'node:child_process';
 import {
@@ -273,26 +274,15 @@ try {
     npm_config_cache: npmCache,
     npm_config_userconfig: npmConfig,
   };
-  for (const packagePath of [
-    './packages/plugin',
-    './packages/cli',
-    './packages/create-megamono',
-  ]) {
-    await run(
-      'npm',
-      [
-        'publish',
-        packagePath,
-        '--registry',
-        registry,
-        '--access',
-        'public',
-        '--provenance=false',
-        '--tag=latest',
-      ],
-      { env: environment },
-    );
-  }
+  await publishLocally({
+    url: registry,
+    directory: temporaryRoot,
+    sources: [
+      './packages/plugin',
+      './packages/cli',
+      './packages/create-megamono',
+    ].map((path) => resolve(workspaceRoot, path)),
+  });
 
   const launcher = resolve(temporaryRoot, 'launcher');
   await mkdir(launcher);

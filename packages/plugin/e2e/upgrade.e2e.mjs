@@ -13,7 +13,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -25,7 +24,12 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, join, resolve, sep } from 'node:path';
+import { delimiter, join, resolve, sep } from 'node:path';
+import {
+  copyPackage,
+  publishLocally,
+  requireRegistry,
+} from '../../../tools/local-registry.mjs';
 import { resolveConsumerNpmCli } from '../../../tools/consumer-npm.mjs';
 
 const workspace = resolve(import.meta.dirname, '../../..');
@@ -120,51 +124,23 @@ function fails(...command) {
 const npm = (args, cwd, environment) =>
   passes(process.execPath, [npmCli, ...args], cwd, environment);
 
-const NOWHERE = 'http://127.0.0.1:9';
-const publishing = {
-  npm_config_registry: registry,
-  // Nothing outside this machine can be reached, whatever the settings say.
-  npm_config_proxy: NOWHERE,
-  npm_config_https_proxy: NOWHERE,
-  npm_config_noproxy: '127.0.0.1',
-};
-
-const copyPackage = (from, to) =>
-  cpSync(from, to, {
-    recursive: true,
-    filter: (path) =>
-      !path.split(sep).includes('node_modules') && basename(path) !== '.npmrc',
-  });
-
 /** Copy what was built, to publish it to the registry on this machine. */
-function prepare(name) {
+async function prepare(name) {
   const folder = join(root, 'packages', name);
-  copyPackage(join(workspace, 'packages', name), folder);
+  await copyPackage(join(workspace, 'packages', name), folder);
   for (const file of ['package.json', 'compatibility.json']) {
     const path = join(folder, file);
     if (!existsSync(path)) continue;
     const content = JSON.parse(
       readFileSync(path, 'utf8').replaceAll(built, target),
     );
-    // It names npm's own registry, and wins over every other setting.
-    if (file === 'package.json') delete content.publishConfig;
     writeFileSync(path, `${JSON.stringify(content, null, 2)}\n`);
   }
   return folder;
 }
 
-/** What npm would use in a folder, which can have settings of its own. */
-function assertLocalRegistry(folder) {
-  for (const key of ['registry', '@megamono:registry'])
-    assert.equal(
-      npm(['config', 'get', key], folder, publishing).trim().split('\n')[0],
-      registry,
-      `${key} in ${folder}`,
-    );
-}
-
 /** The check has to stop for an .npmrc, and the copy has to leave it out. */
-function assertChecksWork() {
+async function assertChecksWork() {
   const folder = join(root, 'npmrc-source');
   mkdirSync(folder);
   writeFileSync(join(folder, 'package.json'), '{"name":"@megamono/fixture"}');
@@ -172,27 +148,20 @@ function assertChecksWork() {
     join(folder, '.npmrc'),
     '@megamono:registry=https://registry.invalid/\n',
   );
-  assert.throws(() => assertLocalRegistry(folder), {
-    code: 'ERR_ASSERTION',
-    actual: 'https://registry.invalid/',
-  });
-  const copy = join(root, 'npmrc-copy');
-  copyPackage(folder, copy);
-  assert.equal(existsSync(join(copy, '.npmrc')), false);
-  assertLocalRegistry(copy);
-}
-
-function publish(folder) {
-  assertLocalRegistry(folder);
-  const output = npm(
-    [
-      ...['publish', '--access=public', '--provenance=false', '--tag=latest'],
-      ...['--ignore-scripts', `--registry=${registry}`],
-    ],
-    folder,
-    publishing,
+  const options = {
+    env: {
+      npm_config_userconfig: join(root, 'npmrc'),
+      npm_config_registry: registry,
+    },
+  };
+  await assert.rejects(
+    requireRegistry(registry, { cwd: folder, ...options }),
+    /@megamono:registry is https:\/\/registry\.invalid\//,
   );
-  assert.ok(output.includes(`Publishing to ${registry}`), output);
+  const copy = join(root, 'npmrc-copy');
+  await copyPackage(folder, copy);
+  assert.equal(existsSync(join(copy, '.npmrc')), false);
+  await requireRegistry(registry, { cwd: copy, ...options });
 }
 
 /** The package managers a prerelease pins, installed for its lanes only. */
@@ -574,11 +543,16 @@ try {
     assert.ok(attempt < 200 && verdaccio.exitCode === null, registryLog);
     await new Promise((done) => setTimeout(done, 100));
   }
-  assertChecksWork();
-  const folders = PACKAGES.map(prepare);
-  // All of them, before the first one is published.
-  for (const folder of folders) assertLocalRegistry(folder);
-  for (const folder of folders) publish(folder);
+  await assertChecksWork();
+  const sources = [];
+  for (const name of PACKAGES) sources.push(await prepare(name));
+  const output = await publishLocally({
+    url: registry,
+    directory: root,
+    sources,
+  });
+  for (const text of output)
+    assert.ok(text.includes(`Publishing to ${registry}`), text);
   for (const name of lanes) lane(name);
   // Otherwise they went to the machine's own folder, and would stay there.
   assert.ok(

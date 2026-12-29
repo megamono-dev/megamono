@@ -127,7 +127,7 @@ These are the changes to the two plugins, whatever the settings.
   - One build fills a folder at a time, and builds then use it without resolving packages again.
   - It's off unless a workspace turns it on, and it can be turned off for one session.
 
-**Migration:** the Apple plugin's `outputs` change, which changes its task hashes. The first Apple build after upgrading misses the cache once. A `migrations.json` entry (MM-088's mechanism) explains this and runs `megamono cache prune --stale-outputs` to drop the old, oversized entries.
+**Migration:** the Apple plugin's `outputs` change, which changes its task hashes. The first Apple build after upgrading misses the cache once. A `migrations.json` entry (MM-088's mechanism) explains this. `megamono cache prune --stale-outputs` shows the old, oversized entries.
 
 ## Commands
 
