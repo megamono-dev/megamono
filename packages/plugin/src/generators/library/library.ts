@@ -27,6 +27,7 @@ import {
 import { megamonoConfigSchema } from '../../lib/config';
 import {
   assertWorkspaceMutationGitPreflight,
+  cliInstallChanges,
   collectWorkspaceInitHostState,
   isHostedWorkspaceTree,
 } from '../../lib/workspace-init-preflight';
@@ -235,10 +236,14 @@ async function generateLibraries(
     if (checked || !isHostedWorkspaceTree(tree)) return;
     checked = true;
     const state = await collectWorkspaceInitHostState(tree.root);
+    const allowedChanges = cliInstallChanges();
     assertWorkspaceMutationGitPreflight(state, 'Library addition', {
       allowDirty: options.allowDirty === true,
+      allowedChanges,
     });
-    dirtyPaths = state.git.dirtyPaths ?? [];
+    dirtyPaths = (state.git.dirtyPaths ?? []).filter(
+      (path) => !allowedChanges.includes(path),
+    );
   };
   const callbacks: GeneratorCallback[] = [];
   for (const name of names)

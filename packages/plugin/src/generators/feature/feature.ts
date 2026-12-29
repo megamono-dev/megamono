@@ -32,6 +32,7 @@ import { resolvedProjects } from '../../lib/resolved-projects';
 import { includedByWorkspace } from '../../lib/workspace-dependency-verification';
 import {
   assertWorkspaceMutationGitPreflight,
+  cliInstallChanges,
   collectWorkspaceInitHostState,
   isHostedWorkspaceTree,
 } from '../../lib/workspace-init-preflight';
@@ -456,6 +457,7 @@ async function generateFeature(
     assertWorkspaceMutationGitPreflight(
       await collectWorkspaceInitHostState(tree.root),
       'Feature addition',
+      { allowedChanges: cliInstallChanges() },
     );
   const docs =
     options.docs === false

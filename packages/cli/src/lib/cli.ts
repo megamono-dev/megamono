@@ -2224,6 +2224,9 @@ function requiredAppPlugins(type: string): readonly string[] {
   return [];
 }
 
+/** What Nx's library generator needs, which makes features' libraries too. */
+const LIBRARY_PLUGINS = ['@nx/js', '@nx/eslint'];
+
 async function runAddCommand(
   io: MegamonoCliIo,
   workspace: Workspace,
@@ -2233,7 +2236,7 @@ async function runAddCommand(
   const result = await io.runCommand(command, args, { cwd: workspace.root });
   if (result.exitCode !== 0) {
     throw new CliError(
-      `Application dependency setup failed. Retry: ${command} ${args.join(' ')}`,
+      `Dependency setup failed. Retry: ${command} ${args.join(' ')}`,
       3,
     );
   }
@@ -2248,18 +2251,65 @@ async function pinsNx(root: string): Promise<boolean> {
   return Boolean(declared && valid(declared));
 }
 
-async function installAppPlugins(
-  io: MegamonoCliIo,
-  workspace: Workspace,
+interface PluginInstall {
+  /** Names of the packages that the workspace doesn't have. */
+  readonly missing: readonly string[];
+  /** Megamono's own, each with its version unless it comes from yalc. */
+  readonly local: readonly string[];
+  /** Nx's, each in the version of the workspace's Nx. */
+  readonly registry: readonly string[];
+  readonly source: LocalPackageSource;
+}
+
+async function planPluginInstall(
+  { root }: Workspace,
   packages: readonly string[],
   source: LocalPackageSource,
-): Promise<readonly string[]> {
-  const missing = packages.filter(
-    (packageName) => !localPackageAvailable(workspace.root, packageName),
-  );
-  if (missing.length === 0) return [];
+): Promise<PluginInstall> {
+  const missing = packages.filter((name) => !localPackageAvailable(root, name));
   const local = missing.filter((name) => name.startsWith('@megamono/'));
   const registry = missing.filter((name) => !name.startsWith('@megamono/'));
+  const versions =
+    source === 'registry' && local.length
+      ? await pluginScaffoldVersions(root)
+      : {};
+  const nxVersion = registry.length
+    ? await localPackageVersion(root, 'nx')
+    : '';
+  return {
+    missing,
+    source,
+    local:
+      source === 'yalc'
+        ? local
+        : local.map((name) => {
+            if (!versions[name])
+              throw new CliError(
+                `No compatible application plugin version is registered for ${name}.`,
+                3,
+              );
+            return `${name}@${versions[name]}`;
+          }),
+    registry: registry.map((name) => `${name}@${nxVersion}`),
+  };
+}
+
+function previewPluginInstall(
+  io: MegamonoCliIo,
+  { local, registry }: PluginInstall,
+): void {
+  const packages = [...local, ...registry];
+  if (packages.length)
+    io.stdout(
+      `Dry run prerequisite plan: add ${packages.join(', ')} as development dependencies.`,
+    );
+}
+
+async function installPlugins(
+  io: MegamonoCliIo,
+  workspace: Workspace,
+  { local, registry, source }: PluginInstall,
+): Promise<void> {
   if (source === 'yalc' && local.length > 0) {
     await preflightYalc(io, workspace, local);
     await runAddCommand(io, workspace, 'yalc', [
@@ -2269,37 +2319,22 @@ async function installAppPlugins(
       '--no-pure',
     ]);
   } else if (local.length > 0) {
-    const versions = await pluginScaffoldVersions(workspace.root);
-    const specs = local.map((name) => {
-      const version = versions[name];
-      if (!version) {
-        throw new CliError(
-          `No compatible application plugin version is registered for ${name}.`,
-          3,
-        );
-      }
-      return `${name}@${version}`;
-    });
     await runAddCommand(io, workspace, workspace.packageManager, [
-      ...packageManagerAdapter(workspace.packageManager).addArgs(specs, {
+      ...packageManagerAdapter(workspace.packageManager).addArgs(local, {
         development: true,
         root: workspace.root,
       }),
     ]);
   }
   if (registry.length > 0) {
-    const nxVersion = await localPackageVersion(workspace.root, 'nx');
     await runAddCommand(io, workspace, workspace.packageManager, [
-      ...packageManagerAdapter(workspace.packageManager).addArgs(
-        registry.map((name) => `${name}@${nxVersion}`),
-        {
-          development: true,
-          // Nx's packages need each other's exact version. With one range among
-          // them, the next install without a lockfile takes a newer one and fails.
-          exact: await pinsNx(workspace.root),
-          root: workspace.root,
-        },
-      ),
+      ...packageManagerAdapter(workspace.packageManager).addArgs(registry, {
+        development: true,
+        // Nx's packages need each other's exact version. With one range among
+        // them, the next install without a lockfile takes a newer one and fails.
+        exact: await pinsNx(workspace.root),
+        root: workspace.root,
+      }),
     ]);
   }
   if (source === 'yalc' && local.length > 0) {
@@ -2310,7 +2345,120 @@ async function installAppPlugins(
       packageManagerAdapter(workspace.packageManager).installArgs(),
     );
   }
-  return missing;
+}
+
+/** Install what a generator needs, then run it. */
+async function installAndGenerate(
+  io: MegamonoCliIo,
+  workspace: Workspace,
+  {
+    what,
+    generator,
+    args,
+    install,
+    rerun,
+  }: {
+    readonly what: 'Application' | 'Library' | 'Feature';
+    readonly generator: string;
+    readonly args: readonly string[];
+    /** Left out for a plan, which installs nothing. */
+    readonly install?: PluginInstall;
+    readonly rerun: string;
+  },
+): Promise<MegamonoCliResult> {
+  const installed = install?.missing ?? [];
+  if (install) await installPlugins(io, workspace, install);
+  const [command, commandArgs] = nxInvocation(
+    workspace.packageManager,
+    args,
+    generator,
+    workspace.root,
+  );
+  // The tree was clean before the install, so everything in it now is from there.
+  // The generator accepts the manifest, lockfile and workspace file, no more.
+  const changed = installed.length
+    ? (await workspaceMutationState(io, workspace)).changed
+    : undefined;
+  const generated = await io.runCommand(command, commandArgs, {
+    cwd: workspace.root,
+    ...(changed?.length
+      ? { env: { MEGAMONO_INSTALL_CHANGES: JSON.stringify(changed) } }
+      : {}),
+  });
+  suggestFeedback(io, command, commandArgs, generated);
+  if (
+    generated.exitCode !== 0 &&
+    install &&
+    (what === 'Application' || installed.length > 0)
+  ) {
+    io.stderr(
+      `${what} generation failed after delegation.${
+        installed.length > 0
+          ? ` Dependencies already installed: ${installed.join(', ')}.`
+          : ''
+      } Inspect git diff for partial files, resolve the reported error, commit or discard the changes, then retry: ${rerun}`,
+    );
+  }
+  return { exitCode: generated.exitCode };
+}
+
+/** `add library` and `add feature`, which need the same plugins of Nx's. */
+async function addLibraries(
+  io: MegamonoCliIo,
+  workspace: Workspace,
+  {
+    accepted,
+    planArgs,
+    skipInstall,
+    ...run
+  }: {
+    readonly what: 'Library' | 'Feature';
+    readonly generator: string;
+    readonly args: readonly string[];
+    readonly rerun: string;
+    readonly accepted: boolean;
+    /** The arguments that make the generator show its plan and write nothing. */
+    readonly planArgs: readonly string[];
+    readonly skipInstall: boolean;
+  },
+): Promise<MegamonoCliResult> {
+  const install = await planPluginInstall(
+    workspace,
+    skipInstall ? [] : LIBRARY_PLUGINS,
+    'registry',
+  );
+  if (install.missing.length === 0)
+    return installAndGenerate(io, workspace, {
+      ...run,
+      args: accepted ? run.args : planArgs,
+      ...(accepted ? { install } : {}),
+    });
+  // Ask the generator for its plan first. It refuses a wrong app or a name that's
+  // taken, and an install before that would leave changes for nothing.
+  const [command, commandArgs] = nxInvocation(
+    workspace.packageManager,
+    planArgs,
+    run.generator,
+    workspace.root,
+  );
+  if (!accepted) previewPluginInstall(io, install);
+  const plan = await io.runCommand(command, commandArgs, {
+    cwd: workspace.root,
+    ...(accepted ? { capture: true } : {}),
+    env: { MEGAMONO_INSTALL_PLAN: JSON.stringify(install.missing) },
+  });
+  if (accepted && plan.exitCode === 0) {
+    io.stdout(
+      `Installing ${install.registry.join(' and ')} first, which Nx needs to create a library.`,
+    );
+    return installAndGenerate(io, workspace, { ...run, install });
+  }
+  if (accepted) {
+    if (plan.stdout) io.stdout(plan.stdout);
+    if (plan.stderr) io.stderr(plan.stderr);
+  }
+  suggestFeedback(io, command, commandArgs, plan);
+  return { exitCode: plan.exitCode };
 }
 
 async function resolveAppType(
@@ -2573,21 +2721,24 @@ async function runAdd(
         'Library addition',
         rerun,
       );
-    const [command, commandArgs] = nxInvocation(
-      workspace.packageManager,
-      [
-        ...(positional ? [`--name=${positional}`] : []),
-        ...parsed.args,
-        ...(parsed.dryRun ? ['--planOnly=true'] : []),
-      ],
-      'library',
-      workspace.root,
-    );
-    return {
-      exitCode: (
-        await io.runCommand(command, commandArgs, { cwd: workspace.root })
-      ).exitCode,
-    };
+    const generatorArgs = [
+      ...(positional ? [`--name=${positional}`] : []),
+      ...parsed.args,
+    ];
+    const accepted = parsed.yes && !parsed.dryRun;
+    return addLibraries(io, workspace, {
+      what: 'Library',
+      generator: 'library',
+      args: generatorArgs,
+      // Without --yes, the generator only shows its plan.
+      planArgs:
+        parsed.dryRun || accepted
+          ? [...generatorArgs, '--planOnly=true']
+          : generatorArgs,
+      accepted,
+      skipInstall: parsed.skipInstall,
+      rerun,
+    });
   }
   if (target === 'feature') {
     const positional =
@@ -2608,17 +2759,20 @@ async function runAdd(
         'Feature addition',
         rerun,
       );
-    const [command, commandArgs] = nxInvocation(
-      workspace.packageManager,
-      [...(positional ? [`--name=${positional}`] : []), ...parsed.args],
-      'feature',
-      workspace.root,
-    );
-    const generated = await io.runCommand(command, commandArgs, {
-      cwd: workspace.root,
+    const generatorArgs = [
+      ...(positional ? [`--name=${positional}`] : []),
+      ...parsed.args,
+    ];
+    return addLibraries(io, workspace, {
+      what: 'Feature',
+      generator: 'feature',
+      args: generatorArgs,
+      planArgs: parsed.dryRun ? generatorArgs : [...generatorArgs, '--dry-run'],
+      // It writes without --yes, so it's accepted unless it's a dry run.
+      accepted: !parsed.dryRun,
+      skipInstall: parsed.skipInstall,
+      rerun,
     });
-    suggestFeedback(io, command, commandArgs, generated);
-    return { exitCode: generated.exitCode };
   }
   if (target === 'database') {
     const hasPositionalName = Boolean(args[1] && !args[1]?.startsWith('-'));
@@ -2681,10 +2835,12 @@ async function runAdd(
       rerun,
     );
   }
-  const required = requiredAppPlugins(type);
-  const missing = required.filter(
-    (packageName) => !localPackageAvailable(workspace.root, packageName),
+  const install = await planPluginInstall(
+    workspace,
+    requiredAppPlugins(type),
+    parsed.localPackages,
   );
+  const { missing } = install;
   if (parsed.skipInstall && !parsed.dryRun && missing.length) {
     throw new CliError(
       `--skipInstall requires preinstalled generator plugins: ${missing.join(', ')}. Install them using the workspace's existing package-manager/store configuration, then rerun.`,
@@ -2692,11 +2848,7 @@ async function runAdd(
     );
   }
   if (parsed.dryRun) {
-    if (missing.length > 0) {
-      io.stdout(
-        `Dry run prerequisite plan: add ${missing.join(', ')} as development dependencies.`,
-      );
-    }
+    previewPluginInstall(io, install);
   } else if (!parsed.yes) {
     if (!parsed.interactive || !io.confirmAddPlan) {
       throw new CliError(
@@ -2710,10 +2862,6 @@ async function runAdd(
     if (!confirmed) return { exitCode: 0 };
   }
 
-  const installed =
-    parsed.dryRun || parsed.skipInstall
-      ? []
-      : await installAppPlugins(io, workspace, required, parsed.localPackages);
   const generatorArgs = [
     `--type=${type}`,
     ...(styling && !explicitOption(parsed.args, '--styling')
@@ -2722,34 +2870,13 @@ async function runAdd(
     ...parsed.args,
     ...(!parsed.dryRun && !parsed.yes ? ['--yes'] : []),
   ];
-  const [command, commandArgs] = nxInvocation(
-    workspace.packageManager,
-    generatorArgs,
-    'app',
-    workspace.root,
-  );
-  // The tree was clean before the install, so everything in it now is from there.
-  // The generator accepts the manifest, lockfile and workspace file, no more.
-  const changed = installed.length
-    ? (await workspaceMutationState(io, workspace)).changed
-    : undefined;
-  const generated = await io.runCommand(command, commandArgs, {
-    cwd: workspace.root,
-    ...(changed?.length
-      ? { env: { MEGAMONO_INSTALL_CHANGES: JSON.stringify(changed) } }
-      : {}),
+  return installAndGenerate(io, workspace, {
+    what: 'Application',
+    generator: 'app',
+    args: generatorArgs,
+    ...(parsed.dryRun ? {} : { install }),
+    rerun,
   });
-  suggestFeedback(io, command, commandArgs, generated);
-  if (generated.exitCode !== 0 && !parsed.dryRun) {
-    io.stderr(
-      `Application generation failed after delegation.${
-        installed.length > 0
-          ? ` Dependencies already installed: ${installed.join(', ')}.`
-          : ''
-      } Inspect git diff for partial files, resolve the reported error, commit or discard the changes, then retry: ${rerun}`,
-    );
-  }
-  return { exitCode: generated.exitCode };
 }
 
 function renderPlaystackSurveyPlan(
