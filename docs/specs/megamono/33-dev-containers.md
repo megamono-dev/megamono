@@ -44,7 +44,7 @@ So the container can be generated rather than hand-written, and kept current.
 
 ## What's generated
 
-A managed artifact, `devcontainer.config` (`.devcontainer/devcontainer.json`), plus `.devcontainer/compose.yaml` when `megamono.json` has services. It's ejectable like every managed file.
+A managed artifact, `devcontainer.config` (`.devcontainer/devcontainer.json`), plus `.devcontainer/compose.yaml` when `megamono.json` has services. It can be ejected.
 
 ```jsonc
 {
