@@ -256,6 +256,41 @@ describe('Megamono configuration', () => {
     }
   });
 
+  it('takes three values for agents.projectNotes, and names them for any other', async () => {
+    const validate = publishedSchema();
+    expect(DEFAULT_MEGAMONO_CONFIG).not.toHaveProperty('agents');
+    for (const [agents, valid] of [
+      [{}, true],
+      [{ projectNotes: 'platform' }, true],
+      [{ projectNotes: 'all' }, true],
+      [{ projectNotes: 'none' }, true],
+      [{ projectNotes: 'some' }, false],
+      [{ projectNotes: false }, false],
+      [{ notes: 'all' }, false],
+    ] as const) {
+      const value = { ...DEFAULT_MEGAMONO_CONFIG, agents };
+      const result = megamonoConfigSchema.safeParse(value);
+      expect(result.success, JSON.stringify(agents)).toBe(valid);
+      expect(validate(value), JSON.stringify(agents)).toBe(valid);
+      if (result.success) expect(result.data.agents).toEqual(agents);
+    }
+    const root = await mkdtemp(join(tmpdir(), 'megamono-config-notes-'));
+    try {
+      await writeFile(
+        join(root, 'megamono.json'),
+        JSON.stringify({
+          ...DEFAULT_MEGAMONO_CONFIG,
+          agents: { projectNotes: 'some' },
+        }),
+      );
+      await expect(readMegamonoConfig(root)).rejects.toThrow(
+        'agents.projectNotes: Use "platform", "all" or "none".',
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('accepts named database adapters and normalizes legacy Prisma projects', () => {
     expect(
       megamonoConfigSchema.parse({
