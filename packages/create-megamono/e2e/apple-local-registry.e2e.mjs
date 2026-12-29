@@ -1,3 +1,4 @@
+import { publishLocally } from '../../../tools/local-registry.mjs';
 import { packageVersion } from '../../../tools/package-version.mjs';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -198,6 +199,7 @@ try {
   // candidate after those builds and verify the identities we publish locally.
   await run(process.execPath, ['tools/write-build-info.mjs']);
   const revision = (await run('git', ['rev-parse', 'HEAD'])).stdout.trim();
+  const sources = [];
   for (const packagePath of [
     './packages/plugin',
     './packages/nx-apple',
@@ -222,21 +224,9 @@ try {
         identity.revision === revision,
       `Candidate identity mismatch for ${manifest.name}.`,
     );
-    await run(
-      'npm',
-      [
-        'publish',
-        packagePath,
-        '--registry',
-        registry,
-        '--access',
-        'public',
-        '--provenance=false',
-        '--tag=latest',
-      ],
-      { env: environment },
-    );
+    sources.push(resolve(workspaceRoot, packagePath));
   }
+  await publishLocally({ url: registry, directory: temporaryRoot, sources });
 
   const created = await run(
     'npm',

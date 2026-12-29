@@ -1,3 +1,4 @@
+import { publishLocally } from '../../../tools/local-registry.mjs';
 import { packageVersion } from '../../../tools/package-version.mjs';
 import { spawn } from 'node:child_process';
 import {
@@ -153,23 +154,6 @@ async function createPackage(root, manifest, executable, source) {
     await chmod(resolve(directory, 'bin.cjs'), 0o755);
   }
   return directory;
-}
-
-async function publishPackage(directory, registry, environment) {
-  await run(
-    'npm',
-    [
-      'publish',
-      directory,
-      '--registry',
-      registry,
-      '--access',
-      'public',
-      '--provenance=false',
-      '--tag=latest',
-    ],
-    { env: environment },
-  );
 }
 
 async function createWorkspace(root, manager, registry, environment) {
@@ -411,8 +395,11 @@ try {
       scaffoldPackages: {},
     },
   );
-  for (const directory of packageDirectories.values())
-    await publishPackage(directory, registry, environment);
+  await publishLocally({
+    url: registry,
+    directory: temporaryRoot,
+    sources: [...packageDirectories.values()],
+  });
 
   const npmWorkspace = resolve(temporaryRoot, 'npm-workspace');
   await createWorkspace(npmWorkspace, 'npm', registry, environment);
