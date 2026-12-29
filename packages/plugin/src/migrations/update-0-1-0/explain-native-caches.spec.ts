@@ -72,6 +72,8 @@ describe('the note about Apple and Rust caches', () => {
     ]);
     expect(apple).toContain('run `megamono cache prune --stale-outputs`.');
     expect(apple.match(/megamono [a-z]+/g)).toHaveLength(1);
+    // It keeps every result that an Nx before 23.3 lists.
+    expect(apple).not.toContain('--yes');
     expect(rust).not.toMatch(/megamono [a-z]/);
   });
 

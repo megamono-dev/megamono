@@ -18,7 +18,7 @@ import {
 import type { SetupReport } from './worktree-report.js';
 import { changeGit } from './worktree-git.js';
 import { rememberCopies } from './worktree-local-files.js';
-import { worktreeSettings } from './worktree-settings.js';
+import { SettingsError, worktreeSettings } from './worktree-settings.js';
 import { baseBranch, type BaseBranch } from './worktree-state.js';
 
 export interface SetupIo {
@@ -280,6 +280,27 @@ function nextCommands(root: string, manager: PackageManager | undefined) {
   ];
 }
 
+/** The `worktrees.copy` list here, and the main checkout's, which can be newer. */
+function filesToCopy(
+  root: string,
+  main: GitWorktree,
+  prefix: string,
+  warnings: string[],
+): readonly string[] {
+  const { copy } = worktreeSettings(root);
+  if (main.bare) return copy;
+  try {
+    const { copy: newer } = worktreeSettings(join(main.path, prefix));
+    return [...new Set([...copy, ...newer])];
+  } catch (error) {
+    if (!(error instanceof SettingsError)) throw error;
+    warnings.push(
+      `The main checkout's list of files to copy wasn't used. ${error.message}`,
+    );
+    return copy;
+  }
+}
+
 /** Prepare a worktree: local files, packages, and a look at Nx's cache. */
 export async function setUp(
   worktree: GitWorktree,
@@ -301,7 +322,9 @@ export async function setUp(
 ): Promise<SetupResult> {
   const root = join(worktree.path, prefix);
   const warnings = [...earlier];
-  const { copy } = worktreeSettings(root);
+  const copy = worktree.main
+    ? worktreeSettings(root).copy
+    : filesToCopy(root, main, prefix, warnings);
   const files =
     worktree.main || copy.length === 0
       ? { copied: [], notCopied: [], warnings: [] }
@@ -375,7 +398,7 @@ export async function setUp(
       );
     else if (!answer.cache.location.shared)
       failed =
-        "This worktree doesn't share Nx's cache with the others. What to change is above.";
+        "This worktree doesn't share Nx's cache in ~/.nx. What to change is above.";
   }
   const cacheText = answer?.cache.location ? answer.cacheText : undefined;
   return {

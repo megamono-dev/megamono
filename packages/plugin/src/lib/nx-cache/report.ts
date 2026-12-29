@@ -126,9 +126,10 @@ function sizeText({ entries, bytes, maxCacheSize }: CacheSize): string {
   return `${formatBytes(bytes)}${entries === null ? '' : ` in ${plural(entries, 'result')}`} (${limit})`;
 }
 
-function findingLines({ message, fix }: CacheFinding): string[] {
+/** The name is what the rules in AGENTS.md tell agents to look for. */
+function findingLines({ id, message, fix }: CacheFinding): string[] {
   return [
-    `  ${message}.`,
+    `  ${message} (${id}).`,
     ...fix.commands.map((command) => `    → ${command}`),
     ...(fix.note
       ? [`    ${fix.commands.length > 0 ? '  ' : '→ '}${fix.note}`]
@@ -222,6 +223,17 @@ function pruneLines(report: CacheReport, applying: boolean): string[] {
   ];
 }
 
+function sharingText(
+  shared: boolean,
+  findings: readonly CacheFinding[],
+): string {
+  if (shared) return 'Shared by every checkout of this repository';
+  // From 22.7 to 23.1, worktrees share the main checkout's .nx/cache.
+  return findings.some(({ id }) => id === 'nx-version-too-old')
+    ? 'Not in the shared folder in ~/.nx'
+    : 'Not shared: only this checkout uses it';
+}
+
 export function renderCacheReport(
   report: CacheReport,
   {
@@ -235,7 +247,7 @@ export function renderCacheReport(
   const lines = [`megamono cache ${command}`, ''];
   if (location && command !== 'prune')
     lines.push(
-      `  ${location.shared ? 'Shared by every checkout of this repository' : 'Not shared: only this checkout uses it'} (Nx ${location.nx})`,
+      `  ${sharingText(location.shared, findings)} (Nx ${location.nx})`,
       `  cache      ${withoutHome(location.cache)}`,
       `  database   ${withoutHome(location.databases)}`,
       `  this copy  ${withoutHome(location.workspaceData)}`,
