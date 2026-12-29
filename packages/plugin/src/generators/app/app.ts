@@ -49,6 +49,7 @@ import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
 import { intersects, minVersion, subset, validRange } from 'semver';
 import { isSafeWorkspaceRelativePath } from '../../lib/config';
+import { browserLib } from '../../lib/tsconfig';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
 import {
   selectExpoSdk,
@@ -837,23 +838,6 @@ function configuredPort(): number | undefined {
 `;
 }
 
-/** The base tsconfig's `lib` with the browser's types, for browser code. */
-function browserLib(tree: Tree): string[] {
-  const base = ['tsconfig.base.json', 'tsconfig.json'].find((path) =>
-    tree.exists(path),
-  );
-  const lib: string[] = (base && readJson(tree, base).compilerOptions?.lib) || [
-    'ES2022',
-  ];
-  const included = new Set(lib.map((name) => name.toLowerCase()));
-  return [
-    ...lib,
-    ...['DOM', 'DOM.Iterable'].filter(
-      (name) => !included.has(name.toLowerCase()),
-    ),
-  ];
-}
-
 /**
  * The base tsconfig has no browser types, and with TypeScript 6 it can leave out
  * every `@types` package. So each e2e project names the ones that it uses.
@@ -861,13 +845,19 @@ function browserLib(tree: Tree): string[] {
 function configureE2eTypes(
   tree: Tree,
   e2eRoot: string,
-  compilerOptions: { lib?: string[]; types: string[] },
+  compilerOptions: { types: string[] },
+  browser = false,
 ): void {
   const path = `${e2eRoot}/tsconfig.json`;
   if (!tree.exists(path)) return;
+  const lib = browser ? browserLib(tree, path) : undefined;
   updateJson(tree, path, (value) => ({
     ...value,
-    compilerOptions: { ...value.compilerOptions, ...compilerOptions },
+    compilerOptions: {
+      ...value.compilerOptions,
+      ...compilerOptions,
+      ...(lib ? { lib } : {}),
+    },
   }));
 }
 
@@ -1004,10 +994,7 @@ module.exports = {
   }
 
   // The specs run code in the page, and the config runs in Node.
-  configureE2eTypes(tree, e2eRoot, {
-    lib: browserLib(tree),
-    types: ['node'],
-  });
+  configureE2eTypes(tree, e2eRoot, { types: ['node'] }, true);
   const nx = packageManagerAdapter(options.packageManager).nx;
   const port = options.port ?? 4200;
   tree.write(

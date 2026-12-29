@@ -350,6 +350,31 @@ function lane(name) {
     kind === 'adopted',
   );
   assert.doesNotMatch(output, /Apple builds now keep/);
+  // Tests without the types that they use hear which ones, and that's enough.
+  assert.match(output, /0-1-0-explain-test-types/);
+  const advice = new Map(
+    [
+      ...output.matchAll(
+        /The tests in `apps\/([\w-]+)-e2e` use types that `([^`]+)` doesn't include: .+ Set `("types": \[[^\]]*\])` in its `compilerOptions`\./g,
+      ),
+    ].map(([, app, path, types]) => [app, { path, types }]),
+  );
+  const { types } = json('tsconfig.base.json').compilerOptions ?? {};
+  assert.deepEqual(
+    [...advice.keys()].sort(),
+    kind === 'new' && !types ? ['api', 'web'] : [],
+    output,
+  );
+  if (kind === 'adopted') assert.doesNotMatch(output, /The tests in `/);
+  for (const [app, { path, types }] of advice) {
+    const source = text(path);
+    const config = JSON.parse(source);
+    Object.assign((config.compilerOptions ??= {}), JSON.parse(`{${types}}`));
+    write(path, `${JSON.stringify(config, null, 2)}\n`);
+    // The upgrade doesn't sync the project references, so neither does this.
+    passes(...nx('run', `acme-${app}-e2e:typecheck`, '--skip-sync'));
+    write(path, source);
+  }
   if (kind === 'adopted') {
     assert.ok(agents.startsWith('# Ours\n\nAsk Sam about billing.\n'));
     assert.match(output, /nx-phpnative was renamed to @megamono\/nx-nativephp/);
