@@ -778,6 +778,17 @@
         }
       }
     },
+    "agents": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Settings for the instructions Megamono writes for agents.",
+      "properties": {
+        "projectNotes": {
+          "enum": ["platform", "all", "none"],
+          "description": "Which projects get notes in an AGENTS.md of their own. \"platform\" is for the ones that aren't built like the rest, such as Xcode, Rust and PHP projects. \"all\" is for every app and library. \"none\" writes no notes, and removes the ones nobody edited. Left out, it means platform."
+        }
+      }
+    },
     "cache": {
       "type": "object",
       "additionalProperties": false,

@@ -85,16 +85,16 @@ export function renderAgentsSections(
   }));
 }
 
-function sectionText({
+export function sectionText({
   startDelimiter,
   body,
   endDelimiter,
-}: AgentsSection): string {
+}: Pick<AgentsSection, 'startDelimiter' | 'body' | 'endDelimiter'>): string {
   return `${startDelimiter}${body}${endDelimiter}`;
 }
 
 /** Join blocks with one blank line, without touching the text inside them. */
-function insertAt(source: string, index: number, text: string): string {
+export function insertAt(source: string, index: number, text: string): string {
   const before = source.slice(0, index);
   const after = source.slice(index);
   const gapBefore =

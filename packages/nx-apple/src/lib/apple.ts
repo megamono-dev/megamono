@@ -41,6 +41,10 @@ import {
 } from './products';
 import { NEVER_THE_SAME } from './outputs';
 import { cachedBy, ownBuildReason } from './own-build';
+import {
+  PROJECT_NOTES_METADATA_KEY,
+  type ProjectNotesMetadata,
+} from './project-notes';
 import type { PublishedProducts } from './publish';
 
 import {
@@ -1256,6 +1260,75 @@ function createXcodeTargets(
   return targets;
 }
 
+/** What the project's AGENTS.md says about Xcode or SwiftPM. */
+function projectNotes(
+  record: AppleManifestRecord,
+  workspaceRoot: string,
+): ProjectNotesMetadata {
+  const root = resolve(workspaceRoot, record.root);
+  const inProject = (path: string) => normalizePath(relative(root, path));
+  if (record.kind === 'package')
+    return {
+      schemaVersion: 1,
+      found: [{ what: 'Swift package', from: 'Package.swift' }],
+      tools: ['swift'],
+      generated: [
+        {
+          path: 'Package.resolved',
+          why: 'SwiftPM writes it. Change the dependencies in Package.swift, then build',
+        },
+      ],
+      graph: [
+        {
+          path: 'Package.swift',
+          why: 'a dependency with a path to another package in this repository makes this project depend on it',
+        },
+      ],
+    };
+  const manifest = inProject(resolve(workspaceRoot, record.manifest));
+  const container = dirname(manifest);
+  const projects =
+    record.kind === 'project'
+      ? [manifest]
+      : record.localPaths
+          .map((path) => inProject(join(path, 'project.pbxproj')))
+          .filter((path) => !path.startsWith('../') && !isAbsolute(path));
+  return {
+    schemaVersion: 1,
+    found: [{ what: 'Xcode app', from: container }],
+    tools: ['xcodebuild'],
+    generated: [
+      ...(record.kind === 'workspace'
+        ? [
+            {
+              path: manifest,
+              why: 'Xcode writes it. Add and remove projects in Xcode',
+            },
+          ]
+        : []),
+      ...projects.map((path) => ({
+        path,
+        why: 'Xcode writes it. Change targets and build settings in Xcode, or in the tool that generates the project if there is one',
+      })),
+      {
+        path: `${record.kind === 'workspace' ? container : `${container}/project.xcworkspace`}/xcshareddata/swiftpm/Package.resolved`,
+        why: 'Xcode writes it when it resolves Swift packages',
+      },
+    ],
+    graph: [
+      record.kind === 'workspace'
+        ? {
+            path: manifest,
+            why: 'an Xcode project in it from another folder of this repository makes this project depend on that one',
+          }
+        : {
+            path: manifest,
+            why: 'a Swift package that it uses from this repository makes this project depend on it',
+          },
+    ],
+  };
+}
+
 export function projectsFromAppleManifests(
   records: readonly AppleManifestRecord[],
   workspaceRoot: string,
@@ -1360,6 +1433,16 @@ export function projectsFromAppleManifests(
                 ...(record.kind === 'package' ? ['swiftpm'] : ['xcode']),
               ],
               schemes: record.schemes,
+              // Without Swift, even a package's name is a guess. The notes that
+              // are there already say more, so @megamono/plugin keeps them.
+              ...(record.kind === 'package' && record.diagnostics?.length
+                ? {}
+                : {
+                    [PROJECT_NOTES_METADATA_KEY]: projectNotes(
+                      record,
+                      workspaceRoot,
+                    ),
+                  }),
               [PROJECT_PREFLIGHT_METADATA_KEY]: preflightMetadata(
                 record,
                 workspaceRoot,

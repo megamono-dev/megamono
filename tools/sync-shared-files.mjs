@@ -42,6 +42,21 @@ export const sharedFiles = [
     ),
   },
   {
+    canonical: 'packages/plugin/src/lib/project-notes.ts',
+    copies: inPackages(
+      [
+        'nx-apple',
+        'nx-cargo',
+        'nx-cloudflare',
+        'nx-extension',
+        'nx-laravel',
+        'nx-nativephp',
+        'nx-render',
+      ],
+      'project-notes.ts',
+    ),
+  },
+  {
     canonical: 'packages/plugin/src/lib/doctor-types.ts',
     copies: inPackages(
       ['cli', 'nx-apple', 'nx-cargo', 'nx-laravel'],

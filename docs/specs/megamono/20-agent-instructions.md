@@ -217,6 +217,7 @@ Generators that Megamono does not own, such as `@nx/react:library` or a hand-wri
   - A mismatch is the finding `agents-map-stale`, naming the fix `npm exec -- nx run megamono:agents`.
   - It is a warning locally and an error under `--ci` or `CI=true`, so a pull request cannot merge with a stale map. Local work is never blocked mid-change.
   - The same comparison runs for the rules section when the plugin version changes, as `agents-instructions-outdated`.
+  - The same comparison runs for project notes, as `agents-notes-stale`. It's a warning locally and an error under `--ci` or `CI=true`. Health reports it through `spec-drift`, with the fingerprint `agents-notes:stale`.
 - **Health:**
   - Reports through the existing `spec-drift` check, with fingerprints `agents-map:stale` and `agents-instructions:outdated`.
   - Edited sections use the existing managed-artifact fingerprints.
@@ -233,11 +234,15 @@ By default, notes are written for projects tagged:
 - `platform:apple`, `platform:rust`, `platform:worker`, `platform:extension`, `platform:mobile` or `platform:php`;
 - and any project whose targets are inferred by a Megamono platform plugin.
 
+A project at the root of the repository gets no note, because its `AGENTS.md` is the root file.
+
+A PHP project gets its note once it has a `composer.json`, because Laravel's setup needs an empty folder. After `setup`, the check asks for `megamono:agents`.
+
 `megamono.json` takes `agents.projectNotes: "platform" | "all" | "none"`, defaulting to `"platform"`. The setting is optional and additive in the schema.
 
 ### Contents and ownership
 
-Each note is `<projectRoot>/AGENTS.md`. It holds one managed section with the ID `agents.project.<slug>`, where the slug is the project name lowercased, with `@` dropped and `/` replaced by `-`. That satisfies the artifact ID pattern and stays stable when the project moves.
+Each note is `<projectRoot>/AGENTS.md`. It holds one managed section with the ID `agents.project.<slug>`, where the slug is the project name lowercased, with `@` dropped and `/` replaced by `-`. That satisfies the artifact ID pattern and stays stable when the project moves. Any other character that an artifact ID can't hold becomes `-`. When two names give the same slug, or another project's note still has the ID, the slug ends in `-` and an eight-character hash. An edited or ejected note keeps its ID when its project is renamed.
 
 The section contains:
 

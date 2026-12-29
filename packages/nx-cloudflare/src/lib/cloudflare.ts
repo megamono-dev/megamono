@@ -11,6 +11,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
 import {
+  PROJECT_NOTES_METADATA_KEY,
+  type ProjectNotesMetadata,
+} from './project-notes';
+import {
   collectWranglerConfigs,
   type CloudflareDiagnostic,
   type WranglerConfig,
@@ -559,6 +563,35 @@ function createTargets(
   return targets;
 }
 
+/** What the project's AGENTS.md says about Wrangler. */
+function projectNotes(
+  { configPath }: WranglerConfigRecord,
+  options: CloudflarePluginOptions,
+): ProjectNotesMetadata {
+  const config = basename(configPath);
+  const typegen = targetName(options.typegenTargetName, 'typegen');
+  return {
+    schemaVersion: 1,
+    found: [{ what: 'Cloudflare Worker', from: config }],
+    tools: ['wrangler'],
+    generated: [
+      {
+        path: normalizePath(
+          options.typegenOutput ?? 'worker-configuration.d.ts',
+        ).replace(/^\.\//, ''),
+        why: `Wrangler writes these types from ${config}. ${typegen === false ? 'Run wrangler types' : `Run the ${typegen} target`} after you change the bindings`,
+      },
+      { path: '.wrangler/', why: 'Wrangler keeps its local data here' },
+    ],
+    graph: [
+      {
+        path: config,
+        why: 'a service, Durable Object, Workflow or tail consumer from another Worker in this repository makes this project depend on it, and so does a queue that Worker fills',
+      },
+    ],
+  };
+}
+
 export function projectsFromWranglerConfigs(
   records: readonly WranglerConfigRecord[],
   workspaceRoot: string,
@@ -617,6 +650,7 @@ export function projectsFromWranglerConfigs(
             metadata: {
               technologies: ['cloudflare-workers', 'wrangler'],
               [CLOUDFLARE_METADATA_KEY]: metadata,
+              [PROJECT_NOTES_METADATA_KEY]: projectNotes(item.record, options),
               [PROJECT_PREFLIGHT_METADATA_KEY]: {
                 diagnostics: preflightDiagnostics,
                 requiredTools:

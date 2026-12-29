@@ -12,6 +12,7 @@ import {
 import { join, posix, relative, resolve, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import type { Diagnostic } from './diagnostics';
+import { encodingProblem, isReadable } from './readable-text';
 
 export const ARTIFACT_REGISTRY_PATH = '.megamono/artifacts.json';
 export const ARTIFACT_REGISTRY_SCHEMA_VERSION = 1;
@@ -632,6 +633,10 @@ export function planManagedArtifactEjection(
     };
   }
   if (artifact.mode === 'managed-section') {
+    if (!isReadable({ bytes: (path) => tree.read(path) }, artifact.target))
+      throw new ArtifactRegistryError(
+        `${encodingProblem(artifact.target)}, then run workspace-eject again.`,
+      );
     const source = tree.read(artifact.target, 'utf8');
     if (
       source === null ||
@@ -928,8 +933,10 @@ export function inspectManagedArtifacts(
   });
 }
 
+/** Leave out the `stale` IDs: another finding has the command that fixes them. */
 export function validateManagedArtifactRegistry(
   workspaceRoot: string,
+  stale: ReadonlySet<string> = new Set(),
 ): Diagnostic[] {
   const path = resolve(workspaceRoot, ARTIFACT_REGISTRY_PATH);
   if (!existsSync(path)) {
@@ -961,7 +968,8 @@ export function validateManagedArtifactRegistry(
       if (
         state === 'current' ||
         state === 'ejected' ||
-        artifact.mode === 'seeded'
+        artifact.mode === 'seeded' ||
+        stale.has(artifact.id)
       ) {
         return [];
       }

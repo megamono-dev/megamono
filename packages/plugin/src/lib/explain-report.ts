@@ -662,8 +662,9 @@ function pageText({ title, facts, parts }: Page): string {
 }
 
 function markdownPhrase(phrase: Phrase): string {
+  // Only what `escapeText` leaves: escaping a character twice brings it back.
   const escape = (text: string) =>
-    escapeText(plain(text)).replace(/[[\]*_<>]/g, '\\$&');
+    escapeText(plain(text)).replace(/[\]*_>]/g, '\\$&');
   return phrase
     .map((part) => {
       if (typeof part === 'string') {

@@ -77,6 +77,13 @@ export { PACKAGE_MANAGERS, type PackageManager } from './package-manager';
 export const DATABASE_ADAPTERS = ['prisma', 'drizzle'] as const;
 export type DatabaseAdapter = (typeof DATABASE_ADAPTERS)[number];
 
+/**
+ * Which projects get notes in an AGENTS.md of their own. Left out of
+ * megamono.json, it means `platform`.
+ */
+export const PROJECT_NOTES = ['platform', 'all', 'none'] as const;
+export type ProjectNotesSetting = (typeof PROJECT_NOTES)[number];
+
 export const MEGAMONO_CONFIG_VERSION = 1 as const;
 export const SUPPORTED_MEGAMONO_CONFIG_VERSIONS = [1, 2] as const;
 
@@ -308,6 +315,15 @@ export const CACHE_SIZE = /^[1-9]\d*(?:\.\d+)?\s?(?:[KMG]?B)?$/;
 export const DEFAULT_CACHE_SIZE = '20GB';
 export const DEFAULT_WORKTREE_DIRECTORY = '../{repo}.worktrees';
 
+const agentsSchema = z
+  .object({
+    /** Defaulting it here would write it into repositories that never chose. */
+    projectNotes: z
+      .enum(PROJECT_NOTES, { error: 'Use "platform", "all" or "none".' })
+      .optional(),
+  })
+  .strict();
+
 const cacheSchema = z
   .object({
     /** The largest Nx's task cache may get. Nx reads it from nx.json. */
@@ -521,7 +537,8 @@ export const megamonoConfigSchema = z
       })
       .strict()
       .default({ runner: 'none', requirements: {} }),
-    // Defaulting either here would write it into every repository.
+    // Defaulting any of these here would write it into every repository.
+    agents: agentsSchema.optional(),
     cache: cacheSchema.optional(),
     worktrees: worktreesSchema.optional(),
     packageSources: z

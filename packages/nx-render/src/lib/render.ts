@@ -4,9 +4,13 @@ import {
   type ProjectConfiguration,
 } from '@nx/devkit';
 import { existsSync, readFileSync } from 'node:fs';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { isAbsolute, posix, relative, resolve } from 'node:path';
 import { parse, type YAMLParseError } from 'yaml';
 import { inferAppTypeTags, workspaceFiles } from './app-type';
+import {
+  PROJECT_NOTES_METADATA_KEY,
+  type ProjectNotesMetadata,
+} from './project-notes';
 
 const PREFLIGHT_KEY = 'megamono:preflight';
 const RENDER_KEY = 'megamono:render';
@@ -432,6 +436,7 @@ function commandTarget(
   command: string | null,
   cwd: string,
   blueprintPath: string,
+  description: string,
   continuous = false,
 ): NonNullable<ProjectConfiguration['targets']>[string] | undefined {
   if (!command) return undefined;
@@ -444,6 +449,33 @@ function commandTarget(
       command,
       cwd: cwd === '.' ? '{workspaceRoot}' : `{workspaceRoot}/${cwd}`,
     },
+    metadata: { description },
+  };
+}
+
+/**
+ * What the project's AGENTS.md says about Render. People write the blueprint,
+ * and Render writes nothing into the repository, so no file is off limits.
+ */
+function projectNotes(
+  root: string,
+  blueprintPath: string,
+  hasTargets: boolean,
+): ProjectNotesMetadata {
+  const blueprint = posix.relative(root, blueprintPath);
+  return {
+    schemaVersion: 1,
+    found: [{ what: 'Render service', from: blueprint }],
+    tools: [],
+    generated: [],
+    graph: hasTargets
+      ? [
+          {
+            path: blueprint,
+            why: 'the build, start and pre-deploy commands of its services become targets',
+          },
+        ]
+      : [],
   };
 }
 
@@ -523,20 +555,23 @@ export function projectsFromRenderBlueprint(
     const targets: NonNullable<ProjectConfiguration['targets']> = {};
     for (const service of services) {
       const suffix = multiple ? `-${service.name}` : '';
-      for (const [base, command, continuous] of [
+      for (const [base, command, step, continuous] of [
         [
           targetName(options.buildTargetName, 'render-build'),
           service.buildCommand,
+          'build',
           false,
         ],
         [
           targetName(options.startTargetName, 'render-start'),
           service.startCommand,
+          'start',
           true,
         ],
         [
           targetName(options.preDeployTargetName, 'render-pre-deploy'),
           service.preDeployCommand,
+          'pre-deploy',
           false,
         ],
       ] as const) {
@@ -545,6 +580,7 @@ export function projectsFromRenderBlueprint(
           command,
           service.rootDir,
           blueprintPath,
+          `Run the ${step} command of the Render service ${service.name}.`,
           continuous && capabilities.continuousTargets,
         );
         if (target) targets[`${base}${suffix}`] = target;
@@ -580,6 +616,11 @@ export function projectsFromRenderBlueprint(
       targets,
       metadata: {
         technologies: ['render'],
+        [PROJECT_NOTES_METADATA_KEY]: projectNotes(
+          root,
+          blueprintPath,
+          Object.keys(targets).length > 0,
+        ),
         [RENDER_KEY]: {
           schemaVersion: 1,
           blueprintPath,

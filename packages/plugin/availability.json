@@ -287,7 +287,7 @@
       "status": "available",
       "implementation": "./dist/executors/agents-sync/agents-sync",
       "schema": "./dist/executors/agents-sync/schema.json",
-      "description": "Write Megamono's own sections of AGENTS.md again, or check that they're up to date"
+      "description": "Write Megamono's own sections of AGENTS.md and the project notes again, or check that they're up to date"
     }
   }
 }
