@@ -1373,6 +1373,7 @@ describe('@megamono/cli', () => {
       const harness = io(root, () => ({
         exitCode: 1,
         stdout: 'The apps here are acme-api and acme-web.',
+        stderr: 'There is no app acme-shop.',
       }));
       expect(
         (await runMegamonoCli(commands[kind], harness.value)).exitCode,
@@ -1380,6 +1381,10 @@ describe('@megamono/cli', () => {
       expect(steps(harness.invocations)).toEqual(['plan']);
       expect(harness.stdout).toEqual([
         'The apps here are acme-api and acme-web.',
+      ]);
+      expect(harness.stderr).toEqual([
+        'There is no app acme-shop.',
+        expect.stringContaining('command exited with code 1'),
       ]);
     });
 

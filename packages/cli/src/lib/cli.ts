@@ -2457,7 +2457,8 @@ async function addLibraries(
     if (plan.stdout) io.stdout(plan.stdout);
     if (plan.stderr) io.stderr(plan.stderr);
   }
-  suggestFeedback(io, command, commandArgs, plan);
+  // Its output is on screen already, so don't repeat it in the hint.
+  suggestFeedback(io, command, commandArgs, { exitCode: plan.exitCode });
   return { exitCode: plan.exitCode };
 }
 
