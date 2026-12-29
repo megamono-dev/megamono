@@ -116,11 +116,15 @@ export function packageManagerExec(
   };
 }
 
-/** `agentNx` for the package manager that megamono.json names. */
-export function agentNxInTree(tree: Tree): string {
+/** The package manager that megamono.json names. */
+export function packageManagerInTree(tree: Tree): PackageManagerAdapter {
   const config = JSON.parse(tree.read('megamono.json', 'utf8') ?? '{}') as {
     conventions?: { packageManager?: PackageManager };
   };
-  return packageManagerAdapter(config.conventions?.packageManager ?? 'npm')
-    .agentNx;
+  return packageManagerAdapter(config.conventions?.packageManager ?? 'npm');
+}
+
+/** `agentNx` for the package manager that megamono.json names. */
+export function agentNxInTree(tree: Tree): string {
+  return packageManagerInTree(tree).agentNx;
 }

@@ -471,7 +471,9 @@ export default [
     expect(ci).toContain('nrwl/nx-set-shas@v5');
     expect(ci).toContain('npm exec nx -- run megamono:check');
     expect(ci).toContain('merge_group:');
-    expect(ci).toContain('npm exec nx -- affected -t lint test build');
+    expect(ci).toContain(
+      'npm exec nx -- affected -t lint typecheck test build',
+    );
     expect(ci).not.toContain('contents: write');
     expect(tree.read('AGENTS.md', 'utf8')).toContain('Affected CI');
     expect(tree.exists('megamono.json')).toBe(true);
@@ -2343,7 +2345,7 @@ export default [
     });
 
     const ci = tree.read('.github/workflows/megamono-ci.yml', 'utf8') ?? '';
-    expect(ci).toContain('affected -t lint test build');
+    expect(ci).toContain('affected -t lint typecheck test build');
     expect(ci).not.toContain('megamono-docs:validate');
   });
 

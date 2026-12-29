@@ -7,6 +7,7 @@ import {
   replaceRenamedNativePhpPackage,
 } from '../../lib/renamed-packages';
 import { updateNodeDeclarations } from '../../lib/workspace-runtime';
+import { explainCiTypecheck, readWorkflows } from './ci-typecheck';
 
 /** From 0.1.0-next.0 or 0.1.0-next.1. Running it again changes nothing. */
 export default async function updatePrereleaseWorkspace(
@@ -14,7 +15,9 @@ export default async function updatePrereleaseWorkspace(
 ): Promise<void> {
   // First, because the workflows take their Node version from the pin.
   updateNodeDeclarations(tree);
+  const workflows = readWorkflows(tree);
   await refreshManagedFiles(tree);
+  explainCiTypecheck(tree, workflows);
   // Last, because the new package isn't installed until the migrations end.
   renameNativePhpPackage(tree);
 }
