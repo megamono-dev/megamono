@@ -94,7 +94,7 @@ Ambiguous wildcard Doctor prerequisites or filtered/complex target defaults that
 cannot be safely assessed require explicit configuration review before mutation.
 Preview and apply use the same resolved evidence for existing Expo inference.
 
-Generated affected CI runs Doctor before lint/test/build. Existing equivalent CI
+Generated affected CI runs Doctor before lint/typecheck/test/build. Existing equivalent CI
 is retained, so callers must explicitly reach Doctor or a guarded target. Direct
 EAS commands and custom build entrypoints require their own integration. The
 executor resolves the installed Doctor from the app, checks its declared Node
