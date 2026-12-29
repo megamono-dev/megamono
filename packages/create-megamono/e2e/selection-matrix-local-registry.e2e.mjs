@@ -752,9 +752,9 @@ async function verifyCase(root, testCase, environment, createCliPath) {
       ciWorkflow.includes('nrwl/nx-set-shas@v5') &&
       ciWorkflow.includes(
         {
-          npm: 'npm exec nx -- affected -t lint test build',
-          pnpm: 'pnpm exec nx affected -t lint test build',
-          yarn: 'yarn nx affected -t lint test build',
+          npm: 'npm exec nx -- affected -t lint typecheck test build',
+          pnpm: 'pnpm exec nx affected -t lint typecheck test build',
+          yarn: 'yarn nx affected -t lint typecheck test build',
         }[packageManager],
       ) &&
       !ciWorkflow.includes('contents: write'),

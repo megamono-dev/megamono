@@ -64,7 +64,7 @@ describe('Expo CI adoption', () => {
     expect(workflow).toContain('fetch-depth: 0');
     expect(workflow).toContain('nrwl/nx-set-shas@v5');
     expect(workflow.indexOf('affected -t expo-doctor')).toBeLessThan(
-      workflow.indexOf('affected -t lint test build'),
+      workflow.indexOf('affected -t lint typecheck test build'),
     );
     const once = tree.read('apps/mobile/project.json', 'utf8');
     await workspaceInitGenerator(tree, { only: 'ci', yes: true });

@@ -1239,7 +1239,7 @@ ${platforms.has('android') ? '      - uses: actions/setup-java@v5\n        with:
 ${platforms.has('rust') ? '      - uses: dtolnay/rust-toolchain@stable\n' : ''}${platforms.has('php') ? '      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: 8.4\n' : ''}      - run: ${install}
 ${includeDocs ? `      - run: ${nx} run megamono-docs:validate --output-style=static\n` : ''}
 ${platforms.has('mobile') ? `      - run: ${nx} affected -t expo-doctor --exclude=tag:platform:apple --output-style=static\n` : ''}\
-      - run: ${nx} affected -t lint test build --exclude=tag:platform:apple --output-style=static`,
+      - run: ${nx} affected -t lint typecheck test build --exclude=tag:platform:apple --output-style=static`,
         ]
       : []),
     ...(hasApple
@@ -1259,7 +1259,7 @@ ${packageManagerSetup}
       - run: ${install}
 ${includeDocs ? `      - run: ${nx} run megamono-docs:validate --output-style=static\n` : ''}
       - run: xcodebuild -downloadComponent MetalToolchain
-      - run: ${nx} affected -t lint test build${hasLinux ? " --exclude='*,!tag:platform:apple'" : ''} --output-style=static`,
+      - run: ${nx} affected -t lint typecheck test build${hasLinux ? " --exclude='*,!tag:platform:apple'" : ''} --output-style=static`,
         ]
       : []),
   ].join('\n\n');
