@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   getProjects,
   logger,
+  NX_VERSION,
   readJson,
   writeJson,
   type ProjectGraph,
@@ -24,6 +25,7 @@ import {
   isHostedWorkspaceTree,
   type WorkspaceInitHostState,
 } from '../../lib/workspace-init-preflight';
+import { hasNxEslint } from '../../lib/nx-eslint';
 import { libraryGenerator } from '../library/library';
 import { workspaceInitGenerator } from '../workspace-init/workspace-init';
 import { featureGenerator } from './feature';
@@ -56,6 +58,11 @@ vi.mock('../../lib/workspace-init-preflight', async (original) => {
     collectWorkspaceInitHostState: vi.fn(actual.collectWorkspaceInitHostState),
     isHostedWorkspaceTree: vi.fn(),
   };
+});
+
+vi.mock('../../lib/nx-eslint', async (original) => {
+  const actual = await original<typeof import('../../lib/nx-eslint')>();
+  return { ...actual, hasNxEslint: vi.fn(actual.hasNxEslint) };
 });
 
 // Nx's own generators read the graph each time, which is slow on a busy machine.
@@ -329,6 +336,24 @@ describe('megamono add feature', () => {
     copies.of = () => onDisk(real.tree);
     await real.add({ name: 'billing', app: 'acme-api' });
     expect(files(dry.tree)).toEqual(files(real.tree));
+  });
+
+  it("shows the plan and what's missing on Nx's dry run without @nx/eslint", async () => {
+    const repo = await workspace();
+    const before = files(repo.tree);
+    vi.stubEnv('NX_DRY_RUN', 'true');
+    vi.mocked(hasNxEslint).mockReturnValue(false);
+    await repo.add({ name: 'billing', app: 'acme-api' });
+    // Half of the files would be worse than none.
+    expect(files(repo.tree)).toEqual(before);
+    const plan = printed.join('\n');
+    expect(plan).toContain('acme-nest-billing in libs/nest-billing');
+    expect(plan).toContain(PATHS.nested.spec);
+    expect(plan).toContain('+ | acme-nest-billing |');
+    expect(plan).toContain('the real run can stop with an error');
+    expect(plan).toContain(
+      `Add \`@nx/eslint\` ${NX_VERSION} to \`devDependencies\``,
+    );
   });
 
   it.each([
