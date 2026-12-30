@@ -924,6 +924,107 @@ describe('prune', () => {
     }
   });
 
+  it.each(['untracked', 'gitlink', 'searchable only'])(
+    'keeps a cache if Git cannot list a nested install (%s)',
+    (layout) => {
+      git('worktree', 'add', '-q', '../linked');
+      const linked = join(base, 'linked');
+      const project = join(linked, 'services/api');
+      const manifest = put(
+        'node_modules/nx/package.json',
+        { name: 'nx', version: '23.1.1' },
+        project,
+      );
+      const parent = join(linked, 'services');
+      if (layout === 'searchable only') chmodSync(parent, 0o111);
+      else {
+        git('-C', project, 'init', '-q');
+        put('project.json', { name: 'api' }, project);
+        git('-C', project, 'add', 'project.json');
+        git('-C', project, 'commit', '-qm', 'First project');
+        if (layout === 'gitlink') git('-C', linked, 'add', 'services/api');
+      }
+      try {
+        expect(readFileSync(manifest, 'utf8')).toContain('23.1.1');
+        const result = put('.nx/cache/11/terminal', 'cached output');
+        const prune = {
+          ...options(),
+          kinds: ['fallbacks'] as const,
+          now: now + 3 * HOUR,
+        };
+        expect(cachePrune(prune).plan).toEqual([]);
+        const report = cachePrune({ ...prune, yes: true });
+        expect(report.deleted).toEqual([]);
+        expect(report.kept[0]?.why).toMatch(/23\.1\.1|Git|can't read/);
+        expect(readFileSync(result, 'utf8')).toBe('cached output');
+      } finally {
+        chmodSync(parent, 0o755);
+      }
+    },
+  );
+
+  it('never prunes through a symlink in the workspace prefix', () => {
+    git('worktree', 'add', '-q', '../old');
+    git('worktree', 'add', '-q', '../current');
+    const old = join(base, 'old');
+    const current = join(base, 'current/project');
+    put('nx.json', {}, current);
+    put('node_modules/nx/package.json', {
+      name: 'nx',
+      version: installedNxVersion(workspace),
+    });
+    put('node_modules/nx/package.json', { name: 'nx', version: '23.1.1' }, old);
+    const result = put('.nx/cache/11/terminal', 'cached output');
+    symlinkSync(root, join(old, 'project'), 'dir');
+    const prune = {
+      ...options(),
+      root: current,
+      kinds: ['fallbacks'] as const,
+      now: now + 3 * HOUR,
+    };
+    expect(cachePrune(prune).plan).toEqual([]);
+    const report = cachePrune({ ...prune, yes: true });
+    expect(report.deleted).toEqual([]);
+    expect(report.kept[0]?.why).toContain('link');
+    expect(readFileSync(result, 'utf8')).toBe('cached output');
+  });
+
+  it.each(['all', 'stale-outputs'])(
+    'keeps an Apple result in a main fallback still in use (%s)',
+    (selection) => {
+      git('worktree', 'add', '-q', '../old');
+      const old = join(base, 'old');
+      put(
+        'node_modules/nx/package.json',
+        { name: 'nx', version: '23.1.1' },
+        old,
+      );
+      put('.env', 'NX_WORKSPACE_DATA_DIRECTORY=state\n', old);
+      put('nx.json', { cacheDirectory: '.nx/cache' });
+      const { cache, databases } = locate();
+      expect(cache).toBe(join(root, '.nx/cache'));
+      const row = { hash: '11', task: ['app', 'build'] as const };
+      database(databases, [row]);
+      database(join(root, 'state'), [row], 'machine-v3.db');
+      appleBuild(cache, '11');
+      const prune = {
+        ...options(),
+        now: now + 3 * HOUR,
+        ...(selection === 'all' ? {} : { kinds: ['stale-outputs'] as const }),
+      };
+      expect(cachePrune(prune).plan).toEqual([]);
+      const report = cachePrune({ ...prune, yes: true });
+      expect(report.deleted).toEqual([]);
+      expect(report.kept).toContainEqual(
+        expect.objectContaining({
+          kind: 'stale-outputs',
+          why: expect.stringContaining('23.1.1'),
+        }),
+      );
+      expect(existsSync(join(cache, '11'))).toBe(true);
+    },
+  );
+
   it.each(['.pnp.cjs', '.pnp.js'])(
     'keeps the main and linked caches without evaluating a linked %s',
     (loader) => {

@@ -43,24 +43,30 @@ export const NO_OTHER_PROGRAMS = [
   ...['-c', 'log.showSignature=false'],
 ] as const;
 
+interface ReadOptions {
+  /** Git can report success after skipping a folder it couldn't open. */
+  readonly rejectWarnings?: boolean;
+}
+
 /** What a Git command prints, or undefined when it fails. For reading only. */
 export function readGit(
   folder: string,
   args: readonly string[],
+  { rejectWarnings = false }: ReadOptions = {},
 ): string | undefined {
   // Node throws for these, and no name in Git has one.
   if (args.some((arg) => arg.includes('\0'))) return undefined;
-  const { status, stdout } = spawnSync(
+  const { status, stdout, stderr } = spawnSync(
     'git',
     [...NO_OTHER_PROGRAMS, '-C', folder, ...args],
     {
       encoding: 'utf8',
       env: gitEnvironment(),
       maxBuffer: 256 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'ignore'],
+      stdio: ['ignore', 'pipe', rejectWarnings ? 'pipe' : 'ignore'],
     },
   );
-  return status === 0 ? stdout : undefined;
+  return status === 0 && (!rejectWarnings || !stderr) ? stdout : undefined;
 }
 
 export interface GitWorktree {
@@ -80,8 +86,13 @@ export interface GitWorktree {
 /** Every worktree of the repository a folder is in, or undefined without one. */
 export function listWorktrees(
   folder: string,
+  options?: ReadOptions,
 ): readonly GitWorktree[] | undefined {
-  const output = readGit(folder, ['worktree', 'list', '--porcelain', '-z']);
+  const output = readGit(
+    folder,
+    ['worktree', 'list', '--porcelain', '-z'],
+    options,
+  );
   return output === undefined ? undefined : parseWorktrees(output);
 }
 
