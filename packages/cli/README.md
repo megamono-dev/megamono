@@ -96,6 +96,8 @@ megamono help tidy
 
 To write anything, `add app`, `add library`, `add feature`, `add database`, `add integration` and `add springbar` need a branch other than your default one, with nothing uncommitted.
 
+`add app`, `add library` and `add feature` first install the Nx plugins they need, if your repo doesn't have them. `--dry-run` lists those with their versions. If your repo already declares a plugin that isn't installed, restore your dependencies before adding a library or feature.
+
 If adding something fails partway, the command says which step finished, where to look for new files and how to try again.
 
 ## Use it in scripts and with agents

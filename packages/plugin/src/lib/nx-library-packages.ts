@@ -39,6 +39,18 @@ export function missingNxPackages(
   ];
 }
 
+/** The packages that `megamono add` installs before it runs the generator. */
+function plannedInstall(
+  value = process.env['MEGAMONO_INSTALL_PLAN'],
+): readonly unknown[] {
+  try {
+    const names: unknown = JSON.parse(value ?? '[]');
+    return Array.isArray(names) ? names : [];
+  } catch {
+    return [];
+  }
+}
+
 /** What to do about the missing packages, for a plan. */
 export function missingNxPackagesNote(
   missing: readonly string[],
@@ -46,6 +58,9 @@ export function missingNxPackagesNote(
 ): string {
   const nx = installedNxVersion(workspaceRoot);
   const names = missing.map((name) => `\`${name}\``).join(' and ');
+  const planned = plannedInstall();
+  if (missing.every((name) => planned.includes(name)))
+    return `The new files aren't listed, because Nx needs ${names} for that. The real run installs ${missing.length > 1 ? 'them' : 'it'} first.\n`;
   const [are, them] = missing.length > 1 ? ["aren't", 'them'] : ["isn't", 'it'];
   const stops = missing.includes('@nx/js') ? 'stops' : 'can stop';
   return [

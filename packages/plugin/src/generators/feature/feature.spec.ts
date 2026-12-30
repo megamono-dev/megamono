@@ -339,6 +339,18 @@ describe('megamono add feature', () => {
     expect(files(dry.tree)).toEqual(files(real.tree));
   });
 
+  it("doesn't ask for packages that megamono add installs", async () => {
+    const repo = await workspace();
+    vi.stubEnv('NX_DRY_RUN', 'true');
+    vi.stubEnv('MEGAMONO_INSTALL_PLAN', '["@nx/js","@nx/eslint"]');
+    vi.mocked(missingNxPackages).mockReturnValue(['@nx/js', '@nx/eslint']);
+    await repo.add({ name: 'billing', app: 'acme-api' });
+    const plan = printed.join('\n');
+    expect(plan).toContain('acme-nest-billing in libs/nest-billing');
+    expect(plan).toContain('The real run installs them first.');
+    expect(plan).not.toContain('devDependencies');
+  });
+
   it.each([
     [['@nx/js'], "`@nx/js` isn't", 'stops'],
     [['@nx/eslint'], "`@nx/eslint` isn't", 'can stop'],
@@ -640,6 +652,32 @@ describe('what megamono add feature refuses', () => {
       repo.add({ name: 'Billing', app: 'acme-api' }),
     ).rejects.toThrow('kebab case');
     expect(files(repo.tree)).toEqual(before);
+  });
+
+  it("accepts what megamono add's own install changed, and nothing else", async () => {
+    const repo = await workspace();
+    vi.mocked(isHostedWorkspaceTree).mockReturnValue(true);
+    vi.stubEnv(
+      'MEGAMONO_INSTALL_CHANGES',
+      JSON.stringify(['package.json', 'pnpm-lock.yaml', 'notes.md']),
+    );
+    const dirty = (dirtyPaths: string[]) =>
+      vi.mocked(collectWorkspaceInitHostState).mockResolvedValue({
+        git: {
+          available: true,
+          clean: false,
+          dirtyPaths,
+          defaultBranch: 'main',
+          branch: 'feat/billing',
+        },
+      } as unknown as WorkspaceInitHostState);
+    dirty(['package.json', 'notes.md']);
+    await expect(
+      repo.add({ name: 'billing', app: 'acme-api' }),
+    ).rejects.toThrow('Commit or stash your changes (notes.md)');
+    dirty(['package.json', 'pnpm-lock.yaml']);
+    await repo.add({ name: 'billing', app: 'acme-api' });
+    expect(files(repo.tree)).toHaveProperty([PATHS.nested.spec]);
   });
 
   it('needs a branch with nothing uncommitted', async () => {

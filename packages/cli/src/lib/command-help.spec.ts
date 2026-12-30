@@ -69,6 +69,7 @@ describe('--help --json', () => {
     [['add', '--help', 'app', '--json'], 'megamono add'],
     [['add', 'app', 'web', '--help', '--json'], 'megamono add app'],
     [['add', 'ci', '--json', '--help'], 'megamono add <module>'],
+    [['add', 'library', '--help=true', '--json'], 'megamono add library'],
     [
       ['verify', 'runtime', 'api', '--help', '--json'],
       'megamono verify runtime',
@@ -473,6 +474,8 @@ describe('plain help', () => {
     ['auth login --service-url=nope --help', 'auth login'],
     ['add database primary --adapter=prisma --yes --help', 'add database'],
     ['add ci --yes --help', 'add <module>'],
+    ['add feature billing --help=true', 'add feature'],
+    ['add library shared --yes -h=true', 'add library'],
     ['health --profile=ci --help', 'health'],
     ['generate --name=api --help', 'generate'],
     ['feedback --submit --help', 'feedback'],
