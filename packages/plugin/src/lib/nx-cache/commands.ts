@@ -11,7 +11,6 @@ import { lt } from 'semver';
 import {
   diskUsage,
   type GitWorktree,
-  isInside,
   listWorktrees,
   readGit,
   realPath,
@@ -387,6 +386,20 @@ function mainCacheUse(
 const UNKNOWN_CHECKOUTS = "Git couldn't identify all the checkouts";
 
 /**
+ * realpath resolves links but can leave two spellings of the same name on
+ * case-insensitive volumes. Compare each directory by device and file ID.
+ */
+function directoryIds(path: string): string[] {
+  const ids: string[] = [];
+  for (let dir = realpathSync.native(path); ; dir = dirname(dir)) {
+    const { dev, ino } = statSync(dir, { bigint: true });
+    if (!ino) throw new Error("Can't identify a cache directory");
+    ids.push(`${dev}:${ino}`);
+    if (dir === dirname(dir)) return ids;
+  }
+}
+
+/**
  * A result reached through a link or cacheDirectory may look like an unused
  * fallback in a third checkout, a shared Apple result, or an orphan. Check
  * every proposed removal against the physical paths, in both directions.
@@ -400,20 +413,25 @@ function protectLinkedResults(
   const prefix = readGit(root, ['rev-parse', '--show-prefix'], {
     rejectWarnings: true,
   })?.trimEnd();
-  function keep(why: string, paths?: readonly string[]): PrunePlan {
+  const caches = new Set<string>();
+  const ancestors = new Set<string>();
+  function keep(why: string, all = true): PrunePlan {
     const plan = found.plan.filter(({ path, kind }) => {
-      if (
-        paths &&
-        !paths.some((cache) => isInside(cache, path) || isInside(path, cache))
-      )
-        return true;
+      if (!all) {
+        try {
+          const ids = directoryIds(path);
+          if (!ancestors.has(ids[0]) && !ids.some((id) => caches.has(id)))
+            return true;
+        } catch {
+          // No proof that this path is independent of an older cache.
+        }
+      }
       found.kept.push({ kind, path, why });
       return false;
     });
     return { plan, kept: found.kept };
   }
   if (!checkouts || prefix === undefined) return keep(UNKNOWN_CHECKOUTS);
-  const paths = new Set<string>();
   let why: string | undefined;
   for (const peer of checkouts) {
     if (peer.main || peer.bare || peer.prunable !== undefined) continue;
@@ -427,18 +445,21 @@ function protectLinkedResults(
       for (const folder of use.folders) {
         const main = join(checkouts[0].path, relative(peer.path, folder));
         for (const base of [main, folder]) {
-          const caches = legacyCachePaths(base);
-          if (!caches) return keep(why);
-          for (const cache of caches)
-            if (statSync(cache, { throwIfNoEntry: false }))
-              paths.add(realpathSync(cache));
+          const paths = legacyCachePaths(base);
+          if (!paths) return keep(why);
+          for (const path of paths) {
+            if (!statSync(path, { throwIfNoEntry: false })) continue;
+            const ids = directoryIds(path);
+            caches.add(ids[0]);
+            for (const id of ids) ancestors.add(id);
+          }
         }
       }
     } catch {
       return keep(why);
     }
   }
-  return why ? keep(why, [...paths]) : found;
+  return why ? keep(why, false) : found;
 }
 
 /**

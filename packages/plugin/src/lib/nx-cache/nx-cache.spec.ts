@@ -303,6 +303,42 @@ describe('where the cache is', () => {
     });
   });
 
+  it("does not resolve another checkout's preset for an older Nx", () => {
+    git('worktree', 'add', '-q', '../linked');
+    const linked = join(base, 'linked');
+    put(
+      'node_modules/nx/package.json',
+      { name: 'nx', version: '23.1.1' },
+      linked,
+    );
+    put(
+      'node_modules/nx/src/native.js',
+      `exports.getMainWorktreeRoot = () => ${JSON.stringify(root)};`,
+      linked,
+    );
+    const preset = './other-worktree-preset.json';
+    put(preset, { cacheDirectory: 'not-used' });
+    put('nx.json', { extends: preset, cacheDirectory: 'main-cache' });
+    // Resolving a package can enter a different Plug'n'Play loader even
+    // when nobody requires the package or uses the resolved filename.
+    const resolve = vi.spyOn(
+      Module as unknown as { _resolveFilename(request: string): string },
+      '_resolveFilename',
+    );
+    try {
+      const usedPreset = () =>
+        resolve.mock.calls.some(([name]) => name === preset);
+      expect(cacheLocation(linked, { env }).cache).toBe(
+        join(root, 'main-cache'),
+      );
+      expect(usedPreset()).toBe(false);
+      expect(location.readNxSettings(root).preset).toBe(preset);
+      expect(usedPreset()).toBe(true);
+    } finally {
+      resolve.mockRestore();
+    }
+  });
+
   it.each(['22.7.0', '22.7.10', '23.1.1'])(
     'reads the main cache and database but keeps workspace data local on Nx %s',
     (version) => {
@@ -1100,6 +1136,8 @@ describe('prune', () => {
     'directory link',
     'nx.json',
     'peer environment',
+    'direnv',
+    'alternate spelling',
     'late',
   ])('keeps a live main result stored in a third checkout via %s', (layout) => {
     git('worktree', 'add', '-q', '../old');
@@ -1116,6 +1154,19 @@ describe('prune', () => {
     const result = put('11/terminal', 'cached output', cache);
     const redirect = () => {
       if (layout === 'nx.json') put('nx.json', { cacheDirectory: cache });
+      else if (layout === 'alternate spelling') {
+        const alias = join(base, 'MODERN');
+        // Case-insensitive volumes already give this folder two spellings.
+        if (!existsSync(alias)) symlinkSync(modern, alias, 'dir');
+        const directory = join(alias, '.nx/cache');
+        expect(statSync(directory).ino).toBe(statSync(cache).ino);
+        put('nx.json', { cacheDirectory: directory });
+      } else if (layout === 'direnv')
+        put(
+          '.envrc',
+          `export NX_CACHE_DIRECTORY="${cache}"\ntouch ran-direnv\n`,
+          old,
+        );
       else if (layout === 'peer environment')
         put(
           '.env',
@@ -1145,6 +1196,7 @@ describe('prune', () => {
       yes: true,
       ...(layout === 'late' ? { beforeDeleting: redirect } : {}),
     });
+    expect(existsSync(join(old, 'ran-direnv'))).toBe(false);
     expect(report.deleted).toEqual([]);
     expect(report.kept).toContainEqual(
       expect.objectContaining({
