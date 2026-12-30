@@ -989,9 +989,68 @@ describe('prune', () => {
     expect(readFileSync(result, 'utf8')).toBe('cached output');
   });
 
-  it.each(['all', 'stale-outputs'])(
-    'keeps an Apple result in a main fallback still in use (%s)',
-    (selection) => {
+  it('does not trust a partial worktree list even when Git exits silently', () => {
+    git('worktree', 'add', '-q', '../old');
+    const old = join(base, 'old');
+    put('node_modules/nx/package.json', { name: 'nx', version: '23.1.1' }, old);
+    const result = put('.nx/cache/11/terminal', 'cached output');
+    const admin = join(root, '.git/worktrees');
+    const prune = {
+      ...options(),
+      kinds: ['fallbacks'] as const,
+      now: now + 3 * HOUR,
+    };
+    chmodSync(admin, 0o111);
+    try {
+      expect(readFileSync(join(admin, 'old/gitdir'), 'utf8').trim()).toBe(
+        join(old, '.git'),
+      );
+      expect(cachePrune(prune).plan).toEqual([]);
+      expect(cachePrune({ ...prune, yes: true }).deleted).toEqual([]);
+      expect(readFileSync(result, 'utf8')).toBe('cached output');
+    } finally {
+      chmodSync(admin, 0o755);
+    }
+  });
+
+  it('never removes the main cache through a symlinked worktree root', () => {
+    git('worktree', 'add', '-q', '../old');
+    git('worktree', 'add', '-q', '../alias');
+    const old = join(base, 'old');
+    const alias = join(base, 'alias');
+    put('node_modules/nx/package.json', { name: 'nx', version: '23.1.1' }, old);
+    const result = put('.nx/cache/11/terminal', 'cached output');
+    rmSync(alias, { force: true, recursive: true });
+    symlinkSync(root, alias, 'dir');
+    expect(worktrees.listWorktrees(root)?.map(({ path }) => path)).toContain(
+      alias,
+    );
+    const prune = {
+      ...options(),
+      kinds: ['fallbacks'] as const,
+      now: now + 3 * HOUR,
+    };
+    expect(cachePrune(prune).plan).toEqual([]);
+    const report = cachePrune({ ...prune, yes: true });
+    expect(report.deleted).toEqual([]);
+    expect(report.kept).toContainEqual(
+      expect.objectContaining({
+        path: join(alias, '.nx/cache'),
+        why: expect.stringContaining('link'),
+      }),
+    );
+    expect(readFileSync(result, 'utf8')).toBe('cached output');
+  });
+
+  it.each([
+    ['all', 'plain'],
+    ['stale-outputs', 'plain'],
+    ['all', 'linked cache'],
+    ['stale-outputs', 'linked .nx'],
+    ['all', 'absolute path'],
+  ])(
+    'keeps an Apple result in a main fallback still in use (%s, %s)',
+    (selection, layout) => {
       git('worktree', 'add', '-q', '../old');
       const old = join(base, 'old');
       put(
@@ -1000,9 +1059,20 @@ describe('prune', () => {
         old,
       );
       put('.env', 'NX_WORKSPACE_DATA_DIRECTORY=state\n', old);
-      put('nx.json', { cacheDirectory: '.nx/cache' });
+      const outside = join(base, 'other');
+      mkdirSync(outside);
+      if (layout === 'linked .nx')
+        symlinkSync(outside, join(root, '.nx'), 'dir');
+      if (layout === 'linked cache') {
+        mkdirSync(join(root, '.nx'), { recursive: true });
+        symlinkSync(outside, join(root, '.nx/cache'), 'dir');
+      }
+      const directory = layout === 'absolute path' ? outside : '.nx/cache';
+      put('nx.json', { cacheDirectory: directory });
       const { cache, databases } = locate();
-      expect(cache).toBe(join(root, '.nx/cache'));
+      expect(cache).toBe(
+        layout === 'absolute path' ? outside : join(root, '.nx/cache'),
+      );
       const row = { hash: '11', task: ['app', 'build'] as const };
       database(databases, [row]);
       database(join(root, 'state'), [row], 'machine-v3.db');

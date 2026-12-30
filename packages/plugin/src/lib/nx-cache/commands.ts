@@ -6,11 +6,10 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { lt } from 'semver';
 import {
   diskUsage,
-  isInside,
   type GitWorktree,
   listWorktrees,
   readGit,
@@ -257,8 +256,7 @@ function planStaleOutputs(
   if (state.state !== 'read') return;
   // An Apple result in a local cache may also be indexed by a linked
   // checkout's older Nx, in a database only that checkout knows about.
-  const inUse =
-    shared || !nxChecksFiles(nx) ? undefined : localCacheUse(root, cache);
+  const inUse = shared || !nxChecksFiles(nx) ? undefined : localCacheUse(root);
   for (const {
     hash,
     project,
@@ -398,12 +396,38 @@ function linkedCacheUse(
   return undefined;
 }
 
-function localCacheUse(root: string, cache: string): string | undefined {
-  const checkouts = listWorktrees(root, { rejectWarnings: true });
-  const main = checkouts?.find(({ main }) => main);
-  if (!checkouts || !main) return UNKNOWN_CHECKOUTS;
-  if (isInside(main.path, cache)) return linkedCacheUse(checkouts, '');
-  return undefined;
+/**
+ * A successful worktree list can silently omit every peer if Git can enter
+ * its worktrees directory but can't list it. Compare the registrations.
+ */
+function cacheWorktrees(root: string): readonly GitWorktree[] | undefined {
+  const strict = { rejectWarnings: true };
+  const checkouts = listWorktrees(root, strict);
+  const admin = readGit(
+    root,
+    ['rev-parse', '--git-path', 'worktrees'],
+    strict,
+  )?.trimEnd();
+  if (!checkouts?.length || !admin) return undefined;
+  try {
+    const path = resolve(root, admin);
+    const directory = lstatSync(path, { throwIfNoEntry: false });
+    if (!directory) return checkouts.length === 1 ? checkouts : undefined;
+    if (!directory.isDirectory()) return undefined;
+    const entries = readdirSync(path, { withFileTypes: true });
+    const count = entries.filter(
+      (entry) => entry.isDirectory() || entry.isSymbolicLink(),
+    ).length;
+    return count === checkouts.length - 1 ? checkouts : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function localCacheUse(root: string): string | undefined {
+  // A symlink or an absolute cacheDirectory can put the main cache anywhere.
+  const checkouts = cacheWorktrees(root);
+  return checkouts ? linkedCacheUse(checkouts, '') : UNKNOWN_CHECKOUTS;
 }
 
 function planFallbacks(
@@ -415,7 +439,7 @@ function planFallbacks(
   const prefix = readGit(root, ['rev-parse', '--show-prefix'], {
     rejectWarnings: true,
   })?.trimEnd();
-  const worktrees = listWorktrees(root, { rejectWarnings: true });
+  const worktrees = cacheWorktrees(root);
   if (prefix === undefined || !worktrees?.length) {
     const path = join(root, '.nx', 'cache');
     if (isFolder(path) && names(path).length)
@@ -434,9 +458,10 @@ function planFallbacks(
     const path = join(checkout, '.nx', 'cache');
     if (!isFolder(path) || names(path).length === 0) continue;
     const keep = (why: string) => into.kept.push({ kind, path, why });
-    // The prefix from our own branch may be a symlink on another one.
-    // Anchor both checks to the Git worktree, before reading checkout settings.
-    const safety = planRemoval(worktree, path);
+    // The worktree itself or the project within it may have become a link.
+    // Keep both inside the path checked at planning and removal time.
+    const within = dirname(worktree);
+    const safety = planRemoval(within, path);
     if (typeof safety === 'string') {
       keep(safety);
       continue;
@@ -506,7 +531,7 @@ function planFallbacks(
       keep(
         'something used it in the past hour, such as an agent in a sandbox. Try again later',
       );
-    else plan(into, kind, worktree, path, 'Nx uses the shared cache now');
+    else plan(into, kind, within, path, 'Nx uses the shared cache now');
   }
 }
 
