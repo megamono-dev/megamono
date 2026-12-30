@@ -1421,6 +1421,39 @@ describe('@megamono/cli', () => {
     });
 
     it.each(kinds)(
+      'preserves a declared but uninstalled plugin when adding a %s',
+      async (kind) => {
+        const root = await workspace('npm');
+        const path = join(root, 'package.json');
+        const manifest = JSON.parse(await readFile(path, 'utf8'));
+        for (const [field, specifier] of [
+          ['dependencies', '^0.0.1'],
+          ['devDependencies', 'file:./eslint'],
+          ['optionalDependencies', '0.0.2'],
+          ['peerDependencies', '*'],
+        ]) {
+          await json(path, {
+            ...manifest,
+            [field]: { ...manifest[field], '@nx/eslint': specifier },
+          });
+          const original = await readFile(path, 'utf8');
+          for (const flags of [[], ['--dry-run']]) {
+            const harness = io(root);
+            const args = [...commands[kind], ...flags];
+            expect((await runMegamonoCli(args, harness.value)).exitCode).toBe(
+              3,
+            );
+            expect(harness.invocations).toEqual([]);
+            expect(harness.stderr.join(' ')).toContain(
+              '@nx/eslint is already declared',
+            );
+            expect(await readFile(path, 'utf8')).toBe(original);
+          }
+        }
+      },
+    );
+
+    it.each(kinds)(
       'requires the plugins before delegating a %s with --skipInstall',
       async (kind) => {
         for (const installed of [[], ['@nx/js'], ['@nx/eslint']]) {

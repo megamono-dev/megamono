@@ -2466,6 +2466,32 @@ async function installAndGenerate(
   return { exitCode: generated.exitCode };
 }
 
+/** An add command must never replace a repository-owned range or local source. */
+async function checkUninstalledDeclarations(
+  root: string,
+  missing: readonly string[],
+): Promise<void> {
+  const fields = [
+    'dependencies',
+    'devDependencies',
+    'optionalDependencies',
+    'peerDependencies',
+  ] as const;
+  const manifest = (await readManifest(root)) as Partial<
+    Record<(typeof fields)[number], Record<string, unknown>>
+  >;
+  for (const name of missing) {
+    const field = fields.find((key) =>
+      Object.hasOwn(manifest[key] ?? {}, name),
+    );
+    if (field)
+      throw new CliError(
+        `${name} is already declared in package.json (${field}) but is not installed. Restore the workspace dependencies before retrying.`,
+        3,
+      );
+  }
+}
+
 /** `add library` and `add feature`, which need the same plugins of Nx's. */
 async function addLibraries(
   io: MegamonoCliIo,
@@ -2500,6 +2526,7 @@ async function addLibraries(
       args: accepted ? run.args : planArgs,
       ...(accepted ? { install } : {}),
     });
+  await checkUninstalledDeclarations(workspace.root, install.missing);
   // Ask the generator for its plan first. It refuses a wrong app or a name that's
   // taken, and an install before that would leave changes for nothing.
   const [command, commandArgs] = nxInvocation(
