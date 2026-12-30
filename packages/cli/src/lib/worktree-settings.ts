@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { GitWorktree } from './git-worktrees.js';
 
@@ -21,18 +21,23 @@ const isInsideWorkspace = (path: unknown): path is string =>
 export class SettingsError extends Error {}
 
 export function worktreeSettings(root: string): WorktreeSettings {
+  const file = join(root, 'megamono.json');
   let source: string;
   try {
-    source = readFileSync(join(root, 'megamono.json'), 'utf8');
+    if (!lstatSync(file, { throwIfNoEntry: false }))
+      return { directory: DEFAULT_DIRECTORY, copy: [] };
+    source = readFileSync(file, 'utf8');
   } catch {
-    return { directory: DEFAULT_DIRECTORY, copy: [] };
+    throw new SettingsError(
+      `Can't read ${file}. Check the file and its permissions.`,
+    );
   }
   let worktrees: { directory?: unknown; copy?: unknown } | undefined;
   try {
     ({ worktrees } = JSON.parse(source) as { worktrees?: typeof worktrees });
   } catch {
     throw new SettingsError(
-      `${join(root, 'megamono.json')} isn't valid JSON, so its worktree settings can't be read.`,
+      `${file} isn't valid JSON, so its worktree settings can't be read.`,
     );
   }
   const { directory = DEFAULT_DIRECTORY, copy = [] } = worktrees ?? {};
