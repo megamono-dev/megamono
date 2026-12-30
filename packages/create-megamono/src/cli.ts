@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 
 import { parseArgs } from 'node:util';
+import {
+  InvalidBoolean,
+  normalizeOptions,
+  splitArguments,
+} from './lib/option-spelling.js';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { stdin, stdout } from 'node:process';
@@ -480,50 +485,62 @@ function writePlanResult(plan: CreationPlan): void {
   }
 }
 
+export const OPTIONS = {
+  directory: { type: 'string' },
+  apps: { type: 'string' },
+  packages: { type: 'string' },
+  'package-scope': { type: 'string' },
+  'package-access': { type: 'string' },
+  services: { type: 'string' },
+  'database-adapter': { type: 'string' },
+  'database-name': { type: 'string' },
+  styling: { type: 'string' },
+  router: { type: 'string' },
+  'apple-platforms': { type: 'string' },
+  'apple-project-name': { type: 'string' },
+  'apple-target-layout': { type: 'string' },
+  'apple-device-family': { type: 'string' },
+  'service-runner': { type: 'string' },
+  springbar: { type: 'boolean' },
+  integrations: { type: 'string' },
+  interactive: { type: 'string' },
+  install: { type: 'string' },
+  verify: { type: 'string' },
+  'local-packages': { type: 'string' },
+  'package-manager': { type: 'string' },
+  'cleanup-on-failure': { type: 'boolean', default: false },
+  'dry-run': { type: 'boolean', default: false },
+  resume: { type: 'boolean', default: false },
+  version: { type: 'boolean', default: false },
+  json: { type: 'boolean', default: false },
+} as const;
+
+const names = Object.entries(OPTIONS).map(([name, { type }]) => ({
+  name: `--${name}`,
+  type,
+}));
+
+export function parseOptions(argv: readonly string[]) {
+  return parseArgs({
+    args: normalizeOptions(argv, names, 'flags'),
+    allowPositionals: true,
+    strict: true,
+    options: OPTIONS,
+  });
+}
+
 export async function main(
   argv: readonly string[] = process.argv.slice(2),
 ): Promise<number> {
   // `yarn dlx` adds it, and the new workspace is outside that folder.
   dropYarnLoader();
   try {
-    if (argv.includes('--help') || argv.includes('-h')) {
+    const { options } = splitArguments(argv);
+    if (options.includes('--help') || options.includes('-h')) {
       stdout.write(HELP);
       return 0;
     }
-    const parsed = parseArgs({
-      args: [...argv],
-      allowPositionals: true,
-      strict: true,
-      options: {
-        directory: { type: 'string' },
-        apps: { type: 'string' },
-        packages: { type: 'string' },
-        'package-scope': { type: 'string' },
-        'package-access': { type: 'string' },
-        services: { type: 'string' },
-        'database-adapter': { type: 'string' },
-        'database-name': { type: 'string' },
-        styling: { type: 'string' },
-        router: { type: 'string' },
-        'apple-platforms': { type: 'string' },
-        'apple-project-name': { type: 'string' },
-        'apple-target-layout': { type: 'string' },
-        'apple-device-family': { type: 'string' },
-        'service-runner': { type: 'string' },
-        springbar: { type: 'boolean' },
-        integrations: { type: 'string' },
-        interactive: { type: 'string' },
-        install: { type: 'string' },
-        verify: { type: 'string' },
-        'local-packages': { type: 'string' },
-        'package-manager': { type: 'string' },
-        'cleanup-on-failure': { type: 'boolean', default: false },
-        'dry-run': { type: 'boolean', default: false },
-        resume: { type: 'boolean', default: false },
-        version: { type: 'boolean', default: false },
-        json: { type: 'boolean', default: false },
-      },
-    });
+    const parsed = parseOptions(argv);
     if (parsed.values.version) {
       const identity = buildIdentity();
       stdout.write(
@@ -623,7 +640,12 @@ export async function main(
     writePlanResult(await createMegamono(input));
     return 0;
   } catch (error) {
-    const exitCode = error instanceof CreateMegamonoError ? error.exitCode : 1;
+    const exitCode =
+      error instanceof CreateMegamonoError
+        ? error.exitCode
+        : error instanceof InvalidBoolean
+          ? 2
+          : 1;
     process.stderr.write(
       `${error instanceof Error ? error.message : String(error)}\n`,
     );

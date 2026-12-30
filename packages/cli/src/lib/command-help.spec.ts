@@ -553,6 +553,13 @@ describe('the definitions and the code', () => {
   /** Other ways to write an option that has help. */
   const SPELLINGS: Readonly<Record<string, string>> = {
     '--dryRun': '--dry-run',
+    '--d': '--dry-run',
+    '--no-d': '--dry-run',
+    '--noD': '--dry-run',
+    '--no-survey': '--survey',
+    '--noSurvey': '--survey',
+    // Prefix that the option parser uses for negative flags.
+    '--no-': '--no-docs',
     '--no-interactive': '--interactive',
     // `--playstack-${kind}`
     '--playstack-': '--playstack-web',
@@ -584,4 +591,15 @@ describe('the definitions and the code', () => {
     ]);
     expect(compared.filter((word) => !words.has(word))).toEqual([]);
   });
+});
+
+describe('displayed option spelling', () => {
+  it.each(PATHS)(
+    'uses dashes for every flag in %s help and examples',
+    async (path) => {
+      const capitals = /--[a-z][\w-]*[A-Z]/;
+      expect(JSON.stringify(helpFor(path))).not.toMatch(capitals);
+      expect(await page(path)).not.toMatch(capitals);
+    },
+  );
 });

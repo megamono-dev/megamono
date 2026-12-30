@@ -4,17 +4,19 @@
   "title": "Add a document type to a content collection library",
   "type": "object",
   "properties": {
-    "collection": {
+    "contentCollection": {
       "type": "string",
+      "description": "The name of an existing content library, such as articles or @acme/articles.",
       "$default": { "$source": "argv", "index": 0 },
       "x-prompt": "Which content collection should receive the type?"
     },
     "name": {
       "type": "string",
+      "description": "The document type to add, such as post or release-note.",
       "$default": { "$source": "argv", "index": 1 },
       "x-prompt": "What should the document type be called?"
     }
   },
-  "required": ["collection", "name"],
+  "required": ["contentCollection", "name"],
   "additionalProperties": false
 }

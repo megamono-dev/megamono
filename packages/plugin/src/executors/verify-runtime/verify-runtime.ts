@@ -49,7 +49,7 @@ const runExecutor: PromiseExecutor<VerifyRuntimeExecutorSchema> = async (
     (target ? outputPathFromTarget(node.data.root, target) : null);
   if (!outputPath || !isSafeWorkspaceRelativePath(outputPath)) {
     logger.error(
-      `Unable to infer a safe output path for ${project}:${targetName}; pass --outputPath explicitly.`,
+      `Unable to infer a safe output path for ${project}:${targetName}. Pass --output-path to megamono verify runtime or --outputPath to nx run.`,
     );
     return { success: false };
   }

@@ -3,6 +3,8 @@ import type { CommandDefinition, OptionDefinition } from './command-help.js';
 export interface CommandArguments {
   /** The options without a value that were given. */
   readonly flags: ReadonlySet<string>;
+  /** Explicit exclusions, distinct from omitted selectors. */
+  readonly disabled: ReadonlySet<string>;
   readonly values: Readonly<Record<string, string>>;
   /** What was typed without a flag, in order. */
   readonly words: readonly string[];
@@ -23,6 +25,7 @@ export function commandArguments(
       .map((option) => [option.name as string, option]),
   );
   const flags = new Set<string>();
+  const disabled = new Set<string>();
   const values: Record<string, string> = {};
   const words: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
@@ -40,7 +43,18 @@ export function commandArguments(
     const option = options.get(flag);
     if (!option) return { invalid: `megamono ${name} doesn't take ${flag}.` };
     if (option.type === 'boolean') {
-      if (equals >= 0) return { invalid: `${flag} takes no value.` };
+      if (equals >= 0) {
+        if (
+          flag.slice(2).includes('-') &&
+          argument.slice(equals + 1) === 'false'
+        ) {
+          flags.delete(flag);
+          disabled.add(flag);
+          continue;
+        }
+        return { invalid: `${flag} takes no value.` };
+      }
+      disabled.delete(flag);
       flags.add(flag);
       continue;
     }
@@ -58,5 +72,5 @@ export function commandArguments(
   );
   return missing
     ? { invalid: `megamono ${name} needs a ${missing.name}.` }
-    : { flags, values, words };
+    : { flags, disabled, values, words };
 }

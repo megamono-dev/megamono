@@ -35,6 +35,8 @@ npm exec -- nx run my-workspace-site:serve
 
 ## Choose everything up front
 
+Options with more than one word accept dashes or camelCase. The examples and `--help` use dashes.
+
 Flags skip their questions, and `--interactive=false` skips the rest. Add `--dry-run` to see the plan without creating anything:
 
 ```sh

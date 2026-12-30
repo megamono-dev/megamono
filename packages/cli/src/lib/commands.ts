@@ -224,7 +224,7 @@ const APP_EXAMPLES = [
   'megamono add app web',
   'megamono add app api --name=admin-api --interactive=false --yes',
   'megamono add app web --dry-run',
-  'megamono add app android --applicationId=com.example.app --yes',
+  'megamono add app android --application-id=com.example.app --yes',
 ];
 const PASSES_ON = (what: string) =>
   `${what} failed or refused an option. If it returns another code, you get that one`;
@@ -240,7 +240,7 @@ const SERVICE_FAILED =
 
 const LIBRARY_EXAMPLES = [
   'megamono add library browser-auth --platform=web --yes',
-  'megamono add library client --publishable --access=public --skipInstall --yes',
+  'megamono add library client --publishable --access=public --skip-install --yes',
 ];
 const DATABASE_EXAMPLES = [
   'megamono add database events --adapter=drizzle',
@@ -253,8 +253,8 @@ const MODULE_EXAMPLES = ['megamono add docs', 'megamono add ci --dry-run'];
 const SPRINGBAR_EXAMPLES = ['megamono add springbar --dry-run'];
 
 const VERIFY_EXAMPLES = {
-  runtime: ['megamono verify runtime api --outputPath=dist/apps/api'],
-  dependencies: ['megamono verify dependencies --checkActiveToolchain=false'],
+  runtime: ['megamono verify runtime api --output-path=dist/apps/api'],
+  dependencies: ['megamono verify dependencies --check-active-toolchain=false'],
   container: [
     'megamono verify container --dockerfile=apps/api/Dockerfile',
     'megamono verify container --dockerfile=apps/api/Dockerfile --smoke',
@@ -385,7 +385,7 @@ const definitions = {
     summary: 'Add an application, a library, a feature, a database or a module',
     usage: [
       'megamono add app [type] [options]',
-      `megamono add library <name> [--platform=${PLATFORMS.join('|')}] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]`,
+      `megamono add library <name> [--platform=${PLATFORMS.join('|')}] [--publishable] [--access=restricted|public] [--skip-install] [--dry-run|--yes]`,
       'megamono add feature <name> [--app=<project>] [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]',
       'megamono add database [name] [options]',
       'megamono add integration --packages=<names> [options]',
@@ -435,19 +435,19 @@ const definitions = {
         description: 'Next.js router, for web and site applications',
       },
       {
-        name: '--displayName',
+        name: '--display-name',
         type: 'string',
         value: '<product-name>',
         description: 'Product name of an Android application or an extension',
       },
       {
-        name: '--applicationId',
+        name: '--application-id',
         type: 'string',
         value: '<reverse-DNS-id>',
         description: 'Reverse-DNS ID of an Android application',
       },
       {
-        name: '--applePlatforms',
+        name: '--apple-platforms',
         type: 'array',
         default: 'macos',
         choices: ['ios', 'ipados', 'macos', 'watchos', 'tvos', 'visionos'],
@@ -455,32 +455,32 @@ const definitions = {
         description: 'Platforms of an Apple application',
       },
       {
-        name: '--appleTargetLayout',
+        name: '--apple-target-layout',
         type: 'string',
         choices: ['multiplatform', 'separate'],
         description:
           'Share one Apple target between platforms, or give each its own. watchOS always has its own',
       },
       {
-        name: '--appleProjectName',
+        name: '--apple-project-name',
         type: 'string',
         value: '<name>',
         description: 'Name of the native Apple project, targets and schemes',
       },
       {
-        name: '--appleDeviceFamily',
+        name: '--apple-device-family',
         type: 'string',
         choices: ['universal', 'iphone', 'ipad'],
         description: 'iOS devices an Apple application runs on',
       },
       {
-        name: '--manifestVersion',
+        name: '--manifest-version',
         type: 'number',
         choices: [2, 3],
         description: 'Manifest version of an extension',
       },
       {
-        name: '--contentScriptMatches',
+        name: '--content-script-matches',
         type: 'array',
         value: '<patterns>',
         description:
@@ -488,7 +488,7 @@ const definitions = {
       },
       LOCAL_PACKAGES,
       {
-        name: '--skipInstall',
+        name: '--skip-install',
         type: 'boolean',
         description:
           "Don't install anything. The plugins that the application needs have to be there",
@@ -544,7 +544,7 @@ const definitions = {
           'Registry access of a publishable library. It gets restricted without this',
       },
       {
-        name: '--skipInstall',
+        name: '--skip-install',
         type: 'boolean',
         description: "Don't install any packages, before or afterwards",
       },
@@ -607,7 +607,7 @@ const definitions = {
         description: "The spec's title. Defaults to the name in sentence case",
       },
       {
-        name: '--skipInstall',
+        name: '--skip-install',
         type: 'boolean',
         description: "Don't install any packages, before or afterwards",
       },
@@ -1137,14 +1137,14 @@ const definitions = {
     ],
     options: [
       {
-        name: '--outputPath',
+        name: '--output-path',
         type: 'string',
         value: '<path>',
         description:
           'Folder with the built output. Defaults to the output of the build target',
       },
       {
-        name: '--webpackEvidence',
+        name: '--webpack-evidence',
         type: 'string',
         value: '<file>',
         description: 'File with the Webpack chunk evidence from the build',
@@ -1190,11 +1190,11 @@ const definitions = {
     usage: VERIFY_USAGE.dependencies,
     options: [
       {
-        name: '--checkActiveToolchain',
+        name: '--check-active-toolchain',
         type: 'boolean',
         default: true,
         description:
-          'Compare the running Node and package manager with what the repository requires. --checkActiveToolchain=false skips it',
+          'Compare the running Node and package manager with what the repository requires. --check-active-toolchain=false skips it',
       },
       ARTIFACT_MANIFEST,
     ],

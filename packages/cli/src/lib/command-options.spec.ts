@@ -147,7 +147,7 @@ function isLocal(name: ts.Identifier): boolean {
 const SPELLINGS: Readonly<Record<string, readonly string[]>> = {
   '--dryRun': ['--dry-run'],
   '--no-interactive': ['--interactive'],
-  '--skip-install': ['--skipInstall'],
+  '--skipInstall': ['--skip-install'],
   '--playstack-': ['--playstack-web', '--playstack-api'],
 };
 
@@ -271,9 +271,9 @@ const NOT_THEIRS: Readonly<Partial<Record<CommandPath, readonly string[]>>> =
       'add library': [start, source, '--interactive'],
       // It always writes, so there's nothing for --yes to confirm.
       'add feature': [start, source, '--interactive', '--yes'],
-      'add database': [start, source, '--skipInstall'],
-      'add integration': [start, source, '--interactive', '--skipInstall'],
-      'add <module>': [start, '--skipInstall'],
+      'add database': [start, source, '--skip-install'],
+      'add integration': [start, source, '--interactive', '--skip-install'],
+      'add <module>': [start, '--skip-install'],
       // It uses init's parser. These are refused, or change nothing.
       'add springbar': [
         start,

@@ -7,6 +7,8 @@ import { input, select, checkbox } from '@inquirer/prompts';
 import {
   createInteractivePrompt,
   isMainModule,
+  OPTIONS,
+  parseOptions,
   main,
   resolveInteractive,
   selectApplications,
@@ -427,6 +429,16 @@ describe('CLI entrypoint', () => {
     }
   });
 
+  it('ignores literal help flags when reporting the version', async () => {
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      await expect(main(['--version', '--', '--help', '-h'])).resolves.toBe(0);
+      expect(output).toHaveBeenCalledExactlyOnceWith(`${manifest.version}\n`);
+    } finally {
+      output.mockRestore();
+    }
+  });
+
   it('reports machine-readable build identity without a workspace name', async () => {
     const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
     try {
@@ -700,5 +712,90 @@ describe('Apple creation CLI', () => {
     expect(result.appleTargetLayout).toBe('separate');
     expect(questions).toContain('Apple platforms (empty selects macos)');
     expect(questions).toContain('Apple target layout');
+  });
+});
+
+describe('option spelling', () => {
+  for (const [name, { type }] of Object.entries(OPTIONS)) {
+    if (!name.includes('-')) continue;
+    it(`accepts both spellings of --${name} with a space and with =`, () => {
+      const camel = name.replace(/-([a-z])/g, (_, c: string) =>
+        c.toUpperCase(),
+      );
+      for (const key of [name, camel]) {
+        for (const value of type === 'boolean'
+          ? [true, false]
+          : ['Studio = One']) {
+          for (const args of [
+            [`--${key}=${value}`],
+            [`--${key}`, String(value)],
+          ]) {
+            const result = parseOptions(args);
+            expect(result.positionals).toEqual([]);
+            expect(result.values).toHaveProperty(name, value);
+          }
+        }
+        if (type === 'boolean') {
+          const on = `--${name}`;
+          for (const off of [
+            `--no-${key}`,
+            `--no${camel[0].toUpperCase()}${camel.slice(1)}`,
+          ]) {
+            expect(parseOptions([on, off]).values).toHaveProperty(name, false);
+            expect(parseOptions([off, on]).values).toHaveProperty(name, true);
+          }
+        }
+      }
+    });
+  }
+
+  it('keeps literal options and values after the separator', () => {
+    expect(
+      parseOptions(['--', '--packageManager', 'pnpm', '--dryRun']).positionals,
+    ).toEqual(['--packageManager', 'pnpm', '--dryRun']);
+  });
+
+  it('plans the same workspace with either spelling, including mixed duplicates', async () => {
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      const plan = async (...flags: string[]) => {
+        output.mockClear();
+        expect(
+          await main([
+            'option-example',
+            'site',
+            '--interactive=false',
+            ...flags,
+          ]),
+        ).toBe(0);
+        return output.mock.calls.map(([text]) => text).join('');
+      };
+      const expected = await plan('--dry-run', '--package-manager=pnpm');
+      expect(expected).toContain('pnpm');
+      expect(await plan('--dryRun', 'true', '--packageManager', 'pnpm')).toBe(
+        expected,
+      );
+      expect(
+        await plan(
+          '--noDryRun',
+          '--dry-run=true',
+          '--package-manager=npm',
+          '--packageManager=pnpm',
+        ),
+      ).toBe(expected);
+    } finally {
+      output.mockRestore();
+    }
+  });
+  it('preserves a misspelled flag in the error', async () => {
+    const error = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      expect(await main(['--packageManagr=npm', '--version'])).not.toBe(0);
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('--packageManagr'),
+      );
+    } finally {
+      error.mockRestore();
+    }
   });
 });

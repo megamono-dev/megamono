@@ -8,7 +8,7 @@ export async function contentTypeGenerator(
 ): Promise<void> {
   addContentType(
     tree,
-    findContentCollection(tree, options.collection),
+    findContentCollection(tree, options.contentCollection),
     options.name,
   );
 }

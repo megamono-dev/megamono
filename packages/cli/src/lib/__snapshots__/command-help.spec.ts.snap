@@ -353,7 +353,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
     "megamono add app web",
     "megamono add app api --name=admin-api --interactive=false --yes",
     "megamono add app web --dry-run",
-    "megamono add app android --applicationId=com.example.app --yes",
+    "megamono add app android --application-id=com.example.app --yes",
   ],
   "exitCodes": [
     {
@@ -422,7 +422,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "choices": null,
       "default": null,
       "description": "Product name of an Android application or an extension",
-      "name": "--displayName",
+      "name": "--display-name",
       "required": false,
       "type": "string",
       "value": "<product-name>",
@@ -431,7 +431,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "choices": null,
       "default": null,
       "description": "Reverse-DNS ID of an Android application",
-      "name": "--applicationId",
+      "name": "--application-id",
       "required": false,
       "type": "string",
       "value": "<reverse-DNS-id>",
@@ -447,7 +447,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       ],
       "default": "macos",
       "description": "Platforms of an Apple application",
-      "name": "--applePlatforms",
+      "name": "--apple-platforms",
       "required": false,
       "type": "array",
       "value": "<platforms>",
@@ -459,7 +459,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       ],
       "default": null,
       "description": "Share one Apple target between platforms, or give each its own. watchOS always has its own",
-      "name": "--appleTargetLayout",
+      "name": "--apple-target-layout",
       "required": false,
       "type": "string",
       "value": "multiplatform|separate",
@@ -468,7 +468,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "choices": null,
       "default": null,
       "description": "Name of the native Apple project, targets and schemes",
-      "name": "--appleProjectName",
+      "name": "--apple-project-name",
       "required": false,
       "type": "string",
       "value": "<name>",
@@ -481,7 +481,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       ],
       "default": null,
       "description": "iOS devices an Apple application runs on",
-      "name": "--appleDeviceFamily",
+      "name": "--apple-device-family",
       "required": false,
       "type": "string",
       "value": "universal|iphone|ipad",
@@ -493,7 +493,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       ],
       "default": null,
       "description": "Manifest version of an extension",
-      "name": "--manifestVersion",
+      "name": "--manifest-version",
       "required": false,
       "type": "number",
       "value": "2|3",
@@ -502,7 +502,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "choices": null,
       "default": null,
       "description": "Pages where an extension runs a script. Without it, the extension only runs in the background",
-      "name": "--contentScriptMatches",
+      "name": "--content-script-matches",
       "required": false,
       "type": "array",
       "value": "<patterns>",
@@ -523,7 +523,7 @@ exports[`--help --json > prints the help of \`megamono add app\`, and nothing el
       "choices": null,
       "default": false,
       "description": "Don't install anything. The plugins that the application needs have to be there",
-      "name": "--skipInstall",
+      "name": "--skip-install",
       "required": false,
       "type": "boolean",
       "value": null,
@@ -840,7 +840,7 @@ exports[`--help --json > prints the help of \`megamono add feature\`, and nothin
       "choices": null,
       "default": false,
       "description": "Don't install any packages, before or afterwards",
-      "name": "--skipInstall",
+      "name": "--skip-install",
       "required": false,
       "type": "boolean",
       "value": null,
@@ -1101,7 +1101,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
   "commands": [],
   "examples": [
     "megamono add library browser-auth --platform=web --yes",
-    "megamono add library client --publishable --access=public --skipInstall --yes",
+    "megamono add library client --publishable --access=public --skip-install --yes",
   ],
   "exitCodes": [
     {
@@ -1172,7 +1172,7 @@ exports[`--help --json > prints the help of \`megamono add library\`, and nothin
       "choices": null,
       "default": false,
       "description": "Don't install any packages, before or afterwards",
-      "name": "--skipInstall",
+      "name": "--skip-install",
       "required": false,
       "type": "boolean",
       "value": null,
@@ -1302,9 +1302,9 @@ exports[`--help --json > prints the help of \`megamono add\`, and nothing else 1
     "megamono add app web",
     "megamono add app api --name=admin-api --interactive=false --yes",
     "megamono add app web --dry-run",
-    "megamono add app android --applicationId=com.example.app --yes",
+    "megamono add app android --application-id=com.example.app --yes",
     "megamono add library browser-auth --platform=web --yes",
-    "megamono add library client --publishable --access=public --skipInstall --yes",
+    "megamono add library client --publishable --access=public --skip-install --yes",
     "megamono add feature billing --app=acme-api",
     "megamono add database events --adapter=drizzle",
     "megamono add database primary --adapter=prisma --interactive=false --yes",
@@ -1320,7 +1320,7 @@ exports[`--help --json > prints the help of \`megamono add\`, and nothing else 1
   "summary": "Add an application, a library, a feature, a database or a module",
   "type": "megamono.help",
   "usage": "megamono add app [type] [options]
-megamono add library <name> [--platform=neutral|web|node|mobile|worker] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]
+megamono add library <name> [--platform=neutral|web|node|mobile|worker] [--publishable] [--access=restricted|public] [--skip-install] [--dry-run|--yes]
 megamono add feature <name> [--app=<project>] [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]
 megamono add database [name] [options]
 megamono add integration --packages=<names> [options]
@@ -2792,7 +2792,7 @@ exports[`--help --json > prints the help of \`megamono verify dependencies\`, an
   "arguments": [],
   "commands": [],
   "examples": [
-    "megamono verify dependencies --checkActiveToolchain=false",
+    "megamono verify dependencies --check-active-toolchain=false",
   ],
   "exitCodes": [
     {
@@ -2817,8 +2817,8 @@ exports[`--help --json > prints the help of \`megamono verify dependencies\`, an
     {
       "choices": null,
       "default": true,
-      "description": "Compare the running Node and package manager with what the repository requires. --checkActiveToolchain=false skips it",
-      "name": "--checkActiveToolchain",
+      "description": "Compare the running Node and package manager with what the repository requires. --check-active-toolchain=false skips it",
+      "name": "--check-active-toolchain",
       "required": false,
       "type": "boolean",
       "value": null,
@@ -2855,7 +2855,7 @@ exports[`--help --json > prints the help of \`megamono verify runtime\`, and not
   ],
   "commands": [],
   "examples": [
-    "megamono verify runtime api --outputPath=dist/apps/api",
+    "megamono verify runtime api --output-path=dist/apps/api",
   ],
   "exitCodes": [
     {
@@ -2881,7 +2881,7 @@ exports[`--help --json > prints the help of \`megamono verify runtime\`, and not
       "choices": null,
       "default": null,
       "description": "Folder with the built output. Defaults to the output of the build target",
-      "name": "--outputPath",
+      "name": "--output-path",
       "required": false,
       "type": "string",
       "value": "<path>",
@@ -2890,7 +2890,7 @@ exports[`--help --json > prints the help of \`megamono verify runtime\`, and not
       "choices": null,
       "default": null,
       "description": "File with the Webpack chunk evidence from the build",
-      "name": "--webpackEvidence",
+      "name": "--webpack-evidence",
       "required": false,
       "type": "string",
       "value": "<file>",
@@ -2934,8 +2934,8 @@ exports[`--help --json > prints the help of \`megamono verify\`, and nothing els
     },
   ],
   "examples": [
-    "megamono verify runtime api --outputPath=dist/apps/api",
-    "megamono verify dependencies --checkActiveToolchain=false",
+    "megamono verify runtime api --output-path=dist/apps/api",
+    "megamono verify dependencies --check-active-toolchain=false",
     "megamono verify container --dockerfile=apps/api/Dockerfile",
     "megamono verify container --dockerfile=apps/api/Dockerfile --smoke",
   ],
@@ -3485,29 +3485,29 @@ Options:
                        Style a web or site application with this
   --router=pages|app   Next.js router, for web and site applications (default:
                        pages)
-  --displayName=<product-name>
+  --display-name=<product-name>
                        Product name of an Android application or an extension
-  --applicationId=<reverse-DNS-id>
+  --application-id=<reverse-DNS-id>
                        Reverse-DNS ID of an Android application
-  --applePlatforms=<platforms>
+  --apple-platforms=<platforms>
                        Platforms of an Apple application (any of: ios, ipados,
                        macos, watchos, tvos, visionos; default: macos)
-  --appleTargetLayout=multiplatform|separate
+  --apple-target-layout=multiplatform|separate
                        Share one Apple target between platforms, or give each
                        its own. watchOS always has its own
-  --appleProjectName=<name>
+  --apple-project-name=<name>
                        Name of the native Apple project, targets and schemes
-  --appleDeviceFamily=universal|iphone|ipad
+  --apple-device-family=universal|iphone|ipad
                        iOS devices an Apple application runs on
-  --manifestVersion=2|3
+  --manifest-version=2|3
                        Manifest version of an extension
-  --contentScriptMatches=<patterns>
+  --content-script-matches=<patterns>
                        Pages where an extension runs a script. Without it, the
                        extension only runs in the background
   --local-packages=registry|yalc
                        Package source for missing local packages (default:
                        registry)
-  --skipInstall        Don't install anything. The plugins that the application
+  --skip-install       Don't install anything. The plugins that the application
                        needs have to be there
   --dry-run            Show the plan without writing anything
   --interactive        Ask about anything that's still open. --interactive=false
@@ -3528,7 +3528,7 @@ Examples:
   megamono add app web
   megamono add app api --name=admin-api --interactive=false --yes
   megamono add app web --dry-run
-  megamono add app android --applicationId=com.example.app --yes"
+  megamono add app android --application-id=com.example.app --yes"
 `;
 
 exports[`plain help > \`megamono add database\` prints this 1`] = `
@@ -3596,7 +3596,7 @@ Options:
   --with=ui,data       Also create a ui library, a data library or both
   --no-docs            Create only the libraries
   --title=<title>      The spec's title. Defaults to the name in sentence case
-  --skipInstall        Don't install any packages, before or afterwards
+  --skip-install       Don't install any packages, before or afterwards
   --dry-run            List every file, or the packages to install first,
                        without writing anything
 
@@ -3700,7 +3700,7 @@ Options:
   --access=restricted|public
                        Registry access of a publishable library. It gets
                        restricted without this
-  --skipInstall        Don't install any packages, before or afterwards
+  --skip-install       Don't install any packages, before or afterwards
   --dry-run            Show the plan without writing anything
   --yes                Apply the plan, and first install the Nx plugins it
                        lists. Without it, the plan is only shown
@@ -3716,7 +3716,7 @@ Exit codes:
 
 Examples:
   megamono add library browser-auth --platform=web --yes
-  megamono add library client --publishable --access=public --skipInstall --yes"
+  megamono add library client --publishable --access=public --skip-install --yes"
 `;
 
 exports[`plain help > \`megamono add springbar\` prints this 1`] = `
@@ -3746,7 +3746,7 @@ Examples:
 
 exports[`plain help > \`megamono add\` prints this 1`] = `
 "Usage: megamono add app [type] [options]
-       megamono add library <name> [--platform=neutral|web|node|mobile|worker] [--publishable] [--access=restricted|public] [--skipInstall] [--dry-run|--yes]
+       megamono add library <name> [--platform=neutral|web|node|mobile|worker] [--publishable] [--access=restricted|public] [--skip-install] [--dry-run|--yes]
        megamono add feature <name> [--app=<project>] [--scope=<scope>] [--with=ui,data] [--no-docs] [--dry-run]
        megamono add database [name] [options]
        megamono add integration --packages=<names> [options]
@@ -3768,9 +3768,9 @@ Examples:
   megamono add app web
   megamono add app api --name=admin-api --interactive=false --yes
   megamono add app web --dry-run
-  megamono add app android --applicationId=com.example.app --yes
+  megamono add app android --application-id=com.example.app --yes
   megamono add library browser-auth --platform=web --yes
-  megamono add library client --publishable --access=public --skipInstall --yes
+  megamono add library client --publishable --access=public --skip-install --yes
   megamono add feature billing --app=acme-api
   megamono add database events --adapter=drizzle
   megamono add database primary --adapter=prisma --interactive=false --yes
@@ -3782,13 +3782,13 @@ Examples:
 Application types: web, site, api, worker, mobile, desktop, apple, android, extension
 Web styling: chakra, emotion, tailwind, panda, stylex, css-modules, inline
 Next.js router: --router=pages|app (web/site only; default pages)
-Android options: --displayName=<product-name> --applicationId=<reverse-DNS-id>
+Android options: --display-name=<product-name> --application-id=<reverse-DNS-id>
   Defaults to apps/android; --name selects apps/<name>. JDK 17 and Android SDK 36 required to build.
-Apple options: --applePlatforms=ios,macos --appleTargetLayout=multiplatform|separate
-  --appleProjectName=Indie (native project, targets and schemes)
-  --appleDeviceFamily=universal|iphone|ipad (apple only)
-Extension options: --displayName=<product-name> --manifestVersion=2|3
-  --contentScriptMatches=<patterns> explicitly opts into page access.
+Apple options: --apple-platforms=ios,macos --apple-target-layout=multiplatform|separate
+  --apple-project-name=Indie (native project, targets and schemes)
+  --apple-device-family=universal|iphone|ipad (apple only)
+Extension options: --display-name=<product-name> --manifest-version=2|3
+  --content-script-matches=<patterns> explicitly opts into page access.
   Omit for a background-only extension with no permissions.
 Database adapters: prisma, drizzle
 Modules: docs, agents, ci, release, lint, skills, health, inference
@@ -4442,9 +4442,9 @@ For everything megamono:verify-dependencies takes, run this in the repository:
 nx run megamono:verify-dependencies --help
 
 Options:
-  --checkActiveToolchain
+  --check-active-toolchain
                        Compare the running Node and package manager with what
-                       the repository requires. --checkActiveToolchain=false
+                       the repository requires. --check-active-toolchain=false
                        skips it (default: true)
   --artifact-manifest=<file>
                        Stop when installed packages don't match this baseline.
@@ -4460,7 +4460,7 @@ Exit codes:
      baseline
 
 Examples:
-  megamono verify dependencies --checkActiveToolchain=false"
+  megamono verify dependencies --check-active-toolchain=false"
 `;
 
 exports[`plain help > \`megamono verify runtime\` prints this 1`] = `
@@ -4477,9 +4477,9 @@ Arguments:
   <project>            Project to check
 
 Options:
-  --outputPath=<path>  Folder with the built output. Defaults to the output of
+  --output-path=<path> Folder with the built output. Defaults to the output of
                        the build target
-  --webpackEvidence=<file>
+  --webpack-evidence=<file>
                        File with the Webpack chunk evidence from the build
   --artifact-manifest=<file>
                        Stop when installed packages don't match this baseline.
@@ -4496,7 +4496,7 @@ Exit codes:
      baseline
 
 Examples:
-  megamono verify runtime api --outputPath=dist/apps/api"
+  megamono verify runtime api --output-path=dist/apps/api"
 `;
 
 exports[`plain help > \`megamono verify\` prints this 1`] = `
@@ -4516,8 +4516,8 @@ Commands:
   container            Check a Dockerfile's dependency inputs
 
 Examples:
-  megamono verify runtime api --outputPath=dist/apps/api
-  megamono verify dependencies --checkActiveToolchain=false
+  megamono verify runtime api --output-path=dist/apps/api
+  megamono verify dependencies --check-active-toolchain=false
   megamono verify container --dockerfile=apps/api/Dockerfile
   megamono verify container --dockerfile=apps/api/Dockerfile --smoke
 

@@ -27,6 +27,8 @@ cd my-repo
 megamono adopt
 ```
 
+Options with more than one word accept dashes or camelCase. The examples and `--help` use dashes.
+
 The survey lists your projects, tools and docs, and what Megamono could add. It changes nothing in your repo.
 
 If Megamono's plugin isn't in your repo yet, the survey downloads a copy to a temporary folder, and removes it afterwards.
@@ -43,7 +45,7 @@ git commit -m "Add Megamono"
 megamono adopt --profile=pilot --dry-run
 ```
 
-The `pilot` profile is a small first step: lint rules, health checks and finding the projects on each platform. Your CI and release workflows stay as they are. If Megamono can't tell which platform an app is for, it asks. In a script it stops and names the app, so add one such as `--defaultPlatform=node` to both `adopt` commands.
+The `pilot` profile is a small first step: lint rules, health checks and finding the projects on each platform. Your CI and release workflows stay as they are. If Megamono can't tell which platform an app is for, it asks. In a script it stops and names the app, so add one such as `--default-platform=node` to both `adopt` commands.
 
 Read the plan, then apply it and check the result:
 

@@ -8,6 +8,10 @@ const inPackages = (names, path) =>
 /** These packages are published on their own, so each ships its own copy. */
 export const sharedFiles = [
   {
+    canonical: 'packages/cli/src/lib/option-spelling.ts',
+    copies: inPackages(['create-megamono'], 'option-spelling.ts'),
+  },
+  {
     canonical: 'packages/plugin/src/lib/app-type.ts',
     // nx-nativephp uses nx-laravel's.
     copies: inPackages(

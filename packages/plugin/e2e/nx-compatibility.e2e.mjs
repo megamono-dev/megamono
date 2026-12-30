@@ -29,8 +29,9 @@ const fixtureRoot = join(temporaryRoot, 'fixture');
 mkdirSync(fixtureRoot, { recursive: true });
 let fixtureToolPath;
 // The CLI needs Node 22, and a build that this script doesn't start.
+const nodeMajor = Number(process.versions.node.split('.', 1)[0]);
 const testsCli =
-  Number(process.versions.node.split('.', 1)[0]) >= 22 &&
+  nodeMajor >= 22 &&
   existsSync(join(workspaceRoot, 'packages/cli/dist/bin.js'));
 const packageRoots = {
   '@megamono/plugin': resolve(workspaceRoot, 'packages/plugin'),
@@ -306,20 +307,34 @@ try {
 
   // Nx takes some option names for itself, and only a real Nx shows whether the
   // project still reaches the check.
-  mkdirSync(join(fixtureRoot, 'dist/apps/demo'), { recursive: true });
-  const builtApp = join(fixtureRoot, 'dist/apps/demo/main.js');
+  const output = 'dist/packed-runtime';
+  mkdirSync(join(fixtureRoot, output), { recursive: true });
+  const builtApp = join(fixtureRoot, output, 'main.js');
   const runtimeReport = '.megamono/runtime-demo.json';
   const readRuntimeReport = () =>
     JSON.parse(readFileSync(join(fixtureRoot, runtimeReport), 'utf8'));
+  const cli = ['megamono', 'verify', 'runtime', 'demo'];
   for (const command of [
-    ['nx', 'run', 'megamono:verify-runtime', '--targetProject=demo'],
-    ...(testsCli ? [['megamono', 'verify', 'runtime', 'demo']] : []),
+    [
+      'nx',
+      'run',
+      'megamono:verify-runtime',
+      '--targetProject=demo',
+      `--outputPath=${output}`,
+    ],
+    ...(testsCli
+      ? [
+          [...cli, `--outputPath=${output}`],
+          [...cli, '--output-path', output],
+          // Nx treats the remaining arguments as the full set of overrides.
+          [...cli, '--output-path', output, '--skip-nx-cache', '--'],
+        ]
+      : []),
   ]) {
     const verifyRuntime = [
       'exec',
       '--',
       ...command,
-      '--outputPath=dist/apps/demo',
       `--report=${runtimeReport}`,
     ];
     const name = `${command.join(' ')} with Nx ${nxVersion}`;
@@ -628,6 +643,82 @@ process.stdout.write(JSON.stringify({
     ]);
     console.log('Verified the generated library name, folder and import path.');
   }
+  // Nx reserves --collection for selecting a generator package. Exercise
+  // these through the consumer's parser, including both positional defaults.
+  const generate = (generator, ...args) =>
+    run('npm', [
+      'exec',
+      '--',
+      'nx',
+      'generate',
+      `@megamono/plugin:${generator}`,
+      ...args,
+      '--interactive=false',
+    ]);
+  const content = join(fixtureRoot, 'packages/articles');
+  // The plugin can adopt a Node 20 workspace, but Playstack needs Node 22.
+  // Still exercise the option parser on the older runtime.
+  const minimum = Number(runtimePolicy.node.minimum.split('.')[0]);
+  const supportsContent = nodeMajor >= minimum;
+  const expectRefusal = (message, ...args) => {
+    let failure;
+    try {
+      generate(...args);
+    } catch (error) {
+      if (error.status !== 1) throw error;
+      failure = `${error.stdout}${error.stderr}`;
+    }
+    assert(
+      failure?.includes(message) && !existsSync(content),
+      `Expected ${args.join(' ')} to refuse without writing.\n${failure ?? 'It passed.'}`,
+    );
+  };
+  if (supportsContent) {
+    generate('content-lib', 'articles');
+  } else {
+    expectRefusal(
+      `Playstack packages need Node >=${minimum}`,
+      'content-lib',
+      'articles',
+    );
+  }
+  const types = [];
+  for (const [name, ...args] of [
+    ['post', 'articles', 'post'],
+    ['guide', '--contentCollection=articles', '--name=guide'],
+    ['memo', '--contentCollection', 'articles', '--name', 'memo'],
+    ['note', '--content-collection=articles', '--name=note'],
+    ['release', '--content-collection', 'articles', '--name', 'release'],
+  ]) {
+    if (!supportsContent) {
+      expectRefusal(
+        'Content collection articles was not found. Run content-lib first.',
+        'content-type',
+        ...args,
+      );
+      continue;
+    }
+    generate('content-type', ...args);
+    types.push(name);
+    const manifest = JSON.parse(
+      readFileSync(join(content, 'package.json'), 'utf8'),
+    );
+    assert(
+      existsSync(join(content, 'schemas', `${name}.ts`)) &&
+        existsSync(join(content, 'content', name, '.gitkeep')) &&
+        readFileSync(join(content, 'content-collections.ts'), 'utf8').includes(
+          `directory: "content/${name}"`,
+        ) &&
+        JSON.stringify(manifest.megamono?.contentCollection?.types) ===
+          JSON.stringify([...types].sort()),
+      `Nx ${nxVersion} did not add ${name} to articles with ${args.join(' ')}.`,
+    );
+  }
+  console.log(
+    supportsContent
+      ? 'Verified content-type by position and with both option spellings.'
+      : 'Verified the Node floor and the missing collection diagnostic for all spellings.',
+  );
   console.log(
     testsCli
       ? 'Ran megamono verify runtime from the packed CLI.'

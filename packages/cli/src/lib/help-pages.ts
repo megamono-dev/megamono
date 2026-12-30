@@ -123,13 +123,13 @@ ${exampleRows(add.examples)}
 Application types: ${choiceNames(APP_TYPE_CHOICES).join(', ')}
 Web styling: ${choiceNames(WEB_STYLING_CHOICES).join(', ')}
 Next.js router: --router=pages|app (web/site only; default pages)
-Android options: --displayName=<product-name> --applicationId=<reverse-DNS-id>
+Android options: --display-name=<product-name> --application-id=<reverse-DNS-id>
   Defaults to apps/android; --name selects apps/<name>. JDK 17 and Android SDK 36 required to build.
-Apple options: --applePlatforms=ios,macos --appleTargetLayout=multiplatform|separate
-  --appleProjectName=Indie (native project, targets and schemes)
-  --appleDeviceFamily=universal|iphone|ipad (apple only)
-Extension options: --displayName=<product-name> --manifestVersion=2|3
-  --contentScriptMatches=<patterns> explicitly opts into page access.
+Apple options: --apple-platforms=ios,macos --apple-target-layout=multiplatform|separate
+  --apple-project-name=Indie (native project, targets and schemes)
+  --apple-device-family=universal|iphone|ipad (apple only)
+Extension options: --display-name=<product-name> --manifest-version=2|3
+  --content-script-matches=<patterns> explicitly opts into page access.
   Omit for a background-only extension with no permissions.
 Database adapters: ${choiceNames(DATABASE_ADAPTER_CHOICES).join(', ')}
 Modules: ${ADD_MODULES.join(', ')}
