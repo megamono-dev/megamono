@@ -484,7 +484,7 @@ describe('createPlan', () => {
           command: 'pnpm',
           args: expect.arrayContaining([
             'dlx',
-            'create-nx-workspace@23.2.1',
+            'create-nx-workspace@23.3.1',
             '--packageManager=pnpm',
           ]),
         }),
@@ -495,9 +495,9 @@ describe('createPlan', () => {
             'add',
             '--save-dev',
             '--save-exact',
-            '@nx/eslint@23.2.1',
-            '@nx/next@23.2.1',
-            '@nx/playwright@23.2.1',
+            '@nx/eslint@23.3.1',
+            '@nx/next@23.3.1',
+            '@nx/playwright@23.3.1',
           ]),
         }),
         expect.objectContaining({
@@ -538,8 +538,8 @@ describe('createPlan', () => {
   });
 
   it.each([
-    ['yarn', 'yarn', 'dlx', 'create-nx-workspace@23.2.1', 'add', ['nx']],
-    ['bun', 'bun', 'x', 'create-nx-workspace@23.2.1', 'add', ['x', 'nx']],
+    ['yarn', 'yarn', 'dlx', 'create-nx-workspace@23.3.1', 'add', ['nx']],
+    ['bun', 'bun', 'x', 'create-nx-workspace@23.3.1', 'add', ['x', 'nx']],
   ] as const)(
     'uses %s consistently across bootstrap, install, and Nx delegation',
     (manager, command, scaffoldVerb, scaffoldPackage, addVerb, nxParts) => {
@@ -604,13 +604,13 @@ describe('createPlan', () => {
       'verify-acme-tools-web-e2e',
       'commit-workspace',
     ]);
-    expect(rendered).toContain('create-nx-workspace@23.2.1');
+    expect(rendered).toContain('create-nx-workspace@23.3.1');
     expect(rendered).toContain(
       `@megamono/plugin@${compatibility.scaffoldPackages['@megamono/plugin']}`,
     );
-    expect(rendered).toContain('@nx/next@23.2.1');
-    expect(rendered).toContain('@nx/eslint@23.2.1');
-    expect(rendered).toContain('@nx/playwright@23.2.1');
+    expect(rendered).toContain('@nx/next@23.3.1');
+    expect(rendered).toContain('@nx/eslint@23.3.1');
+    expect(rendered).toContain('@nx/playwright@23.3.1');
     expect(rendered).toContain('@playwright/test@1.64.1');
     expect(rendered).toContain('@megamono/plugin:app');
     expect(rendered).toContain('--type=site');
@@ -637,8 +637,8 @@ describe('createPlan', () => {
       createPlan(options('/workspace', { apps: ['api'], verify: 'build' })),
     );
 
-    expect(rendered).toContain('@nx/eslint@23.2.1');
-    expect(rendered).toContain('@nx/jest@23.2.1');
+    expect(rendered).toContain('@nx/eslint@23.3.1');
+    expect(rendered).toContain('@nx/jest@23.3.1');
     expect(rendered).toContain('@swc/jest@0.2.39');
     expect(rendered).toContain('@types/jest@30.0.0');
     expect(rendered).toContain('jest@30.5.2');
@@ -1133,8 +1133,8 @@ describe('executePlan', () => {
           await readFile(resolve(commandCwd, 'package.json'), 'utf8'),
         );
         expect(manifest.devDependencies).toEqual({
-          nx: '23.2.1',
-          '@nx/js': '23.2.1',
+          nx: '23.3.1',
+          '@nx/js': '23.3.1',
         });
         execFileSync(command, [...args], { cwd: commandCwd });
       } else if (args.includes('@megamono/plugin:workspace-init')) {
@@ -1234,7 +1234,7 @@ describe('executePlan', () => {
         if (args.includes('@megamono/plugin:app')) generated.push('app');
       }),
     ).rejects.toThrow(
-      'Bootstrap toolchain mismatch: nx@24.0.0; expected 23.2.1',
+      'Bootstrap toolchain mismatch: nx@24.0.0; expected 23.3.1',
     );
     expect(generated).toEqual([]);
     expect(await readRecovery(plan.options.stagingDirectory)).toContain(
@@ -1380,9 +1380,9 @@ describe('executePlan', () => {
     await executePlan(plan, runner, undefined, async () => store);
 
     expect(invocations.slice(0, 4)).toEqual([
-      expect.stringContaining('create-nx-workspace@23.2.1'),
+      expect.stringContaining('create-nx-workspace@23.3.1'),
       expect.stringContaining(
-        'npm install --save-dev --save-exact @nx/eslint@23.2.1 @nx/jest@23.2.1 @nx/nest@23.2.1',
+        'npm install --save-dev --save-exact @nx/eslint@23.3.1 @nx/jest@23.3.1 @nx/nest@23.3.1',
       ),
       `yalc add @megamono/plugin@${compatibility.scaffoldPackages['@megamono/plugin']} --dev --no-pure`,
       'npm install',
@@ -1479,7 +1479,7 @@ describe('executePlan', () => {
           '  .:',
           '    devDependencies:',
           '      nx:',
-          '        specifier: 23.2.1',
+          '        specifier: 23.3.1',
           'packages:',
           "  '@parcel/watcher@2.5.1':",
           '    resolution: {}',
@@ -1487,7 +1487,7 @@ describe('executePlan', () => {
           '    resolution: {}',
           '  esbuild@0.25.12:',
           '    resolution: {}',
-          '  nx@23.2.1:',
+          '  nx@23.3.1:',
           '    resolution: {}',
           '  unrs-resolver@1.12.2:',
           '    resolution: {}',
