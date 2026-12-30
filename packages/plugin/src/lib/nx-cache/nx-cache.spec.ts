@@ -867,6 +867,63 @@ describe('prune', () => {
     },
   );
 
+  it.each([
+    'ignored manifest',
+    'project.json only',
+    'ignored project directory',
+    'only node_modules',
+    'literal pathspecs',
+    'unreadable install',
+  ])('checks linked projects with %s before removal', (layout) => {
+    git('worktree', 'add', '-q', '../linked');
+    const linked = join(base, 'linked');
+    const project = join(linked, 'apps/web');
+    put(
+      'node_modules/nx/package.json',
+      { name: 'nx', version: '23.3.1' },
+      linked,
+    );
+    put(
+      'node_modules/nx/package.json',
+      { name: 'nx', version: '23.1.1' },
+      project,
+    );
+    if (layout !== 'only node_modules') {
+      put('project.json', { name: 'web' }, project);
+      if (layout !== 'project.json only')
+        put('package.json', { name: 'web' }, project);
+    }
+    const ignored =
+      layout === 'ignored manifest'
+        ? '/apps/web/package.json'
+        : layout === 'ignored project directory'
+          ? '/apps/'
+          : '';
+    put('.gitignore', `.nx\nnode_modules/\n${ignored}\n`, linked);
+    const result = put('.nx/cache/11/terminal', 'cached output');
+    const literal = process.env.GIT_LITERAL_PATHSPECS;
+    if (layout === 'literal pathspecs') process.env.GIT_LITERAL_PATHSPECS = '1';
+    const install = join(project, 'node_modules/nx');
+    if (layout === 'unreadable install') chmodSync(install, 0);
+    try {
+      const prune = {
+        ...options(),
+        kinds: ['fallbacks'] as const,
+        now: now + 3 * HOUR,
+      };
+      const planned = cachePrune(prune);
+      expect(planned.plan).toEqual([]);
+      const report = cachePrune({ ...prune, yes: true });
+      expect(report.deleted).toEqual([]);
+      expect(report.kept[0]?.why).toMatch(/23\.1\.1|can't read/);
+      expect(readFileSync(result, 'utf8')).toBe('cached output');
+    } finally {
+      if (literal === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+      else process.env.GIT_LITERAL_PATHSPECS = literal;
+      chmodSync(install, 0o755);
+    }
+  });
+
   it.each(['.pnp.cjs', '.pnp.js'])(
     'keeps the main and linked caches without evaluating a linked %s',
     (loader) => {

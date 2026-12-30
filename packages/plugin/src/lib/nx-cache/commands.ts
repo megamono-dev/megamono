@@ -290,6 +290,26 @@ function hasPnp(folder: string): boolean {
 }
 
 /**
+ * Missing dependencies are normal in a new worktree. An inaccessible
+ * installation is different. Never assume it's absent or use a parent's Nx.
+ */
+function checkoutVersion(
+  folder: string,
+  allowParent: boolean,
+): string | null | undefined {
+  try {
+    const local = statSync(join(folder, 'node_modules/nx/package.json'), {
+      throwIfNoEntry: false,
+    });
+    if (!local && !allowParent) return undefined;
+    const nx = installedNxVersion(folder);
+    return local && !nx ? null : nx;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Nx 22.7–23.1 can use the main cache even without a local cache. Its install
  * may be under a different project on this branch. Read manifests only.
  * Asking a Plug'n'Play loader to resolve a peer can run that peer's code.
@@ -297,19 +317,22 @@ function hasPnp(folder: string): boolean {
 function mainCacheUse(worktree: string, prefix: string): string | undefined {
   if (process.versions.pnp)
     return "can't check another checkout through Plug'n'Play";
-  const manifests = readGit(worktree, [
+  // A generated project or its manifest may be ignored. Ask for files
+  // without pathspecs (Git may interpret them literally), skipping dependency
+  // trees except for Nx itself. A linked install can be a symlink.
+  const files = readGit(worktree, [
     'ls-files',
     '-z',
     '--cached',
     '--others',
-    '--exclude-standard',
-    '--',
-    ':(glob)**/package.json',
-    ':(glob)**/nx.json',
-    ':(exclude,glob)**/node_modules/**',
-    ':(exclude,glob)**/.nx/**',
+    '--exclude=**/.nx/*',
+    '--exclude=!**/.nx/installation',
+    '--exclude=**/node_modules/*',
+    '--exclude=!**/node_modules/nx',
+    '--exclude=**/node_modules/nx/*',
+    '--exclude=!**/node_modules/nx/package.json',
   ]);
-  if (manifests === undefined)
+  if (files === undefined)
     return "Git couldn't list a linked checkout's projects";
   const folders = new Set([worktree]);
   // A dependency can also be hoisted to an intermediate directory.
@@ -318,17 +341,26 @@ function mainCacheUse(worktree: string, prefix: string): string | undefined {
       folders.add(dir);
   }
   include(join(worktree, prefix));
-  for (const path of manifests.split('\0')) {
-    if (path) include(dirname(join(worktree, path)));
+  for (const path of files.split('\0')) {
+    if (!path) continue;
+    // Keep the folder containing the installation, including hoisted copies.
+    const install = /(?:^|\/)node_modules(?:\/nx(?:\/package\.json)?)?$/.exec(
+      path,
+    );
+    if (install) include(join(worktree, path.slice(0, install.index)));
+    else if (
+      /(?:^|\/)(?:package\.json|project\.json|nx\.json|\.pnp\.[cm]?js)$/.test(
+        path,
+      )
+    )
+      include(dirname(join(worktree, path)));
   }
   for (const folder of folders) {
     if (hasPnp(folder)) return "a linked checkout uses Plug'n'Play";
     // Nx can also install itself here without a root package.json.
     for (const base of [folder, join(folder, '.nx/installation')]) {
-      const local = existsSync(join(base, 'node_modules/nx/package.json'));
-      if (!local && base !== worktree) continue;
-      const nx = installedNxVersion(base);
-      if (local && !nx) return "can't read the Nx version in a linked checkout";
+      const nx = checkoutVersion(base, base === worktree);
+      if (nx === null) return "can't read the Nx version in a linked checkout";
       if (nx && usesMainWorktree(nx))
         return `a linked checkout on Nx ${nx} can still use the main cache`;
     }
@@ -380,17 +412,17 @@ function planFallbacks(
         continue;
       }
     }
-    const nx = installedNxVersion(checkout);
+    const nx = checkoutVersion(checkout, true);
+    if (nx === null) {
+      keep("can't read this checkout's Nx version");
+      continue;
+    }
     if (nx && usesMainWorktree(nx)) {
       keep(`Nx ${nx} can still use this checkout's cache`);
       continue;
     }
     // Only run the current checkout's Nx, even when a peer has its own cache.
     const from = nxFrom ?? root;
-    if (!nx && existsSync(join(checkout, 'node_modules/nx/package.json'))) {
-      keep("can't read this checkout's Nx version");
-      continue;
-    }
     if (checkout !== root && nx && nx !== installedNxVersion(from)) {
       keep(`this checkout has a different Nx version (${nx}). Run prune there`);
       continue;
