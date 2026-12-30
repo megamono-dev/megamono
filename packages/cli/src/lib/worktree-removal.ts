@@ -25,6 +25,7 @@ import type {
   Refusal,
   WorktreeRemoval,
 } from './worktree-report.js';
+import { SettingsError } from './worktree-settings.js';
 import {
   gitOperation,
   mergedState,
@@ -133,7 +134,13 @@ function localSettingsReason(
   worktree: GitWorktree,
   context: RemovalContext,
 ): Reason | undefined {
-  const lost = lostLocalFiles(worktree, context.worktrees[0], context);
+  let lost;
+  try {
+    lost = lostLocalFiles(worktree, context.worktrees[0], context);
+  } catch (error) {
+    if (!(error instanceof SettingsError)) throw error;
+    return { code: 'unreadable', message: error.message };
+  }
   if (!lost)
     return {
       code: 'unreadable',

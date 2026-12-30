@@ -9,7 +9,7 @@ import {
 import { join, posix } from 'node:path';
 import { isInside, readGit, type GitWorktree } from './git-worktrees.js';
 import { isRebuilt } from './worktree-disk.js';
-import { SettingsError, worktreeSettings } from './worktree-settings.js';
+import { worktreeSettings } from './worktree-settings.js';
 import { worktreeGitDirectory } from './worktree-state.js';
 
 /** A local settings file that removing its worktree would lose, and why. */
@@ -132,16 +132,11 @@ export function lostLocalFiles(
     prefix,
   }: { readonly copy: readonly string[]; readonly prefix: string },
 ): readonly LostFile[] | undefined {
-  // Setup copies what either of these lists.
-  const lists = [checkout, main.path].flatMap((path) => {
-    try {
-      return worktreeSettings(join(path, prefix)).copy;
-    } catch (error) {
-      // Then the settings of the checkout that the command runs in have to do.
-      if (!(error instanceof SettingsError)) throw error;
-      return [];
-    }
-  });
+  // A file created by hand has no copy record. Either list may be the only
+  // thing protecting it, so a broken list must stop removal of this worktree.
+  const lists = (main.bare ? [checkout] : [checkout, main.path]).flatMap(
+    (path) => worktreeSettings(join(path, prefix)).copy,
+  );
   const copied = copiedHashes(checkout);
   const listed = [
     ...new Set([

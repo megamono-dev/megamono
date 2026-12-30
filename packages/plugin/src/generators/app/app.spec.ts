@@ -543,6 +543,90 @@ describe('app generator', () => {
     );
   });
 
+  it.each([
+    ['55.0.32', undefined],
+    ['56.0.24', '0.85.3'],
+    ['57.0.34', '0.86.3'],
+  ])(
+    'selects the native Jest preset for Expo %s only when required',
+    async (expo, expected) => {
+      const tree = workspace();
+      const preset = '@react-native/jest-preset';
+      updateJson(tree, 'package.json', (manifest) => ({
+        ...manifest,
+        dependencies: { ...manifest.dependencies, expo },
+        devDependencies: { ...manifest.devDependencies, [preset]: '0.85.0' },
+      }));
+      await appGenerator(tree, {
+        type: 'mobile',
+        scope: 'fixture',
+        yes: true,
+        interactive: false,
+        skipInstall: true,
+      });
+      const app = readJson(tree, 'apps/mobile/package.json');
+      expect(app.devDependencies[preset]).toBe(expected);
+      expect(app.dependencies[preset]).toBeUndefined();
+      expect(readJson(tree, 'package.json').devDependencies[preset]).toBe(
+        '0.85.0',
+      );
+    },
+  );
+
+  it('uses Expo’s transform rules inside the Bun store without transforming unrelated modules', async () => {
+    const tree = workspace();
+    tree.delete('pnpm-lock.yaml');
+    tree.write('bun.lock', '{}');
+    updateJson(tree, 'package.json', (manifest) => ({
+      ...manifest,
+      packageManager: 'bun@1.4.4',
+    }));
+    await appGenerator(tree, {
+      type: 'mobile',
+      scope: 'fixture',
+      yes: true,
+      interactive: false,
+      skipInstall: true,
+    });
+    const ignore = [
+      '/node_modules/(?!(.pnpm|react-native|@react-native|expo))',
+      '/node_modules/@react-native/babel-preset/',
+    ];
+    const sandbox = {
+      module: { exports: {} as { transformIgnorePatterns?: string[] } },
+      __dirname: '/fixture/apps/mobile',
+      require: Object.assign(
+        (name: string) => {
+          expect(name).toBe('jest-expo/jest-preset');
+          return { transformIgnorePatterns: [...ignore] };
+        },
+        {
+          resolve: (name: string) =>
+            '/fixture/apps/mobile/node_modules/' + name,
+        },
+      ),
+    };
+    runInNewContext(
+      tree.read('apps/mobile/jest.config.cts', 'utf8') ?? '',
+      sandbox,
+    );
+    const patterns = sandbox.module.exports.transformIgnorePatterns;
+    expect(patterns).toHaveLength(ignore.length);
+    const skipped = (file: string) =>
+      patterns?.some((pattern) => new RegExp(pattern).test(file));
+    const prefix =
+      '/node_modules/.bun/@react-native+jest-preset@0.86.3/node_modules/';
+    expect(skipped(prefix + '@react-native/jest-preset/jest/setup.js')).toBe(
+      false,
+    );
+    expect(skipped('/node_modules/expo/src/Expo.ts')).toBe(false);
+    expect(skipped(prefix + '@react-native/babel-preset/index.js')).toBe(true);
+    expect(
+      skipped('/node_modules/.bun/other@1/node_modules/other/index.js'),
+    ).toBe(true);
+    expect(skipped('/node_modules/.bundled/index.js')).toBe(true);
+  });
+
   it('selects the maintained SDK for a new mobile app and retains every pre-existing root declaration', async () => {
     const tree = workspace();
     const owned = {
@@ -586,6 +670,12 @@ describe('app generator', () => {
     });
     expect(app.devDependencies['react-test-renderer']).toBe('19.2.3');
     expect(app.devDependencies['jest-expo']).toBe('~57.0.6');
+    expect(app.devDependencies['@react-native/jest-preset']).toBe('0.86.3');
+    expect(
+      readJson(tree, 'package.json').devDependencies[
+        '@react-native/jest-preset'
+      ],
+    ).toBeUndefined();
     expect(app.devDependencies['babel-preset-expo']).toBe('~57.0.17');
     expect(app.devDependencies['@types/react']).toBe('~19.2.0');
     expect(app.dependencies['expo-splash-screen']).toBe('~57.0.12');

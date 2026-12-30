@@ -140,7 +140,7 @@ unscoped policy or adds a registration with exact filenames for the new app.
 Different existing target policies require review instead of guessing scope
 matching. Doctor prerequisites retain configured target aliases and dependency
 export ordering. Packed regression lanes qualify SDK 54/Nx 23.3.1 and default
-SDK 57.0.34/emitted Nx 23.2.1 using Node 24/npm 11 toolchains with split web/mobile
+SDK 57.0.34/emitted Nx 23.3.1 using Node 24/npm 11 toolchains with split web/mobile
 React. They run Doctor, web/iOS/Android JavaScript exports and bundle isolation,
 TypeScript and the generated unit test. Other SDKs, older Nx behavior and native
 or cloud builds require separate qualification.

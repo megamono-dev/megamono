@@ -63,8 +63,9 @@ Native dependency install scripts are approved by exact version in the root
 `pnpm ignored-builds` to review blocked dependency scripts.
 
 Nx 23.3.1 pins Undici 7.29.0. The scoped `nx` override selects patched Undici
-7.30.1; recheck the upstream pin before removing this override. New workspace
-scaffolds stay on Nx 23.2.1 until a newer release includes the patched dependency.
+7.30.1 in this repository. Recheck the upstream pin before removing this
+override. New workspaces use Nx 23.3.1 without this override, so their development
+dependency audits may still report Undici advisories.
 
 Version-qualified overrides move the reviewed Jest, test-exclude, and Rollup
 CommonJS consumers to glob 14.0.9, and twelve reviewed consumers to minimatch
@@ -110,7 +111,7 @@ pnpm exec nx graph
 Megamono runs on Node 22 and up. There's no upper limit: on a Node or package
 manager newer than the ones Megamono has tested, you get one line that says so.
 New workspaces pin Node 26 and use npm 11 by default (or the pnpm, Yarn, or Bun
-you pick), Nx 23.2.1, and TypeScript 6. `megamono init` keeps an existing
+you pick), Nx 23.3.1, and TypeScript 6. `megamono init` keeps an existing
 workspace's npm 9, pnpm 8, Yarn 1.22, or Bun 1.1 or newer, Nx 17–24, and
 TypeScript 5.2–6. A new workspace needs Yarn 2 or newer, because Yarn 1 can only
 create one by installing a package globally.

@@ -47,7 +47,7 @@ import { isMap, isSeq, parseDocument } from 'yaml';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
-import { intersects, minVersion, subset, validRange } from 'semver';
+import { intersects, minVersion, satisfies, subset, validRange } from 'semver';
 import { isSafeWorkspaceRelativePath } from '../../lib/config';
 import { browserLib } from '../../lib/tsconfig';
 import { nxWorkspaceCapabilities } from '../../lib/workspace-compatibility';
@@ -1578,6 +1578,7 @@ const dependencySections = [
   'peerDependencies',
 ] as const;
 const mobileTestPackages = [
+  '@react-native/jest-preset',
   '@testing-library/react-native',
   'jest-expo',
   'react-test-renderer',
@@ -1799,7 +1800,11 @@ module.exports = config;
 `;
 }
 
-function scopeMobileJestReact(tree: Tree, directory: string): void {
+function configureMobileJest(
+  tree: Tree,
+  directory: string,
+  manager: PackageManager,
+): void {
   for (const extension of ['cts', 'ts', 'cjs', 'js', 'mts', 'mjs']) {
     const path = `${directory}/jest.config.${extension}`;
     const source = tree.read(path, 'utf8');
@@ -1810,6 +1815,17 @@ function scopeMobileJestReact(tree: Tree, directory: string): void {
         3,
         'plugin-incompatible',
       );
+    // Expo permits transformed native packages in pnpm’s store. In Bun’s
+    // isolated layout the first node_modules segment hides the real package
+    // from those rules. Defer that one match to the nested node_modules.
+    const transforms =
+      manager === 'bun'
+        ? `transformIgnorePatterns: Array.from(
+    require('jest-expo/jest-preset').transformIgnorePatterns,
+    String,
+  ).map((pattern) => pattern.replace('node_modules/', 'node_modules/(?![.]bun/)')),
+  `
+        : '';
     const entries = ['react', 'react-dom', 'react-test-renderer']
       .flatMap((name) => [
         `    '^${name}$': require.resolve('${name}', { paths: [__dirname] }),`,
@@ -1821,7 +1837,7 @@ function scopeMobileJestReact(tree: Tree, directory: string): void {
       path,
       source.replace(
         /moduleNameMapper\s*:\s*\{/,
-        (match) => `${match}\n${entries}`,
+        (match) => `${transforms}${match}\n${entries}`,
       ),
     );
   }
@@ -2042,7 +2058,13 @@ async function createDelegatedApp(
       }),
     );
     const testDependencies = Object.fromEntries(
-      mobileDevPackages.flatMap((name) => {
+      mobileDevPackages.flatMap<[string, string]>((name) => {
+        if (name === '@react-native/jest-preset') {
+          // React Native 0.85 split the preset out of the runtime. Its
+          // peer version must match exactly for jest-expo.
+          const native = sdk.core['react-native'];
+          return satisfies(native, '>=0.85.0') ? [[name, native]] : [];
+        }
         const version =
           name === 'react-test-renderer'
             ? sdk.core.react
@@ -2103,7 +2125,7 @@ async function createDelegatedApp(
       });
     }
     tree.write(`${options.directory}/metro.config.js`, mobileMetroConfig());
-    scopeMobileJestReact(tree, options.directory);
+    configureMobileJest(tree, options.directory, options.packageManager);
     wireExpoValidation(tree, undefined, [options.projectName]);
     logger.warn(
       'Install expo-doctor compatible with this app SDK and Node version before running its expo-doctor/build targets. Direct EAS commands need their own validation checks.',

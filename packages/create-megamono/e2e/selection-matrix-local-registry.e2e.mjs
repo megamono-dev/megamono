@@ -12,6 +12,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -100,6 +101,14 @@ const matrixCases = [
     apps: ['web', 'api'],
     packageManager: 'npm',
     database: { adapter: 'prisma', name: 'primary' },
+  },
+  // npm can put Vitest in the root and a second Vite under it. Both Vites
+  // must resolve the build peers even when the extension gets its own install.
+  { id: 'extension-npm', apps: ['extension'], packageManager: 'npm' },
+  {
+    id: 'extension-mixed-npm',
+    apps: ['api', 'site', 'extension:browser'],
+    packageManager: 'npm',
   },
   // Expo decides the React types, and npm refuses a mix that doesn't fit.
   { id: 'web-mobile-npm', apps: ['web', 'mobile'], packageManager: 'npm' },
@@ -894,6 +903,42 @@ async function verifyCase(root, testCase, environment, createCliPath) {
         !(await exists(resolve(destination, `apps/${name}`, 'src/app'))),
         `${testCase.id}: ${projectName} unexpectedly emitted App Router files.`,
       );
+    }
+    if (app === 'mobile' && packageManager === 'pnpm') {
+      // Matching versions can still have different peer contexts. Compare
+      // actual resolutions through a native module that consumes Expo.
+      const mobile = createRequire(
+        resolve(destination, project.root, 'package.json'),
+      );
+      const expo = createRequire(mobile.resolve('expo/package.json'));
+      const keepAwake = createRequire(
+        expo.resolve('expo-keep-awake/package.json'),
+      );
+      assert(
+        keepAwake.resolve('expo/package.json') ===
+          mobile.resolve('expo/package.json'),
+        `${testCase.id}: expo-keep-awake resolves a second Expo installation.`,
+      );
+      assert(
+        expo.resolve('react-native/package.json') ===
+          mobile.resolve('react-native/package.json'),
+        `${testCase.id}: Expo resolves a second React Native installation.`,
+      );
+    }
+    if (app === 'extension' && packageManager === 'npm') {
+      const extension = JSON.parse(
+        await readFile(
+          resolve(destination, project.root, 'package.json'),
+          'utf8',
+        ),
+      );
+      for (const peer of ['esbuild', 'yaml']) {
+        const pin = extension.devDependencies[peer];
+        assert(
+          pin && packageManifest.devDependencies[peer] === pin,
+          `${testCase.id}: npm needs ${peer}@${pin} at the root for hoisted Vitest.`,
+        );
+      }
     }
     if (app === 'worker') {
       for (const target of ['dev', 'deploy', 'typegen', 'tail']) {

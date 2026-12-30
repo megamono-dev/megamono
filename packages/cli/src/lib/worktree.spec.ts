@@ -46,6 +46,7 @@ import {
   type RemovalContext,
 } from './worktree-removal.js';
 import { renderWorktreeReport, worktreeExitCode } from './worktree-report.js';
+import { SettingsError, worktreeSettings } from './worktree-settings.js';
 import type { SetupIo } from './worktree-setup.js';
 import { baseBranch, mergedState, staleWorktrees } from './worktree-state.js';
 
@@ -279,6 +280,24 @@ describe('worktree setup', () => {
   const settings = (copy: readonly string[]) =>
     put('megamono.json', JSON.stringify({ worktrees: { copy } }));
 
+  it('distinguishes an absent copy list from a malformed settings object', () => {
+    for (const source of [
+      '[]',
+      'null',
+      '42',
+      '{"worktrees":null}',
+      '{"worktrees":false}',
+      '{"worktrees":[]}',
+    ]) {
+      put('megamono.json', source);
+      expect(() => worktreeSettings(root), source).toThrow(SettingsError);
+    }
+    for (const source of ['{}', '{"worktrees":{}}']) {
+      put('megamono.json', source);
+      expect(worktreeSettings(root).copy).toEqual([]);
+    }
+  });
+
   it('copies local files, and never overwrites one', async () => {
     settings(['.env.local', 'apps/api/.env.local', 'nope', 'src']);
     commit('Settings');
@@ -338,6 +357,27 @@ describe('worktree setup', () => {
     expect(report.setup?.warnings).toContain(
       `The main checkout's list of files to copy wasn't used. ${join(root, 'megamono.json')} isn't valid JSON, so its worktree settings can't be read.`,
     );
+  });
+
+  it("warns when it can't open the main checkout's copy list", async () => {
+    if (process.getuid?.() === 0) return;
+    settings(['.env.local']);
+    commit('Settings');
+    git(['push', '-q']);
+    const path = join(base, 'a');
+    git(['worktree', 'add', '-q', '-b', 'a', path]);
+    put('.env.local', 'A=1');
+    const file = join(root, 'megamono.json');
+    chmodSync(file, 0);
+    try {
+      const { report } = checked(await setupWorktree(path, '.', io));
+      expect(report.setup?.copied).toEqual(['.env.local']);
+      expect(report.setup?.warnings).toContain(
+        `The main checkout's list of files to copy wasn't used. Can't read ${file}. Check the file and its permissions.`,
+      );
+    } finally {
+      chmodSync(file, 0o600);
+    }
   });
 
   it('never copies through a link', async () => {
@@ -1063,6 +1103,44 @@ describe('worktree remove', () => {
       // It was copied, so it still counts when the list is gone.
       list([]);
       expect(why(await from())).toEqual(refused);
+    });
+
+    it('keeps manually created settings when the main list cannot be read from a third checkout', async () => {
+      const path = await add('a');
+      const third = await add('third');
+      put('.git/info/exclude', 'local.json\n');
+      put('megamono.json', '{ "worktrees": { "copy": ["local.json"] } }');
+      put('local.json', changed, path);
+      expect(why(await remove('a', plan, third))).toEqual([
+        lost("local.json (isn't in the main checkout)"),
+      ]);
+      const file = join(root, 'megamono.json');
+      for (const [source, message] of [
+        [
+          '{',
+          `${file} isn't valid JSON, so its worktree settings can't be read.`,
+        ],
+        [
+          '{"worktrees":[{"copy":["local.json"]}]}',
+          `worktrees in ${file} must be a JSON object.`,
+        ],
+      ]) {
+        put('megamono.json', source);
+        const refused = [`unreadable: ${message}`];
+        expect(why(await remove('a', plan, third))).toEqual(refused);
+        expect(why(await remove('a', go, third))).toEqual(refused);
+        const pruned = checked(
+          await pruneWorktrees(third, { ...go, merged: false, olderThan: 0 }),
+        );
+        expect(
+          pruned.report.refused.some(
+            (item) =>
+              item.path === path &&
+              item.reasons.some(({ code }) => code === 'unreadable'),
+          ),
+        ).toBe(true);
+        expect(readFileSync(join(path, 'local.json'), 'utf8')).toBe(changed);
+      }
     });
 
     it('lets go of a copy that nobody edited', async () => {
