@@ -87,6 +87,13 @@ export function normalizeOptions(
       }
       throw new InvalidBoolean(`${name} must be true or false.`);
     }
+    // A second value must not change the meaning of a forwarded flag
+    // after its explicit true is reduced to a presence-only switch.
+    if (
+      booleans === 'values' &&
+      (args[i + 1] === 'true' || args[i + 1] === 'false')
+    )
+      throw new InvalidBoolean(`${name} takes only one boolean value.`);
     const enabled = (explicit === 'true') !== negative;
     if (booleans === 'flags' && !preserveDisabled.includes(name)) {
       // Presence-only switches are off by default. The last value wins.

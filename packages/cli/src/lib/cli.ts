@@ -779,12 +779,16 @@ function previewSwitch(
       result.push(token);
       continue;
     }
+    // The shared parser already consumed a separate --dry-run value.
+    // Only the short aliases and survey still need to read one here.
     const next = args[i + 1];
     const raw = token.includes('=')
       ? token.slice(key.length + 1)
-      : next === 'true' || next === 'false'
+      : key !== '--dry-run' && (next === 'true' || next === 'false')
         ? args[++i]
         : 'true';
+    if (args[i + 1] === 'true' || args[i + 1] === 'false')
+      throw new CliError(`${name} takes only one boolean value.`, 2);
     if (raw !== 'false' && raw !== 'true')
       throw new CliError(`${name} must be true or false.`, 2);
     const enabled = (raw === 'true') !== negated;

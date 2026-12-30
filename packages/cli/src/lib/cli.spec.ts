@@ -2266,6 +2266,31 @@ describe('@megamono/cli', () => {
     },
   );
 
+  it.each([
+    'tidy --yes --dry-run=true false',
+    'tidy --yes --dryRun true false',
+    'add springbar --yes --dryRun=true false',
+    'add springbar --yes --dry-run true false',
+    'add app web --yes --skip-install=true false',
+    'add app web --yes --skipInstall true false',
+    'adopt --write --yes --dry-run=true false',
+    'adopt --write --yes --dry-run true false',
+  ])(
+    'refuses surplus boolean values before a write for %s',
+    async (command) => {
+      const harness = io(await workspace('npm'));
+      const configureSpringbar = vi.fn();
+      const result = await runMegamonoCli(command.split(' '), {
+        ...harness.value,
+        configureSpringbar,
+      });
+      expect(result.exitCode).toBe(2);
+      expect(harness.stderr.join('')).toContain('takes only one boolean value');
+      expect(configureSpringbar).not.toHaveBeenCalled();
+      expect(harness.invocations).toHaveLength(0);
+    },
+  );
+
   it('does not read artifact or option names from the literal tail', async () => {
     const harness = io(await workspace('pnpm'));
     const tail = [
