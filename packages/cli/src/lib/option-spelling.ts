@@ -1,0 +1,82 @@
+interface Option {
+  readonly name: string;
+  readonly type: string;
+}
+
+export const camelOption = (name: string) =>
+  name.slice(0, 2) +
+  name
+    .slice(2)
+    .replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
+
+export class InvalidBoolean extends Error {}
+
+/**
+ * Normalize only options declared for this command. A value may contain
+ * spaces, equals signs or more options. Leave it and everything after -- alone.
+ */
+export function normalizeOptions(
+  args: readonly string[],
+  options: readonly Option[],
+  booleans: 'flags' | 'values',
+): string[] {
+  const aliases = new Map<string, { option: Option; negative: boolean }>();
+  for (const option of options) {
+    const { name, type } = option;
+    if (!name.slice(2).includes('-')) continue;
+    const key = camelOption(name);
+    for (const spelling of [name, key])
+      aliases.set(spelling, { option, negative: false });
+    // --no-docs is itself an option. Nx uses it to turn off docs.
+    if (type === 'boolean' && !name.startsWith('--no-')) {
+      const negative = `--no-${name.slice(2)}`;
+      for (const spelling of [
+        negative,
+        camelOption(negative),
+        `--no-${key.slice(2)}`,
+      ])
+        aliases.set(spelling, { option, negative: true });
+    }
+  }
+
+  const result: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (token === '--') return [...result, ...args.slice(i)];
+    const split = token.indexOf('=');
+    const match = aliases.get(split < 0 ? token : token.slice(0, split));
+    if (!match) {
+      result.push(token);
+      continue;
+    }
+    const {
+      option: { name, type },
+      negative,
+    } = match;
+    const next = args[i + 1];
+    const value = split < 0 ? undefined : token.slice(split + 1);
+    if (type !== 'boolean') {
+      // Keep a missing value missing so the command reports it as usual.
+      const separate = next !== undefined && !next.startsWith('-');
+      const text = value ?? (separate ? args[++i] : undefined);
+      result.push(text === undefined ? name : `${name}=${text}`);
+      continue;
+    }
+
+    const explicit =
+      value ?? (next === 'true' || next === 'false' ? args[++i] : 'true');
+    if (explicit !== 'true' && explicit !== 'false')
+      throw new InvalidBoolean(`${name} must be true or false.`);
+    const enabled = (explicit === 'true') !== negative;
+    if (booleans === 'flags') {
+      // Presence-only switches are off by default. The last value wins.
+      const previous = result.indexOf(name);
+      if (previous >= 0) result.splice(previous, 1);
+      if (enabled) result.push(name);
+    } else {
+      // A false value can override an Nx default, so it must reach Nx.
+      result.push(enabled ? name : `${name}=false`);
+    }
+  }
+  return result;
+}
