@@ -46,6 +46,7 @@ import {
   type RemovalContext,
 } from './worktree-removal.js';
 import { renderWorktreeReport, worktreeExitCode } from './worktree-report.js';
+import { SettingsError, worktreeSettings } from './worktree-settings.js';
 import type { SetupIo } from './worktree-setup.js';
 import { baseBranch, mergedState, staleWorktrees } from './worktree-state.js';
 
@@ -278,6 +279,24 @@ describe('worktree add', () => {
 describe('worktree setup', () => {
   const settings = (copy: readonly string[]) =>
     put('megamono.json', JSON.stringify({ worktrees: { copy } }));
+
+  it('distinguishes an absent copy list from a malformed settings object', () => {
+    for (const source of [
+      '[]',
+      'null',
+      '42',
+      '{"worktrees":null}',
+      '{"worktrees":false}',
+      '{"worktrees":[]}',
+    ]) {
+      put('megamono.json', source);
+      expect(() => worktreeSettings(root), source).toThrow(SettingsError);
+    }
+    for (const source of ['{}', '{"worktrees":{}}']) {
+      put('megamono.json', source);
+      expect(worktreeSettings(root).copy).toEqual([]);
+    }
+  });
 
   it('copies local files, and never overwrites one', async () => {
     settings(['.env.local', 'apps/api/.env.local', 'nope', 'src']);
@@ -1095,23 +1114,33 @@ describe('worktree remove', () => {
       expect(why(await remove('a', plan, third))).toEqual([
         lost("local.json (isn't in the main checkout)"),
       ]);
-      put('megamono.json', '{');
-      const refused = [
-        `unreadable: ${join(root, 'megamono.json')} isn't valid JSON, so its worktree settings can't be read.`,
-      ];
-      expect(why(await remove('a', plan, third))).toEqual(refused);
-      expect(why(await remove('a', go, third))).toEqual(refused);
-      const pruned = checked(
-        await pruneWorktrees(third, { ...go, merged: false, olderThan: 0 }),
-      );
-      expect(
-        pruned.report.refused.some(
-          (item) =>
-            item.path === path &&
-            item.reasons.some(({ code }) => code === 'unreadable'),
-        ),
-      ).toBe(true);
-      expect(readFileSync(join(path, 'local.json'), 'utf8')).toBe(changed);
+      const file = join(root, 'megamono.json');
+      for (const [source, message] of [
+        [
+          '{',
+          `${file} isn't valid JSON, so its worktree settings can't be read.`,
+        ],
+        [
+          '{"worktrees":[{"copy":["local.json"]}]}',
+          `worktrees in ${file} must be a JSON object.`,
+        ],
+      ]) {
+        put('megamono.json', source);
+        const refused = [`unreadable: ${message}`];
+        expect(why(await remove('a', plan, third))).toEqual(refused);
+        expect(why(await remove('a', go, third))).toEqual(refused);
+        const pruned = checked(
+          await pruneWorktrees(third, { ...go, merged: false, olderThan: 0 }),
+        );
+        expect(
+          pruned.report.refused.some(
+            (item) =>
+              item.path === path &&
+              item.reasons.some(({ code }) => code === 'unreadable'),
+          ),
+        ).toBe(true);
+        expect(readFileSync(join(path, 'local.json'), 'utf8')).toBe(changed);
+      }
     });
 
     it('lets go of a copy that nobody edited', async () => {
