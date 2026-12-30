@@ -21,7 +21,7 @@ Add a Kotlin/Jetpack Compose app to an initialized workspace:
 
 ```bash
 megamono add app android --yes
-megamono add app android --name=reader --displayName="Reader" --applicationId=com.example.reader --yes
+megamono add app android --name=reader --display-name="Reader" --application-id=com.example.reader --yes
 ```
 
 The default root is `apps/android`; named instances use `apps/<name>`. For a new

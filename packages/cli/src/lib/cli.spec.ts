@@ -431,8 +431,8 @@ describe('@megamono/cli', () => {
       const harness = io(root);
       expect((await runMegamonoCli(args, harness.value)).exitCode).toBe(0);
       expect(harness.invocations).toEqual([]);
-      expect(harness.stdout.join('')).toContain('--displayName');
-      expect(harness.stdout.join('')).toContain('--applicationId');
+      expect(harness.stdout.join('')).toContain('--display-name');
+      expect(harness.stdout.join('')).toContain('--application-id');
       expect(harness.stderr).toEqual([]);
       expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(
         '{invalid',
@@ -906,7 +906,7 @@ describe('@megamono/cli', () => {
         '@megamono/plugin:playstack-integrate',
         '--packages=@playstack/rate-limit',
         '--api=apps/api',
-        planningFlag,
+        '--dry-run',
         '--planOnly=true',
       ]);
     },
@@ -4534,5 +4534,115 @@ describe('the exit codes in the help', () => {
         passes,
       );
     }
+  });
+});
+
+describe('multi-word options at the Nx boundary', () => {
+  it.each([
+    ['--outputPath=dist/One=Two', '--webpackEvidence', 'Proof File'],
+    ['--output-path', 'dist/One=Two', '--webpack-evidence=Proof File'],
+  ])('forwards %s with the exact project and values', async (...flags) => {
+    const harness = io(await workspace('npm'));
+    const result = await runMegamonoCli(
+      ['verify', 'runtime', 'api', ...flags],
+      harness.value,
+    );
+    expect(result.exitCode).toBe(0);
+    expect(harness.invocations[0].args.slice(-3)).toEqual([
+      '--targetProject=api',
+      '--outputPath=dist/One=Two',
+      '--webpackEvidence=Proof File',
+    ]);
+  });
+
+  it.each([
+    ['--no-check-active-toolchain'],
+    ['--no-checkActiveToolchain'],
+    ['--noCheckActiveToolchain'],
+    ['--check-active-toolchain', 'false'],
+    ['--checkActiveToolchain=false'],
+  ])(
+    'explicitly disables the toolchain comparison with %s',
+    async (...flags) => {
+      const harness = io(await workspace('pnpm'));
+      const result = await runMegamonoCli(
+        ['verify', 'dependencies', ...flags],
+        harness.value,
+      );
+      expect(result.exitCode).toBe(0);
+      expect(harness.invocations[0].args.slice(-2)).toEqual([
+        'megamono:verify-dependencies',
+        '--checkActiveToolchain=false',
+      ]);
+    },
+  );
+
+  it('keeps option values intact and forwards generator keys in camelCase', async () => {
+    const harness = io(await workspace('pnpm'));
+    const result = await runMegamonoCli(
+      [
+        'add',
+        'app',
+        'android',
+        '--name=reader',
+        '--display-name',
+        'News = App',
+        '--application-id=com.example.reader',
+        '--dryRun',
+        'true',
+      ],
+      harness.value,
+    );
+    expect(result.exitCode).toBe(0);
+    expect(harness.invocations).toHaveLength(1);
+    expect(harness.invocations[0].args).toEqual(
+      expect.arrayContaining([
+        '--displayName=News = App',
+        '--applicationId=com.example.reader',
+        '--dry-run',
+      ]),
+    );
+  });
+});
+
+describe('option errors before execution', () => {
+  it.each([
+    ['cache', 'prune', '--staleOutputs=bad'],
+    ['worktree', 'prune', '--deleteBranch=bad'],
+    ['tidy', '--allowDirty=bad'],
+  ])('keeps the JSON failure from %s', async (...args) => {
+    const harness = io(await workspace('npm'));
+    expect(
+      (await runMegamonoCli([...args, '--json'], harness.value)).exitCode,
+    ).toBe(2);
+    expect(JSON.parse(harness.stdout.join('')).error.code).toBe(
+      'invalid-options',
+    );
+    expect(harness.invocations).toEqual([]);
+  });
+  it('reports an unknown option as typed', async () => {
+    const harness = io(await workspace('pnpm'));
+    expect(
+      (
+        await runMegamonoCli(
+          ['auth', 'logout', '--serviceUrll=example'],
+          harness.value,
+        )
+      ).exitCode,
+    ).toBe(2);
+    expect(harness.stderr.join('')).toContain(
+      'Unknown hosted-service option --serviceUrll=example',
+    );
+    expect(harness.invocations).toEqual([]);
+  });
+  it('refuses an invalid preview value before a write or install', async () => {
+    const harness = io(await workspace('pnpm'));
+    const result = await runMegamonoCli(
+      ['add', 'library', 'news', '--dryRun=maybe', '--yes'],
+      harness.value,
+    );
+    expect(result.exitCode).toBe(2);
+    expect(harness.stderr.at(-1)).toBe('--dry-run must be true or false.');
+    expect(harness.invocations).toEqual([]);
   });
 });

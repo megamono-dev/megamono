@@ -27,6 +27,8 @@ cd my-repo
 megamono adopt
 ```
 
+Options with more than one word accept dashes or camelCase. The examples and `--help` use dashes.
+
 The survey lists your projects, tools and docs, and what Megamono could add. It changes nothing in your repo.
 
 If Megamono's plugin isn't in your repo yet, the survey downloads a copy to a temporary folder, and removes it afterwards.

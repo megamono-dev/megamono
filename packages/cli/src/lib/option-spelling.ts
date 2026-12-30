@@ -1,6 +1,7 @@
 interface Option {
   readonly name: string;
   readonly type: string;
+  readonly default?: unknown;
 }
 
 export const camelOption = (name: string) =>
@@ -23,10 +24,13 @@ export function normalizeOptions(
   const aliases = new Map<string, { option: Option; negative: boolean }>();
   for (const option of options) {
     const { name, type } = option;
-    if (!name.slice(2).includes('-')) continue;
+    const multiWord = name.slice(2).includes('-');
+    // A default-on switch such as interactive also has a multi-word negative.
+    if (!multiWord && option.default !== true) continue;
     const key = camelOption(name);
-    for (const spelling of [name, key])
-      aliases.set(spelling, { option, negative: false });
+    if (multiWord)
+      for (const spelling of [name, key])
+        aliases.set(spelling, { option, negative: false });
     // --no-docs is itself an option. Nx uses it to turn off docs.
     if (type === 'boolean' && !name.startsWith('--no-')) {
       const negative = `--no-${name.slice(2)}`;
@@ -65,8 +69,15 @@ export function normalizeOptions(
 
     const explicit =
       value ?? (next === 'true' || next === 'false' ? args[++i] : 'true');
-    if (explicit !== 'true' && explicit !== 'false')
+    if (explicit !== 'true' && explicit !== 'false') {
+      // A flag-only parser reports its own structured usage errors. For
+      // forwarded arguments, fail before planning or installing anything.
+      if (booleans === 'flags') {
+        result.push(`${name}=${explicit}`);
+        continue;
+      }
       throw new InvalidBoolean(`${name} must be true or false.`);
+    }
     const enabled = (explicit === 'true') !== negative;
     if (booleans === 'flags') {
       // Presence-only switches are off by default. The last value wins.

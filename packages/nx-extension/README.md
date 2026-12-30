@@ -61,7 +61,7 @@ npm exec -- nx g @megamono/nx-extension:application browser \
 Run it again without `--dry-run` to create the extension and install what it needs. It starts with a background script only, and asks for no permissions and no access to pages. To run a script on some pages, name them:
 
 ```sh
-megamono add app extension --name=browser --contentScriptMatches='https://example.com/*' --dry-run
+megamono add app extension --name=browser --content-script-matches='https://example.com/*' --dry-run
 ```
 
 That command comes from [`@megamono/cli`](https://megamono.com/docs/cli). Look over the manifest for each browser before you publish.

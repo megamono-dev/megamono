@@ -1,4 +1,6 @@
 import { createRequire } from 'node:module';
+import { cliOptions, nxOptions } from './command-options.js';
+import { InvalidBoolean } from './option-spelling.js';
 import { localPackageManifest } from './local-package.js';
 import { resolveDefaultBranch } from './git-default-branch.js';
 import { existsSync, readFileSync } from 'node:fs';
@@ -2088,7 +2090,7 @@ interface AddOptions {
 
 function parseAddOptions(
   args: readonly string[],
-  { library = false } = {},
+  path: Extract<CommandPath, `add ${string}`>,
 ): AddOptions {
   const forwarded: string[] = [];
   let skipInstall = false;
@@ -2098,7 +2100,7 @@ function parseAddOptions(
     // The library generator also accepts planOnly. Consume it here so a
     // preview never installs plugins or passes Nx the same boolean twice.
     const plan =
-      library &&
+      path === 'add library' &&
       args[index].match(/^--(?:planOnly|plan-only)(?:=(true|false))?$/);
     if (plan) {
       const separate = !plan[1] && ['true', 'false'].includes(args[index + 1]);
@@ -2124,7 +2126,7 @@ function parseAddOptions(
     index += 1;
   }
   return {
-    args: forwarded,
+    args: nxOptions(path, forwarded),
     skipInstall,
     localPackages,
     dryRun:
@@ -2330,7 +2332,7 @@ function requirePreinstalled(
 ): void {
   const packages = [...local, ...registry];
   if (!packages.length) return;
-  const hint = `--skipInstall requires preinstalled generator plugins: ${packages.join(', ')}. Install them using the workspace's existing package-manager/store configuration, then rerun.`;
+  const hint = `--skip-install requires preinstalled generator plugins: ${packages.join(', ')}. Install them using the workspace's existing package-manager/store configuration, then rerun.`;
   if (!preview) throw new CliError(hint, 3);
   io.stdout(hint);
 }
@@ -2760,7 +2762,7 @@ async function runAdd(
     return { exitCode: result.exitCode };
   }
   if (ADD_MODULE_SET.has(subject)) {
-    const options = parseAddOptions(args.slice(1));
+    const options = parseAddOptions(args.slice(1), 'add <module>');
     const [command, commandArgs] = nxInvocation(
       workspace.packageManager,
       [
@@ -2780,7 +2782,7 @@ async function runAdd(
   }
   if (target === 'integration') {
     const alignment = alignmentOptions(args.slice(1));
-    const parsed = parseAddOptions(alignment.args);
+    const parsed = parseAddOptions(alignment.args, 'add integration');
     if (parsed.yes && !parsed.dryRun)
       requireArtifactAlignment(workspace.root, alignment.manifest);
     if (!parsed.dryRun)
@@ -2806,9 +2808,10 @@ async function runAdd(
   if (target === 'library') {
     const positional =
       args[1] && !args[1].startsWith('-') ? args[1] : undefined;
-    const parsed = parseAddOptions(args.slice(positional ? 2 : 1), {
-      library: true,
-    });
+    const parsed = parseAddOptions(
+      args.slice(positional ? 2 : 1),
+      'add library',
+    );
     const explicitName = explicitOption(parsed.args, '--name');
     if (!positional && !explicitName)
       throw new CliError('Usage: megamono add library <name> [options]', 2);
@@ -2843,7 +2846,10 @@ async function runAdd(
   if (target === 'feature') {
     const positional =
       args[1] && !args[1].startsWith('-') ? args[1] : undefined;
-    const parsed = parseAddOptions(args.slice(positional ? 2 : 1));
+    const parsed = parseAddOptions(
+      args.slice(positional ? 2 : 1),
+      'add feature',
+    );
     const explicitName = explicitOption(parsed.args, '--name');
     if (!positional && !explicitName)
       throw new CliError(
@@ -2876,7 +2882,10 @@ async function runAdd(
   }
   if (target === 'database') {
     const hasPositionalName = Boolean(args[1] && !args[1]?.startsWith('-'));
-    const parsed = parseAddOptions(args.slice(hasPositionalName ? 2 : 1));
+    const parsed = parseAddOptions(
+      args.slice(hasPositionalName ? 2 : 1),
+      'add database',
+    );
     const name = await resolveDatabaseName(
       io,
       hasPositionalName ? args[1] : undefined,
@@ -2921,7 +2930,10 @@ async function runAdd(
   }
 
   const hasPositionalType = Boolean(args[1] && !args[1]?.startsWith('-'));
-  const parsed = parseAddOptions(args.slice(hasPositionalType ? 2 : 1));
+  const parsed = parseAddOptions(
+    args.slice(hasPositionalType ? 2 : 1),
+    'add app',
+  );
   const type = await resolveAppType(
     io,
     hasPositionalType ? args[1] : undefined,
@@ -3289,8 +3301,7 @@ async function runAdopt(
       (argument) =>
         argument === '--survey' ||
         argument.startsWith('--survey=') ||
-        argument === '--dry-run' ||
-        argument.startsWith('--dry-run='),
+        dryRunFlag(argument),
     )
   )
     return runInit(['--survey', ...generatorArgs], io);
@@ -3583,7 +3594,7 @@ async function runTidy(
     const [command, commandArgs] = localNxCommandInvocation(root, [
       'generate',
       '@megamono/plugin:tidy',
-      ...options,
+      ...nxOptions('tidy', options),
     ]);
     const result = await io.runCommand(command, commandArgs, {
       cwd: root,
@@ -3960,7 +3971,7 @@ async function runVerify(
       // Nx takes --project for itself. It has a --target too, and then it
       // drops --target-project without a word.
       `--targetProject=${project}`,
-      ...args.slice(2),
+      ...nxOptions('verify runtime', args.slice(2)),
     ]);
   }
   if (kind === 'dependencies') {
@@ -3968,7 +3979,7 @@ async function runVerify(
     return runWorkspaceTarget(
       io,
       'megamono:verify-dependencies',
-      args.slice(1),
+      nxOptions('verify dependencies', args.slice(1)),
     );
   }
   if (kind === 'container') {
@@ -4212,6 +4223,7 @@ export async function runMegamonoCli(
       );
       return { exitCode: 0 };
     }
+    args = cliOptions(args);
     if (command === 'init') {
       refuseExtraWords('init', args.slice(1));
       return await runInit(args.slice(1), io);
@@ -4322,7 +4334,12 @@ export async function runMegamonoCli(
     throw new CliError(`Unknown command ${args[0]}.\n\n${HELP}`, 2);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const exitCode = error instanceof CliError ? error.exitCode : 1;
+    const exitCode =
+      error instanceof CliError
+        ? error.exitCode
+        : error instanceof InvalidBoolean
+          ? 2
+          : 1;
     const surveyJson =
       ['adopt', 'init'].includes(args[0]) &&
       !args.some((arg) => /^--playstack(?:=|$)/.test(arg)) &&
