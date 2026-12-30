@@ -39,6 +39,51 @@ describe('optional Springbar handoff', () => {
     };
   }
 
+  it('respects NX_DRY_RUN for initialization and handoffs', async () => {
+    const root = await workspace('npm');
+    const harness = io(root);
+    const configureSpringbar = vi.fn(async () => setupResult(root));
+    vi.stubEnv('NX_DRY_RUN', 'true');
+    try {
+      const result = await runMegamonoCli(
+        ['init', '--yes', '--dryRun=false', '--springbar', '--playstack'],
+        { ...harness.value, configureSpringbar },
+      );
+      expect(result.exitCode).toBe(0);
+      expect(configureSpringbar).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ dryRun: true }),
+      );
+      expect(harness.invocations).toHaveLength(1);
+      expect(harness.invocations[0].env).toMatchObject({ NX_DRY_RUN: 'true' });
+      expect(harness.invocations[0].args).not.toContain('--dry-run=false');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(['-d', '--d', '--dryRun', '--dry-run'])(
+    'keeps the whole adoption handoff in preview with %s',
+    async (flag) => {
+      const root = await workspace('npm');
+      const harness = io(root);
+      const configureSpringbar = vi.fn(async () => setupResult(root));
+      const result = await runMegamonoCli(
+        ['adopt', flag, '--springbar', '--playstack'],
+        { ...harness.value, configureSpringbar },
+      );
+      expect(result.exitCode).toBe(0);
+      expect(configureSpringbar).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ dryRun: true }),
+      );
+      expect(harness.invocations).toHaveLength(1);
+      expect(harness.invocations[0]).toMatchObject({
+        command: process.execPath,
+        env: { NX_DRY_RUN: 'true' },
+      });
+      expect(harness.stdout.join('')).toContain('Playstack');
+    },
+  );
+
   it.each([['--dry-run'], ['--dryRun=true'], ['--survey', '--format=json']])(
     'does not apply during init inspection: %j',
     async (...flags) => {
@@ -2107,6 +2152,133 @@ describe('@megamono/cli', () => {
       'Publish a compatible package',
     );
     expect(harness.invocations).toHaveLength(1);
+  });
+
+  it.each([
+    ['--noDryRun'],
+    ['--dryRun', 'false'],
+    ['--survey=false'],
+    ['--no-survey'],
+    ['--noSurvey'],
+    ['--survey', 'false'],
+  ])('keeps the default adoption survey with %j', async (...options) => {
+    const harness = io(await workspace('npm'));
+    const result = await runMegamonoCli(
+      ['adopt', '--only=health', '--yes', ...options],
+      harness.value,
+    );
+    expect(result.exitCode).toBe(0);
+    expect(harness.invocations).toHaveLength(1);
+    expect(harness.invocations[0].args.slice(-3)).toEqual([
+      '--survey',
+      '--only=health',
+      '--yes',
+    ]);
+  });
+
+  it.each([
+    ['--dryRun', '--no-dry-run'],
+    ['--dry-run', '--dryRun=false'],
+    ['--dry-run', '-d=false'],
+    ['--survey', '--survey=false'],
+    ['--survey', '--no-survey'],
+    ['--dryRun', '--no-d'],
+  ])(
+    'never sends conflicting preview flags to Nx with %j',
+    async (...flags) => {
+      const harness = io(await workspace('npm'));
+      const result = await runMegamonoCli(
+        ['adopt', '--yes', '--only=health', ...flags],
+        harness.value,
+      );
+      expect(result.exitCode).toBe(2);
+      expect(harness.invocations).toHaveLength(0);
+    },
+  );
+
+  it.each([false, true])(
+    'preserves the literal tail after adoption safeguards, installed=%s',
+    async (installed) => {
+      const root = await workspace(
+        'npm',
+        installed ? ['nx', '@megamono/plugin'] : ['nx'],
+      );
+      const harness = io(root);
+      const tail = [
+        '--',
+        '--write',
+        '--dryRun',
+        '--yes',
+        '--artifact-manifest=missing',
+        '--springbar',
+        '--help',
+      ];
+      const configureSpringbar = vi.fn();
+      const result = await runMegamonoCli(
+        ['adopt', '--only=health', '--yes', ...tail],
+        { ...harness.value, configureSpringbar },
+      );
+      expect(result.exitCode).toBe(0);
+      expect(configureSpringbar).not.toHaveBeenCalled();
+      const command = harness.invocations.at(-1)?.args ?? [];
+      expect(command.slice(-tail.length)).toEqual(tail);
+      const passed = command.slice(0, -tail.length);
+      if (installed) expect(passed).toContain('--survey');
+      else
+        expect(passed.slice(-3)).toEqual([
+          '--survey=true',
+          '--dry-run',
+          '--interactive=false',
+        ]);
+    },
+  );
+
+  it('does not read artifact or option names from the literal tail', async () => {
+    const harness = io(await workspace('pnpm'));
+    const tail = [
+      '--',
+      '--artifact-manifest=missing',
+      '--outputPath',
+      'example',
+    ];
+    const result = await runMegamonoCli(
+      ['verify', 'runtime', 'api', '--output-path', 'dist', ...tail],
+      harness.value,
+    );
+    expect(result.exitCode).toBe(0);
+    expect(harness.invocations[0].args.slice(-tail.length - 2)).toEqual([
+      '--targetProject=api',
+      '--outputPath=dist',
+      ...tail,
+    ]);
+  });
+
+  it('appends the separator after generated flags and ignores literal install and write options', async () => {
+    const harness = io(
+      await workspace('pnpm', [
+        'nx',
+        '@megamono/plugin',
+        '@nx/js',
+        '@nx/eslint',
+      ]),
+    );
+    const tail = [
+      '--',
+      '--yes',
+      '--localPackages=yalc',
+      '--skipInstall',
+      '--name=other',
+    ];
+    const result = await runMegamonoCli(
+      ['add', 'library', 'lib', '--dryRun', ...tail],
+      harness.value,
+    );
+    expect(result.exitCode).toBe(0);
+    expect(harness.invocations).toHaveLength(1);
+    expect(harness.invocations[0].args.slice(-tail.length - 1)).toEqual([
+      '--planOnly=true',
+      ...tail,
+    ]);
   });
 
   it('defaults adopt to a read-only survey and requires write for mutation', async () => {

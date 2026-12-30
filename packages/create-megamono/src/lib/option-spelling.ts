@@ -12,6 +12,14 @@ export const camelOption = (name: string) =>
 
 export class InvalidBoolean extends Error {}
 
+/** Keep every token after the option terminator out of preflight decisions. */
+export function splitArguments(argv: readonly string[]) {
+  const end = argv.indexOf('--');
+  return end < 0
+    ? { options: argv, literal: [] }
+    : { options: argv.slice(0, end), literal: argv.slice(end) };
+}
+
 /**
  * Normalize only options declared for this command. A value may contain
  * spaces, equals signs or more options. Leave it and everything after -- alone.

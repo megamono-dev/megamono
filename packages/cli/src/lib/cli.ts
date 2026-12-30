@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { cliOptions, nxOptions } from './command-options.js';
-import { InvalidBoolean } from './option-spelling.js';
+import { InvalidBoolean, splitArguments } from './option-spelling.js';
 import { localPackageManifest } from './local-package.js';
 import { resolveDefaultBranch } from './git-default-branch.js';
 import { existsSync, readFileSync } from 'node:fs';
@@ -759,6 +759,37 @@ function parsePlaystackPackages(value: string): PlaystackSelection {
   };
 }
 
+/** Adopt and init must agree with Nx about whether this run can write. */
+function inspectionArguments(args: readonly string[]): readonly string[] {
+  const result: string[] = [];
+  const seen = new Map<string, boolean>();
+  for (let i = 0; i < args.length; i++) {
+    const match =
+      /^(--survey|--dry-run|--?d|--(no-survey|noSurvey|no-d|noD))(?:=(.*))?$/.exec(
+        args[i],
+      );
+    if (!match) {
+      result.push(args[i]);
+      continue;
+    }
+    const name = /survey$/i.test(match[1]) ? '--survey' : '--dry-run';
+    const next = args[i + 1];
+    const raw =
+      match[3] ?? (next === 'true' || next === 'false' ? args[++i] : 'true');
+    if (raw !== 'false' && raw !== 'true')
+      throw new CliError(`${name} must be true or false.`, 2);
+    const enabled = (raw === 'true') !== Boolean(match[2]);
+    if (seen.has(name)) {
+      if (seen.get(name) !== enabled)
+        throw new CliError(`Conflicting values for ${name}.`, 2);
+      continue;
+    }
+    seen.set(name, enabled);
+    if (enabled) result.push(name);
+  }
+  return result;
+}
+
 function parseInitOptions(args: readonly string[]): InitOptions {
   const forwarded: string[] = [];
   let localPackages: LocalPackageSource = 'registry';
@@ -772,20 +803,8 @@ function parseInitOptions(args: readonly string[]): InitOptions {
     string | false | undefined
   > = { web: undefined, api: undefined };
   let selectPlaystackPackages = false;
-  let passthrough = false;
   for (let index = 0; index < args.length;) {
     const argument = args[index];
-    if (passthrough) {
-      forwarded.push(argument);
-      index += 1;
-      continue;
-    }
-    if (argument === '--') {
-      passthrough = true;
-      forwarded.push(argument);
-      index += 1;
-      continue;
-    }
     if (argument === '--playstack') {
       playstack = true;
       index += 1;
@@ -881,11 +900,7 @@ function parseInitOptions(args: readonly string[]): InitOptions {
     survey: forwarded.some(
       (argument) => argument === '--survey' || argument === '--survey=true',
     ),
-    dryRun: forwarded.some((argument) =>
-      ['--dry-run', '--dry-run=true', '--dryRun', '--dryRun=true'].includes(
-        argument,
-      ),
-    ),
+    dryRun: process.env.NX_DRY_RUN === 'true' || forwarded.some(dryRunFlag),
   };
 }
 
@@ -964,7 +979,7 @@ function dryRunFlag(argument: string): boolean {
 }
 
 function diagnosticArgs(args: readonly string[]): boolean {
-  return args.some(
+  return splitArguments(args).options.some(
     (arg) => dryRunFlag(arg) || arg === '--survey' || arg === '--survey=true',
   );
 }
@@ -1046,6 +1061,7 @@ async function runEphemeralPluginSurvey(
   io: MegamonoCliIo,
   root: string,
   options: InitOptions,
+  literal: readonly string[],
 ): Promise<MegamonoCliResult> {
   const [npmCommand, npmArgs] = await surveyNpmInvocation();
   const directory = await mkdtemp(join(tmpdir(), 'megamono-survey-'));
@@ -1126,6 +1142,7 @@ async function runEphemeralPluginSurvey(
       '--survey=true',
       '--dry-run',
       '--interactive=false',
+      ...literal,
     ]);
     const surveyed = await runSurveyCommand(io, options, command, args, {
       cwd: root,
@@ -2381,7 +2398,7 @@ async function installPlugins(
 
 // Nx normally records its project graph even when a generator writes no files.
 // Keep a preview's task cache and graph out of every checkout of this repo.
-async function runAddGenerator(
+async function runGenerator(
   io: MegamonoCliIo,
   command: string,
   args: readonly string[],
@@ -2444,7 +2461,7 @@ async function installAndGenerate(
   const changed = installed.length
     ? (await workspaceMutationState(io, workspace)).changed
     : undefined;
-  const generated = await runAddGenerator(io, command, commandArgs, {
+  const generated = await runGenerator(io, command, commandArgs, {
     cwd: workspace.root,
     preview: !install,
     ...(changed?.length
@@ -2538,7 +2555,7 @@ async function addLibraries(
     workspace.root,
   );
   if (!accepted) previewPluginInstall(io, install);
-  const plan = await runAddGenerator(io, command, commandArgs, {
+  const plan = await runGenerator(io, command, commandArgs, {
     cwd: workspace.root,
     preview: true,
     ...(accepted ? { capture: true } : {}),
@@ -2701,6 +2718,7 @@ async function addWorkspace(io: MegamonoCliIo): Promise<Workspace> {
 async function runAdd(
   args: readonly string[],
   io: MegamonoCliIo,
+  literal: readonly string[],
 ): Promise<MegamonoCliResult> {
   const subject = args[0];
   if (!subject || subject.startsWith('-')) {
@@ -2708,7 +2726,7 @@ async function runAdd(
   }
   const target = subcommandName('add', subject);
   const workspace = await addWorkspace(io);
-  const rerun = `megamono add ${args
+  const rerun = `megamono add ${[...args, ...literal]
     .map((arg) =>
       /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`,
     )
@@ -2729,6 +2747,7 @@ async function runAdd(
   if (target === 'springbar') {
     const parsed = parseInitOptions(['--springbar', ...args.slice(1)]);
     if (
+      literal.length ||
       !parsed.springbar ||
       parsed.generatorArgs.some(
         (arg) =>
@@ -2769,11 +2788,12 @@ async function runAdd(
         `--only=${subject}`,
         ...options.args,
         ...(options.localPackages === 'yalc' ? ['--localPackages=yalc'] : []),
+        ...literal,
       ],
       'workspace-init',
       workspace.root,
     );
-    const result = await runAddGenerator(io, command, commandArgs, {
+    const result = await runGenerator(io, command, commandArgs, {
       cwd: workspace.root,
       preview: options.dryRun,
     });
@@ -2794,11 +2814,15 @@ async function runAdd(
       );
     const [command, commandArgs] = nxInvocation(
       workspace.packageManager,
-      [...parsed.args, ...(parsed.dryRun ? ['--planOnly=true'] : [])],
+      [
+        ...parsed.args,
+        ...(parsed.dryRun ? ['--planOnly=true'] : []),
+        ...literal,
+      ],
       'playstack-integrate',
       workspace.root,
     );
-    const generated = await runAddGenerator(io, command, commandArgs, {
+    const generated = await runGenerator(io, command, commandArgs, {
       cwd: workspace.root,
       preview: parsed.dryRun,
     });
@@ -2832,12 +2856,13 @@ async function runAdd(
     return addLibraries(io, workspace, {
       what: 'Library',
       generator: 'library',
-      args: generatorArgs,
+      args: [...generatorArgs, ...literal],
       // Without --yes, the generator only shows its plan.
-      planArgs:
-        parsed.dryRun || accepted
-          ? [...generatorArgs, '--planOnly=true']
-          : generatorArgs,
+      planArgs: [
+        ...generatorArgs,
+        ...(parsed.dryRun || accepted ? ['--planOnly=true'] : []),
+        ...literal,
+      ],
       accepted,
       skipInstall: parsed.skipInstall,
       rerun,
@@ -2872,8 +2897,12 @@ async function runAdd(
     return addLibraries(io, workspace, {
       what: 'Feature',
       generator: 'feature',
-      args: generatorArgs,
-      planArgs: parsed.dryRun ? generatorArgs : [...generatorArgs, '--dry-run'],
+      args: [...generatorArgs, ...literal],
+      planArgs: [
+        ...generatorArgs,
+        ...(parsed.dryRun ? [] : ['--dry-run']),
+        ...literal,
+      ],
       // It writes without --yes, so it's accepted unless it's a dry run.
       accepted: !parsed.dryRun,
       skipInstall: parsed.skipInstall,
@@ -2909,11 +2938,11 @@ async function runAdd(
     ];
     const [command, commandArgs] = nxInvocation(
       workspace.packageManager,
-      generatorArgs,
+      [...generatorArgs, ...literal],
       'database',
       workspace.root,
     );
-    const generated = await runAddGenerator(io, command, commandArgs, {
+    const generated = await runGenerator(io, command, commandArgs, {
       cwd: workspace.root,
       preview: parsed.dryRun,
     });
@@ -2981,7 +3010,7 @@ async function runAdd(
   return installAndGenerate(io, workspace, {
     what: 'Application',
     generator: 'app',
-    args: generatorArgs,
+    args: [...generatorArgs, ...literal],
     ...(parsed.dryRun ? {} : { install }),
     rerun,
   });
@@ -3097,6 +3126,7 @@ async function runSurveyCommand(
 async function runInit(
   args: readonly string[],
   io: MegamonoCliIo,
+  literal: readonly string[],
 ): Promise<MegamonoCliResult> {
   const parsedOptions = parseInitOptions(args);
   const root = await findWorkspaceRoot(io.cwd);
@@ -3119,11 +3149,12 @@ async function runInit(
       throw new CliError('The workspace-local nx package is not installed.', 3);
     }
     if (!localPackageAvailable(root, '@megamono/plugin'))
-      return runEphemeralPluginSurvey(io, root, parsedOptions);
+      return runEphemeralPluginSurvey(io, root, parsedOptions, literal);
     const [command, commandArgs] = localNxCommandInvocation(root, [
       'generate',
       '@megamono/plugin:workspace-init',
       ...parsedOptions.generatorArgs,
+      ...literal,
     ]);
     const surveyed = await runSurveyCommand(
       io,
@@ -3204,12 +3235,14 @@ async function runInit(
     [
       ...options.generatorArgs,
       ...(options.localPackages === 'yalc' ? ['--localPackages=yalc'] : []),
+      ...literal,
     ],
     'workspace-init',
     root,
   );
-  const initialized = await io.runCommand(nxCommand, nxArgs, {
+  const initialized = await runGenerator(io, nxCommand, nxArgs, {
     cwd: workspace.root,
+    preview: options.dryRun,
   });
   if (initialized.exitCode !== 0) {
     return { exitCode: initialized.exitCode };
@@ -3282,30 +3315,20 @@ async function runInit(
 async function runAdopt(
   args: readonly string[],
   io: MegamonoCliIo,
+  literal: readonly string[],
 ): Promise<MegamonoCliResult> {
   const alignment = alignmentOptions(args);
   args = alignment.args;
   const write = args.includes('--write');
-  if (
-    write &&
-    !args.some((arg) => /^--(?:dry-run|dryRun|survey)(?:=true)?$/.test(arg))
-  )
+  const preview = diagnosticArgs(args) || process.env.NX_DRY_RUN === 'true';
+  if (write && !preview)
     requireArtifactAlignment(
       await findWorkspaceRoot(io.cwd),
       alignment.manifest,
     );
   const generatorArgs = args.filter((argument) => argument !== '--write');
-  if (
-    !write &&
-    !generatorArgs.some(
-      (argument) =>
-        argument === '--survey' ||
-        argument.startsWith('--survey=') ||
-        dryRunFlag(argument),
-    )
-  )
-    return runInit(['--survey', ...generatorArgs], io);
-  return runInit(generatorArgs, io);
+  if (!write && !preview) generatorArgs.unshift('--survey');
+  return runInit(generatorArgs, io, literal);
 }
 
 /** The workspace, once Nx and the plugin are known to be ready to run in it. */
@@ -3945,12 +3968,13 @@ function requireArtifactAlignment(root: string, manifest?: string) {
 async function runVerify(
   args: readonly string[],
   io: MegamonoCliIo,
+  literal: readonly string[],
 ): Promise<MegamonoCliResult> {
   const alignment = alignmentOptions(args);
   args = alignment.args;
   const kind = subcommandName('verify', args[0]);
   if (kind === 'artifacts') {
-    if (args.slice(1).some((arg) => arg !== '--json'))
+    if (literal.length || args.slice(1).some((arg) => arg !== '--json'))
       throw new CliError(VERIFY_HELP, 2);
     const report = verifyArtifactAlignment(
       await findWorkspaceRoot(io.cwd),
@@ -3982,19 +4006,22 @@ async function runVerify(
       // drops --target-project without a word.
       `--targetProject=${project}`,
       ...nxOptions('verify runtime', args.slice(2)),
+      ...literal,
     ]);
   }
   if (kind === 'dependencies') {
     if (args[1] && !args[1].startsWith('-')) throw new CliError(VERIFY_HELP, 2);
-    return runWorkspaceTarget(
-      io,
-      'megamono:verify-dependencies',
-      nxOptions('verify dependencies', args.slice(1)),
-    );
+    return runWorkspaceTarget(io, 'megamono:verify-dependencies', [
+      ...nxOptions('verify dependencies', args.slice(1)),
+      ...literal,
+    ]);
   }
   if (kind === 'container') {
     if (args[1] && !args[1].startsWith('-')) throw new CliError(VERIFY_HELP, 2);
-    return runWorkspaceTarget(io, 'megamono:verify-container', args.slice(1));
+    return runWorkspaceTarget(io, 'megamono:verify-container', [
+      ...args.slice(1),
+      ...literal,
+    ]);
   }
   throw new CliError(VERIFY_HELP, 2);
 }
@@ -4201,6 +4228,8 @@ export async function runMegamonoCli(
   io: MegamonoCliIo,
 ): Promise<MegamonoCliResult> {
   try {
+    const { options, literal } = splitArguments(args);
+    args = options;
     const command = commandName(args[0] ?? '');
     if (asksForHelp(args) || args.length === 0 || command === 'help') {
       const words = args.filter((argument) => argument !== '--json');
@@ -4233,10 +4262,16 @@ export async function runMegamonoCli(
       );
       return { exitCode: 0 };
     }
+    // Only generator and executor commands pass a literal tail on to Nx.
+    if (
+      literal.length &&
+      !['init', 'adopt', 'add', 'generate', 'verify'].includes(command ?? '')
+    )
+      throw new CliError(`megamono ${args[0]} doesn't take --.`, 2);
     args = cliOptions(args);
     if (command === 'init') {
       refuseExtraWords('init', args.slice(1));
-      return await runInit(args.slice(1), io);
+      return await runInit(inspectionArguments(args.slice(1)), io, literal);
     }
     if (command === 'feedback') {
       try {
@@ -4306,10 +4341,10 @@ export async function runMegamonoCli(
     }
     if (command === 'adopt') {
       refuseExtraWords('adopt', args.slice(1));
-      return await runAdopt(args.slice(1), io);
+      return await runAdopt(inspectionArguments(args.slice(1)), io, literal);
     }
     if (command === 'add') {
-      return await runAdd(args.slice(1), io);
+      return await runAdd(args.slice(1), io, literal);
     }
     if (command === 'auth') {
       return await runAuth(args.slice(1), io);
@@ -4336,10 +4371,10 @@ export async function runMegamonoCli(
       return await runWorktree(args.slice(1), io);
     }
     if (command === 'verify') {
-      return await runVerify(args.slice(1), io);
+      return await runVerify(args.slice(1), io, literal);
     }
     if (command === 'generate') {
-      return await runGenerate(args.slice(1), io);
+      return await runGenerate([...args.slice(1), ...literal], io);
     }
     throw new CliError(`Unknown command ${args[0]}.\n\n${HELP}`, 2);
   } catch (error) {

@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 
 import { parseArgs } from 'node:util';
-import { InvalidBoolean, normalizeOptions } from './lib/option-spelling.js';
+import {
+  InvalidBoolean,
+  normalizeOptions,
+  splitArguments,
+} from './lib/option-spelling.js';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { stdin, stdout } from 'node:process';
@@ -531,7 +535,8 @@ export async function main(
   // `yarn dlx` adds it, and the new workspace is outside that folder.
   dropYarnLoader();
   try {
-    if (argv.includes('--help') || argv.includes('-h')) {
+    const { options } = splitArguments(argv);
+    if (options.includes('--help') || options.includes('-h')) {
       stdout.write(HELP);
       return 0;
     }

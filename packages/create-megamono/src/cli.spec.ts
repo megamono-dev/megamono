@@ -429,6 +429,16 @@ describe('CLI entrypoint', () => {
     }
   });
 
+  it('ignores literal help flags when reporting the version', async () => {
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      await expect(main(['--version', '--', '--help', '-h'])).resolves.toBe(0);
+      expect(output).toHaveBeenCalledExactlyOnceWith(`${manifest.version}\n`);
+    } finally {
+      output.mockRestore();
+    }
+  });
+
   it('reports machine-readable build identity without a workspace name', async () => {
     const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
     try {
