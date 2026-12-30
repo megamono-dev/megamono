@@ -92,6 +92,19 @@ describe('runtime evidence executor', () => {
       }),
     );
   });
+  it('gives the output option for both command families', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    expect(await runExecutor({ buildTarget: 'missing' }, context)).toEqual({
+      success: false,
+    });
+    expect(error).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /--output-path .*megamono verify runtime.*--outputPath .*nx run/,
+      ),
+    );
+    expect(verifyRuntimeDependencies).not.toHaveBeenCalled();
+  });
+
   it('rejects an out-of-workspace evidence path before reading', async () => {
     vi.spyOn(logger, 'error').mockImplementation(() => undefined);
     expect(

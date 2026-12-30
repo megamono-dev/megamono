@@ -325,6 +325,8 @@ try {
       ? [
           [...cli, `--outputPath=${output}`],
           [...cli, '--output-path', output],
+          // Nx treats the remaining arguments as the full set of overrides.
+          [...cli, '--output-path', output, '--'],
         ]
       : []),
   ]) {

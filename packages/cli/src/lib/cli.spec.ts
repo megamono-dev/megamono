@@ -2280,9 +2280,10 @@ describe('@megamono/cli', () => {
     );
     expect(result.exitCode).toBe(0);
     expect(harness.invocations[0].args.slice(-tail.length - 2)).toEqual([
+      '--',
       '--targetProject=api',
       '--outputPath=dist',
-      ...tail,
+      ...tail.slice(1),
     ]);
   });
 
@@ -2417,6 +2418,19 @@ describe('@megamono/cli', () => {
     }
     const targets = (harness: ReturnType<typeof io>) =>
       harness.invocations.map(({ args }) => args.slice(1).join(' '));
+
+    it('passes literal check arguments without changing the health profile', async () => {
+      const harness = io(await withHealthTarget());
+      const result = await runMegamonoCli(
+        ['health', '--', '--profile=ci'],
+        harness.value,
+      );
+      expect(result.exitCode).toBe(0);
+      expect(targets(harness)).toEqual([
+        'run megamono:check -- --profile=ci',
+        'run megamono-docs:health',
+      ]);
+    });
 
     it('runs check, then the health target, with one profile', async () => {
       const harness = io(await withHealthTarget());
@@ -2613,6 +2627,11 @@ describe('@megamono/cli', () => {
       ],
       [['--profile'], '--profile requires a value'],
       [['--force'], "megamono tidy doesn't take --force"],
+      [['--', '--yes'], "megamono tidy doesn't take --"],
+      [
+        ['--yes', '--dryRun', '--no-dry-run'],
+        'Conflicting values for --dry-run',
+      ],
     ])(
       'prints the problem with %j as JSON too, and exits 2',
       async (args, text) => {
@@ -2827,6 +2846,10 @@ describe('@megamono/cli', () => {
       [['clear'], 'Use megamono cache with status, verify or prune.'],
       [['status', '--fix'], "megamono cache status doesn't take --fix."],
       [['prune', 'all'], "megamono cache prune doesn't take all."],
+      [
+        ['prune', '--json', '--', '--yes'],
+        "megamono cache prune doesn't take --.",
+      ],
     ])('exits 2 for %j, in JSON too', async (args, message) => {
       const { root } = await withCache();
       const harness = io(root);

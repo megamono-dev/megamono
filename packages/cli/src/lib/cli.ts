@@ -3507,9 +3507,15 @@ async function runCheckAsJson(
   }
 }
 
+/** Nx run only reads executor overrides after -- when a separator is present. */
+function executorArgs(args: readonly string[], literal: readonly string[]) {
+  return literal.length ? ['--', ...args, ...literal.slice(1)] : args;
+}
+
 async function runHealth(
   args: readonly string[],
   io: MegamonoCliIo,
+  literal: readonly string[],
 ): Promise<MegamonoCliResult> {
   if (args.some((argument) => !argument.startsWith('-')))
     throw new CliError(HEALTH_HELP, 2);
@@ -3517,9 +3523,10 @@ async function runHealth(
   const json = args.some((argument) =>
     ['--json', '--json=true'].includes(argument),
   );
+  const checkArgs = executorArgs(args, literal);
   const check = json
-    ? await runCheckAsJson(args, io)
-    : await runWorkspaceTarget(io, 'megamono:check', args);
+    ? await runCheckAsJson(checkArgs, io)
+    : await runWorkspaceTarget(io, 'megamono:check', checkArgs);
   const { root } = await readyWorkspace(io);
   const target = await healthTarget(root);
   if (!target) {
@@ -4024,27 +4031,35 @@ async function runVerify(
     const project = args[1];
     if (!project || project.startsWith('-')) throw new CliError(VERIFY_HELP, 2);
     refuseExtraWords('verify runtime', args.slice(1));
-    return runWorkspaceTarget(io, 'megamono:verify-runtime', [
-      // Nx takes --project for itself. It has a --target too, and then it
-      // drops --target-project without a word.
-      `--targetProject=${project}`,
-      ...nxOptions('verify runtime', args.slice(2)),
-      ...literal,
-    ]);
+    return runWorkspaceTarget(
+      io,
+      'megamono:verify-runtime',
+      executorArgs(
+        [
+          // Nx takes --project for itself. It has a --target too, and then it
+          // drops --target-project without a word.
+          `--targetProject=${project}`,
+          ...nxOptions('verify runtime', args.slice(2)),
+        ],
+        literal,
+      ),
+    );
   }
   if (kind === 'dependencies') {
     if (args[1] && !args[1].startsWith('-')) throw new CliError(VERIFY_HELP, 2);
-    return runWorkspaceTarget(io, 'megamono:verify-dependencies', [
-      ...nxOptions('verify dependencies', args.slice(1)),
-      ...literal,
-    ]);
+    return runWorkspaceTarget(
+      io,
+      'megamono:verify-dependencies',
+      executorArgs(nxOptions('verify dependencies', args.slice(1)), literal),
+    );
   }
   if (kind === 'container') {
     if (args[1] && !args[1].startsWith('-')) throw new CliError(VERIFY_HELP, 2);
-    return runWorkspaceTarget(io, 'megamono:verify-container', [
-      ...args.slice(1),
-      ...literal,
-    ]);
+    return runWorkspaceTarget(
+      io,
+      'megamono:verify-container',
+      executorArgs(args.slice(1), literal),
+    );
   }
   throw new CliError(VERIFY_HELP, 2);
 }
@@ -4285,13 +4300,16 @@ export async function runMegamonoCli(
       );
       return { exitCode: 0 };
     }
-    // Only generator and executor commands pass a literal tail on to Nx.
+    args = cliOptions(args);
+    // Let commands without a passthrough report the unsupported separator
+    // in their own error format. They must not read any flags after it.
     if (
       literal.length &&
-      !['init', 'adopt', 'add', 'generate', 'verify'].includes(command ?? '')
+      !['init', 'adopt', 'add', 'generate', 'verify', 'health'].includes(
+        command ?? '',
+      )
     )
-      throw new CliError(`megamono ${args[0]} doesn't take --.`, 2);
-    args = cliOptions(args);
+      args = [...args, '--'];
     if (command === 'init') {
       refuseExtraWords('init', args.slice(1));
       return await runInit(inspectionArguments(args.slice(1)), io, literal);
@@ -4376,7 +4394,7 @@ export async function runMegamonoCli(
       return await runAccount(args.slice(1), io);
     }
     if (command === 'health') {
-      return await runHealth(args.slice(1), io);
+      return await runHealth(args.slice(1), io, literal);
     }
     if (command === 'tidy') {
       return await runTidy(args.slice(1), io);
