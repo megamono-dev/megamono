@@ -297,6 +297,101 @@ describe('where the cache is', () => {
     });
   });
 
+  it.each(['22.7.0', '22.7.10', '23.1.1'])(
+    'reads the main cache and database but keeps workspace data local on Nx %s',
+    (version) => {
+      git('worktree', 'add', '-q', '../linked');
+      const linked = join(base, 'linked');
+      put('node_modules/nx/package.json', { name: 'nx', version }, linked);
+      put(
+        'node_modules/nx/src/native.js',
+        `exports.getMainWorktreeRoot = root => root === ${JSON.stringify(linked)} ? ${JSON.stringify(root)} : null;`,
+        linked,
+      );
+      const options = { root: linked, env };
+      const databases = join(root, '.nx/workspace-data');
+      const local = join(linked, '.nx/workspace-data');
+      database(databases, [{ hash: '11' }], 'machine-v3.db');
+      database(local, [{ hash: '22' }], 'machine-v3.db');
+      put('.nx/cache/11/terminal', 'a result');
+      const before = snapshot(root);
+      const status = cacheStatus(options);
+      expect(status).toMatchObject({
+        status: 'problems',
+        findings: [{ id: 'nx-version-too-old' }],
+        location: {
+          root: linked,
+          shared: false,
+          cache: join(root, '.nx/cache'),
+          databases,
+          workspaceData: local,
+        },
+        size: { entries: 1, bytes: 1000 },
+        check: { databases: [join(databases, 'machine-v3.db')], missing: [] },
+      });
+      expectValid(status);
+      expect(cacheVerify(options).status).toBe('ok');
+      expect(renderCacheReport(cacheVerify(options))).not.toContain(
+        'only this checkout',
+      );
+      expect(snapshot(root)).toEqual(before);
+      rmSync(join(root, '.nx/cache/11'), { recursive: true });
+      expect(cacheVerify(options)).toMatchObject({
+        status: 'problems',
+        check: { missing: [{ hash: '11', runsAgain: false }] },
+      });
+      put('nx.json', { cacheDirectory: 'main-cache' });
+      put('nx.json', { cacheDirectory: 'other' }, linked);
+      expect(cacheLocation(linked, { env }).cache).toBe(
+        join(root, 'main-cache'),
+      );
+      expect(
+        cacheLocation(linked, {
+          env: {
+            ...env,
+            NX_CACHE_DIRECTORY: 'tasks',
+            NX_WORKSPACE_DATA_DIRECTORY: 'state',
+          },
+        }),
+      ).toMatchObject({
+        cache: join(root, 'tasks'),
+        databases: join(root, 'state'),
+        workspaceData: join(linked, 'state'),
+      });
+    },
+  );
+
+  it('uses the local paths before 22.7 or when Nx cannot find the main checkout', () => {
+    const linked = join(base, 'linked');
+    git('worktree', 'add', '-q', '../linked');
+    put(
+      'node_modules/nx/package.json',
+      { name: 'nx', version: '22.6.5' },
+      linked,
+    );
+    put(
+      'node_modules/nx/src/native.js',
+      `exports.getMainWorktreeRoot = () => ${JSON.stringify(root)};`,
+      linked,
+    );
+    const own = {
+      cache: join(linked, '.nx/cache'),
+      databases: join(linked, '.nx/workspace-data'),
+    };
+    expect(cacheLocation(linked, { env })).toMatchObject(own);
+    put(
+      'node_modules/nx/package.json',
+      { name: 'nx', version: '23.1.1' },
+      linked,
+    );
+    put(
+      'node_modules/nx/src/native.js',
+      "exports.getMainWorktreeRoot = () => { throw Error('not found'); };",
+      linked,
+    );
+    expect(cacheLocation(linked, { env })).toMatchObject(own);
+  });
+
   it('says when Nx is too old for a shared cache, or not installed', () => {
     put('node_modules/nx/package.json', { name: 'nx', version: '22.7.0' });
     expect(cacheLocation(root, { env })).toMatchObject({

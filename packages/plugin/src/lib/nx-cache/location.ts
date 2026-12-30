@@ -20,6 +20,10 @@ export class NxNotInstalledError extends Error {}
 /** The first Nx that keeps one cache for each repository, in `~/.nx`. */
 const SHARED_SINCE = '23.2.0';
 
+/** These releases share task results with linked worktrees, but not clones. */
+export const usesMainWorktree = (nx: string) =>
+  !lt(nx, '22.7.0') && lt(nx, SHARED_SINCE);
+
 /** The version is the one in `runtimePolicy.nx`, which this can't import. */
 export const NX_UPGRADE = 'To upgrade Nx, run nx migrate 23.3.1.';
 
@@ -347,6 +351,7 @@ function committedSources(root: string): CacheFinding[] {
 function environmentFinding(
   { name, file }: EnvironmentSource,
   committed: boolean,
+  fromMain = false,
 ): CacheFinding {
   const what =
     name === 'NX_CACHE_DIRECTORY'
@@ -354,9 +359,11 @@ function environmentFinding(
       : 'a cache and a database of its own';
   return {
     id: 'nx-cache-env-set',
-    message: file
-      ? `${file} sets ${name}, so ${committed ? 'each checkout' : 'this checkout'} has ${what}`
-      : `${name} is set in the shell, so this checkout has ${what}`,
+    message: fromMain
+      ? `${file ?? 'The shell'} sets ${name}. Nx resolves relative paths for task results from the main checkout`
+      : file
+        ? `${file} sets ${name}, so ${committed ? 'each checkout' : 'this checkout'} has ${what}`
+        : `${name} is set in the shell, so this checkout has ${what}`,
     ...(file ? { source: file } : {}),
     committed,
     blocks: true,
@@ -372,6 +379,7 @@ function environmentFinding(
 function directoryFinding(
   root: string,
   settings: ReturnType<typeof readNxSettings>,
+  fromMain = false,
 ): CacheFinding | undefined {
   const directory = configuredDirectory(settings.merged);
   if (directory === undefined) return undefined;
@@ -381,19 +389,23 @@ function directoryFinding(
     !inPreset && settings.own.cacheDirectory === LEGACY_CACHE_DIRECTORY;
   return {
     id: 'nx-cache-directory-set',
-    message: `cacheDirectory in ${source} is ${JSON.stringify(directory)}, so ${isAbsolute(directory) ? 'Nx keeps its database apart from the cache' : 'each checkout has a cache of its own'}`,
+    message: fromMain
+      ? `The main checkout's nx.json sets cacheDirectory to ${JSON.stringify(directory)}`
+      : `cacheDirectory in ${source} is ${JSON.stringify(directory)}, so ${isAbsolute(directory) ? 'Nx keeps its database apart from the cache' : 'each checkout has a cache of its own'}`,
     ...(source ? { source } : {}),
     committed: !inPreset && trackedFiles(root, ['nx.json']).has('nx.json'),
     blocks: true,
-    fix: legacy
-      ? {
-          commands: ['megamono tidy'],
-          note: "It's the old default, so tidy can remove it.",
-        }
-      : {
-          commands: [],
-          note: `Take cacheDirectory out of ${source}, or keep it if you want the cache there.`,
-        },
+    fix: fromMain
+      ? { commands: [], note: 'Review this setting in the main checkout.' }
+      : legacy
+        ? {
+            commands: ['megamono tidy'],
+            note: "It's the old default, so tidy can remove it.",
+          }
+        : {
+            commands: [],
+            note: `Take cacheDirectory out of ${source}, or keep it if you want the cache there.`,
+          },
   };
 }
 
@@ -554,6 +566,18 @@ export function sharedFolderName(
   return id ? folderFor(id) : undefined;
 }
 
+/** Mirror the fallback in Nx's cache-directory and db-connection modules. */
+function mainWorktree(root: string, nxFrom: string): string {
+  try {
+    const { getMainWorktreeRoot } = requireFromNx(nxFrom, 'nx/src/native') as {
+      getMainWorktreeRoot: (root: string) => string | null;
+    };
+    return getMainWorktreeRoot(root) || root;
+  } catch {
+    return root;
+  }
+}
+
 /**
  * Where Nx keeps this checkout's task cache, and why it isn't the shared one.
  * It reads what Nx reads, and asks Nx for the repository's ID. Nx's own files
@@ -566,14 +590,24 @@ export function cacheLocation(
 ): CacheLocation {
   const nx = installedNxVersion(nxFrom);
   if (nx === undefined) throw new NxNotInstalledError(NOT_INSTALLED);
-  const settings = readNxSettings(root);
+  const linked = usesMainWorktree(nx);
+  const taskRoot = linked ? mainWorktree(root, nxFrom) : root;
+  // Nx 22.7–23.1 reads only the main checkout's nx.json for this path.
+  const settings = readNxSettings(taskRoot);
+  const taskSettings = linked
+    ? { own: settings.own, merged: settings.own }
+    : settings;
   const variables = environmentSources(root, env);
   const tracked = trackedFiles(root, [...ENV_FILES, '.envrc']);
   const committed = committedSources(root);
   const active = variables.map((entry) =>
-    environmentFinding(entry, entry.file ? tracked.has(entry.file) : false),
+    environmentFinding(
+      entry,
+      entry.file ? tracked.has(entry.file) : false,
+      linked,
+    ),
   );
-  const directory = directoryFinding(root, settings);
+  const directory = directoryFinding(taskRoot, taskSettings, linked);
   const findings: CacheFinding[] = [
     ...(directory ? [directory] : []),
     ...active,
@@ -587,23 +621,33 @@ export function cacheLocation(
 
   const value = (name: string) =>
     variables.find((entry) => entry.name === name)?.value;
-  const at = (path: string) => (isAbsolute(path) ? path : join(root, path));
-  const workspaceData = at(
-    value('NX_WORKSPACE_DATA_DIRECTORY') ??
-      value('NX_PROJECT_GRAPH_CACHE_DIRECTORY') ??
-      '.nx/workspace-data',
-  );
+  const at = (base: string, path: string) =>
+    isAbsolute(path) ? path : join(base, path);
+  const lerna = (base: string) =>
+    linked &&
+    !existsSync(join(base, 'nx.json')) &&
+    existsSync(join(base, 'lerna.json'));
+  const dataAt = (base: string) =>
+    at(
+      base,
+      value('NX_WORKSPACE_DATA_DIRECTORY') ??
+        value('NX_PROJECT_GRAPH_CACHE_DIRECTORY') ??
+        (lerna(base)
+          ? 'node_modules/.cache/nx-workspace-data'
+          : '.nx/workspace-data'),
+    );
   const own = {
     root,
     nx,
     shared: false,
     cache: at(
+      taskRoot,
       value('NX_CACHE_DIRECTORY') ??
-        configuredDirectory(settings.merged) ??
-        LEGACY_CACHE_DIRECTORY,
+        configuredDirectory(taskSettings.merged) ??
+        (lerna(taskRoot) ? 'node_modules/.cache/nx' : LEGACY_CACHE_DIRECTORY),
     ),
-    databases: workspaceData,
-    workspaceData,
+    databases: dataAt(taskRoot),
+    workspaceData: dataAt(root),
   };
   if (lt(nx, SHARED_SINCE))
     return {

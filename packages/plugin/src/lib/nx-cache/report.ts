@@ -1,6 +1,10 @@
 import { formatBytes } from '../git-worktrees.js';
 import { withoutHome } from '../run-tool.js';
-import type { CacheFinding, CacheLocation } from './location';
+import {
+  usesMainWorktree,
+  type CacheFinding,
+  type CacheLocation,
+} from './location';
 
 export type PruneKind = 'stale-outputs' | 'fallbacks' | 'orphans';
 
@@ -224,12 +228,13 @@ function pruneLines(report: CacheReport, applying: boolean): string[] {
 }
 
 function sharingText(
-  shared: boolean,
+  { shared, nx }: NonNullable<CacheReport['location']>,
   findings: readonly CacheFinding[],
 ): string {
   if (shared) return 'Shared by every checkout of this repository';
   // From 22.7 to 23.1, worktrees share the main checkout's .nx/cache.
-  return findings.some(({ id }) => id === 'nx-version-too-old')
+  return usesMainWorktree(nx) ||
+    findings.some(({ id }) => id === 'nx-version-too-old')
     ? 'Not in the shared folder in ~/.nx'
     : 'Not shared: only this checkout uses it';
 }
@@ -247,7 +252,7 @@ export function renderCacheReport(
   const lines = [`megamono cache ${command}`, ''];
   if (location && command !== 'prune')
     lines.push(
-      `  ${sharingText(location.shared, findings)} (Nx ${location.nx})`,
+      `  ${sharingText(location, findings)} (Nx ${location.nx})`,
       `  cache      ${withoutHome(location.cache)}`,
       `  database   ${withoutHome(location.databases)}`,
       `  this copy  ${withoutHome(location.workspaceData)}`,
