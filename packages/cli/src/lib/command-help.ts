@@ -315,13 +315,15 @@ export function helpSections(
 export const exampleRows = (examples: readonly string[] = []) =>
   examples.map((example) => INDENT + example).join('\n');
 
-const help = ['--help', '-h'];
+// Nx can exit successfully after displaying help without running a generator.
+// Intercept valued flags too, before an add command can mistake that for a plan.
+const help = /^(?:--help|-h)(?:=|$)/;
 const asksForVersion = ([first]: readonly string[]) =>
   ['--version', '-v'].includes(first);
 
 /** Whether these arguments ask for help, which never runs the command. */
 export const asksForHelp = (args: readonly string[]) =>
-  !asksForVersion(args) && help.some((flag) => args.includes(flag));
+  !asksForVersion(args) && args.some((arg) => help.test(arg));
 
 /** Whether arguments that ask for help ask for it as JSON. */
 export function asksForJsonHelp(args: readonly string[]): boolean {
