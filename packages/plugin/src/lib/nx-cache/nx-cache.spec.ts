@@ -1095,6 +1095,106 @@ describe('prune', () => {
     },
   );
 
+  it.each([
+    'cache link',
+    'directory link',
+    'nx.json',
+    'peer environment',
+    'late',
+  ])('keeps a live main result stored in a third checkout via %s', (layout) => {
+    git('worktree', 'add', '-q', '../old');
+    git('worktree', 'add', '-q', '../modern');
+    const old = join(base, 'old');
+    const modern = join(base, 'modern');
+    put('node_modules/nx/package.json', { name: 'nx', version: '23.1.1' }, old);
+    put(
+      'node_modules/nx/package.json',
+      { name: 'nx', version: installedNxVersion(workspace) },
+      modern,
+    );
+    const cache = join(modern, '.nx/cache');
+    const result = put('11/terminal', 'cached output', cache);
+    const redirect = () => {
+      if (layout === 'nx.json') put('nx.json', { cacheDirectory: cache });
+      else if (layout === 'peer environment')
+        put(
+          '.env',
+          `NX_CACHE_DIRECTORY=${cache}\nNX_WORKSPACE_DATA_DIRECTORY=state\n`,
+          old,
+        );
+      else if (layout === 'directory link')
+        symlinkSync(join(modern, '.nx'), join(root, '.nx'), 'dir');
+      else {
+        mkdirSync(join(root, '.nx'), { recursive: true });
+        symlinkSync(cache, join(root, '.nx/cache'), 'dir');
+      }
+    };
+    put('.env', 'NX_WORKSPACE_DATA_DIRECTORY=state\n', old);
+    database(join(root, 'state'), [{ hash: '11' }], 'machine-v3.db');
+    if (layout !== 'late') redirect();
+    const prune = {
+      ...options(),
+      kinds: ['fallbacks'] as const,
+      now: now + 3 * HOUR,
+    };
+    expect(cachePrune(prune).plan.map(({ path }) => path)).toEqual(
+      layout === 'late' ? [cache] : [],
+    );
+    const report = cachePrune({
+      ...prune,
+      yes: true,
+      ...(layout === 'late' ? { beforeDeleting: redirect } : {}),
+    });
+    expect(report.deleted).toEqual([]);
+    expect(report.kept).toContainEqual(
+      expect.objectContaining({
+        path: cache,
+        why: expect.stringContaining('23.1.1'),
+      }),
+    );
+    expect(readFileSync(result, 'utf8')).toBe('cached output');
+  });
+
+  it.each(['shared', 'orphan'])(
+    'keeps a live main result stored under the %s cache',
+    (kind) => {
+      git('worktree', 'add', '-q', '../old');
+      const old = join(base, 'old');
+      put(
+        'node_modules/nx/package.json',
+        { name: 'nx', version: '23.1.1' },
+        old,
+      );
+      put('.env', 'NX_WORKSPACE_DATA_DIRECTORY=state\n', old);
+      const location = locate();
+      expect(location.shared).toBe(true);
+      const folder = join(home, '.nx', 'b'.repeat(16));
+      const cache = kind === 'orphan' ? join(folder, 'cache') : location.cache;
+      mkdirSync(cache, { recursive: true });
+      mkdirSync(join(root, '.nx'), { recursive: true });
+      symlinkSync(cache, join(root, '.nx/cache'), 'dir');
+      const row = { hash: '11', task: ['app', 'build'] as const };
+      database(join(root, 'state'), [row], 'machine-v3.db');
+      appleBuild(cache, '11');
+      if (kind === 'orphan') {
+        put('roots/record', join(base, 'gone'), folder);
+        const time = new Date(now - 30 * 24 * HOUR);
+        utimesSync(cache, time, time);
+      } else database(location.databases, [row]);
+      const prune = { ...options(), now: now + 3 * HOUR };
+      expect(cachePrune(prune).plan).toEqual([]);
+      const report = cachePrune({ ...prune, yes: true });
+      expect(report.deleted).toEqual([]);
+      expect(report.kept).toContainEqual(
+        expect.objectContaining({
+          kind: kind === 'orphan' ? 'orphans' : 'stale-outputs',
+          why: expect.stringContaining('23.1.1'),
+        }),
+      );
+      expect(existsSync(join(cache, '11'))).toBe(true);
+    },
+  );
+
   it.each(['.pnp.cjs', '.pnp.js'])(
     'keeps the main and linked caches without evaluating a linked %s',
     (loader) => {

@@ -146,6 +146,37 @@ function configuredDirectory(settings: NxSettings): string | undefined {
 }
 
 /**
+ * The places where Nx 22.7–23.1 can keep a result. Only read data from
+ * another worktree. If a local environment can redirect the cache, leave it
+ * alone rather than try to evaluate its variables or load a preset there.
+ */
+export function legacyCachePaths(folder: string): string[] | undefined {
+  for (const name of ENV_FILES) {
+    const file = join(folder, name);
+    const entry = lstatSync(file, { throwIfNoEntry: false });
+    if (
+      entry &&
+      (!entry.isFile() ||
+        readFileSync(file, 'utf8').includes('NX_CACHE_DIRECTORY'))
+    )
+      return undefined;
+  }
+  const paths = [join(folder, LEGACY_CACHE_DIRECTORY)];
+  const file = join(folder, 'nx.json');
+  const entry = lstatSync(file, { throwIfNoEntry: false });
+  if (entry) {
+    if (!entry.isFile()) return undefined;
+    const own = readSettings(file);
+    if (!own) return undefined;
+    const directory = configuredDirectory(own);
+    if (directory) paths.push(resolve(folder, directory));
+  } else if (existsSync(join(folder, 'lerna.json'))) {
+    paths.push(join(folder, 'node_modules/.cache/nx'));
+  }
+  return paths;
+}
+
+/**
  * The folder of the Nx that a checkout has. Node's own search also looks in
  * NODE_PATH, which pnpm sets for everything it starts. An Nx from there isn't
  * this checkout's.
