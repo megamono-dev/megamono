@@ -553,6 +553,11 @@ describe('the definitions and the code', () => {
   /** Other ways to write an option that has help. */
   const SPELLINGS: Readonly<Record<string, string>> = {
     '--dryRun': '--dry-run',
+    '--d': '--dry-run',
+    '--no-d': '--dry-run',
+    '--noD': '--dry-run',
+    '--no-survey': '--survey',
+    '--noSurvey': '--survey',
     // Prefix that the option parser uses for negative flags.
     '--no-': '--no-docs',
     '--no-interactive': '--interactive',

@@ -24,15 +24,16 @@ export function cliOptions(args: readonly string[]): readonly string[] {
         ? (`${command} ${below}` as CommandPath)
         : command;
   const options = optionsFor(path);
-  if (path === 'cache prune')
-    return normalizeOptions(args, options, 'selectors');
   const flags =
     command === 'worktree' ||
     command === 'cache' ||
     command === 'feedback' ||
     path === 'add springbar' ||
     path === 'tidy';
-  return normalizeOptions(args, options, flags ? 'flags' : 'values');
+  return normalizeOptions(args, options, flags ? 'flags' : 'values', [
+    '--stale-outputs',
+    '--dry-run',
+  ]);
 }
 
 /**

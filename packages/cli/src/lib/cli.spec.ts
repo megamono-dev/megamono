@@ -2233,6 +2233,39 @@ describe('@megamono/cli', () => {
     },
   );
 
+  it.each([
+    'add springbar',
+    'add feature demo',
+    'add docs',
+    'add library demo',
+    'tidy',
+  ])(
+    'refuses conflicting preview switches for %s in either order',
+    async (name) => {
+      const command = name.split(' ');
+      const root = await workspace('pnpm');
+      for (const flags of [
+        ['--dry-run', '--noDryRun'],
+        ['--noDryRun', '--dry-run'],
+        ['--dryRun', '--dry-run=false'],
+        ['--dry-run=false', '--dryRun'],
+      ]) {
+        const harness = io(root);
+        const configureSpringbar = vi.fn();
+        const result = await runMegamonoCli([...command, '--yes', ...flags], {
+          ...harness.value,
+          configureSpringbar,
+        });
+        expect(result.exitCode).toBe(2);
+        expect(harness.stderr.join('')).toContain(
+          'Conflicting values for --dry-run',
+        );
+        expect(configureSpringbar).not.toHaveBeenCalled();
+        expect(harness.invocations).toHaveLength(0);
+      }
+    },
+  );
+
   it('does not read artifact or option names from the literal tail', async () => {
     const harness = io(await workspace('pnpm'));
     const tail = [

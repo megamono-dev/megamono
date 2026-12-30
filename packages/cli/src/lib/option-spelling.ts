@@ -27,7 +27,8 @@ export function splitArguments(argv: readonly string[]) {
 export function normalizeOptions(
   args: readonly string[],
   options: readonly Option[],
-  booleans: 'flags' | 'values' | 'selectors',
+  booleans: 'flags' | 'values',
+  preserveDisabled: readonly string[] = [],
 ): string[] {
   const aliases = new Map<string, { option: Option; negative: boolean }>();
   for (const option of options) {
@@ -80,20 +81,20 @@ export function normalizeOptions(
     if (explicit !== 'true' && explicit !== 'false') {
       // A flag-only parser reports its own structured usage errors. For
       // forwarded arguments, fail before planning or installing anything.
-      if (booleans !== 'values') {
+      if (booleans === 'flags') {
         result.push(`${name}=${explicit}`);
         continue;
       }
       throw new InvalidBoolean(`${name} must be true or false.`);
     }
     const enabled = (explicit === 'true') !== negative;
-    if (booleans === 'flags') {
+    if (booleans === 'flags' && !preserveDisabled.includes(name)) {
       // Presence-only switches are off by default. The last value wins.
       const previous = result.indexOf(name);
       if (previous >= 0) result.splice(previous, 1);
       if (enabled) result.push(name);
     } else {
-      // A false value can override a default in Nx or a selection in the CLI.
+      // Keep explicit exclusions and conflicting preview switches observable.
       result.push(enabled ? name : `${name}=false`);
     }
   }

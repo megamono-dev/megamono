@@ -759,35 +759,54 @@ function parsePlaystackPackages(value: string): PlaystackSelection {
   };
 }
 
-/** Adopt and init must agree with Nx about whether this run can write. */
-function inspectionArguments(args: readonly string[]): readonly string[] {
+/**
+ * A second spelling of a preview flag must never silently turn a plan into a
+ * write. Read the boolean once and pass the same decision to each handoff.
+ */
+function previewSwitch(
+  args: readonly string[],
+  name: string,
+  aliases: readonly string[] = [],
+  negative: readonly string[] = [],
+): readonly string[] {
   const result: string[] = [];
-  const seen = new Map<string, boolean>();
+  let seen: boolean | undefined;
   for (let i = 0; i < args.length; i++) {
-    const match =
-      /^(--survey|--dry-run|--?d|--(no-survey|noSurvey|no-d|noD))(?:=(.*))?$/.exec(
-        args[i],
-      );
-    if (!match) {
-      result.push(args[i]);
+    const token = args[i];
+    const key = token.split('=', 1)[0];
+    const negated = negative.includes(key);
+    if (key !== name && !aliases.includes(key) && !negated) {
+      result.push(token);
       continue;
     }
-    const name = /survey$/i.test(match[1]) ? '--survey' : '--dry-run';
     const next = args[i + 1];
-    const raw =
-      match[3] ?? (next === 'true' || next === 'false' ? args[++i] : 'true');
+    const raw = token.includes('=')
+      ? token.slice(key.length + 1)
+      : next === 'true' || next === 'false'
+        ? args[++i]
+        : 'true';
     if (raw !== 'false' && raw !== 'true')
       throw new CliError(`${name} must be true or false.`, 2);
-    const enabled = (raw === 'true') !== Boolean(match[2]);
-    if (seen.has(name)) {
-      if (seen.get(name) !== enabled)
-        throw new CliError(`Conflicting values for ${name}.`, 2);
-      continue;
-    }
-    seen.set(name, enabled);
-    if (enabled) result.push(name);
+    const enabled = (raw === 'true') !== negated;
+    if (seen !== undefined && seen !== enabled)
+      throw new CliError(`Conflicting values for ${name}.`, 2);
+    if (seen === undefined && enabled) result.push(name);
+    seen = enabled;
   }
   return result;
+}
+
+function generatorPreview(args: readonly string[]) {
+  return previewSwitch(args, '--dry-run', ['-d', '--d'], ['--no-d', '--noD']);
+}
+
+function inspectionArguments(args: readonly string[]) {
+  return previewSwitch(
+    generatorPreview(args),
+    '--survey',
+    [],
+    ['--no-survey', '--noSurvey'],
+  );
 }
 
 function parseInitOptions(args: readonly string[]): InitOptions {
@@ -2725,6 +2744,10 @@ async function runAdd(
     throw new CliError(ADD_HELP, 2);
   }
   const target = subcommandName('add', subject);
+  args =
+    target === 'springbar'
+      ? previewSwitch(args, '--dry-run')
+      : generatorPreview(args);
   const workspace = await addWorkspace(io);
   const rerun = `megamono add ${[...args, ...literal]
     .map((arg) =>
@@ -3597,7 +3620,7 @@ async function runTidy(
 ): Promise<MegamonoCliResult> {
   let options: readonly string[];
   try {
-    options = tidyArguments(args);
+    options = tidyArguments(previewSwitch(args, '--dry-run'));
   } catch (error) {
     // The first line is the problem, and the help after it is for people.
     if (args.includes('--json'))
