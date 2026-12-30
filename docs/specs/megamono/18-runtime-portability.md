@@ -33,7 +33,7 @@ The global dispatcher provides equivalent workspace-local commands for humans an
 
 ```text
 megamono health --profile=ci
-megamono verify runtime api --outputPath=dist/apps/api
+megamono verify runtime api --output-path=dist/apps/api
 megamono verify dependencies
 megamono verify container --dockerfile=apps/api/Dockerfile
 ```
