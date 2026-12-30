@@ -73,6 +73,13 @@ npm exec -- nx g @megamono/plugin:feature billing --app=acme-api --dry-run
 | Content for a blog or a changelog                | `content-lib`, `content-type`                                            |
 | A Megamono file or skill of your own             | `workspace-eject`, `skill-eject`                                         |
 
+For example, add a `post` type to an existing `articles` library. You can give the library and type in order or name both options. Nx reserves `--collection` for its own use.
+
+```sh
+npm exec -- nx g @megamono/plugin:content-type articles post --dry-run
+npm exec -- nx g @megamono/plugin:content-type --contentCollection=articles --name=post --dry-run
+```
+
 [Every generator](https://megamono.com/docs/generators) has a page with its options.
 
 ## Check your repo

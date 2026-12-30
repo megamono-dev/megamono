@@ -131,11 +131,11 @@ describe('content collection generators', () => {
     const tree = fixture();
     await contentLibGenerator(tree, { name: 'articles' });
     await contentTypeGenerator(tree, {
-      collection: 'articles',
+      contentCollection: 'articles',
       name: 'Blog Post',
     });
     await contentTypeGenerator(tree, {
-      collection: '@acme/articles',
+      contentCollection: '@acme/articles',
       name: 'Article',
     });
 
@@ -172,7 +172,7 @@ export const blogPostSchema = z.object({
     const before = changeSnapshot(tree);
     await contentLibGenerator(tree, { name: 'articles' });
     await contentTypeGenerator(tree, {
-      collection: 'articles',
+      contentCollection: 'articles',
       name: 'blog-post',
     });
     expect(changeSnapshot(tree)).toEqual(before);
@@ -205,7 +205,7 @@ export const blogPostSchema = z.object({
     );
     await expect(
       contentTypeGenerator(typeCollision, {
-        collection: 'articles',
+        contentCollection: 'articles',
         name: 'post',
       }),
     ).rejects.toThrow(/already exists/);
@@ -221,7 +221,7 @@ export const blogPostSchema = z.object({
     );
     await expect(
       contentTypeGenerator(changedConfig, {
-        collection: 'articles',
+        contentCollection: 'articles',
         name: 'post',
       }),
     ).rejects.toThrow(/differs from its Megamono marker/);
@@ -240,7 +240,7 @@ export const blogPostSchema = z.object({
     const missing = fixture();
     await expect(
       contentTypeGenerator(missing, {
-        collection: 'articles',
+        contentCollection: 'articles',
         name: 'post',
       }),
     ).rejects.toThrow(/Run content-lib first/);

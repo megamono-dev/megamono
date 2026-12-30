@@ -1,4 +1,4 @@
 export interface ContentTypeGeneratorSchema {
-  readonly collection: string;
+  readonly contentCollection: string;
   readonly name: string;
 }

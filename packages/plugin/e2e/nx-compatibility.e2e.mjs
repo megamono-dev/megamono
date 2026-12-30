@@ -306,20 +306,32 @@ try {
 
   // Nx takes some option names for itself, and only a real Nx shows whether the
   // project still reaches the check.
-  mkdirSync(join(fixtureRoot, 'dist/apps/demo'), { recursive: true });
-  const builtApp = join(fixtureRoot, 'dist/apps/demo/main.js');
+  const output = 'dist/packed-runtime';
+  mkdirSync(join(fixtureRoot, output), { recursive: true });
+  const builtApp = join(fixtureRoot, output, 'main.js');
   const runtimeReport = '.megamono/runtime-demo.json';
   const readRuntimeReport = () =>
     JSON.parse(readFileSync(join(fixtureRoot, runtimeReport), 'utf8'));
+  const cli = ['megamono', 'verify', 'runtime', 'demo'];
   for (const command of [
-    ['nx', 'run', 'megamono:verify-runtime', '--targetProject=demo'],
-    ...(testsCli ? [['megamono', 'verify', 'runtime', 'demo']] : []),
+    [
+      'nx',
+      'run',
+      'megamono:verify-runtime',
+      '--targetProject=demo',
+      `--outputPath=${output}`,
+    ],
+    ...(testsCli
+      ? [
+          [...cli, `--outputPath=${output}`],
+          [...cli, '--output-path', output],
+        ]
+      : []),
   ]) {
     const verifyRuntime = [
       'exec',
       '--',
       ...command,
-      '--outputPath=dist/apps/demo',
       `--report=${runtimeReport}`,
     ];
     const name = `${command.join(' ')} with Nx ${nxVersion}`;
@@ -628,6 +640,47 @@ process.stdout.write(JSON.stringify({
     ]);
     console.log('Verified the generated library name, folder and import path.');
   }
+  // Nx reserves --collection for selecting a generator package. Exercise
+  // these through the consumer's parser, including both positional defaults.
+  const generate = (generator, ...args) =>
+    run('npm', [
+      'exec',
+      '--',
+      'nx',
+      'generate',
+      `@megamono/plugin:${generator}`,
+      ...args,
+      '--interactive=false',
+    ]);
+  generate('content-lib', 'articles');
+  const content = join(fixtureRoot, 'packages/articles');
+  const types = [];
+  for (const [name, ...args] of [
+    ['post', 'articles', 'post'],
+    ['guide', '--contentCollection=articles', '--name=guide'],
+    ['memo', '--contentCollection', 'articles', '--name', 'memo'],
+    ['note', '--content-collection=articles', '--name=note'],
+    ['release', '--content-collection', 'articles', '--name', 'release'],
+  ]) {
+    generate('content-type', ...args);
+    types.push(name);
+    const manifest = JSON.parse(
+      readFileSync(join(content, 'package.json'), 'utf8'),
+    );
+    assert(
+      existsSync(join(content, 'schemas', `${name}.ts`)) &&
+        existsSync(join(content, 'content', name, '.gitkeep')) &&
+        readFileSync(join(content, 'content-collections.ts'), 'utf8').includes(
+          `directory: "content/${name}"`,
+        ) &&
+        JSON.stringify(manifest.megamono?.contentCollection?.types) ===
+          JSON.stringify([...types].sort()),
+      `Nx ${nxVersion} did not add ${name} to articles with ${args.join(' ')}.`,
+    );
+  }
+  console.log(
+    'Verified content-type by position and with both option spellings.',
+  );
   console.log(
     testsCli
       ? 'Ran megamono verify runtime from the packed CLI.'
