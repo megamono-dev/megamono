@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "scope": "Megamono repository tooling only: explicitly reviewed local migrations to the pinned minimatch11/glob14 public APIs. Not emitted to adopted workspaces, not upstream package releases, and not advisory exclusions.",
   "upstreamSources": [
-    "https://raw.githubusercontent.com/isaacs/minimatch/v11.0.15/changelog.md",
+    "https://raw.githubusercontent.com/isaacs/minimatch/v11.0.30/changelog.md",
     "https://raw.githubusercontent.com/isaacs/node-glob/v14.0.9/changelog.md"
   ],
   "semantics": [
@@ -15,10 +15,10 @@
   "dependencies": {
     "minimatch": {
       "name": "minimatch",
-      "version": "11.0.15",
-      "manifestSha256": "7b4729cc35e0a6e2be33d883828c42dfd4959d70d47672a62138f556a3133989",
-      "tarball": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.15.tgz",
-      "tarballIntegrity": "sha512-L/XAHCdt0oIB4bHqDAg6NpWGNYJ31chVkNcTWl22hmYikJGieeRpGIYQzQ4a59mI+T7++Zyb325wA3dhB4mhAQ=="
+      "version": "11.0.30",
+      "manifestSha256": "44be16b6f0e76830e9f41033fee714aac7d82e8b4f75abf571da6d47a0e705f7",
+      "tarball": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.30.tgz",
+      "tarballIntegrity": "sha512-7jF/p7FDA/FuNluiP75H1ZBHTpJLQNAVOv4GLorK2Dua+jONERuMawbEJ3Za5UHmK4RxIe4Nth/44zpMQDD+uw=="
     },
     "glob": {
       "name": "glob",
