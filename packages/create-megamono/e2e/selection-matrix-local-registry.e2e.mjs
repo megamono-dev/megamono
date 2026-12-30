@@ -101,6 +101,14 @@ const matrixCases = [
     packageManager: 'npm',
     database: { adapter: 'prisma', name: 'primary' },
   },
+  // npm can put Vitest in the root and a second Vite under it. Both Vites
+  // must resolve the build peers even when the extension gets its own install.
+  { id: 'extension-npm', apps: ['extension'], packageManager: 'npm' },
+  {
+    id: 'extension-mixed-npm',
+    apps: ['api', 'site', 'extension:browser'],
+    packageManager: 'npm',
+  },
   // Expo decides the React types, and npm refuses a mix that doesn't fit.
   { id: 'web-mobile-npm', apps: ['web', 'mobile'], packageManager: 'npm' },
   // Yarn puts its own loader in NODE_OPTIONS for whatever `yarn dlx` starts.
@@ -894,6 +902,21 @@ async function verifyCase(root, testCase, environment, createCliPath) {
         !(await exists(resolve(destination, `apps/${name}`, 'src/app'))),
         `${testCase.id}: ${projectName} unexpectedly emitted App Router files.`,
       );
+    }
+    if (app === 'extension' && packageManager === 'npm') {
+      const extension = JSON.parse(
+        await readFile(
+          resolve(destination, project.root, 'package.json'),
+          'utf8',
+        ),
+      );
+      for (const peer of ['esbuild', 'yaml']) {
+        const pin = extension.devDependencies[peer];
+        assert(
+          pin && packageManifest.devDependencies[peer] === pin,
+          `${testCase.id}: npm needs ${peer}@${pin} at the root for hoisted Vitest.`,
+        );
+      }
     }
     if (app === 'worker') {
       for (const target of ['dev', 'deploy', 'typegen', 'tail']) {

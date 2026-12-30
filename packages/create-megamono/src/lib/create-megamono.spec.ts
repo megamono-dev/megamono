@@ -756,6 +756,37 @@ describe('createPlan', () => {
     expect(rendered).toContain('--name=admin');
   });
 
+  it('pins the peers of a hoisted Vitest compiler only for npm extensions', () => {
+    const bootstrap = (apps: string[], packageManager = 'npm') => {
+      const step = createPlan(
+        options('/workspace', { apps, packageManager }),
+      ).steps.find(({ id }) => id === 'install-plugins');
+      if (step?.kind !== 'command') throw new Error('Missing plugin install');
+      return step.args;
+    };
+    const peers = ['esbuild@0.28.2', 'yaml@2.9.1'];
+    for (const apps of [
+      ['extension'],
+      ['api', 'site', 'extension:browser', 'extension:tools'],
+    ]) {
+      const install = bootstrap(apps);
+      expect(install).toEqual(
+        expect.arrayContaining(['--save-dev', '--save-exact']),
+      );
+      for (const peer of peers) {
+        expect(install.filter((arg) => arg === peer)).toEqual([peer]);
+      }
+    }
+    for (const install of [
+      bootstrap(['site', 'api']),
+      ...['pnpm', 'yarn', 'bun'].map((manager) =>
+        bootstrap(['extension'], manager),
+      ),
+    ]) {
+      expect(install.some((arg) => /^(esbuild|yaml)@/.test(arg))).toBe(false);
+    }
+  });
+
   it('plans the pinned nx-cloudflare Worker generator', () => {
     const plan = createPlan(
       options('/workspace', { apps: ['worker'], verify: 'build' }),

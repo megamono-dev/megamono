@@ -796,7 +796,12 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
     }
     if (app === 'desktop') plugins.add('@megamono/nx-cargo');
     if (app === 'apple') plugins.add('@megamono/nx-apple');
-    if (app === 'extension') plugins.add('@megamono/nx-extension');
+    if (app === 'extension' && options.packageManager === 'npm') {
+      // npm may hoist Vitest with a second Vite outside the app. Give that
+      // Vite the same build peers without overriding other tools' versions.
+      plugins.add('esbuild');
+      plugins.add('yaml');
+    }
   }
   const localPackages = new Set(
     options.localPackages === 'yalc' ? requiredMegamonoPackages(options) : [],
