@@ -117,14 +117,17 @@ function readSettings(path: string): NxSettings | undefined {
 }
 
 /** nx.json, and the preset it extends. */
-export function readNxSettings(root: string): {
+export function readNxSettings(
+  root: string,
+  { resolvePreset = true } = {},
+): {
   readonly own: NxSettings;
   readonly merged: NxSettings;
   readonly preset?: string;
 } {
   const path = join(root, 'nx.json');
   const own = readSettings(path) ?? {};
-  if (typeof own.extends !== 'string' || !own.extends)
+  if (!resolvePreset || typeof own.extends !== 'string' || !own.extends)
     return { own, merged: own };
   try {
     const preset = createRequire(path).resolve(own.extends);
@@ -143,6 +146,37 @@ function configuredDirectory(settings: NxSettings): string | undefined {
     settings.cacheDirectory ??
     settings.tasksRunnerOptions?.default?.options?.cacheDirectory;
   return typeof value === 'string' && value ? value : undefined;
+}
+
+/**
+ * The places where Nx 22.7–23.1 can keep a result. Only read data from
+ * another worktree. If a local environment can redirect the cache, leave it
+ * alone rather than try to evaluate its variables or load a preset there.
+ */
+export function legacyCachePaths(folder: string): string[] | undefined {
+  for (const name of [...ENV_FILES, '.envrc']) {
+    const file = join(folder, name);
+    const entry = lstatSync(file, { throwIfNoEntry: false });
+    if (
+      entry &&
+      (!entry.isFile() ||
+        readFileSync(file, 'utf8').includes('NX_CACHE_DIRECTORY'))
+    )
+      return undefined;
+  }
+  const paths = [join(folder, LEGACY_CACHE_DIRECTORY)];
+  const file = join(folder, 'nx.json');
+  const entry = lstatSync(file, { throwIfNoEntry: false });
+  if (entry) {
+    if (!entry.isFile()) return undefined;
+    const own = readSettings(file);
+    if (!own) return undefined;
+    const directory = configuredDirectory(own);
+    if (directory) paths.push(resolve(folder, directory));
+  } else if (existsSync(join(folder, 'lerna.json'))) {
+    paths.push(join(folder, 'node_modules/.cache/nx'));
+  }
+  return paths;
 }
 
 /**
@@ -598,10 +632,8 @@ export function cacheLocation(
   const taskRoot = legacy ? mainWorktree(root, nxFrom) : root;
   const fromMain = taskRoot !== root;
   // Nx 22.7–23.1 reads only the main checkout's nx.json for this path.
-  const settings = readNxSettings(taskRoot);
-  const taskSettings = legacy
-    ? { own: settings.own, merged: settings.own }
-    : settings;
+  // Resolving its preset can load code in that checkout under Plug'n'Play.
+  const settings = readNxSettings(taskRoot, { resolvePreset: !legacy });
   const variables = environmentSources(root, env, legacy);
   const tracked = trackedFiles(root, [...ENV_FILES, '.envrc']);
   const committed = committedSources(root);
@@ -612,7 +644,7 @@ export function cacheLocation(
       fromMain,
     ),
   );
-  const directory = directoryFinding(taskRoot, taskSettings, fromMain);
+  const directory = directoryFinding(taskRoot, settings, fromMain);
   const findings: CacheFinding[] = [
     ...(directory ? [directory] : []),
     ...active,
@@ -648,7 +680,7 @@ export function cacheLocation(
     cache: at(
       taskRoot,
       value('NX_CACHE_DIRECTORY') ??
-        configuredDirectory(taskSettings.merged) ??
+        configuredDirectory(settings.merged) ??
         (lerna(taskRoot) ? 'node_modules/.cache/nx' : LEGACY_CACHE_DIRECTORY),
     ),
     databases: dataAt(taskRoot),

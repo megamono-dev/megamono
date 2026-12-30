@@ -6,10 +6,11 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { lt } from 'semver';
 import {
   diskUsage,
+  type GitWorktree,
   listWorktrees,
   readGit,
   realPath,
@@ -18,11 +19,13 @@ import { readCacheDatabases, type CacheDatabaseState } from './database';
 import {
   cacheLocation,
   installedNxVersion,
+  legacyCachePaths,
   NxNotInstalledError,
   nxHome,
   readNxSettings,
   requireFromNx,
   sharedFolderName,
+  usesMainWorktree,
   type CacheLocation,
 } from './location';
 import { applyRemoval, planRemoval, type Removal } from '../safe-removal.js';
@@ -284,22 +287,267 @@ function lastChange(folder: string): number {
   );
 }
 
+function hasPnp(folder: string): boolean {
+  return ['.pnp.cjs', '.pnp.js'].some((name) => existsSync(join(folder, name)));
+}
+
+/**
+ * Missing dependencies are normal in a new worktree. An inaccessible
+ * installation is different. Never assume it's absent or use a parent's Nx.
+ */
+function checkoutVersion(
+  folder: string,
+  allowParent: boolean,
+): string | null | undefined {
+  try {
+    const local = statSync(join(folder, 'node_modules/nx/package.json'), {
+      throwIfNoEntry: false,
+    });
+    if (local && !local.isFile()) return null;
+    if (!local && !allowParent) return undefined;
+    const nx = installedNxVersion(folder);
+    return local && !nx ? null : nx;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Nx 22.7–23.1 can use the main cache even without a local cache. Its install
+ * may be under a different project on this branch. Read manifests only.
+ * Asking a Plug'n'Play loader to resolve a peer can run that peer's code.
+ */
+function mainCacheUse(
+  worktree: string,
+  prefix: string,
+): string | { why: string; folders: Set<string> } | undefined {
+  if (process.versions.pnp)
+    return "can't check another checkout through Plug'n'Play";
+  // A generated project or its manifest may be ignored. Ask for files
+  // without pathspecs (Git may interpret them literally), skipping dependency
+  // trees except for Nx itself. A linked install can be a symlink.
+  const files = readGit(
+    worktree,
+    [
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--stage',
+      '--exclude=**/.nx/*',
+      '--exclude=!**/.nx/installation',
+      '--exclude=**/node_modules/*',
+      '--exclude=!**/node_modules/nx',
+      '--exclude=**/node_modules/nx/*',
+      '--exclude=!**/node_modules/nx/package.json',
+    ],
+    { rejectWarnings: true },
+  );
+  if (files === undefined)
+    return "Git can't read every project in a linked checkout";
+  const folders = new Set([worktree]);
+  // A dependency can also be hoisted to an intermediate directory.
+  function include(folder: string) {
+    for (let dir = folder; !folders.has(dir); dir = dirname(dir))
+      folders.add(dir);
+  }
+  include(join(worktree, prefix));
+  for (const record of files.split('\0')) {
+    if (!record) continue;
+    // Git reports a submodule as a gitlink and another untracked repository
+    // as a directory. Nx can still find the parent workspace from inside it.
+    if (record.startsWith('160000 ') || record.endsWith('/'))
+      return "Git can't list projects inside a nested repository";
+    const path = record.replace(/^[0-7]{6} [a-f0-9]+ [0-3]\t/, '');
+    // Keep the folder containing the installation, including hoisted copies.
+    const install = /(?:^|\/)node_modules(?:\/nx(?:\/package\.json)?)?$/.exec(
+      path,
+    );
+    if (install) include(join(worktree, path.slice(0, install.index)));
+    else if (
+      /(?:^|\/)(?:package\.json|project\.json|nx\.json|\.pnp\.c?js)$/.test(path)
+    )
+      include(dirname(join(worktree, path)));
+  }
+  let why: string | undefined;
+  for (const folder of folders) {
+    if (hasPnp(folder)) return "a linked checkout uses Plug'n'Play";
+    // Nx can also install itself here without a root package.json.
+    for (const base of [folder, join(folder, '.nx/installation')]) {
+      const nx = checkoutVersion(base, base === worktree);
+      if (nx === null) return "can't read the Nx version in a linked checkout";
+      if (nx && usesMainWorktree(nx))
+        why = `a linked checkout on Nx ${nx} can still use the main cache`;
+    }
+  }
+  return why ? { why, folders } : undefined;
+}
+
+const UNKNOWN_CHECKOUTS = "Git couldn't identify all the checkouts";
+
+/**
+ * realpath resolves links but can leave two spellings of the same name on
+ * case-insensitive volumes. Compare each directory by device and file ID.
+ */
+function directoryIds(path: string): string[] {
+  const ids: string[] = [];
+  for (let dir = realpathSync.native(path); ; dir = dirname(dir)) {
+    const { dev, ino } = statSync(dir, { bigint: true });
+    if (!ino) throw new Error("Can't identify a cache directory");
+    ids.push(`${dev}:${ino}`);
+    if (dir === dirname(dir)) return ids;
+  }
+}
+
+/**
+ * A result reached through a link or cacheDirectory may look like an unused
+ * fallback in a third checkout, a shared Apple result, or an orphan. Check
+ * every proposed removal against the physical paths, in both directions.
+ */
+function protectLinkedResults(
+  found: PrunePlan,
+  { root, env = process.env }: CacheOptions,
+): PrunePlan {
+  if (!found.plan.length) return found;
+  const checkouts = cacheWorktrees(root);
+  const prefix = readGit(root, ['rev-parse', '--show-prefix'], {
+    rejectWarnings: true,
+  })?.trimEnd();
+  const caches = new Set<string>();
+  const ancestors = new Set<string>();
+  function keep(why: string, all = true): PrunePlan {
+    const plan = found.plan.filter(({ path, kind }) => {
+      if (!all) {
+        try {
+          const ids = directoryIds(path);
+          if (!ancestors.has(ids[0]) && !ids.some((id) => caches.has(id)))
+            return true;
+        } catch {
+          // No proof that this path is independent of an older cache.
+        }
+      }
+      found.kept.push({ kind, path, why });
+      return false;
+    });
+    return { plan, kept: found.kept };
+  }
+  if (!checkouts || prefix === undefined) return keep(UNKNOWN_CHECKOUTS);
+  let why: string | undefined;
+  for (const peer of checkouts) {
+    if (peer.main || peer.bare || peer.prunable !== undefined) continue;
+    const use = mainCacheUse(peer.path, prefix);
+    if (!use) continue;
+    if (typeof use === 'string') return keep(use);
+    why = use.why;
+    if (env.NX_CACHE_DIRECTORY) return keep(why);
+    try {
+      // A nested installation may use the root project or a subdirectory.
+      for (const folder of use.folders) {
+        const main = join(checkouts[0].path, relative(peer.path, folder));
+        for (const base of [main, folder]) {
+          const paths = legacyCachePaths(base);
+          if (!paths) return keep(why);
+          for (const path of paths) {
+            if (!statSync(path, { throwIfNoEntry: false })) continue;
+            const ids = directoryIds(path);
+            caches.add(ids[0]);
+            for (const id of ids) ancestors.add(id);
+          }
+        }
+      }
+    } catch {
+      return keep(why);
+    }
+  }
+  return why ? keep(why, false) : found;
+}
+
+/**
+ * A successful worktree list can silently omit every peer if Git can enter
+ * its worktrees directory but can't list it. Compare the registrations.
+ */
+function cacheWorktrees(root: string): readonly GitWorktree[] | undefined {
+  const strict = { rejectWarnings: true };
+  const checkouts = listWorktrees(root, strict);
+  const admin = readGit(
+    root,
+    ['rev-parse', '--git-path', 'worktrees'],
+    strict,
+  )?.trimEnd();
+  if (!checkouts?.length || !admin) return undefined;
+  try {
+    const path = resolve(root, admin);
+    const directory = lstatSync(path, { throwIfNoEntry: false });
+    if (!directory) return checkouts.length === 1 ? checkouts : undefined;
+    if (!directory.isDirectory()) return undefined;
+    const entries = readdirSync(path, { withFileTypes: true });
+    const count = entries.filter(
+      (entry) => entry.isDirectory() || entry.isSymbolicLink(),
+    ).length;
+    return count === checkouts.length - 1 ? checkouts : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function planFallbacks(
   into: PrunePlan,
   { root, env, nxFrom }: CacheOptions,
   now: number,
 ): void {
   const kind = 'fallbacks';
-  const prefix = readGit(root, ['rev-parse', '--show-prefix'])?.trim() ?? '';
-  const checkouts = listWorktrees(root)
-    ?.filter(({ bare, prunable }) => !bare && prunable === undefined)
-    .map(({ path }) => join(path, prefix)) ?? [root];
-  for (const checkout of checkouts) {
+  const prefix = readGit(root, ['rev-parse', '--show-prefix'], {
+    rejectWarnings: true,
+  })?.trimEnd();
+  const worktrees = cacheWorktrees(root);
+  if (prefix === undefined || !worktrees?.length) {
+    const path = join(root, '.nx', 'cache');
+    if (isFolder(path) && names(path).length)
+      into.kept.push({
+        kind,
+        path,
+        why: UNKNOWN_CHECKOUTS,
+      });
+    return;
+  }
+  const checkouts = worktrees.filter(
+    ({ bare, prunable }) => !bare && prunable === undefined,
+  );
+  for (const { path: worktree } of checkouts) {
+    const checkout = join(worktree, prefix);
     const path = join(checkout, '.nx', 'cache');
     if (!isFolder(path) || names(path).length === 0) continue;
     const keep = (why: string) => into.kept.push({ kind, path, why });
-    // One that isn't installed runs with the version its siblings have.
-    const from = installedNxVersion(checkout) ? checkout : (nxFrom ?? root);
+    // The worktree itself or the project within it may have become a link.
+    // Keep both inside the path checked at planning and removal time.
+    const within = dirname(worktree);
+    const safety = planRemoval(within, path);
+    if (typeof safety === 'string') {
+      keep(safety);
+      continue;
+    }
+    if (
+      checkout !== root &&
+      (process.versions.pnp || hasPnp(worktree) || hasPnp(checkout))
+    ) {
+      keep("can't check another checkout through Plug'n'Play");
+      continue;
+    }
+    const nx = checkoutVersion(checkout, true);
+    if (nx === null) {
+      keep("can't read this checkout's Nx version");
+      continue;
+    }
+    if (nx && usesMainWorktree(nx)) {
+      keep(`Nx ${nx} can still use this checkout's cache`);
+      continue;
+    }
+    // Only run the current checkout's Nx, even when a peer has its own cache.
+    const from = nxFrom ?? root;
+    if (checkout !== root && nx && nx !== installedNxVersion(from)) {
+      keep(`this checkout has a different Nx version (${nx}). Run prune there`);
+      continue;
+    }
     const location = cacheLocation(checkout, {
       nxFrom: from,
       ...(env ? { env } : {}),
@@ -310,6 +558,9 @@ function planFallbacks(
       continue;
     }
     // Its databases stay, and an older Nx on another branch can read them.
+    const tracked = readGit(checkout, ['ls-files', '--', '.nx/cache'], {
+      rejectWarnings: true,
+    });
     const listed = readCacheDatabases(location.workspaceData);
     if (!nxChecksFiles(location.nx)) keep(tooOld(location.nx));
     else if (listed.state === 'unread') keep(listed.reason);
@@ -326,13 +577,14 @@ function planFallbacks(
       names(path).some((name) => !NX_OWN.test(name) && !RESULT.test(name))
     )
       keep("it has files that Nx didn't put there");
-    else if (readGit(checkout, ['ls-files', '--', '.nx/cache'])?.trim())
-      keep('Git tracks files in it');
+    else if (tracked === undefined)
+      keep("Git couldn't check for tracked files");
+    else if (tracked.trim()) keep('Git tracks files in it');
     else if (now - lastChange(path) < HOUR)
       keep(
         'something used it in the past hour, such as an agent in a sandbox. Try again later',
       );
-    else plan(into, kind, checkout, path, 'Nx uses the shared cache now');
+    else plan(into, kind, within, path, 'Nx uses the shared cache now');
   }
 }
 
@@ -480,7 +732,7 @@ export function cachePrune(options: PruneOptions): CacheReport {
       if (kinds.has('stale-outputs')) planStaleOutputs(found, location, time);
       if (kinds.has('fallbacks')) planFallbacks(found, options, time);
       if (kinds.has('orphans')) planOrphans(found, location, options, time);
-      return found;
+      return protectLinkedResults(found, options);
     };
     const found = collect(now);
     const shown = {
