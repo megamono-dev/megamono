@@ -19,7 +19,7 @@ export class InvalidBoolean extends Error {}
 export function normalizeOptions(
   args: readonly string[],
   options: readonly Option[],
-  booleans: 'flags' | 'values',
+  booleans: 'flags' | 'values' | 'selectors',
 ): string[] {
   const aliases = new Map<string, { option: Option; negative: boolean }>();
   for (const option of options) {
@@ -72,7 +72,7 @@ export function normalizeOptions(
     if (explicit !== 'true' && explicit !== 'false') {
       // A flag-only parser reports its own structured usage errors. For
       // forwarded arguments, fail before planning or installing anything.
-      if (booleans === 'flags') {
+      if (booleans !== 'values') {
         result.push(`${name}=${explicit}`);
         continue;
       }
@@ -85,7 +85,7 @@ export function normalizeOptions(
       if (previous >= 0) result.splice(previous, 1);
       if (enabled) result.push(name);
     } else {
-      // A false value can override an Nx default, so it must reach Nx.
+      // A false value can override a default in Nx or a selection in the CLI.
       result.push(enabled ? name : `${name}=false`);
     }
   }

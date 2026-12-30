@@ -24,6 +24,8 @@ export function cliOptions(args: readonly string[]): readonly string[] {
         ? (`${command} ${below}` as CommandPath)
         : command;
   const options = optionsFor(path);
+  if (path === 'cache prune')
+    return normalizeOptions(args, options, 'selectors');
   const flags =
     command === 'worktree' ||
     command === 'cache' ||

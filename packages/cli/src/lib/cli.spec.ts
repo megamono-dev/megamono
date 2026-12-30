@@ -2568,6 +2568,30 @@ describe('@megamono/cli', () => {
     }
 
     it.each([
+      [['--no-stale-outputs'], ['--fallbacks', '--orphans']],
+      [['--staleOutputs=false'], ['--fallbacks', '--orphans']],
+      [
+        ['--stale-outputs', '--noStaleOutputs'],
+        ['--fallbacks', '--orphans'],
+      ],
+      [['--no-staleOutputs', '--stale-outputs'], ['--stale-outputs']],
+      [['--staleOutputs', 'false', '--orphans'], ['--orphans']],
+      [['--fallbacks', '--noStaleOutputs'], ['--fallbacks']],
+    ])('passes only the selected kinds for %j', async (selectors, expected) => {
+      const { root, entry } = await withCache();
+      const harness = io(root);
+      expect(
+        await runMegamonoCli(
+          ['cache', 'prune', ...selectors, '--yes', '--json'],
+          harness.value,
+        ),
+      ).toEqual({ exitCode: 0 });
+      expect(harness.invocations.map(({ args }) => args)).toEqual([
+        [entry, 'prune', `--root=${root}`, '--json', ...expected, '--yes'],
+      ]);
+    });
+
+    it.each([
       [['status'], ['status', '--root']],
       [
         ['prune', '--yes', '--orphans', '--json'],

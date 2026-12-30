@@ -3711,11 +3711,21 @@ async function runCache(
   const options = commandArguments(path, COMMANDS[path], args.slice(1));
   if ('invalid' in options) throw invalid(options.invalid, path);
   const { flags } = options;
-  let kinds: readonly string[] = [];
-  if (command === 'prune')
-    kinds = ['--stale-outputs', '--fallbacks', '--orphans', '--yes'].filter(
-      (flag) => flags.has(flag),
+  let kinds: string[] = [];
+  if (command === 'prune') {
+    const selectors = ['--stale-outputs', '--fallbacks', '--orphans'].filter(
+      (flag) => !options.disabled.has(flag),
     );
+    kinds = selectors.filter((flag) => flags.has(flag));
+    // The cache entry point prunes every kind when no selector is passed.
+    // Expand exclusions before invoking it so an opt-out cannot select all.
+    if (kinds.length === 0 && options.disabled.size) {
+      kinds = selectors;
+      if (kinds.length === 0)
+        throw invalid('Select at least one cache kind.', path);
+    }
+    if (flags.has('--yes')) kinds.push('--yes');
+  }
   const refuse = (message: string) => {
     if (json) io.stdout(cacheFailure(command, 'preflight', message));
     else io.stderr(message);
