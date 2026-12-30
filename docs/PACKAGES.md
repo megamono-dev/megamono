@@ -123,9 +123,9 @@ real devices, app stores or a deployment work.
   the same build. The npm one needs the npm version in the compatibility registry.
   Nx puts the folder of the running Node first on `PATH`, so use a Node that comes
   with that npm.
-- **Expo:** the packed runs cover SDK 54 with Nx 23.3.1, and SDK 57.0.34 with Nx
-  23.2.1. They run Doctor, the web, iOS and Android exports, TypeScript and the
-  generated unit test. Other SDKs, and native and cloud builds, need runs of their own.
+- **Expo:** the packed runs cover SDK 54 and SDK 57.0.34 on Nx 23.3.1. They run
+  Doctor, the web, iOS and Android exports, TypeScript and the generated unit test.
+  Other SDKs, and native and cloud builds, need runs of their own.
 - **NativePHP:** it uses Nx 23.3.1. Set `MEGAMONO_TEST_NX_VERSION` to `22.2.3` or
   `24.0.4` for the other versions, which the compatibility workflow also runs.
 
