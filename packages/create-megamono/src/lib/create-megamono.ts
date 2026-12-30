@@ -965,6 +965,14 @@ export function createPlan(options: NormalizedCreateOptions): CreationPlan {
     );
   }
 
+  if (options.packageManager === 'pnpm' && options.apps.includes('mobile')) {
+    // The root Nx plugin and the app install in separate steps. Resolve their
+    // peers together before verification so Expo uses one native module graph.
+    steps.push(
+      commandStep('dedupe-mobile-peers', 'pnpm', ['dedupe'], 'staging'),
+    );
+  }
+
   steps.push({ kind: 'configure', id: 'configure-workspace-identity' });
   // The map in AGENTS.md was written before the database was there.
   steps.push(

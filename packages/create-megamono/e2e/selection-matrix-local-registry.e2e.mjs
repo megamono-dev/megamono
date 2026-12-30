@@ -12,6 +12,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -901,6 +902,27 @@ async function verifyCase(root, testCase, environment, createCliPath) {
       assert(
         !(await exists(resolve(destination, `apps/${name}`, 'src/app'))),
         `${testCase.id}: ${projectName} unexpectedly emitted App Router files.`,
+      );
+    }
+    if (app === 'mobile' && packageManager === 'pnpm') {
+      // Matching versions can still have different peer contexts. Compare
+      // actual resolutions through a native module that consumes Expo.
+      const mobile = createRequire(
+        resolve(destination, project.root, 'package.json'),
+      );
+      const expo = createRequire(mobile.resolve('expo/package.json'));
+      const keepAwake = createRequire(
+        expo.resolve('expo-keep-awake/package.json'),
+      );
+      assert(
+        keepAwake.resolve('expo/package.json') ===
+          mobile.resolve('expo/package.json'),
+        `${testCase.id}: expo-keep-awake resolves a second Expo installation.`,
+      );
+      assert(
+        expo.resolve('react-native/package.json') ===
+          mobile.resolve('react-native/package.json'),
+        `${testCase.id}: Expo resolves a second React Native installation.`,
       );
     }
     if (app === 'extension' && packageManager === 'npm') {

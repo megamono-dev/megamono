@@ -832,6 +832,46 @@ describe('createPlan', () => {
     expect(rendered).toContain('--ports={\\"worker\\":8787,\\"events\\":8790}');
   });
 
+  it('deduplicates native peers once after generating a new pnpm workspace', () => {
+    const input = {
+      packageManager: 'pnpm',
+      apps: ['mobile', 'web', 'mobile:reader'],
+    };
+    const plan = createPlan(options('/workspace', input));
+    const ids = plan.steps.map(({ id }) => id);
+    const index = ids.indexOf('dedupe-mobile-peers');
+    expect(plan.steps[index]).toEqual({
+      kind: 'command',
+      id: 'dedupe-mobile-peers',
+      command: 'pnpm',
+      args: ['dedupe'],
+      cwd: 'staging',
+    });
+    expect(ids.lastIndexOf('dedupe-mobile-peers')).toBe(index);
+    expect(ids).toContain('generate-web');
+    expect(ids).toContain('initialize-megamono');
+    expect(index).toBeGreaterThan(ids.indexOf('generate-web'));
+    expect(index).toBeGreaterThan(ids.indexOf('initialize-megamono'));
+    expect(index).toBeLessThan(ids.indexOf('check-structure'));
+    const preview = createPlan(
+      options('/workspace', { ...input, dryRun: true }),
+    );
+    expect(preview.steps).toEqual(plan.steps);
+    expect(renderPlan(preview)).toContain('[staging] "pnpm" "dedupe"');
+  });
+
+  it.each([
+    ['pnpm', 'web'],
+    ['npm', 'mobile'],
+    ['yarn', 'mobile'],
+    ['bun', 'mobile'],
+  ])('does not change peer resolution for %s and %s', (packageManager, app) => {
+    const plan = createPlan(
+      options('/workspace', { packageManager, apps: [app] }),
+    );
+    expect(plan.steps.map(({ id }) => id)).not.toContain('dedupe-mobile-peers');
+  });
+
   it('initializes governance once before composing each shared app preset', () => {
     const plan = createPlan(
       options('/workspace', {
