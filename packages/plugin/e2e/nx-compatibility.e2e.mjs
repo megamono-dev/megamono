@@ -29,8 +29,9 @@ const fixtureRoot = join(temporaryRoot, 'fixture');
 mkdirSync(fixtureRoot, { recursive: true });
 let fixtureToolPath;
 // The CLI needs Node 22, and a build that this script doesn't start.
+const nodeMajor = Number(process.versions.node.split('.', 1)[0]);
 const testsCli =
-  Number(process.versions.node.split('.', 1)[0]) >= 22 &&
+  nodeMajor >= 22 &&
   existsSync(join(workspaceRoot, 'packages/cli/dist/bin.js'));
 const packageRoots = {
   '@megamono/plugin': resolve(workspaceRoot, 'packages/plugin'),
@@ -654,8 +655,33 @@ process.stdout.write(JSON.stringify({
       ...args,
       '--interactive=false',
     ]);
-  generate('content-lib', 'articles');
   const content = join(fixtureRoot, 'packages/articles');
+  // The plugin can adopt a Node 20 workspace, but Playstack needs Node 22.
+  // Still exercise the option parser on the older runtime.
+  const minimum = Number(runtimePolicy.node.minimum.split('.')[0]);
+  const supportsContent = nodeMajor >= minimum;
+  const expectRefusal = (message, ...args) => {
+    let failure;
+    try {
+      generate(...args);
+    } catch (error) {
+      if (error.status !== 1) throw error;
+      failure = `${error.stdout}${error.stderr}`;
+    }
+    assert(
+      failure?.includes(message) && !existsSync(content),
+      `Expected ${args.join(' ')} to refuse without writing.\n${failure ?? 'It passed.'}`,
+    );
+  };
+  if (supportsContent) {
+    generate('content-lib', 'articles');
+  } else {
+    expectRefusal(
+      `Playstack packages need Node >=${minimum}`,
+      'content-lib',
+      'articles',
+    );
+  }
   const types = [];
   for (const [name, ...args] of [
     ['post', 'articles', 'post'],
@@ -664,6 +690,14 @@ process.stdout.write(JSON.stringify({
     ['note', '--content-collection=articles', '--name=note'],
     ['release', '--content-collection', 'articles', '--name', 'release'],
   ]) {
+    if (!supportsContent) {
+      expectRefusal(
+        'Content collection articles was not found. Run content-lib first.',
+        'content-type',
+        ...args,
+      );
+      continue;
+    }
     generate('content-type', ...args);
     types.push(name);
     const manifest = JSON.parse(
@@ -681,7 +715,9 @@ process.stdout.write(JSON.stringify({
     );
   }
   console.log(
-    'Verified content-type by position and with both option spellings.',
+    supportsContent
+      ? 'Verified content-type by position and with both option spellings.'
+      : 'Verified the Node floor and the missing collection diagnostic for all spellings.',
   );
   console.log(
     testsCli
