@@ -24,7 +24,7 @@ Several worktrees of one repository share the task cache, and a new one is ready
 Each step is one ticket and one pull request. When a ticket lands, run the `plan-sync` skill and tick only that ticket's step.
 
 - [ ] **MM-101 · Leaner Apple cache entries and shared Rust builds.** The `outputs` and caching changes in `@megamono/nx-apple` and `@megamono/nx-cargo`, the `worktrees.rust` setting, and the migration that explains the one-time Apple cache miss. After MM-088. Spec section: "Rust and Apple build state".
-- [ ] **MM-102 · `megamono worktree` and `megamono cache`.** The `cache` and `worktrees` settings, both commands with their `--json` plans, the findings in doctor, health, tidy and explain, the agent guidance lines, and the Worktrees docs page. After MM-082 and MM-084.
+- [x] **MM-102 · `megamono worktree` and `megamono cache`.** The `cache` and `worktrees` settings, both commands with their `--json` plans, the findings in doctor, health, tidy and explain, the agent guidance lines, and the Worktrees docs page. After MM-082 and MM-084.
 
 ## Verification
 
