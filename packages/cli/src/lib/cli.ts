@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { cliOptions, nxOptions } from './command-options.js';
+import { cliOptions, executorOptions, nxOptions } from './command-options.js';
 import { InvalidBoolean, splitArguments } from './option-spelling.js';
 import { localPackageManifest } from './local-package.js';
 import { resolveDefaultBranch } from './git-default-branch.js';
@@ -3511,11 +3511,6 @@ async function runCheckAsJson(
   }
 }
 
-/** Nx run only reads executor overrides after -- when a separator is present. */
-function executorArgs(args: readonly string[], literal: readonly string[]) {
-  return literal.length ? ['--', ...args, ...literal.slice(1)] : args;
-}
-
 async function runHealth(
   args: readonly string[],
   io: MegamonoCliIo,
@@ -3527,7 +3522,7 @@ async function runHealth(
   const json = args.some((argument) =>
     ['--json', '--json=true'].includes(argument),
   );
-  const checkArgs = executorArgs(args, literal);
+  const checkArgs = executorOptions('health', args, literal);
   const check = json
     ? await runCheckAsJson(checkArgs, io)
     : await runWorkspaceTarget(io, 'megamono:check', checkArgs);
@@ -4038,15 +4033,10 @@ async function runVerify(
     return runWorkspaceTarget(
       io,
       'megamono:verify-runtime',
-      executorArgs(
-        [
-          // Nx takes --project for itself. It has a --target too, and then it
-          // drops --target-project without a word.
-          `--targetProject=${project}`,
-          ...nxOptions('verify runtime', args.slice(2)),
-        ],
-        literal,
-      ),
+      // Nx takes --project for itself and can silently drop --target-project.
+      executorOptions('verify runtime', args.slice(2), literal, [
+        `--targetProject=${project}`,
+      ]),
     );
   }
   if (kind === 'dependencies') {
@@ -4054,7 +4044,7 @@ async function runVerify(
     return runWorkspaceTarget(
       io,
       'megamono:verify-dependencies',
-      executorArgs(nxOptions('verify dependencies', args.slice(1)), literal),
+      executorOptions('verify dependencies', args.slice(1), literal),
     );
   }
   if (kind === 'container') {
@@ -4062,7 +4052,7 @@ async function runVerify(
     return runWorkspaceTarget(
       io,
       'megamono:verify-container',
-      executorArgs(args.slice(1), literal),
+      executorOptions('verify container', args.slice(1), literal),
     );
   }
   throw new CliError(VERIFY_HELP, 2);

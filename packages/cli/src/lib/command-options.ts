@@ -55,3 +55,43 @@ export function nxOptions(
     return camelOption(name) + token.slice(name.length);
   });
 }
+
+/**
+ * With a separator, Nx run reads executor overrides only after it. Keep
+ * runner options such as --skip-nx-cache in front of the separator and
+ * move just this command's executor options and their values behind it.
+ */
+export function executorOptions(
+  path:
+    'health' | 'verify runtime' | 'verify dependencies' | 'verify container',
+  args: readonly string[],
+  literal: readonly string[],
+  required: readonly string[] = [],
+): string[] {
+  const mapped = nxOptions(path, args);
+  if (!literal.length) return [...required, ...mapped];
+
+  const options = new Map(
+    optionsFor(path).map((option) => [option.name as string, option.type]),
+  );
+  const runner: string[] = [];
+  const overrides = [...required];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    const type = options.get(token.split('=', 1)[0]);
+    if (!type) {
+      runner.push(mapped[i]);
+      continue;
+    }
+    overrides.push(mapped[i]);
+    const next = args[i + 1];
+    if (
+      !token.includes('=') &&
+      next !== undefined &&
+      !next.startsWith('-') &&
+      (type !== 'boolean' || next === 'true' || next === 'false')
+    )
+      overrides.push(mapped[++i]);
+  }
+  return [...runner, '--', ...overrides, ...literal.slice(1)];
+}

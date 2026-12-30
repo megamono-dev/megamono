@@ -2291,6 +2291,40 @@ describe('@megamono/cli', () => {
     },
   );
 
+  it.each([
+    ['runtime api --output-path dist', '--targetProject=api --outputPath=dist'],
+    [
+      'dependencies --checkActiveToolchain=false',
+      '--checkActiveToolchain=false',
+    ],
+    [
+      'container --dockerfile demo/Dockerfile --smoke',
+      '--dockerfile demo/Dockerfile --smoke',
+    ],
+  ])(
+    'forwards Nx switches before executor overrides for %s',
+    async (command, options) => {
+      const harness = io(await workspace('pnpm'));
+      const args = [
+        'verify',
+        ...command.split(' '),
+        '--skip-nx-cache',
+        '--output-style=static',
+        '--',
+        '--untouchedValue=x',
+      ];
+      const result = await runMegamonoCli(args, harness.value);
+      expect(result.exitCode).toBe(0);
+      expect(harness.invocations[0].args.slice(3)).toEqual([
+        '--skip-nx-cache',
+        '--output-style=static',
+        '--',
+        ...options.split(' '),
+        '--untouchedValue=x',
+      ]);
+    },
+  );
+
   it('does not read artifact or option names from the literal tail', async () => {
     const harness = io(await workspace('pnpm'));
     const tail = [
@@ -2453,6 +2487,19 @@ describe('@megamono/cli', () => {
       expect(result.exitCode).toBe(0);
       expect(targets(harness)).toEqual([
         'run megamono:check -- --profile=ci',
+        'run megamono-docs:health',
+      ]);
+    });
+
+    it('keeps Nx runner options before a literal health tail', async () => {
+      const harness = io(await withHealthTarget());
+      const result = await runMegamonoCli(
+        ['health', '--skip-nx-cache', '--', '--profile=ci'],
+        harness.value,
+      );
+      expect(result.exitCode).toBe(0);
+      expect(targets(harness)).toEqual([
+        'run megamono:check --skip-nx-cache -- --profile=ci',
         'run megamono-docs:health',
       ]);
     });
