@@ -224,6 +224,7 @@ interface EnvironmentSource {
 function environmentSources(
   root: string,
   env: NodeJS.ProcessEnv,
+  emptyDataIsRoot: boolean,
 ): EnvironmentSource[] {
   const files = ENV_FILES.flatMap((file) => {
     const source = readText(join(root, file));
@@ -231,9 +232,11 @@ function environmentSources(
   });
   const direnv = readText(join(root, '.envrc'));
   return LOCATION_VARIABLES.flatMap((name): EnvironmentSource[] => {
+    // Nx 22.7–23.1 uses ?? for data paths but a truthiness check for cache.
+    const allowEmpty = emptyDataIsRoot && name !== 'NX_CACHE_DIRECTORY';
     const inShell = env[name];
     if (inShell !== undefined) {
-      if (!inShell) return [];
+      if (!inShell && !allowEmpty) return [];
       // An Nx command loads these files itself, so they can look like the shell.
       const file =
         files.find(({ source }) => assignedValue(source, name) === inShell)
@@ -245,7 +248,8 @@ function environmentSources(
     }
     for (const { file, source } of files) {
       const value = assignedValue(source, name);
-      if (value !== undefined) return value ? [{ name, value, file }] : [];
+      if (value !== undefined)
+        return value || allowEmpty ? [{ name, value, file }] : [];
     }
     return [];
   });
@@ -590,24 +594,25 @@ export function cacheLocation(
 ): CacheLocation {
   const nx = installedNxVersion(nxFrom);
   if (nx === undefined) throw new NxNotInstalledError(NOT_INSTALLED);
-  const linked = usesMainWorktree(nx);
-  const taskRoot = linked ? mainWorktree(root, nxFrom) : root;
+  const legacy = usesMainWorktree(nx);
+  const taskRoot = legacy ? mainWorktree(root, nxFrom) : root;
+  const fromMain = taskRoot !== root;
   // Nx 22.7–23.1 reads only the main checkout's nx.json for this path.
   const settings = readNxSettings(taskRoot);
-  const taskSettings = linked
+  const taskSettings = legacy
     ? { own: settings.own, merged: settings.own }
     : settings;
-  const variables = environmentSources(root, env);
+  const variables = environmentSources(root, env, legacy);
   const tracked = trackedFiles(root, [...ENV_FILES, '.envrc']);
   const committed = committedSources(root);
   const active = variables.map((entry) =>
     environmentFinding(
       entry,
       entry.file ? tracked.has(entry.file) : false,
-      linked,
+      fromMain,
     ),
   );
-  const directory = directoryFinding(taskRoot, taskSettings, linked);
+  const directory = directoryFinding(taskRoot, taskSettings, fromMain);
   const findings: CacheFinding[] = [
     ...(directory ? [directory] : []),
     ...active,
@@ -624,7 +629,7 @@ export function cacheLocation(
   const at = (base: string, path: string) =>
     isAbsolute(path) ? path : join(base, path);
   const lerna = (base: string) =>
-    linked &&
+    legacy &&
     !existsSync(join(base, 'nx.json')) &&
     existsSync(join(base, 'lerna.json'));
   const dataAt = (base: string) =>

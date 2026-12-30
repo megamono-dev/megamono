@@ -358,6 +358,29 @@ describe('where the cache is', () => {
         databases: join(root, 'state'),
         workspaceData: join(linked, 'state'),
       });
+      const atRoot = {
+        cache: join(root, 'main-cache'),
+        databases: root,
+        workspaceData: linked,
+      };
+      expect(
+        cacheLocation(linked, {
+          env: {
+            ...env,
+            NX_CACHE_DIRECTORY: '',
+            NX_WORKSPACE_DATA_DIRECTORY: '',
+            NX_PROJECT_GRAPH_CACHE_DIRECTORY: 'ignored',
+          },
+        }),
+      ).toMatchObject(atRoot);
+      put(
+        '.env',
+        'NX_WORKSPACE_DATA_DIRECTORY=\nNX_PROJECT_GRAPH_CACHE_DIRECTORY=other\n',
+        linked,
+      );
+      expect(cacheLocation(linked, { env })).toMatchObject(atRoot);
+      put('.env', 'NX_PROJECT_GRAPH_CACHE_DIRECTORY=\n', linked);
+      expect(cacheLocation(linked, { env })).toMatchObject(atRoot);
     },
   );
 
@@ -390,6 +413,11 @@ describe('where the cache is', () => {
       linked,
     );
     expect(cacheLocation(linked, { env })).toMatchObject(own);
+    put('nx.json', { cacheDirectory: 'fallback' }, linked);
+    const fallback = cacheLocation(linked, { env });
+    expect(fallback.cache).toBe(join(linked, 'fallback'));
+    expect(fallback.findings[0].message).not.toContain('main checkout');
+    expect(fallback.findings[0].fix.note).not.toContain('main checkout');
   });
 
   it('says when Nx is too old for a shared cache, or not installed', () => {
