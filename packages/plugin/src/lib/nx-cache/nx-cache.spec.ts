@@ -18,7 +18,7 @@ import Module, { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { gitEnvironment } from '../git-worktrees.js';
+import * as worktrees from '../git-worktrees.js';
 import { cachePrune, cacheStatus, cacheVerify } from './commands';
 import {
   cacheLocation,
@@ -68,7 +68,12 @@ function git(...args: string[]): string {
       ...['-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main'],
       ...args,
     ],
-    { cwd: root, encoding: 'utf8', env: gitEnvironment(), stdio: 'pipe' },
+    {
+      cwd: root,
+      encoding: 'utf8',
+      env: worktrees.gitEnvironment(),
+      stdio: 'pipe',
+    },
   );
 }
 
@@ -761,6 +766,141 @@ describe('prune', () => {
     expect(existsSync(join(base, 'linked/real/cache/11/terminal'))).toBe(true);
     expect(existsSync(join(root, '.nx'))).toBe(true);
   });
+
+  it.each(['22.7.0', '22.7.10', '23.1.1'])(
+    'keeps the main cache for a linked Nx %s with a separate database',
+    (version) => {
+      git('worktree', 'add', '-q', '../linked');
+      const linked = join(base, 'linked');
+      put('node_modules/nx/package.json', { name: 'nx', version }, linked);
+      put('.env', 'NX_WORKSPACE_DATA_DIRECTORY=state\n', linked);
+      const marker = join(base, 'native-loaded');
+      put(
+        'node_modules/nx/src/native.js',
+        `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'loaded');`,
+        linked,
+      );
+      database(join(root, 'state'), [{ hash: '11' }], 'machine-v3.db');
+      const result = put('.nx/cache/11/terminal', 'cached output');
+      const prune = {
+        ...options(),
+        kinds: ['fallbacks'] as const,
+        now: now + 3 * HOUR,
+      };
+      expect(existsSync(join(linked, '.nx/cache'))).toBe(false);
+      expect(cachePrune(prune)).toMatchObject({
+        plan: [],
+        kept: [
+          {
+            path: join(root, '.nx/cache'),
+            why: expect.stringContaining(version),
+          },
+        ],
+      });
+      expect(cachePrune({ ...prune, yes: true }).deleted).toEqual([]);
+      expect(readFileSync(result, 'utf8')).toBe('cached output');
+      expect(existsSync(marker)).toBe(false);
+    },
+  );
+
+  it('protects a nested workspace from a third checkout without loading the older Nx', () => {
+    git('worktree', 'add', '-q', '../old');
+    git('worktree', 'add', '-q', '../current');
+    const main = join(root, 'project');
+    const old = join(base, 'old/project');
+    const current = join(base, 'current/project');
+    for (const checkout of [main, old, current]) {
+      put('nx.json', {}, checkout);
+      put('.nx/cache/11/terminal', 'cached output', checkout);
+    }
+    put('node_modules/nx/package.json', { name: 'nx', version: '23.1.1' }, old);
+    const marker = join(base, 'loaded');
+    put(
+      'node_modules/nx/src/native.js',
+      `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'loaded');`,
+      old,
+    );
+    const report = cachePrune({
+      ...options(),
+      root: current,
+      kinds: ['fallbacks'],
+      now: now + 3 * HOUR,
+      yes: true,
+    });
+    expect(report.deleted).toEqual([join(current, '.nx/cache')]);
+    for (const checkout of [main, old])
+      expect(existsSync(join(checkout, '.nx/cache/11/terminal'))).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('rechecks linked Nx versions just before removing a fallback', () => {
+    const result = put('.nx/cache/11/terminal', 'cached output');
+    const report = cachePrune({
+      ...options(),
+      kinds: ['fallbacks'],
+      now: now + 3 * HOUR,
+      yes: true,
+      beforeDeleting: () => {
+        git('worktree', 'add', '-q', '../late');
+        put(
+          'node_modules/nx/package.json',
+          { name: 'nx', version: '23.1.1' },
+          join(base, 'late'),
+        );
+      },
+    });
+    expect(report.plan.map(({ path }) => path)).toEqual([
+      join(root, '.nx/cache'),
+    ]);
+    expect(report.deleted).toEqual([]);
+    expect(report.kept[0]?.why).toContain('23.1.1');
+    expect(readFileSync(result, 'utf8')).toBe('cached output');
+  });
+
+  it('keeps the cache if Git cannot list the linked checkouts a second time', () => {
+    const result = put('.nx/cache/11/terminal', 'cached output');
+    const list = vi.spyOn(worktrees, 'listWorktrees');
+    try {
+      const report = cachePrune({
+        ...options(),
+        kinds: ['fallbacks'],
+        now: now + 3 * HOUR,
+        yes: true,
+        beforeDeleting: () => {
+          list.mockReturnValue(undefined);
+        },
+      });
+      expect(report.plan.map(({ path }) => path)).toEqual([
+        join(root, '.nx/cache'),
+      ]);
+      expect(report.deleted).toEqual([]);
+      expect(report.kept[0]?.why).toContain('Git');
+      expect(readFileSync(result, 'utf8')).toBe('cached output');
+    } finally {
+      list.mockRestore();
+    }
+  });
+
+  it.each(['22.6.5', '23.2.0'])(
+    'can remove an unused main fallback with a linked Nx %s',
+    (version) => {
+      git('worktree', 'add', '-q', '../linked');
+      put(
+        'node_modules/nx/package.json',
+        { name: 'nx', version },
+        join(base, 'linked'),
+      );
+      const result = put('.nx/cache/11/terminal', 'cached output');
+      const report = cachePrune({
+        ...options(),
+        kinds: ['fallbacks'],
+        now: now + 3 * HOUR,
+        yes: true,
+      });
+      expect(report.deleted).toEqual([join(root, '.nx/cache')]);
+      expect(existsSync(result)).toBe(false);
+    },
+  );
 
   it("keeps a checkout's own cache that an older Nx would trust", () => {
     put('.nx/cache/11/terminal', 'x');

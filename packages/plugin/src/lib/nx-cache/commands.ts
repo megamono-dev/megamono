@@ -23,6 +23,7 @@ import {
   readNxSettings,
   requireFromNx,
   sharedFolderName,
+  usesMainWorktree,
   type CacheLocation,
 } from './location';
 import { applyRemoval, planRemoval, type Removal } from '../safe-removal.js';
@@ -290,16 +291,43 @@ function planFallbacks(
   now: number,
 ): void {
   const kind = 'fallbacks';
-  const prefix = readGit(root, ['rev-parse', '--show-prefix'])?.trim() ?? '';
-  const checkouts = listWorktrees(root)
-    ?.filter(({ bare, prunable }) => !bare && prunable === undefined)
-    .map(({ path }) => join(path, prefix)) ?? [root];
-  for (const checkout of checkouts) {
+  const prefix = readGit(root, ['rev-parse', '--show-prefix'])?.trimEnd();
+  const worktrees = listWorktrees(root);
+  if (prefix === undefined || !worktrees?.length) {
+    const path = join(root, '.nx', 'cache');
+    if (isFolder(path) && names(path).length)
+      into.kept.push({
+        kind,
+        path,
+        why: "Git couldn't identify all the checkouts",
+      });
+    return;
+  }
+  const checkouts = worktrees
+    .filter(({ bare, prunable }) => !bare && prunable === undefined)
+    .map(({ path, main }) => {
+      const checkout = join(path, prefix);
+      return { checkout, main, nx: installedNxVersion(checkout) };
+    });
+  // Nx 22.7–23.1 can use the main cache without making a local cache.
+  // Its database may be elsewhere. Read only the other checkout's version.
+  const linked = checkouts.find(
+    ({ main, nx }) => !main && nx && usesMainWorktree(nx),
+  );
+  for (const { checkout, main, nx } of checkouts) {
     const path = join(checkout, '.nx', 'cache');
     if (!isFolder(path) || names(path).length === 0) continue;
     const keep = (why: string) => into.kept.push({ kind, path, why });
+    if (main && linked) {
+      keep(`a linked checkout on Nx ${linked.nx} can still use the main cache`);
+      continue;
+    }
+    if (nx && usesMainWorktree(nx)) {
+      keep(`Nx ${nx} can still use this checkout's cache`);
+      continue;
+    }
     // One that isn't installed runs with the version its siblings have.
-    const from = installedNxVersion(checkout) ? checkout : (nxFrom ?? root);
+    const from = nx ? checkout : (nxFrom ?? root);
     const location = cacheLocation(checkout, {
       nxFrom: from,
       ...(env ? { env } : {}),
